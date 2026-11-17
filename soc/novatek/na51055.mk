@@ -2,7 +2,7 @@
 # Included for every board; the filter limits it to this family's models.
 ifneq ($(filter $(SOC_MODEL),nt98528 nt98529),)
 
-SOC_ARCH   := cortex_a9
+SOC_ARCH   := cortex-a9
 SOC_FAMILY := na51055
 SOC_RAM_MB := 512
 

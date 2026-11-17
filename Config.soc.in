@@ -14,8 +14,9 @@ config BR2_SOC_VENDOR_SIGMASTAR
 	default y if BR2_SIGMASTAR_SOC_MODEL != ""
 
 config BR2_SOC_VENDOR_NOVATEK
-	bool
-	default y if BR2_NOVATEK_SOC_MODEL != ""
+	bool "Novatek"
+
+endchoice
 
 config BR2_INGENIC_SOC_MODEL
 	string "Ingenic SoC model"
@@ -48,7 +49,8 @@ config BR2_SIGMASTAR_SOC_MODEL
 	  Note: Model name is case-insensitive.
 
 config BR2_NOVATEK_SOC_MODEL
-	string "Novatek SoC model"
+	string "SoC Model"
+	depends on BR2_SOC_VENDOR_NOVATEK
 	default ""
 	help
 	  Enter the Novatek SoC model name for your device (e.g., nt98529).
@@ -57,16 +59,6 @@ config BR2_NOVATEK_SOC_MODEL
 	  Supported models: nt98528, nt98529
 
 	  Note: Model name is case-insensitive.
-
-config BR2_SIGMASTAR_SENSOR_SOURCE
-	bool "Build sensor drivers from source"
-	depends on BR2_SOC_VENDOR_SIGMASTAR
-	help
-	  Build the sensor drivers in sigmastar-sdk's sensor-src as well as
-	  installing the ones the MI drop ships prebuilt. Needed for a sensor
-	  the drop has no prebuilt driver for. Where both exist, the drop's
-	  prebuilt driver is the one installed. Without it a family gets
-	  whatever its drop supports (see soc/sigmastar/<family>.mk).
 
 config BR2_SOC_FAMILY
 	string
@@ -85,7 +77,6 @@ config BR2_SOC_FAMILY
 	# so the two halves of this chain cannot both match and their order does
 	# not matter.
 	default "infinity6e" if BR2_SIGMASTAR_SOC_MODEL = "ssc30kq"
-	default "infinity6c" if BR2_SIGMASTAR_SOC_MODEL = "ssc377" || BR2_SIGMASTAR_SOC_MODEL = "ssc377d" || BR2_SIGMASTAR_SOC_MODEL = "ssc377de" || BR2_SIGMASTAR_SOC_MODEL = "ssc377qe" || BR2_SIGMASTAR_SOC_MODEL = "ssc378de" || BR2_SIGMASTAR_SOC_MODEL = "ssc378qe"
 	default "na51055" if BR2_NOVATEK_SOC_MODEL = "nt98528" || BR2_NOVATEK_SOC_MODEL = "nt98529"
 
 config BR2_SOC_RAM_MB

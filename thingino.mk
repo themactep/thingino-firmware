@@ -11,7 +11,7 @@ qstrip ?= $(strip $(subst ",,$(1)))
 # others no model is named at all.
 ifneq ($(call qstrip,$(BR2_SIGMASTAR_SOC_MODEL)),)
 SOC_VENDOR := sigmastar
-else ifneq ($(call qstrip,$(BR2_NOVATEK_SOC_MODEL)),)
+else ifeq ($(BR2_SOC_VENDOR_NOVATEK),y)
 SOC_VENDOR := novatek
 else
 SOC_VENDOR := ingenic
@@ -42,6 +42,9 @@ ifeq ($(SOC_MODEL_INPUT),)
 SOC_MODEL_INPUT := $(call qstrip,$(BR2_NOVATEK_SOC_MODEL))
 else ifneq ($(call qstrip,$(BR2_NOVATEK_SOC_MODEL)),)
 $(error BR2_NOVATEK_SOC_MODEL and another vendor's SoC model are both set in $(CAMERA)'s defconfig: a camera has one SoC)
+endif
+ifeq ($(SOC_MODEL_INPUT),)
+SOC_MODEL_INPUT := $(call qstrip,$(BR2_NOVATEK_SOC_MODEL))
 endif
 ifneq ($(SOC_MODEL_INPUT),)
 	SOC_MODEL := $(shell echo $(SOC_MODEL_INPUT) | tr A-Z a-z)
