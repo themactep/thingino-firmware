@@ -66,6 +66,26 @@ define THINGINO_BUTTON_BUILD_CMDS
 	$(MAKE) $(TARGET_CONFIGURE_OPTS) -C $(@D) thingino-button
 endef
 
+define DOORBELL_BUTTON_CONF
+	if [ "$(BR2_PACKAGE_WYZE_ACCESSORY_DOORBELL_CTRL)" = "y" ]; then \
+		: ; \
+	elif [ "$(BR2_THINGINO_DEV_DOORBELL)" = "y" ]; then \
+		$(INSTALL) -m 0755 -d $(TARGET_DIR)/etc; \
+		echo -e "KEY_1 TIMED 0.1 play /usr/share/sounds/doorbell_3.opus" \
+			>> $(TARGET_DIR)/etc/thingino-button.conf; \
+	fi
+endef
+
+# Novatek's RTC driver reports ignition as KEY_PROG1; the ignition script only acts when
+# thingino.json sets ignition.off_delay.
+ifeq ($(SOC_VENDOR),novatek)
+define IGNITION_BUTTON_CONF
+	$(INSTALL) -D -m 0755 $(THINGINO_BUTTON_PKGDIR)/files/ignition $(TARGET_DIR)/usr/sbin/ignition
+	printf 'KEY_PROG1 RELEASE 0 ignition off\nKEY_PROG1 PRESS 0 ignition on\n' \
+		>> $(TARGET_DIR)/etc/thingino-button.conf
+endef
+endif
+
 define THINGINO_BUTTON_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/thingino-button $(TARGET_DIR)/usr/bin/thingino-button
 
@@ -76,6 +96,7 @@ define THINGINO_BUTTON_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/etc/thingino-button.conf
 
 	$(CHECK_MULTIPLE_GPIO_BUTTONS)
+	$(IGNITION_BUTTON_CONF)
 endef
 
 $(eval $(generic-package))
