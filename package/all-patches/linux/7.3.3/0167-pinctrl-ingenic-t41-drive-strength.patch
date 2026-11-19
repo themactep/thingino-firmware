@@ -1,0 +1,63 @@
+From: Paul Philippov <paul@themactep.com>
+Subject: [PATCH] pinctrl: ingenic: support T41 drive strength
+
+The T41 has four driver-strength bits per pin on port A (pins 0-19) and
+two on the other ports, exposed through the PxPDS0-3 set/clear register
+pairs.  The mainline driver only programs bias, so a board that needs a
+non-default drive strength, such as the OS04D10 MCLK on PA15, cannot say
+so in the device tree.
+
+Map PIN_CONFIG_DRIVE_STRENGTH to the PxPDS registers for the T41.  The
+argument is the raw vendor strength code, not milliamps: 2 selects the
+second strength step, which is what the OS04D10 wiring needs.
+
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+--- a/drivers/pinctrl/pinctrl-ingenic.c
++++ b/drivers/pinctrl/pinctrl-ingenic.c
+@@ -60,6 +60,10 @@
+ /* The T41 has a separate pull-up and pull-down bit per pin */
+ #define T41_GPIO_PU				0x110
+ #define T41_GPIO_PD				0x120
++#define T41_GPIO_PDS0				0x130
++#define T41_GPIO_PDS1				0x140
++#define T41_GPIO_PDS2				0x150
++#define T41_GPIO_PDS3				0x1a0
+ 
+ #define X1600_GPIO_PU				0x80
+ 
+@@ -4649,6 +4653,7 @@
+ 		case PIN_CONFIG_INPUT_SCHMITT_ENABLE:
+ 		case PIN_CONFIG_LEVEL:
+ 		case PIN_CONFIG_SLEW_RATE:
++		case PIN_CONFIG_DRIVE_STRENGTH:
+ 			continue;
+ 		default:
+ 			return -ENOTSUPP;
+@@ -4704,6 +4709,26 @@
+ 			ingenic_set_slew_rate(jzpc, pin, arg);
+ 			break;
+ 
++		case PIN_CONFIG_DRIVE_STRENGTH: {
++			unsigned int strength = arg;
++
++			if (jzpc->info->version != ID_T41)
++				return -ENOTSUPP;
++
++			if (offt == 0 && idx <= 19)
++				strength = min(strength, 15U);
++			else
++				strength = min(strength, 3U);
++
++			ingenic_config_pin(jzpc, pin, T41_GPIO_PDS0, strength & BIT(0));
++			ingenic_config_pin(jzpc, pin, T41_GPIO_PDS1, strength & BIT(1));
++			if (offt == 0 && idx <= 19) {
++				ingenic_config_pin(jzpc, pin, T41_GPIO_PDS2, strength & BIT(2));
++				ingenic_config_pin(jzpc, pin, T41_GPIO_PDS3, strength & BIT(3));
++			}
++			break;
++		}
++
+ 		default:
+ 			/* unreachable */
+ 			break;
