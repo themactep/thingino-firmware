@@ -309,6 +309,12 @@
 				phandle = <0x36>;
 			};
 
+			cim0_vic_mclk_pa: cim0-vic-mclk-pa {
+				function = "cim";
+				groups = "cim0-vic-mclk-pa";
+				drive-strength = <2>;
+			};
+
 			sfc0-pins {
 				function = "sfc0";
 				groups = "sfc0-pa";
@@ -438,7 +444,7 @@
 				status = "disabled";
 			};
 
-			i2c@0x10050000 {
+			i2c0: i2c@0x10050000 {
 				compatible = "ingenic,t41-i2c", "ingenic,t31-i2c";
 				reg = <0x10050000 0x1000>;
 				interrupt-parent = <0x04>;
