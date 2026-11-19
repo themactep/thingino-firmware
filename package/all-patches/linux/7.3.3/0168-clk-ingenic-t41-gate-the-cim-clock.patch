@@ -1,0 +1,29 @@
+From: Paul Philippov <paul@themactep.com>
+Subject: [PATCH] clk: ingenic: t41: gate the CIM clock
+
+The T41 CIM MCLK is gated by CLKGR bit 22.  The vendor clock driver
+models it as the gate_cim clock that the sensor driver enables before
+the first register access; the mainline T41 table lists CIM as a mux and
+divider only, so the gate stays in whatever state the bootloader left
+and an unclocked sensor never answers on I2C.
+
+Add the gate to T41_CLK_CIM.  The sensor xclk consumer now enables the
+CIM output, not just sets its rate.
+
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+--- a/drivers/clk/ingenic/t41-cgu.c
++++ b/drivers/clk/ingenic/t41-cgu.c
+@@ -257,10 +257,11 @@
+ 	},
+ 
+ 	[T41_CLK_CIM] = {
+-		"cim", CGU_CLK_MUX | CGU_CLK_DIV,
++		"cim", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
+ 		.parents = { T41_CLK_SCLKA, T41_CLK_MPLL, T41_CLK_VPLL, -1 },
+ 		.mux = { CGU_REG_CIMCDR, 30, 2 },
+ 		.div = { CGU_REG_CIMCDR, 0, 1, 8, 29, 28, 27 },
++		.gate = { CGU_REG_CLKGR, 22 },
+ 	},
+ 
+ 	[T41_CLK_LCD] = {
