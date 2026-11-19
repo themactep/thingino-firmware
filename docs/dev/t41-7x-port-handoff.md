@@ -265,15 +265,18 @@ MSC probes deferred.
 
 ## Large ports still open (scoped)
 
-- **Camera.** open-tx-isp ships `driver/t41` and the OS04D10 IQ blob, but
-  the package marks t41 as 4.4-only: there is no `sensor-src/t41`, and
-  `driver/t41` is written against the vendor ABI. A 7.x port needs the
-  T41 ISP driver adapted to 7.3.1 plus an OS04D10 `sensor-src/t41`
-  rewrite in the T31 7.x sensor style.
-  Hardware note from a user report: OS04D10 detection is marginal across
-  units and becomes reliable when PA15 drive strength is set to 2
-  (T41 PDS1 bit 15, via PxPDS1S/PxPDS1C at 0x144/0x148). Apply it with
-  the sensor/ISP port.
+- **Camera.** The T41 ISP driver is adapted to 7.x and the mainline
+  OS04D10 driver is in place (`0166-media-i2c-add-os04d10.patch`,
+  `configs/sensors/t41/os04d10.dtsi`). The sensor node is on i2c0 at
+  0x3c with a 24 MHz CIM xclk and PA15 at drive strength 2
+  (`0167-pinctrl-ingenic-t41-drive-strength.patch`); the CIM gate is in
+  the clock driver (`0168-clk-ingenic-t41-gate-the-cim-clock.patch`).
+  The chip still does not acknowledge on i2c0/1/2 at any plausible
+  address, even with the clock at exactly 24 MHz, PA15 muxed, and the
+  gate and power domain on. The vendor 4.4 driver used reset/pwdn -1 and
+  controlled no rails either, so the missing piece is the board
+  power/reset line, not the driver. Needs a schematic or a 4.4 boot
+  trace.
 - **SMP.** `MACH_T41` has no `SYS_SUPPORTS_SMP` and the mainline tree has
   no `xburst2_smp_ops`. The vendor 4.4 code (CCU reset-entry/mailbox, the
   bounce trampoline, per-CPU IRQ/timer, `play_dead`) is the reference; the

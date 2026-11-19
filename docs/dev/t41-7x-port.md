@@ -112,8 +112,9 @@
   controller registers, so the node splits them out 0x1000 above the
   channel window, and the three DMA clients (spi0/1, des) moved to the
   mainline two-cell specifier asking for any channel.
-- Still missing: the camera stack (OS04D10 + open-tx-isp, DWC2 + PHY,
-  ATBM6062S, audio) and SMP. For USB the shape is known: the PHY is the
+- Still missing: the OS04D10 power/reset line (the driver, DT node and
+  T41 clock/pin support are in place, but the chip is silent on I2C),
+  DWC2 + PHY, ATBM6062S, audio, and SMP. For USB the shape is known: the PHY is the
   XBurst2 block (`ingenic,x2000-phy`) whose USBPCR/USBPCR1 live at CPM
   0x3c/0x48 exactly as the T31's PHY does inside its CGU, so the CGU
   node has to become a bus (`simple-mfd` + ranges) to hold the PHY child
