@@ -162,8 +162,8 @@ handle_post() {
 	read_body
 	ensure_config
 
-	enabled=$(normalize_bool "$(req_value enabled)") || json_error 422 "Invalid boolean value" "422 Unprocessable Entity"
-	auth=$(normalize_bool "$(req_value auth)") || json_error 422 "Invalid boolean value" "422 Unprocessable Entity"
+	enabled=$(normalize_bool "$(req_value enabled)") || bad_bool
+	auth=$(normalize_bool "$(req_value auth)") || bad_bool
 
 	community=$(req_text community)
 	port=$(req_text port)
