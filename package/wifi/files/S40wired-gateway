@@ -59,14 +59,8 @@ has_wired_uplink() {
 }
 
 any_wired_iface_exists() {
-	[ -n "$(wired_ifaces)" ]
-}
-
-has_any_wired_uplink() {
-	local iface
-
-	for iface in $(wired_ifaces); do
-		has_wired_uplink "$iface" && return 0
+	for iface in eth0; do
+		ip link show "$iface" >/dev/null 2>&1 && return 0
 	done
 	return 1
 }
@@ -134,11 +128,16 @@ watch_wired_uplink() {
 	if any_wired_iface_exists; then
 		attempt=0
 		while [ "$attempt" -lt 10 ]; do
-			if has_any_wired_uplink; then
-				echo "Wired uplink found, stopping WiFi" >&2
-				stop_wireless
-				exit 0
-			fi
+			for iface in eth0; do
+				if has_wired_uplink "$iface"; then
+					echo "Wired uplink on $iface found, stopping WiFi" >&2
+					/etc/init.d/S38wpa_supplicant stop
+					/etc/init.d/S36wireless stop
+					unload_wlan_module
+					start_web_server
+					exit 0
+				fi
+			done
 			attempt=$((attempt + 1))
 			sleep 1
 		done
