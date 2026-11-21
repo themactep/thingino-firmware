@@ -149,38 +149,6 @@ agent_config_file_bool() {
 	esac
 }
 
-# The start-only keys from the file, read once per build; subshells inherit it.
-# Only these keys: a lookup that finds nothing scans the whole string.
-agent_config_file_preload() {
-	AGENT_FILE_CONF=$AGENT_NL$(awk '
-		{ line = $0; sub(/#.*/, "", line); gsub(/[ \t\r"]/, "", line) }
-		substr(line, 1, 1) == "[" { s = substr(line, 2, length(line) - 2); next }
-		(i = index(line, "=")) > 1 {
-			k = substr(line, 1, i - 1)
-			if ((s ~ /^stream[0-9]$/ && (k == "nr_vbs" || k == "profile")) ||
-				(s == "rtsp" && k ~ /^endpoint_/) ||
-				(s == "audio" && k == "enabled") || (s == "motion" && k == "cooldown_sec"))
-				print s " " line
-		}' "$AGENT_CONFIG" 2>/dev/null)$AGENT_NL
-}
-
-# A key the daemons read only at start, as the config model reports it: the
-# file's value, which the next start uses, else the running daemon's.
-agent_config_staged_get() {
-	if [ -n "${AGENT_FILE_CONF+x}" ]; then
-		_staged=${AGENT_FILE_CONF#*"$AGENT_NL$1 $2="}
-		if [ "$_staged" = "$AGENT_FILE_CONF" ]; then
-			_staged=
-		else
-			_staged=${_staged%%"$AGENT_NL"*}
-		fi
-	else
-		_staged=$(agent_config_file_value "$1" "$2")
-	fi
-	[ -n "$_staged" ] || _staged=$(agent_config_get "$1" "$2")
-	printf '%s' "$_staged"
-}
-
 agent_config_set() {
 	section=$1
 	key=$2
@@ -3818,6 +3786,7 @@ agent_set_setting() {
 		wlan-ap/ssid)
 			agent_wlanap_present || return 1
 			value=$(agent_json_config_value "$body_file" ssid)
+			# shellcheck disable=SC2015
 			[ ${#value} -le 32 ] && ! printf '%s' "$value" | grep -q '["\\]' || {
 				echo "ssid: up to 32 characters, no quotes or backslashes" >&2
 				return 1
@@ -3832,6 +3801,7 @@ agent_set_setting() {
 		wlan-ap/password)
 			agent_wlanap_present || return 1
 			value=$(agent_setting_value "$body_file" password) || return 1
+			# shellcheck disable=SC2015
 			[ ${#value} -ge 8 ] && [ ${#value} -le 63 ] && ! printf '%s' "$value" | grep -q '["\\]' || {
 				echo "password: 8 to 63 characters, no quotes or backslashes" >&2
 				return 1
@@ -4224,11 +4194,6 @@ agent_rmr_arm() {
 			agent_ensure_rmr
 			;;
 	esac
-}
-
-agent_rmr_disarmed() {
-	pidof rmr >/dev/null 2>&1 || return 1
-	agent_ctl rmr status 2>/dev/null | tr -d ' \r\n' | grep -q '"enabled":false'
 }
 
 agent_record() {
