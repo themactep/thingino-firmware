@@ -320,13 +320,15 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(INSTALL) -D -m 0755 $(@D)/config/S31raptor \
 			$(TARGET_DIR)/etc/init.d/S31raptor; \
 	fi
-	# Video pipeline watchdog (SigmaStar: it reads mi_venc's frame counters):
-	# fault reports, a raptor restart on an encoder stall, a reboot if that fails.
-	if [ "$(BR2_SOC_VENDOR_SIGMASTAR)" = "y" ]; then \
-		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/raptor-watchdog \
-			$(TARGET_DIR)/usr/sbin/raptor-watchdog; \
-		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/S34raptor-watchdog \
-			$(TARGET_DIR)/etc/init.d/S34raptor-watchdog; \
+	# GPS & g-sensor page: its own web UI plugin, so cameras without rtd
+	# never list it.
+	if [ "$(BR2_PACKAGE_THINGINO_RAPTOR_RTD)" = "y" ]; then \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/telematics.webui.json \
+			$(TARGET_DIR)/var/www/a/plugins/telematics.webui.json; \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/info-gps.html \
+			$(TARGET_DIR)/var/www/info-gps.html; \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/info-gps.js \
+			$(TARGET_DIR)/var/www/a/info-gps.js; \
 	fi
 	# Photosensing page for ric; daynightd ships its own under the same name.
 	if [ "$(BR2_PACKAGE_THINGINO_RAPTOR_RIC)" = "y" ]; then \
