@@ -371,12 +371,6 @@ ALIGN_BLOCK := 65536
 # cleanmarkers: a 32 KiB cleanmarker in the middle of an empty 64 KiB block
 # makes jffs2 write over it (see Makefile.utils,
 # scripts/check-jffs2-cleanmarkers.sh).
-ifeq ($(SOC_VENDOR),sigmastar)
-# SigmaStar's NOR is erased in 64 KiB blocks (mtd erasesize 0x10000) and its
-# kernel config has no CONFIG_ERASE_SIZE_64K, so the erase block is stated here.
-KERNEL_CONFIG_FILE := $(BR2_EXTERNAL)/board/sigmastar/$(SOC_FAMILY)/kernel/$(KERNEL_VERSION)/$(SOC_FAMILY).generic.config
-JFFS2_ERASE_BLOCK := 65536
-else
 KERNEL_CONFIG_FILE := $(BR2_EXTERNAL)/board/ingenic/$(SOC_ARCH)/kernel/$(KERNEL_VERSION)/$(SOC_FAMILY).generic.config
 # Mainline's spi-nor erases 64 KiB blocks unless the kernel config turns its
 # 4 KiB sectors on: the 7.4 generic configs leave CONFIG_MTD_SPI_NOR_USE_4K_SECTORS
