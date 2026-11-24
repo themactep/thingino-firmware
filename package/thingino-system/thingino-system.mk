@@ -30,7 +30,6 @@ define THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS_MODALIAS
 endef
 
 define THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS
-	$(if $(filter y,$(KERNEL_VERSION_7)),$(call THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS_MODALIAS))
 	$(if $(filter y,$(BR2_PACKAGE_THINGINO_SYSTEM_SWAP) $(BR2_PACKAGE_THINGINO_SYSTEM_ZRAM)),$(call THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS_SWAP))
 	$(if $(filter y,$(BR2_THINGINO_FLASH_NAND)),$(call THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS_NAND))
 endef
@@ -87,15 +86,6 @@ define THINGINO_SYSTEM_INSTALL_TARGET_CMDS
 	if [ "$(BR2_PACKAGE_THINGINO_SYSTEM_ZRAM)" = "y" ]; then \
 		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/S12swap \
 			$(TARGET_DIR)/etc/init.d/S12swap; \
-	fi
-
-	# 7.x loads drivers by modalias: mdev -d, a MODALIAS rule in mdev.conf
-	# and one modprobe pass over every modalias already in sysfs. It
-	# replaces S30mdev (SD automount, scan only). mdev.conf and the
-	# modprobe.d blacklist are written by scripts/rootfs_script.sh.
-	if [ "$(KERNEL_VERSION_7)" = "y" ]; then \
-		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/S10modalias \
-			$(TARGET_DIR)/etc/init.d/S10modalias; \
 	fi
 
 	# The A1 keeps USB and its disk filesystems out of the kernel image -
