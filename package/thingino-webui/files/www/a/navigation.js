@@ -79,6 +79,7 @@
       { label: "Time", href: "/config-time.html" },
       { label: "Web Interface", href: "/config-webui.html" },
       { type: "divider" },
+      { label: "Export / Import config", href: "/config-backup.html" },
       { label: "Reset...", href: "/reset.html" },
     );
 
