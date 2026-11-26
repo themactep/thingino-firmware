@@ -385,7 +385,7 @@ export JFFS2_ERASE_BLOCK
 # above: on the 3.10 jz_sfc the chip tables use 64 KiB for T10/T20/T21/T23/
 # T30/T31 while mkfs packs 32 KiB nodes; T32's 3.10 config is the 32 KiB one.
 ifeq ($(KERNEL_VERSION),7.4)
-JFFS2_NOR_ERASE_BLOCK := $(JFFS2_ERASE_BLOCK)
+JFFS2_NOR_ERASE_BLOCK := 65536
 else ifeq ($(KERNEL_VERSION),3.10.14)
 ifneq ($(filter t10 t20 t21 t23 t30 t31,$(SOC_FAMILY)),)
 JFFS2_NOR_ERASE_BLOCK := 65536
