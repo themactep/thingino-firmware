@@ -1034,8 +1034,24 @@ int main(int argc, char **argv)
             perror("accept");
             break;
         }
-        if (fork() == 0) {
-            /* SIGCHLD is ignored so that these handlers are reaped; a handler has to wait for agentctl */
+        /* Bound concurrent request handlers: each runs the shell
+         * adapter, which forks a subshell per substitution, and a page
+         * can fire a dozen requests at once, enough to exhaust RAM on a
+         * small board. Reap finished handlers, then block if at the cap. */
+        while (waitpid(-1, NULL, WNOHANG) > 0) {
+            if (active > 0) active--;
+        }
+        while (active >= max_children) {
+            if (waitpid(-1, NULL, 0) > 0) {
+                active--;
+            } else if (errno != EINTR) {
+                active = 0;
+            }
+        }
+        child = fork();
+        if (child == 0) {
+            /* A handler has to wait for agentctl, so it keeps the default
+             * SIGCHLD disposition. */
             signal(SIGCHLD, SIG_DFL);
             close(listen_fd);
             serve_client(client_fd);
