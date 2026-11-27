@@ -109,7 +109,6 @@ thingino_send2_raptor_ensure_rmr() {
 	# recording was off: borrow rmr in motion mode, released after the clip
 	if [ "$(thingino_send2_raptor_cfg_get enabled)" != true ]; then
 		CLIP_RMR_BORROWED=yes
-		CLIP_BORROWED_ENABLED=false
 		CLIP_BORROWED_MODE=$(thingino_send2_raptor_cfg_get mode)
 		raptorctl config set recording mode motion >/dev/null 2>&1 || true
 	fi
@@ -215,12 +214,8 @@ thingino_send2_raptor_rmr_release() {
 	[ "${CLIP_RMR_BORROWED:-no}" = yes ] || return 0
 	CLIP_RMR_BORROWED=no
 	raptorctl config set recording mode "${CLIP_BORROWED_MODE:-continuous}" >/dev/null 2>&1 || true
-	raptorctl config set recording enabled "${CLIP_BORROWED_ENABLED:-false}" >/dev/null 2>&1 || true
-	if [ "${CLIP_RMR_WAS_UP:-no}" = yes ]; then
-		raptorctl rmr restart >/dev/null 2>&1 || true
-	else
-		raptorctl rmr stop >/dev/null 2>&1 || true
-	fi
+	raptorctl config set recording enabled false >/dev/null 2>&1 || true
+	raptorctl rmr stop >/dev/null 2>&1 || true
 }
 
 # motion mode also writes a segment beside the clip; drop only this capture's
