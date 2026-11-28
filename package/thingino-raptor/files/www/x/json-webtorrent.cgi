@@ -106,14 +106,24 @@ key_prefix_from_key() {
 # hiding just-saved or hand-edited values (cfg_live_get keeps that
 # behavior for the live-vs-file comparison in build_state_payload).
 # File reads are section-scoped (keys like `enabled` exist in several
-# sections) and ignore commented-out template defaults.
+# sections), ignore commented-out template defaults, and mirror the
+# rwd loader (rss_config.c): strip from the first whitespace-preceded
+# '#', then trim both ends. A '#' with no preceding whitespace stays,
+# so '...#key=...' URLs survive. Quotes are kept, like the loader.
 cfg_file_get() {
 	key=$1
-	sed -n "/^\[$CONFIG_SECTION\]/,/^\[/p" "${WT_CONF_FILE:-/etc/raptor.conf}" 2>/dev/null |
-		grep -E "^${key}[[:space:]]*=" |
-		head -n 1 |
-		sed "s/^${key}[[:space:]]*=[[:space:]]*//" |
-		tr -d '\r"'
+	awk -v key="$key" -v section="$CONFIG_SECTION" '
+		$0 ~ "^\\[" section "\\]" { insec = 1; next }
+		/^\[/ { insec = 0; next }
+		insec && $0 ~ "^" key "[ \\t]*=" {
+			sub("^" key "[ \\t]*=[ \\t]*", "")
+			if (match($0, /[ \t]#/))
+				$0 = substr($0, 1, RSTART - 1)
+			gsub(/^[ \t\r]+|[ \t\r]+$/, "")
+			print
+			exit
+		}
+	' "${WT_CONF_FILE:-/etc/raptor.conf}" 2>/dev/null
 }
 config_get() {
 	cfg_file_get "$1"
@@ -147,6 +157,21 @@ defaults() {
 	esac
 }
 
+# Is sharing live-or-armed in this firmware? Up daemon: a success
+# payload always carries a "key", while a refusal
+# ({"status":"error","reason":"webtorrent not enabled"} - covers both
+# not-compiled-in and compiled-in-but-disabled) does not. Down daemon:
+# the config file is the authority for what the next start will do -
+# enabled there means armed, same as before a first-ever start.
+share_features_active() {
+	rwd_share_cached
+	if [ -n "$RWD_SHARE_PAYLOAD" ]; then
+		[ -n "$(printf '%s' "$RWD_SHARE_PAYLOAD" | json_field key)" ]
+		return
+	fi
+	[ "$(config_get enabled)" = "true" ]
+}
+
 viewer_default_url() {
 	if [ -n "$wt_viewer_url" ]; then
 		printf '%s' "$wt_viewer_url"
@@ -155,11 +180,27 @@ viewer_default_url() {
 	fi
 }
 
+# One `raptorctl rwd share` per CGI invocation; the URL and live-key
+# readers reuse this payload. A single GET already spawns ~10 raptorctl
+# calls and a T20 box feels each one.
+RWD_SHARE_PAYLOAD=""
+# Always re-read: a single CGI request may rotate/restart rwd between
+# two readers, so a cached payload would silently go stale mid-request.
+rwd_share_cached() {
+	RWD_SHARE_PAYLOAD=$(raptorctl rwd share 2>/dev/null)
+}
+
 current_share_url() {
-	local payload url key
-	payload=$(raptorctl rwd share 2>/dev/null)
-	url=$(printf '%s' "$payload" | json_field url)
-	key=$(printf '%s' "$payload" | json_field key)
+	local url key
+	if ! share_features_active; then
+		# Feature not live in this firmware: not compiled in, or compiled
+		# in but disabled in config. The page hides the share card, and no
+		# URL is synthesized - a pinned key with sharing off never serves
+		# anything, so presenting one would be a lie.
+		return
+	fi
+	rwd_share_cached
+	url=$(printf '%s' "$RWD_SHARE_PAYLOAD" | json_field url)
 	# Only rwd's absolute URLs pass through; anything else (bare fragment,
 	# scheme-less host) is rebuilt from the configured/default viewer so
 	# the page never shows an incomplete link.
@@ -171,11 +212,11 @@ current_share_url() {
 				;;
 		esac
 	fi
-	# rwd down: do not guess. rwd serves a pinned config key as
-	# prefix_<key> where prefix is a deterministic fold of the key,
-	# so build exactly the URL the next start will serve. Without a
-	# pin there is no deterministic URL - show nothing rather than
-	# a link that never worked.
+	# rwd serves the pinned config key as prefix_<key> where prefix is a
+	# deterministic fold of the key, so a live daemon with no reported URL
+	# still has an exact next-start URL. Without a pin there is no
+	# deterministic URL - show nothing rather than a link that never
+	# worked.
 	key=$(config_get share_key)
 	if [ -n "$key" ]; then
 		printf '%s#key=%s_%s' "$(viewer_default_url)" "$(key_prefix_from_key "$key")" "$key"
@@ -184,7 +225,11 @@ current_share_url() {
 
 current_share_key() {
 	local live
-	live=$(raptorctl rwd share 2>/dev/null | json_field key)
+	if ! share_features_active; then
+		return
+	fi
+	rwd_share_cached
+	live=$(printf '%s' "$RWD_SHARE_PAYLOAD" | json_field key)
 	if [ -n "$live" ]; then
 		printf '%s' "$live"
 	else
@@ -198,6 +243,7 @@ json_field() {
 
 build_state_payload() {
 	local cfg_key live_key share_url pinned pending
+	local pending_override="${1:-}"
 	# The settings field mirrors the config key only; the live runtime key
 	# (prefixed or random) belongs to the share payload and the URL.
 	cfg_key=$(config_get share_key)
@@ -216,7 +262,12 @@ build_state_payload() {
 	# instead of presenting running state as configured state.
 	# (config set writes the file only; it never notifies the daemon.)
 	pending=false
-	if raptorctl rwd status >/dev/null 2>&1; then
+	if [ "$pending_override" = "true" ]; then
+		# Caller knows state the probe cannot see: daemon-down rotate.
+		# Nothing from this payload is live; the new key goes live at
+		# the next start.
+		pending=true
+	elif raptorctl rwd status >/dev/null 2>&1; then
 		local f v
 		for f in enabled tracker stun_server stun_port tls_verify viewer_url share_key; do
 			v=$(cfg_live_get "$f")
@@ -224,6 +275,12 @@ build_state_payload() {
 		done
 	fi
 	local url_json cfg_json key_json viewer_json
+	local available_json
+	if share_features_active; then
+		available_json="true"
+	else
+		available_json="false"
+	fi
 	if [ -n "$share_url" ]; then
 		url_json="\"$(json_escape "$share_url")\""
 	else
@@ -246,6 +303,7 @@ build_state_payload() {
 	fi
 	cat <<EOF
 {
+  "webtorrent_available": $available_json,
   "webtorrent": {
     "enabled": $(bool_to_json "$wt_enabled"),
     "tracker": $(if [ -n "$wt_tracker" ]; then printf '"%s"' "$(json_escape "$wt_tracker")"; else printf null; fi),
@@ -267,15 +325,28 @@ EOF
 
 send_state_response() {
 	local message="$1"
+	local pending_override="${2:-}"
 	read_config
 	defaults
 	local data
-	data=$(build_state_payload)
+	if [ "$pending_override" = "true" ]; then
+		data=$(build_state_payload true)
+	else
+		data=$(build_state_payload)
+	fi
 	if [ -n "$message" ]; then
 		send_json "{\"ok\":true,\"message\":\"$(json_escape "$message")\",\"data\":$data}"
 	else
 		send_json "{\"ok\":true,\"data\":$data}"
 	fi
+}
+
+# POST handler guard: with the feature not live (not compiled into this
+# firmware, or compiled in but disabled), saving or rotating would write
+# config keys that no running daemon reads and the page would imply
+# sharing works. Answer 422 instead.
+send_feature_unavailable() {
+	json_error 422 "WebTorrent sharing is not built into this firmware or is disabled - build with Thingino Raptor WebTorrent sharing enabled and turn it on" "422 Unprocessable Entity"
 }
 
 urldecode() {
@@ -359,7 +430,7 @@ process_save() {
 	fi
 	# Values land verbatim in raptor.conf single-line "key = value" lines:
 	# reject CR/LF/TAB (newline injection) and cap lengths. The ${var%x}
-	# sentinel keeps printf's control characters intact — a plain
+	# sentinel keeps printf's control characters intact - a plain
 	# $(printf '\n') collapses to an empty string. grep is NOT usable
 	# here: [[:cntrl:]] never matches the newline because it is the
 	# line separator, not line content.
@@ -486,8 +557,11 @@ process_rotate() {
 		fi
 		send_state_response "Share key rotated. The new key is live and the old link no longer works."
 	else
-		# Streamer down: the config is authoritative for the next start.
-		send_state_response "Share key rotated. The streamer is not running - the new key goes live at the next start."
+		# Streamer down: the config is authoritative for the next start,
+		# and nothing shown from this state response is live yet. Flag
+		# pending_restart so the page does not present the new URL as
+		# serving when the daemon is not even running.
+		send_state_response "Share key rotated. The streamer is not running - the new key goes live at the next start." true
 	fi
 }
 
@@ -501,8 +575,15 @@ case "$REQUEST_METHOD" in
 		read_request_body
 		parse_form_data "$request_body"
 		case "$POST_action" in
-			rotate) process_rotate ;;
-			restart) process_restart ;;
+			rotate)
+				if ! share_features_active; then
+					send_feature_unavailable
+				fi
+				process_rotate
+				;;
+			restart)
+				process_restart
+				;;
 			*) process_save ;;
 		esac
 		;;

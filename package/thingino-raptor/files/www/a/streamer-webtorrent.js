@@ -61,7 +61,18 @@
     return value === true || value === "true" || value === 1 || value === "1";
   }
 
+  let wtAvailable = true;
+  let wtLoaded = {};
+
   function applyState(data = {}) {
+    wtAvailable = data.webtorrent_available !== false;
+    wtLoaded = data.webtorrent || {};
+    if (!wtAvailable) {
+      setStatus(
+        "WebTorrent sharing is not built into this firmware or is disabled.",
+        "warning"
+      );
+    }
     const wt = data.webtorrent || {};
     if (wtEnabled) wtEnabled.checked = boolFromValue(wt.enabled);
     if (wtTracker) wtTracker.value = wt.tracker || "";
@@ -74,9 +85,14 @@
   }
 
   function applyShare(share = {}) {
-    const url = share.url || "";
+    const card = wtShareUrl
+      ? wtShareUrl.closest(".card")
+      : document.querySelector("#page-streamer-webtorrent .card.mt-3");
+    if (card) card.classList.toggle("d-none", !wtAvailable);
+    const url = wtAvailable ? share.url || "" : "";
     if (wtShareUrl) wtShareUrl.value = url;
     if (!wtShareNote) return;
+    if (!wtAvailable) return;
     if (!url) {
       wtShareNote.textContent =
         "No share URL available. The streamer generates one at startup when sharing is enabled.";
@@ -121,13 +137,28 @@
 
   function buildParams(overrides = {}) {
     const params = new URLSearchParams({ action: "save" });
-    params.set("enabled", isChecked(wtEnabled) ? "true" : "false");
-    params.set("tracker", getValue(wtTracker));
-    params.set("stun_server", getValue(wtStunServer));
-    params.set("stun_port", getValue(wtStunPort));
-    params.set("tls_verify", isChecked(wtTlsVerify) ? "true" : "false");
-    params.set("viewer_url", getValue(wtViewerUrl));
-    params.set("share_key", getValue(wtShareKey));
+    if (!wtAvailable) {
+      // Feature not live in this firmware: the fields mirror file state,
+      // not the disabled inputs, and the CGI rejects mutations anyway.
+      params.set("enabled", boolFromValue(wtLoaded.enabled) ? "true" : "false");
+      params.set("tracker", wtLoaded.tracker || "");
+      params.set("stun_server", wtLoaded.stun_server || "");
+      params.set("stun_port", wtLoaded.stun_port == null ? "" : String(wtLoaded.stun_port));
+      params.set(
+        "tls_verify",
+        wtLoaded.tls_verify == null ? "true" : boolFromValue(wtLoaded.tls_verify) ? "true" : "false"
+      );
+      params.set("viewer_url", wtLoaded.viewer_url || "");
+      params.set("share_key", wtLoaded.share_key || "");
+    } else {
+      params.set("enabled", isChecked(wtEnabled) ? "true" : "false");
+      params.set("tracker", getValue(wtTracker));
+      params.set("stun_server", getValue(wtStunServer));
+      params.set("stun_port", getValue(wtStunPort));
+      params.set("tls_verify", isChecked(wtTlsVerify) ? "true" : "false");
+      params.set("viewer_url", getValue(wtViewerUrl));
+      params.set("share_key", getValue(wtShareKey));
+    }
     for (const [key, value] of Object.entries(overrides)) {
       params.set(key, value);
     }
@@ -193,6 +224,11 @@
   }
 
   async function rotateShare() {
+    const confirmed = confirm(
+      "Rotate to a new pinned share key? The streamer restarts, live " +
+        "viewers are disconnected, and the old link stops working."
+    );
+    if (!confirmed) return;
     toggleButton(wtRotate, true, "Rotating...");
     try {
       await post(
