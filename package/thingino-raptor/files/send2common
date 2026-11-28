@@ -76,12 +76,37 @@ thingino_send2_raptor_newest_clip() {
 	printf '%s' "$newest"
 }
 
+thingino_send2_raptor_rmr_disarmed() {
+	raptorctl rmr status 2>/dev/null | tr -d ' \r\n' | grep -q '"enabled":false'
+}
+
 thingino_send2_raptor_ensure_rmr() {
-	pidof rmr >/dev/null 2>&1 && return 0
+	_up=no
+	pidof rmr >/dev/null 2>&1 && _up=yes
+	if [ "$_up" = yes ]; then
+		thingino_send2_raptor_rmr_disarmed || return 0
+		CLIP_RMR_WAS_UP=yes
+		CLIP_RMR_BORROWED=yes
+		CLIP_BORROWED_MODE=$(thingino_send2_raptor_cfg_get mode)
+		CLIP_BORROWED_ENABLED=$(thingino_send2_raptor_cfg_get enabled)
+		raptorctl config set recording mode motion >/dev/null 2>&1 || true
+		raptorctl config set recording enabled true >/dev/null 2>&1 || true
+		raptorctl rmr restart >/dev/null 2>&1 || return 1
+		_i=0
+		while [ "$_i" -lt 50 ]; do
+			if raptorctl rmr status >/dev/null 2>&1 && ! thingino_send2_raptor_rmr_disarmed; then
+				return 0
+			fi
+			sleep 0.2 2>/dev/null || sleep 1
+			_i=$((_i + 1))
+		done
+		return 1
+	fi
 	# RMR only stays up when recording.enabled=true; enable and start if needed.
 	# recording was off: borrow rmr in motion mode, released after the clip
 	if [ "$(thingino_send2_raptor_cfg_get enabled)" != true ]; then
 		CLIP_RMR_BORROWED=yes
+		CLIP_BORROWED_ENABLED=false
 		CLIP_BORROWED_MODE=$(thingino_send2_raptor_cfg_get mode)
 		raptorctl config set recording mode motion >/dev/null 2>&1 || true
 	fi
@@ -187,8 +212,12 @@ thingino_send2_raptor_rmr_release() {
 	[ "${CLIP_RMR_BORROWED:-no}" = yes ] || return 0
 	CLIP_RMR_BORROWED=no
 	raptorctl config set recording mode "${CLIP_BORROWED_MODE:-continuous}" >/dev/null 2>&1 || true
-	raptorctl config set recording enabled false >/dev/null 2>&1 || true
-	raptorctl rmr stop >/dev/null 2>&1 || true
+	raptorctl config set recording enabled "${CLIP_BORROWED_ENABLED:-false}" >/dev/null 2>&1 || true
+	if [ "${CLIP_RMR_WAS_UP:-no}" = yes ]; then
+		raptorctl rmr restart >/dev/null 2>&1 || true
+	else
+		raptorctl rmr stop >/dev/null 2>&1 || true
+	fi
 }
 
 # motion mode also writes a segment beside the clip; drop only this capture's

@@ -3550,6 +3550,11 @@ agent_rmr_arm() {
 	esac
 }
 
+agent_rmr_disarmed() {
+	pidof rmr >/dev/null 2>&1 || return 1
+	agent_ctl rmr status 2>/dev/null | tr -d ' \r\n' | grep -q '"enabled":false'
+}
+
 agent_record() {
 	# Usage:
 	#   record stop [channel]
@@ -3597,19 +3602,26 @@ agent_record() {
 	esac
 
 	duration=$arg1
+	armed_here=no
+	if agent_rmr_disarmed && agent_ctl rmr enable >/dev/null 2>&1; then
+		armed_here=yes
+	fi
 	# Prefer motion-clip helper; falls back to RMR timed start.
 	if raptorctl test-motion "$duration" >/dev/null 2>&1; then
+		[ "$armed_here" = yes ] && agent_ctl rmr disable >/dev/null 2>&1
 		printf '{"status":"accepted","result":{"path":%s}}\n' "$(agent_json_string "$file")"
 		return 0
 	fi
 	agent_ensure_rmr || true
-	raptorctl rmr start >/dev/null 2>&1 || {
+	agent_ctl rmr start >/dev/null 2>&1 || {
+		[ "$armed_here" = yes ] && agent_ctl rmr disable >/dev/null 2>&1
 		echo "record action is not supported on this camera" >&2
 		return 1
 	}
 	(
 		sleep "$duration"
 		raptorctl rmr stop >/dev/null 2>&1 || true
+		[ "$armed_here" = yes ] && raptorctl rmr disable >/dev/null 2>&1
 	) >/dev/null 2>&1 &
 	printf '{"status":"accepted","result":{"path":%s,"channel":%s}}\n' \
 		"$(agent_json_string "$file")" \
