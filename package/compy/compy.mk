@@ -1,4 +1,4 @@
-COMPY_VERSION = 0be078d8d871e1a98a227aad3be7cfd727ebcb1f
+COMPY_VERSION = 5d9e0efa7094d987131c3deb86e2df0a20e7c6b1
 COMPY_SITE = https://github.com/gtxaspec/compy
 COMPY_SITE_METHOD = git
 COMPY_INSTALL_STAGING = YES
