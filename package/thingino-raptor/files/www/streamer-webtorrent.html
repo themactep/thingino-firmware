@@ -27,7 +27,7 @@
         <div class="card mb-3">
           <div class="card-header">
             <h2 class="card-title">WebTorrent sharing</h2>
-            <small>External live view through public WebTorrent trackers - no port forwarding needed. Save, then use Restart streamer to apply.</small>
+            <small>External live view through public WebTorrent trackers - no port forwarding needed. Saving restarts the streamer so the settings go live immediately.</small>
             <button type="button" class="btn btn-outline-secondary" id="webtorrent-reload" title="Reload values from camera">
               <i class="bi bi-arrow-clockwise"></i> Reload
             </button>
@@ -85,10 +85,7 @@
           </div>
         </div>
         <button type="submit" class="btn btn-primary" id="webtorrentSubmit">
-          <i class="bi bi-save me-1"></i> Save changes
-        </button>
-        <button type="button" class="btn btn-outline-primary ms-2" id="webtorrent-restart" title="Restart the streamer so saved settings take effect, then refresh the values shown">
-          <i class="bi bi-arrow-repeat me-1"></i> Restart streamer
+          <i class="bi bi-save me-1"></i> Save and restart
         </button>
       </form>
 

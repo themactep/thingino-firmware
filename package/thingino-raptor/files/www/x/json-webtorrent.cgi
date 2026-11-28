@@ -402,7 +402,10 @@ parse_form_data() {
 	IFS="$oldifs"
 }
 
-process_save() {
+# Validate the POST_* fields and persist them to the config FILE.
+# json_error-exits on any validation or persist failure; returns on
+# success. Shared by the plain save action and save_restart.
+apply_save_settings() {
 	read_config
 	wt_enabled=$(normalize_bool "$POST_enabled")
 	# Empty = "use the default". The form fields hold nothing until the
@@ -494,6 +497,10 @@ process_save() {
 	if [ "$save_ok" != true ]; then
 		json_error 500 "Failed to persist WebTorrent settings" "500 Internal Server Error"
 	fi
+}
+
+process_save() {
+	apply_save_settings
 
 	# config set already wrote /etc/raptor.conf; `config save` would tell
 	# the running daemon to write back its own stale in-memory copy.
@@ -514,7 +521,9 @@ wait_for_rwd() {
 	return 1
 }
 
-process_restart() {
+# Restart (or cold-start) rwd and give the share machinery a moment to
+# initialize, then return fresh state. Exits with a JSON error on failure.
+restart_rwd_or_die() {
 	local action="restart"
 	if ! raptorctl rwd status >/dev/null 2>&1; then
 		# Nothing to restart; bring it up fresh.
@@ -526,7 +535,24 @@ process_restart() {
 	if ! wait_for_rwd; then
 		json_error 504 "Streamer restarted but did not become ready in time - reload the page to check state" "504 Gateway Timeout"
 	fi
+	# rwd answers `status` as soon as its control socket is up, but the
+	# share subsystem (torrent session + tracker announce) can lag a few
+	# seconds behind; without this settle the state response still shows
+	# the pre-restart key and no share URL. The payload carries whatever
+	# is live by the time it is built; the page also re-fetches after
+	# the restart as a belt-and-suspenders refresh.
+	sleep 5
+}
+
+process_restart() {
+	restart_rwd_or_die
 	send_state_response "Streamer restarted. Settings are now live."
+}
+
+process_save_restart() {
+	apply_save_settings
+	restart_rwd_or_die
+	send_state_response "Settings saved and the streamer restarted. Settings are now live."
 }
 
 config_fresh_key() {
@@ -583,6 +609,15 @@ case "$REQUEST_METHOD" in
 				;;
 			restart)
 				process_restart
+				;;
+			save_restart)
+				# Deliberately NOT gated on share_features_active: this is
+				# the cold-start path (feature off, daemon down, user ticks
+				# enable and saves). share_features_active reads the FILE
+				# only when the daemon is down, which is stale by one save
+				# here anyway - gating it would re-create the "enable never
+				# sticks" trap on the combined action.
+				process_save_restart
 				;;
 			*) process_save ;;
 		esac

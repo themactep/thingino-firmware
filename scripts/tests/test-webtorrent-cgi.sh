@@ -278,6 +278,22 @@ run_cgi POST 'action=save&enabled=true&tracker=wss%3A%2F%2Fcustom.example%2Fws&s
 check "T12f explicit values still win" [ "$(grep -E '^tracker' $MOCKCONF | awk '{print $3}')" = "wss://custom.example/ws" ]
 check "T12g explicit stun_port still wins" [ "$(grep -E '^stun_port' $MOCKCONF | awk '{print $3}')" = "3478" ]
 
+# ── T13: save_restart = one-shot save + restart (the "Save and restart"
+# button; cold-start regression). The webui used to mirror the file's
+# enabled=false on cold start, so the enable toggle never stuck and the
+# standalone restart loaded a config that was never flipped. ──
+seed_conf
+sed -i 's/^enabled = true/enabled = false/' "$MOCKCONF"
+run_cgi POST "action=save_restart&enabled=true&tracker=&stun_server=&stun_port=&tls_verify=true&viewer_url=&share_key="
+check "T13 save_restart persisted enabled=true" [ "$(grep -E '^enabled' $MOCKCONF | head -1 | awk '{print $3}')" = "true" ]
+check "T13b save_restart started the daemon" [ -f "$MOCKCONF.started" ]
+check "T13c memory synced from file" [ "$(mem_share_key)" = "$(file_share_key)" ]
+check "T13d pending cleared" [ "$(jsonq share.pending_restart)" = false ]
+check "T13e payload reports enabled" [ "$(jsonq webtorrent.enabled)" = true ]
+check "T13f message says settings live" has 'Settings are now live'
+GEN=$(file_share_key)
+check "T13g fresh key pinned on cold start" [ "${#GEN}" = 16 ]
+
 echo
 echo "pass=$PASS fail=$FAIL"
 [ "$FAIL" = 0 ]

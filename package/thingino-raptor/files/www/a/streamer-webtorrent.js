@@ -15,14 +15,12 @@
   const wtShareNote = $("#webtorrentShareNote");
   const wtCopy = $("#webtorrent-copy");
   const wtRotate = $("#webtorrent-rotate");
-  const wtRestart = $("#webtorrent-restart");
   const wtReload = $("#webtorrent-reload");
   const wtSubmit = $("#webtorrentSubmit");
 
   const buttonLabels = new Map();
   if (wtSubmit) buttonLabels.set(wtSubmit, wtSubmit.innerHTML);
   if (wtRotate) buttonLabels.set(wtRotate, wtRotate.innerHTML);
-  if (wtRestart) buttonLabels.set(wtRestart, wtRestart.innerHTML);
 
   function getValue(el) {
     return el && typeof el.value === "string" ? el.value.trim() : "";
@@ -138,9 +136,12 @@
   function buildParams(overrides = {}) {
     const params = new URLSearchParams({ action: "save" });
     if (!wtAvailable) {
-      // Feature not live in this firmware: the fields mirror file state,
-      // not the disabled inputs, and the CGI rejects mutations anyway.
-      params.set("enabled", boolFromValue(wtLoaded.enabled) ? "true" : "false");
+      // Feature not live (not compiled in, or compiled in but disabled /
+      // daemon down): the non-enabled fields mirror file state, not the
+      // disabled inputs. The enable toggle follows the USER'S intent -
+      // mirroring the file here is what made "enable" silently snap
+      // back off on a cold start (feature off = enabled=false in file).
+      params.set("enabled", isChecked(wtEnabled) ? "true" : "false");
       params.set("tracker", wtLoaded.tracker || "");
       params.set("stun_server", wtLoaded.stun_server || "");
       params.set("stun_port", wtLoaded.stun_port == null ? "" : String(wtLoaded.stun_port));
@@ -215,9 +216,22 @@
       showAlert("danger", keyProblem);
       return;
     }
-    toggleButton(wtSubmit, true, "Saving...");
+    toggleButton(wtSubmit, true, "Save and restart...");
     try {
-      await post(buildParams(), "Saving WebTorrent settings...");
+      // One action: persist to the config file, then bounce the streamer
+      // so the settings are actually live (the old two-step flow left
+      // enabled=false on a cold start and required a second click).
+      await post(
+        buildParams({ action: "save_restart" }),
+        "Saving and restarting the streamer (up to 30 seconds)..."
+      );
+      // rwd answers status as soon as its socket is up, but the share
+      // subsystem (torrent session + tracker announce) can lag behind.
+      // Wait briefly, then re-fetch so the share URL/key shown reflect
+      // the restarted daemon.
+      setTimeout(() => {
+        loadState();
+      }, 5000);
     } finally {
       toggleButton(wtSubmit, false);
     }
@@ -237,23 +251,6 @@
       );
     } finally {
       toggleButton(wtRotate, false);
-    }
-  }
-
-  async function restartStreamer() {
-    const confirmed = confirm(
-      "Restart the streamer now? Live viewers are disconnected and " +
-        "reconnect when it is back (about 30 seconds)."
-    );
-    if (!confirmed) return;
-    toggleButton(wtRestart, true, "Restarting...");
-    try {
-      await post(
-        buildParams({ action: "restart" }),
-        "Restarting the streamer (up to 30 seconds)..."
-      );
-    } finally {
-      toggleButton(wtRestart, false);
     }
   }
 
@@ -286,11 +283,6 @@
     wtCopy.addEventListener("click", (event) => {
       event.preventDefault();
       copyShareUrl();
-    });
-  if (wtRestart)
-    wtRestart.addEventListener("click", (event) => {
-      event.preventDefault();
-      restartStreamer();
     });
 
   loadState();
