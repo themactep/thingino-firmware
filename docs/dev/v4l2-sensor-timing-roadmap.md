@@ -114,6 +114,9 @@ to stop having a second copy of the number.
       HTS, VTS, the exposure maximum and the frame rate from the jxf23
       driver instead of the bridge's own copy. The JXF23 numbers are
       unchanged, so this is the bring-up that removes the duplicate.
+      Verified on a Wyze Cam v2 (T20X, JXF23) on 7.3.3: the attach message
+      reports `hts 2560 vts 1350 fps 25 max it 1346`, and `isp-m0` reports
+      `Max Integration Time : 1346 lines` with the sensor streaming.
 - [ ] **M5b — T41 parity.** Same helper in
       `driver/t41/tx_isp_t41_v4l2_sensor.c`, which still carries
       `T41_V4L2_EXPOSURE_OFFSET 8`. Its two current sensors use offset 8, so
