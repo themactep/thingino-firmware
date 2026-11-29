@@ -325,11 +325,17 @@ start() {
 		# SDIO device always starts from a clean state.  The low
 		# pulse must cover the board's power-off discharge and, for
 		# USB, the host's disconnect detection.
+		# Unload before the power cycle: unbinding the MMC host under
+		# a live SDIO driver hangs the SoC, and a wedged USB device
+		# needs the driver restarted too.
+		if grep -q "^$WLAN_MODULE_NAME\b" /proc/modules; then
+			ifdown "$IFACE" 2>/dev/null
+			rmmod "$WLAN_MODULE_NAME" 2>/dev/null
+		fi
 		@if WIFI_FAMILY_AIC@
 		# aic8800_fdrv pulls aic_load_fw in, and that module keeps a
 		# global "firmware loaded" flag. If it autoloaded before this
 		# cycle, the re-enumerated bootloader device is rejected.
-		rmmod "$WLAN_MODULE_NAME" 2>/dev/null
 		rmmod aic_load_fw 2>/dev/null
 		@endif@
 		collect_wlan_sequence "$wlan_sequence"
@@ -373,11 +379,15 @@ start() {
 		echo "Skip GPIO setup for @SOC_MODEL@"
 		@endif@
 		@if WIFI_SDIO_MMC_RESET@
-		echo "Reset MMC1"
-		echo 13460000.mmc >/sys/bus/platform/drivers/jz4740-mmc/unbind 2>/dev/null
-		sleep 1
-		echo 13460000.mmc >/sys/bus/platform/drivers/jz4740-mmc/bind 2>/dev/null
-		sleep 2
+		if grep -q "^$WLAN_MODULE_NAME\b" /proc/modules; then
+			echo "Module $WLAN_MODULE_NAME still loaded; skipping MMC reset"
+		else
+			echo "Reset MMC1"
+			echo 13460000.mmc >/sys/bus/platform/drivers/jz4740-mmc/unbind 2>/dev/null
+			sleep 1
+			echo 13460000.mmc >/sys/bus/platform/drivers/jz4740-mmc/bind 2>/dev/null
+			sleep 2
+		fi
 		@else@
 		echo "Send INSERT to MMC1"
 		mmc 1 2>/dev/null || true

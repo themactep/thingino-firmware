@@ -10,7 +10,10 @@ WIFI_RTL8189FS_USER_EXTRA_CFLAGS = \
 	-Wno-error
 
 RTL8189FS_MODULE_NAME = 8189fs
-RTL8189FS_MODULE_OPTS =
+# A mains-powered camera wants a responsive link, and the driver's MAX
+# default leaves it in LPS between beacons (20-130 ms pings) and lets IPS
+# disable the card when idle.
+RTL8189FS_MODULE_OPTS = rtw_power_mgnt=0 rtw_ips_mode=0
 
 WIFI_RTL8189FS_MODULE_MAKE_OPTS = \
 	CONFIG_RTL8189FS=m \
