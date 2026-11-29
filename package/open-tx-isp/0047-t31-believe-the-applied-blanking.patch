@@ -1,0 +1,86 @@
+From 2c4b7c5874d725f14aae0df33afa7c9cbb37d00e Mon Sep 17 00:00:00 2001
+From: Paul Philippov <paul@themactep.com>
+Date: Sun, 29 Nov 2026 15:56:22 -0500
+Subject: [PATCH] t31: believe the applied blanking when setting fps
+
+tx_v4l2_sensor_set_fps() truncated the VTS division, wrote the result to
+V4L2_CID_VBLANK, and then stored the value it had requested. If the
+driver clamped the blanking to the mode's range, the ISP described a
+frame the sensor was not sending, and the exposure limit followed the
+wrong VTS.
+
+Round the division, reject a target outside the VBLANK control range,
+read the control back after the write, and derive the frame period and
+the integration limits from the applied value.
+
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+ driver/t31/tx_isp_v4l2_sensor.c | 32 ++++++++++++++++++++------------
+ 1 file changed, 20 insertions(+), 12 deletions(-)
+
+diff --git a/driver/t31/tx_isp_v4l2_sensor.c b/driver/t31/tx_isp_v4l2_sensor.c
+index 4db937d..1d75934 100644
+--- a/driver/t31/tx_isp_v4l2_sensor.c
++++ b/driver/t31/tx_isp_v4l2_sensor.c
+@@ -34,7 +34,6 @@
+ #define TX_V4L2_CHIP_ID		0xcb3a
+ #define TX_V4L2_MAX_GAIN	327680
+ #define TX_V4L2_MIN_EXPOSURE	2
+-#define TX_V4L2_EXPOSURE_OFFSET	4
+ 
+ struct tx_v4l2_gain_model {
+ 	const char *name;
+@@ -393,30 +392,39 @@ static int tx_v4l2_sensor_set_fps(struct tx_isp_subdev *sd, int fps)
+ {
+ 	struct tx_isp_v4l2_sensor *s = sd_to_v4l2_sensor(sd);
+ 	struct tx_isp_sensor *sensor;
+-	struct tx_isp_sensor_attribute *attr;
+ 	u32 num = (u32)fps >> 16;
+ 	u32 den = (u32)fps & 0xffff;
++	u32 vblank;
+ 	u64 vts;
+ 	int ret;
+ 
+ 	if (!s || !num || !den)
+ 		return -EINVAL;
+ 
+-	vts = div_u64((u64)s->pixel_rate_hz * den, (u64)s->hts * num);
+-	if (vts <= s->height)
+-		return -EINVAL;
++	/* Round: truncating 30 fps at 1080p lands a line short. */
++	vts = DIV_ROUND_CLOSEST_ULL((u64)s->pixel_rate_hz * den,
++				    (u64)s->hts * num);
++	if (vts <= s->height || vts - s->height > (u64)s->vblank->maximum)
++		return -ERANGE;
+ 
+-	ret = v4l2_ctrl_s_ctrl(s->vblank, vts - s->height);
++	ret = v4l2_ctrl_s_ctrl(s->vblank, (s32)(vts - s->height));
+ 	if (ret)
+ 		return ret;
+ 
+-	s->vts = vts;
++	/*
++	 * The driver may clamp the blanking to the mode's range. Believe the
++	 * applied value: the frame period and the exposure limit both follow
++	 * from it, and a requested value the hardware did not take would leave
++	 * the ISP describing a frame the sensor is not sending.
++	 */
++	vblank = v4l2_ctrl_g_ctrl(s->vblank);
++	s->vts = s->height + vblank;
++	dev_dbg(&s->client->dev,
++		"tx-isp-v4l2: fps %u/%u requested vts %llu, applied vts %u\n",
++		num, den, vts, s->vts);
++
+ 	sensor = &s->sensor;
+-	attr = &sensor->attr;
+-	attr->total_height = s->vts;
+-	attr->max_integration_time_native = s->vts - TX_V4L2_EXPOSURE_OFFSET;
+-	attr->integration_time_limit = s->vts - TX_V4L2_EXPOSURE_OFFSET;
+-	attr->max_integration_time = s->vts - TX_V4L2_EXPOSURE_OFFSET;
++	tx_v4l2_sensor_sync_limits(s);
+ 
+ 	return tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SYNC_SENSOR_ATTR,
+ 					 &sensor->video);
+-- 
+2.55.0
+

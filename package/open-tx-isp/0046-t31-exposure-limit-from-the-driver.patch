@@ -1,0 +1,74 @@
+From 22904e5612c02df54378e7731745598327df7525 Mon Sep 17 00:00:00 2001
+From: Paul Philippov <paul@themactep.com>
+Date: Sun, 29 Nov 2026 15:56:19 -0500
+Subject: [PATCH] t31: take the exposure limit from the sensor driver
+
+The T31 bridge derived max_integration_time from a bridge-wide
+TX_V4L2_EXPOSURE_OFFSET of 4. Every in-tree driver already declares its
+own offset (1 to 9 lines) and clamps V4L2_CID_EXPOSURE to VTS minus that
+number, so the AE was told it could integrate lines the driver would
+silently refuse. Fifteen of the twenty-eight ports disagreed today.
+
+Set the integration limits from the exposure control's maximum, which
+the driver keeps in sync with VBLANK, and warn if a driver ever reports
+a maximum that is not below VTS.
+
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+ driver/t31/tx_isp_v4l2_sensor.c | 29 +++++++++++++++++++++++++----
+ 1 file changed, 25 insertions(+), 4 deletions(-)
+
+diff --git a/driver/t31/tx_isp_v4l2_sensor.c b/driver/t31/tx_isp_v4l2_sensor.c
+index 5fc1bb5..4db937d 100644
+--- a/driver/t31/tx_isp_v4l2_sensor.c
++++ b/driver/t31/tx_isp_v4l2_sensor.c
+@@ -213,6 +213,30 @@ static struct tx_isp_v4l2_sensor *sd_to_v4l2_sensor(struct tx_isp_subdev *sd)
+ 	return container_of(sensor, struct tx_isp_v4l2_sensor, sensor);
+ }
+ 
++/*
++ * The sensor driver owns the exposure/VTS relationship: it clamps
++ * V4L2_CID_EXPOSURE to VTS minus a sensor-specific number of lines and
++ * refreshes that range whenever VBLANK changes. Use that clamp instead of a
++ * bridge-wide constant, or the AE is told it can integrate more lines than
++ * the hardware will accept and covers the shortfall with gain.
++ */
++static void tx_v4l2_sensor_sync_limits(struct tx_isp_v4l2_sensor *s)
++{
++	struct tx_isp_sensor_attribute *attr = &s->sensor.attr;
++	s32 max = s->exposure->maximum;
++
++	if (max >= (s32)s->vts) {
++		dev_warn(&s->client->dev,
++			 "exposure max %d is not below vts %u\n", max, s->vts);
++		max = s->vts - 1;
++	}
++
++	attr->total_height = s->vts;
++	attr->max_integration_time_native = max;
++	attr->integration_time_limit = max;
++	attr->max_integration_time = max;
++}
++
+ static int tx_v4l2_sensor_update(struct tx_isp_v4l2_sensor *s)
+ {
+ 	struct tx_isp_sensor_attribute *attr = &s->sensor.attr;
+@@ -254,14 +278,11 @@ static int tx_v4l2_sensor_update(struct tx_isp_v4l2_sensor *s)
+ 		return -EINVAL;
+ 
+ 	attr->total_width = s->hts;
+-	attr->total_height = s->vts;
+ 	attr->mipi.clk = DIV_ROUND_CLOSEST_ULL(s->link_freq_hz * 2, 1000000);
+ 	attr->mipi.lans = s->lanes;
+ 	attr->mipi.image_twidth = s->width;
+ 	attr->mipi.image_theight = s->height;
+-	attr->max_integration_time_native = s->vts - TX_V4L2_EXPOSURE_OFFSET;
+-	attr->integration_time_limit = s->vts - TX_V4L2_EXPOSURE_OFFSET;
+-	attr->max_integration_time = s->vts - TX_V4L2_EXPOSURE_OFFSET;
++	tx_v4l2_sensor_sync_limits(s);
+ 	attr->one_line_expr_in_us =
+ 		DIV_ROUND_CLOSEST_ULL((u64)s->hts * 1000000, s->pixel_rate_hz);
+ 
+-- 
+2.55.0
+

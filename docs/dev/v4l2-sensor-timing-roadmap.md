@@ -98,12 +98,12 @@ to stop having a second copy of the number.
 ## Roadmap
 
 - [x] **M1 — Roadmap and plan** (this document).
-- [ ] **M2 — T31: exposure limit from the driver.** New patch in
+- [x] **M2 — T31: exposure limit from the driver.** New patch in
       `package/open-tx-isp/`. Acceptance: no `TX_V4L2_EXPOSURE_OFFSET` left
       in the T31 bridge; `max_integration_time` equals the driver's
       `V4L2_CID_EXPOSURE` maximum at init, stream-on and after a blanking
       change.
-- [ ] **M3 — T31: applied blanking and rounding.** New patch. Acceptance:
+- [x] **M3 — T31: applied blanking and rounding.** New patch. Acceptance:
       `set_fps()` reads VBLANK back, derives `vts` from it, rounds the
       division, rejects out-of-range rates, and logs requested vs applied.
 - [ ] **M4 — Timing check.** `scripts/check-sensor-timing.py` (or an
