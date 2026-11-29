@@ -32,13 +32,7 @@ FIELD_RE = re.compile(r"^\.(width|height|hblank|vblank|regs)\s*=\s*(.+?),\s*$")
 # Drivers whose advertised frame rate and their pixel-rate constant do not
 # agree yet. Each entry is a known finding, not a pass: the timing check
 # still prints it, and removing the entry is how the fix gets verified.
-KNOWN = {
-    "os03b10": "HTS_MIN sits below the native width, so the mode cannot be "
-                "programmed as written",
-    "sc3335": "the table carries 25 fps timing under a 30 fps name",
-    "sc3336": "the table carries 25 fps timing under a 30 fps name",
-    "sc3338": "the table carries 25 fps timing under a 30 fps name",
-}
+KNOWN = {}
 
 
 def added_lines(path):

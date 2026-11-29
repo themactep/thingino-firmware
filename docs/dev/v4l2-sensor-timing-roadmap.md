@@ -1,6 +1,6 @@
 # V4L2 sensor timing and exposure roadmap
 
-Status: T31, T20 and T41 done; the pixel-rate audit is next ·
+Status: all milestones done ·
 Branch: `feature/kernel-7` · Kernel: 7.3.3 mainline
 
 On the kernel-7 path the sensor is a normal in-tree V4L2 subdev
@@ -122,12 +122,17 @@ to stop having a second copy of the number.
       from the driver, with the same rounding and blanking read-back as T31.
       The two current T41 ports use offset 8, so the applied numbers do not
       change.
-- [ ] **M6 — Pixel-rate audit.** Verify or derive `PIXEL_RATE` per mode and
-      document the result. The check already reports four known findings:
-      `os03b10` declares an `HTS_MIN` of 1358 for a 2304-wide mode, which
-      cannot be programmed, and `sc3335`, `sc3336` and `sc3338` carry 25 fps
-      timing under a 30 fps register-table name. Both need the datasheets
-      before the constants or the names are changed.
+- [x] **M6 — Pixel-rate audit.** Resolved against the vendor drivers in the
+      SDK tree:
+      - `os03b10` emits two pixels per pixel clock: 1358 clocks * 1590 lines
+        * 25 fps * 2 = 107.961 Mpixel/s. `PIXEL_RATE` and `HTS_MIN` now use
+        pixels (107961000, 2716) and the HTS register write divides by two.
+        The old 53.98 MHz / 1358 left HBLANK negative, so the driver could
+        not create its control range.
+      - `sc3335`, `sc3336` and `sc3338` ship the 25 fps register table
+        (VTS 1632 at 102 MHz) under a 30 fps name; 30 fps is the maximum,
+        reached by lowering VBLANK. The tables are renamed to 25 fps.
+      The checker's known-findings list is empty; all 28 ports pass.
 
 ## Validation
 

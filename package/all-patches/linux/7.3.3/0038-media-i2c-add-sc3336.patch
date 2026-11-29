@@ -318,7 +318,7 @@ Signed-off-by: Paul Philippov <paul@themactep.com>
 +	unsigned int regs_num;
 +};
 +
-+static const struct cci_reg_sequence sc3336_regs_2304_1296_30fps[] = {
++static const struct cci_reg_sequence sc3336_regs_2304_1296_25fps[] = {
 +	{ CCI_REG8(0x0103), 0x01 },
 +	{ CCI_REG8(0x36e9), 0x80 },
 +	{ CCI_REG8(0x37f9), 0x80 },
@@ -463,8 +463,8 @@ Signed-off-by: Paul Philippov <paul@themactep.com>
 +		.height = SC3336_NATIVE_HEIGHT,
 +		.hblank = SC3336_HTS_MIN - SC3336_NATIVE_WIDTH,
 +		.vblank = 1632 - SC3336_NATIVE_HEIGHT,
-+		.regs = sc3336_regs_2304_1296_30fps,
-+		.regs_num = ARRAY_SIZE(sc3336_regs_2304_1296_30fps),
++		.regs = sc3336_regs_2304_1296_25fps,
++		.regs_num = ARRAY_SIZE(sc3336_regs_2304_1296_25fps),
 +	},
 +};
 +

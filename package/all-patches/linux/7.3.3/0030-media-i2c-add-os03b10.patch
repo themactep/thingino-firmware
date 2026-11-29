@@ -61,13 +61,18 @@ Signed-off-by: Paul Philippov <paul@themactep.com>
 +#define OS03B10_NATIVE_WIDTH			2304U
 +#define OS03B10_NATIVE_HEIGHT			1296U
 +#define OS03B10_LINK_FREQ				270000000
-+#define OS03B10_PIXEL_RATE				53980500
++/*
++ * Two pixels per pixel clock on two 270 MHz DDR lanes: 1358 clocks *
++ * 1590 lines * 25 fps * 2 = 107.961 Mpixel/s. The HTS register counts
++ * clocks; the V4L2 blanking control counts pixels.
++ */
++#define OS03B10_PIXEL_RATE				107961000
 +
 +static const s64 os03b10_link_freqs[] = {
 +	OS03B10_LINK_FREQ,
 +};
 +
-+#define OS03B10_HTS_MIN				1358U
++#define OS03B10_HTS_MIN				2716U
 +#define OS03B10_HTS_MAX				0xffffU
 +#define OS03B10_VTS_MAX				0xffffU
 +#define OS03B10_EXPOSURE_OFFSET			9
@@ -480,7 +485,8 @@ Signed-off-by: Paul Philippov <paul@themactep.com>
 +		ret = cci_write(os03b10->regmap, OS03B10_REG_COMMIT, 0x01, &ret);
 +		break;
 +	case V4L2_CID_HBLANK:
-+		hts = ctrl->val + os03b10->mode->width;
++		/* Two pixels per clock: the register counts clocks. */
++		hts = (ctrl->val + os03b10->mode->width) / 2;
 +		ret = cci_write(os03b10->regmap, OS03B10_REG_PAGE, 0x01, NULL);
 +		ret = cci_write(os03b10->regmap, OS03B10_REG_HTS_H, (hts >> 8) & 0xff, &ret);
 +		ret = cci_write(os03b10->regmap, OS03B10_REG_HTS_L, hts & 0xff, &ret);
