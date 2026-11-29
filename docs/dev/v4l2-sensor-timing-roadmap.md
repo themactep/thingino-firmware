@@ -121,7 +121,8 @@ to stop having a second copy of the number.
       removes `T41_V4L2_EXPOSURE_OFFSET 8` and reads the exposure maximum
       from the driver, with the same rounding and blanking read-back as T31.
       The two current T41 ports use offset 8, so the applied numbers do not
-      change.
+      change. Compiled into the noorio T120 (T41NQ/GC8613) 7.3.3 image;
+      not device-tested.
 - [x] **M6 — Pixel-rate audit.** Resolved against the vendor drivers in the
       SDK tree:
       - `os03b10` emits two pixels per pixel clock: 1358 clocks * 1590 lines
