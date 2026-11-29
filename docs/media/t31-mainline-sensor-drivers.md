@@ -49,6 +49,16 @@ The bridge sets `attr->max_dgain = 0`; the vendor SDK drivers also leave
 digital gain at zero. Exposure is controlled by integration time plus the
 analog gain index.
 
+The exposure limit is the driver's, not the bridge's. `V4L2_CID_EXPOSURE`
+is in lines, and its maximum is `VTS - <SENSOR>_EXPOSURE_OFFSET`, where the
+offset is the number of lines the sensor needs between the end of
+integration and the next frame. The driver refreshes that range whenever
+`V4L2_CID_VBLANK` changes. The bridge publishes the control's maximum to
+the AE and warns if a driver reports one that is not below VTS; it must not
+carry its own offset. The offsets differ per sensor (1 to 9 lines today)
+and [the timing roadmap](../dev/v4l2-sensor-timing-roadmap.md) covers the
+reasoning and the check that keeps them honest.
+
 ## The AE gain model
 
 The Ingenic AE works in **log2(gain) in Q16**: `0` is 1x, `65536` is 2x,

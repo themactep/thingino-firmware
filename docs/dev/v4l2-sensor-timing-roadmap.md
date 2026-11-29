@@ -1,6 +1,7 @@
 # V4L2 sensor timing and exposure roadmap
 
-Status: in progress · Branch: `feature/kernel-7` · Kernel: 7.3.3 mainline
+Status: T31 done (M1-M4), T41/T20 parity and the pixel-rate audit pending ·
+Branch: `feature/kernel-7` · Kernel: 7.3.3 mainline
 
 On the kernel-7 path the sensor is a normal in-tree V4L2 subdev
 (`drivers/media/i2c/<sensor>.c`, carried as
@@ -41,9 +42,10 @@ range whenever VBLANK changes.
 The bridge re-derives the same numbers instead of taking them from the
 driver:
 
-- `tx_isp_v4l2_sensor_update()` computes
+- `tx_isp_v4l2_sensor_update()` computed
   `max_integration_time = vts - TX_V4L2_EXPOSURE_OFFSET` with one
-  bridge-wide constant, `4`.
+  bridge-wide constant, `4`. Fixed for T31 in M2/M3; the T41 bridge still
+  does this with its own constant, `8`.
 - `tx_v4l2_sensor_set_fps()` computes the VTS for a requested frame rate
   with truncating division, writes it to `V4L2_CID_VBLANK`, then stores the
   value it asked for as if the driver had accepted it.
