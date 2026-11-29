@@ -1,6 +1,6 @@
 # V4L2 sensor timing and exposure roadmap
 
-Status: T31 done (M1-M4), T41/T20 parity and the pixel-rate audit pending ·
+Status: T31 and T20 done, T41 parity and the pixel-rate audit pending ·
 Branch: `feature/kernel-7` · Kernel: 7.3.3 mainline
 
 On the kernel-7 path the sensor is a normal in-tree V4L2 subdev
@@ -110,8 +110,14 @@ to stop having a second copy of the number.
       division, rejects out-of-range rates, and logs requested vs applied.
 - [x] **M4 — Timing check.** `scripts/check-sensor-timing.py` (or an
       equivalent check) covers every port and runs in the lint workflow.
-- [ ] **M5 — T41 and T20 parity.** Same helper in
-      `driver/t41/tx_isp_t41_v4l2_sensor.c` and the T20 bridge.
+- [x] **M5a — T20 parity.** `0048-t20-derive-the-sensor-timing.patch` reads
+      HTS, VTS, the exposure maximum and the frame rate from the jxf23
+      driver instead of the bridge's own copy. The JXF23 numbers are
+      unchanged, so this is the bring-up that removes the duplicate.
+- [ ] **M5b — T41 parity.** Same helper in
+      `driver/t41/tx_isp_t41_v4l2_sensor.c`, which still carries
+      `T41_V4L2_EXPOSURE_OFFSET 8`. Its two current sensors use offset 8, so
+      nothing is visibly wrong yet.
 - [ ] **M6 — Pixel-rate audit.** Verify or derive `PIXEL_RATE` per mode and
       document the result. The check already reports four known findings:
       `os03b10` declares an `HTS_MIN` of 1358 for a 2304-wide mode, which

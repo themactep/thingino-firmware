@@ -1,0 +1,182 @@
+From 8b66a6ec1ce11569e22963a5dca8c0008f95d7d7 Mon Sep 17 00:00:00 2001
+From: Paul Philippov <paul@themactep.com>
+Date: Sun, 29 Nov 2026 16:09:12 -0500
+Subject: [PATCH] t20: derive the sensor timing from the mainline driver
+
+The T20 bridge carried its own copy of the JXF23 timing: 1920x1080,
+HTS 2560, VTS 1350, a maximum integration time of VTS - 4 and 25 fps.
+The in-tree jxf23 driver already publishes all of it through HBLANK,
+VBLANK and PIXEL_RATE, and clamps V4L2_CID_EXPOSURE to VTS minus its own
+offset, so the bridge can read the values instead of guessing them.
+
+The numbers are unchanged for JXF23 today, but the ISP now follows the
+driver when a table changes, and the attach message prints what it took.
+one_line_expr_in_us is left zero on purpose: the T20 tuning code already
+derives it from VTS and fps for sensors that leave it unset.
+
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+ driver/t20/tx_isp_t20_v4l2_sensor.c | 83 ++++++++++++++++++++++++-----
+ 1 file changed, 69 insertions(+), 14 deletions(-)
+
+diff --git a/driver/t20/tx_isp_t20_v4l2_sensor.c b/driver/t20/tx_isp_t20_v4l2_sensor.c
+index 0d332dc..6cc1b70 100644
+--- a/driver/t20/tx_isp_t20_v4l2_sensor.c
++++ b/driver/t20/tx_isp_t20_v4l2_sensor.c
+@@ -12,6 +12,7 @@
+ 
+ #include <linux/device.h>
+ #include <linux/i2c.h>
++#include <linux/math64.h>
+ #include <linux/module.h>
+ #include <linux/slab.h>
+ #include <linux/string.h>
+@@ -31,17 +32,16 @@
+ #define TX_JXF23_WIDTH		1920
+ #define TX_JXF23_HEIGHT		1080
+ #define TX_JXF23_CHIP_ID	0xf23
+-#define TX_JXF23_TOTAL_WIDTH	2560
+-#define TX_JXF23_TOTAL_HEIGHT	1350
+-#define TX_JXF23_MAX_INT_TIME	(TX_JXF23_TOTAL_HEIGHT - 4)
+ #define TX_JXF23_MAX_AGAIN	324678
+-#define TX_JXF23_FPS		(25 << 16 | 1)
+ 
+ struct tx_isp_t20_v4l2_sensor {
+ 	struct v4l2_subdev *vsd;
+ 	struct i2c_client *client;
+ 	struct v4l2_ctrl *exposure;
+ 	struct v4l2_ctrl *gain;
++	struct v4l2_ctrl *hblank;
++	struct v4l2_ctrl *vblank;
++	struct v4l2_ctrl *pixel_rate;
+ };
+ 
+ struct tx_gain {
+@@ -167,6 +167,54 @@ static unsigned int tx_alloc_dgain(unsigned int isp_gain, unsigned char shift,
+ 	return 0;
+ }
+ 
++/*
++ * The driver owns the timing. HTS and VTS are the active size plus the
++ * blanking controls, V4L2_CID_EXPOSURE's maximum is VTS minus the sensor's
++ * own offset, and the frame rate follows from the pixel rate. Read them
++ * instead of carrying a second copy of the numbers in the bridge.
++ *
++ * one_line_expr_in_us is deliberately left alone: the T20 tuning code
++ * already derives it from VTS and fps when the sensor leaves it zero, and
++ * that fallback stays correct once the two values come from here.
++ */
++static void tx_t20_sync_timing(struct tx_isp_sensor *sensor)
++{
++	struct tx_isp_t20_v4l2_sensor *ctx = sensor->priv;
++	struct tx_isp_sensor_attribute *attr = &sensor->attr;
++	u64 rate = v4l2_ctrl_g_ctrl_int64(ctx->pixel_rate);
++	s32 max = ctx->exposure->maximum;
++	u32 hts, vts, fps = 0;
++
++	hts = TX_JXF23_WIDTH + (u32)v4l2_ctrl_g_ctrl(ctx->hblank);
++	vts = TX_JXF23_HEIGHT + (u32)v4l2_ctrl_g_ctrl(ctx->vblank);
++
++	attr->total_width = hts;
++	attr->total_height = vts;
++
++	if (max <= 0 || max >= (s32)vts) {
++		dev_warn(&ctx->client->dev,
++			 "tx-isp-t20: exposure max %d is not below vts %u\n",
++			 max, vts);
++		max = vts - 1;
++	}
++	if (max > 0xffff)
++		max = 0xffff;
++	attr->max_integration_time_native = max;
++	attr->integration_time_limit = max;
++	attr->max_integration_time = max;
++
++	if (rate && hts && vts) {
++		fps = (u32)DIV_ROUND_CLOSEST_ULL(rate, (u64)hts * vts);
++		if (fps)
++			sensor->video.fps = (fps << 16) | 1;
++	}
++
++	dev_dbg(&ctx->client->dev,
++		"tx-isp-t20: %s %ux%u hts %u vts %u pixel %llu Hz fps %u max it %d\n",
++		attr->name, TX_JXF23_WIDTH, TX_JXF23_HEIGHT, hts, vts, rate,
++		fps, max);
++}
++
+ static int tx_s_power(struct v4l2_subdev *sd, int on)
+ {
+ 	return 0;
+@@ -177,6 +225,9 @@ static int tx_s_stream(struct v4l2_subdev *sd, int enable)
+ 	struct tx_isp_sensor *sensor = tx_to_sensor(sd);
+ 	struct tx_isp_t20_v4l2_sensor *ctx = sensor->priv;
+ 
++	if (enable)
++		tx_t20_sync_timing(sensor);
++
+ 	return v4l2_subdev_call(ctx->vsd, video, s_stream, enable);
+ }
+ 
+@@ -188,6 +239,8 @@ static int tx_init(struct v4l2_subdev *sd, u32 enable)
+ 	if (!enable)
+ 		return 0;
+ 
++	tx_t20_sync_timing(sensor);
++
+ 	arg.value = (int)&sensor->video;
+ 	arg.ret = 0;
+ 	sd->v4l2_dev->notify(sd, TX_ISP_NOTIFY_SYNC_VIDEO_IN, &arg);
+@@ -339,9 +392,13 @@ struct v4l2_subdev *tx_isp_t20_v4l2_sensor_get(struct v4l2_device *v4l2_dev,
+ 	ctx->client = client;
+ 	ctx->exposure = v4l2_ctrl_find(vsd->ctrl_handler, V4L2_CID_EXPOSURE);
+ 	ctx->gain = v4l2_ctrl_find(vsd->ctrl_handler, V4L2_CID_ANALOGUE_GAIN);
+-	if (!ctx->exposure || !ctx->gain) {
++	ctx->hblank = v4l2_ctrl_find(vsd->ctrl_handler, V4L2_CID_HBLANK);
++	ctx->vblank = v4l2_ctrl_find(vsd->ctrl_handler, V4L2_CID_VBLANK);
++	ctx->pixel_rate = v4l2_ctrl_find(vsd->ctrl_handler, V4L2_CID_PIXEL_RATE);
++	if (!ctx->exposure || !ctx->gain || !ctx->hblank || !ctx->vblank ||
++	    !ctx->pixel_rate) {
+ 		dev_err(&client->dev,
+-			"tx-isp-t20: sensor %s is missing exposure/gain controls\n",
++			"tx-isp-t20: sensor %s is missing timing/gain controls\n",
+ 			name);
+ 		kfree(ctx);
+ 		kfree(sensor);
+@@ -363,11 +420,6 @@ struct v4l2_subdev *tx_isp_t20_v4l2_sensor_get(struct v4l2_device *v4l2_dev,
+ 	sensor->attr.max_dgain = 0;
+ 	sensor->attr.min_integration_time = 2;
+ 	sensor->attr.min_integration_time_native = 2;
+-	sensor->attr.max_integration_time_native = TX_JXF23_MAX_INT_TIME;
+-	sensor->attr.integration_time_limit = TX_JXF23_MAX_INT_TIME;
+-	sensor->attr.max_integration_time = TX_JXF23_MAX_INT_TIME;
+-	sensor->attr.total_width = TX_JXF23_TOTAL_WIDTH;
+-	sensor->attr.total_height = TX_JXF23_TOTAL_HEIGHT;
+ 	sensor->attr.integration_time_apply_delay = 2;
+ 	sensor->attr.again_apply_delay = 2;
+ 	sensor->attr.dgain_apply_delay = 0;
+@@ -377,7 +429,7 @@ struct v4l2_subdev *tx_isp_t20_v4l2_sensor_get(struct v4l2_device *v4l2_dev,
+ 	sensor->video.attr = &sensor->attr;
+ 	sensor->video.vi_max_width = TX_JXF23_WIDTH;
+ 	sensor->video.vi_max_height = TX_JXF23_HEIGHT;
+-	sensor->video.fps = TX_JXF23_FPS;
++	tx_t20_sync_timing(sensor);
+ 	sensor->video.mbus.width = TX_JXF23_WIDTH;
+ 	sensor->video.mbus.height = TX_JXF23_HEIGHT;
+ 	sensor->video.mbus.code = V4L2_MBUS_FMT_SBGGR10_1X10;
+@@ -403,8 +455,11 @@ struct v4l2_subdev *tx_isp_t20_v4l2_sensor_get(struct v4l2_device *v4l2_dev,
+ 	}
+ 
+ 	dev_info(&client->dev,
+-		 "tx-isp-t20: attached mainline %s at i2c-%d/0x%02x\n",
+-		 name, client->adapter->nr, client->addr);
++		 "tx-isp-t20: attached mainline %s at i2c-%d/0x%02x, "
++		 "hts %u vts %u fps %u max it %u\n",
++		 name, client->adapter->nr, client->addr,
++		 sensor->attr.total_width, sensor->attr.total_height,
++		 sensor->video.fps >> 16, sensor->attr.max_integration_time);
+ 	return &sensor->sd;
+ }
+ 
+-- 
+2.55.0
+
