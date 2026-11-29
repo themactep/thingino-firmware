@@ -132,6 +132,9 @@ to stop having a second copy of the number.
       - `sc3335`, `sc3336` and `sc3338` ship the 25 fps register table
         (VTS 1632 at 102 MHz) under a 30 fps name; 30 fps is the maximum,
         reached by lowering VBLANK. The tables are renamed to 25 fps.
+      - The `os03b10` patch's C hunk header declared 917 lines for a 923-line
+        file, so the driver was applied truncated at `.remove` and had never
+        compiled. The header is corrected; all four drivers now compile.
       The checker's known-findings list is empty; all 28 ports pass.
 
 ## Validation

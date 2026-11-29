@@ -14,7 +14,7 @@ Signed-off-by: Paul Philippov <paul@themactep.com>
 ---
 --- /dev/null
 +++ b/drivers/media/i2c/os03b10.c
-@@ -0,0 +1,917 @@
+@@ -0,0 +1,923 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * OmniVision OS03B10 CMOS Image Sensor Driver
