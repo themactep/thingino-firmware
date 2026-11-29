@@ -106,12 +106,16 @@ to stop having a second copy of the number.
 - [x] **M3 — T31: applied blanking and rounding.** New patch. Acceptance:
       `set_fps()` reads VBLANK back, derives `vts` from it, rounds the
       division, rejects out-of-range rates, and logs requested vs applied.
-- [ ] **M4 — Timing check.** `scripts/check-sensor-timing.py` (or an
+- [x] **M4 — Timing check.** `scripts/check-sensor-timing.py` (or an
       equivalent check) covers every port and runs in the lint workflow.
 - [ ] **M5 — T41 and T20 parity.** Same helper in
       `driver/t41/tx_isp_t41_v4l2_sensor.c` and the T20 bridge.
 - [ ] **M6 — Pixel-rate audit.** Verify or derive `PIXEL_RATE` per mode and
-      document the result.
+      document the result. The check already reports four known findings:
+      `os03b10` declares an `HTS_MIN` of 1358 for a 2304-wide mode, which
+      cannot be programmed, and `sc3335`, `sc3336` and `sc3338` carry 25 fps
+      timing under a 30 fps register-table name. Both need the datasheets
+      before the constants or the names are changed.
 
 ## Validation
 

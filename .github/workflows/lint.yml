@@ -114,6 +114,9 @@ jobs:
       - name: Check intentionally duplicated files
         run: scripts/check-duplicate-files.sh
 
+      - name: Check sensor timing math
+        run: python3 scripts/check-sensor-timing.py
+
       - name: Validate webui plugins
         run: scripts/check-plugins.sh
 
