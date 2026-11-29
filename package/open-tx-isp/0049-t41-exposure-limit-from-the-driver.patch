@@ -1,0 +1,141 @@
+From bab203529d66b04b1c147415ad1d5b39727f58f3 Mon Sep 17 00:00:00 2001
+From: Paul Philippov <paul@themactep.com>
+Date: Sun, 29 Nov 2026 16:38:41 -0500
+Subject: [PATCH] t41: take the exposure limit from the sensor driver
+
+The T41 bridge derived max_integration_time from a bridge-wide
+T41_V4L2_EXPOSURE_OFFSET of 8, while the in-tree drivers clamp
+V4L2_CID_EXPOSURE to VTS minus their own offset. The current T41 ports
+use 8, so the numbers agree today, but the bridge must not keep the
+second copy.
+
+Use the exposure control's maximum, refreshed whenever VBLANK changes.
+Round the VTS division and believe the applied blanking in set_fps, as
+the T31 bridge now does, instead of publishing the requested value.
+
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+ driver/t41/tx_isp_t41_v4l2_sensor.c | 67 +++++++++++++++++++++--------
+ 1 file changed, 49 insertions(+), 18 deletions(-)
+
+diff --git a/driver/t41/tx_isp_t41_v4l2_sensor.c b/driver/t41/tx_isp_t41_v4l2_sensor.c
+index f72aa48..2478adc 100644
+--- a/driver/t41/tx_isp_t41_v4l2_sensor.c
++++ b/driver/t41/tx_isp_t41_v4l2_sensor.c
+@@ -37,7 +37,6 @@
+ #define T41_V4L2_NAME_LEN		32
+ #define T41_V4L2_CHIP_ID		0x8613
+ #define T41_V4L2_GAIN_MAX_Q16		(6U << 16)
+-#define T41_V4L2_EXPOSURE_OFFSET	8
+ #define T41_V4L2_MIN_EXPOSURE		1
+ 
+ #define T41_SD_OPS_OFF			252
+@@ -342,6 +341,33 @@ static unsigned int t41_v4l2_alloc_dgain(unsigned int isp_gain,
+ 	return 0;
+ }
+ 
++/*
++ * The sensor driver owns the exposure/VTS relationship: it clamps
++ * V4L2_CID_EXPOSURE to VTS minus a sensor-specific number of lines and
++ * refreshes that range whenever VBLANK changes. Use that clamp instead of a
++ * bridge-wide constant, or the AE is told it can integrate lines the
++ * hardware will not accept.
++ */
++static void t41_v4l2_sensor_sync_limits(struct t41_v4l2_sensor *s)
++{
++	struct t41_sensor_attr *attr = &s->sensor.attr;
++	s32 max = s->exposure->maximum;
++
++	if (max <= 0 || max >= (s32)s->vts) {
++		dev_warn(&s->client->dev,
++			 "tx-isp-v4l2: exposure max %d is not below vts %u\n",
++			 max, s->vts);
++		max = s->vts - 1;
++	}
++	if (max > 0xffff)
++		max = 0xffff;
++
++	attr->total_height = s->vts;
++	attr->max_integration_time_native = max;
++	attr->integration_time_limit = max;
++	attr->max_integration_time = max;
++}
++
+ static int t41_v4l2_sensor_update(struct t41_v4l2_sensor *s)
+ {
+ 	struct t41_sensor_attr *attr = &s->sensor.attr;
+@@ -385,10 +411,7 @@ static int t41_v4l2_sensor_update(struct t41_v4l2_sensor *s)
+ 		return -EINVAL;
+ 
+ 	attr->total_width = s->hts;
+-	attr->total_height = s->vts;
+-	attr->max_integration_time_native = s->vts - T41_V4L2_EXPOSURE_OFFSET;
+-	attr->integration_time_limit = s->vts - T41_V4L2_EXPOSURE_OFFSET;
+-	attr->max_integration_time = s->vts - T41_V4L2_EXPOSURE_OFFSET;
++	t41_v4l2_sensor_sync_limits(s);
+ 	attr->one_line_expr_in_us = DIV_ROUND_CLOSEST_ULL(
+ 		(u64)s->hts * 1000000, s->pixel_rate_hz);
+ 
+@@ -398,8 +421,8 @@ static int t41_v4l2_sensor_update(struct t41_v4l2_sensor *s)
+ 	video->mbus.colorspace = T41_COLORSPACE_SRGB;
+ 	video->vi_max_width = s->width;
+ 	video->vi_max_height = s->height;
+-	video->fps = ((u32)div_u64((u64)s->pixel_rate_hz,
+-				   (u64)s->hts * s->vts) << 16) | 1;
++	video->fps = ((u32)DIV_ROUND_CLOSEST_ULL((u64)s->pixel_rate_hz,
++						 (u64)s->hts * s->vts) << 16) | 1;
+ 	video->min_fps = 5 << 16 | 1;
+ 	video->max_fps = video->fps;
+ 	video->attr = attr;
+@@ -498,29 +521,37 @@ static int t41_v4l2_sensor_s_stream(void *sd, void *arg)
+ 
+ static int t41_v4l2_sensor_set_fps(struct t41_v4l2_sensor *s, int fps)
+ {
+-	struct t41_sensor_attr *attr = &s->sensor.attr;
+ 	u32 num = (u32)fps >> 16;
+ 	u32 den = (u32)fps & 0xffff;
++	u32 vblank;
+ 	u64 vts;
+ 	int ret;
+ 
+ 	if (!num || !den)
+ 		return -EINVAL;
+ 
+-	vts = div_u64((u64)s->pixel_rate_hz * den, (u64)s->hts * num);
+-	if (vts <= s->height || vts > 0x3fff)
+-		return -EINVAL;
++	/* Round: truncating a 25/30 fps target lands a line short. */
++	vts = DIV_ROUND_CLOSEST_ULL((u64)s->pixel_rate_hz * den,
++				    (u64)s->hts * num);
++	if (vts <= s->height || vts - s->height > (u64)s->vblank->maximum)
++		return -ERANGE;
+ 
+-	ret = v4l2_ctrl_s_ctrl(s->vblank, vts - s->height);
++	ret = v4l2_ctrl_s_ctrl(s->vblank, (s32)(vts - s->height));
+ 	if (ret)
+ 		return ret;
+ 
+-	s->vts = vts;
+-	attr->total_height = vts;
+-	attr->max_integration_time_native = vts - T41_V4L2_EXPOSURE_OFFSET;
+-	attr->integration_time_limit = vts - T41_V4L2_EXPOSURE_OFFSET;
+-	attr->max_integration_time = vts - T41_V4L2_EXPOSURE_OFFSET;
+-	s->sensor.video.fps = fps;
++	/*
++	 * Believe the applied blanking: the driver may clamp it to the mode's
++	 * range, and the frame period and exposure limit both follow from it.
++	 */
++	vblank = v4l2_ctrl_g_ctrl(s->vblank);
++	s->vts = s->height + vblank;
++	t41_v4l2_sensor_sync_limits(s);
++	s->sensor.video.fps = ((u32)DIV_ROUND_CLOSEST_ULL((u64)s->pixel_rate_hz,
++					(u64)s->hts * s->vts) << 16) | 1;
++	dev_dbg(&s->client->dev,
++		"tx-isp-v4l2: fps %u/%u requested vts %llu, applied vts %u\n",
++		num, den, vts, s->vts);
+ 
+ 	return t41_v4l2_sensor_notify(s);
+ }
+-- 
+2.55.0
+

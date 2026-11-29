@@ -1,6 +1,6 @@
 # V4L2 sensor timing and exposure roadmap
 
-Status: T31 and T20 done, T41 parity and the pixel-rate audit pending ·
+Status: T31, T20 and T41 done; the pixel-rate audit is next ·
 Branch: `feature/kernel-7` · Kernel: 7.3.3 mainline
 
 On the kernel-7 path the sensor is a normal in-tree V4L2 subdev
@@ -117,10 +117,11 @@ to stop having a second copy of the number.
       Verified on a Wyze Cam v2 (T20X, JXF23) on 7.3.3: the attach message
       reports `hts 2560 vts 1350 fps 25 max it 1346`, and `isp-m0` reports
       `Max Integration Time : 1346 lines` with the sensor streaming.
-- [ ] **M5b — T41 parity.** Same helper in
-      `driver/t41/tx_isp_t41_v4l2_sensor.c`, which still carries
-      `T41_V4L2_EXPOSURE_OFFSET 8`. Its two current sensors use offset 8, so
-      nothing is visibly wrong yet.
+- [x] **M5b — T41 parity.** `0049-t41-exposure-limit-from-the-driver.patch`
+      removes `T41_V4L2_EXPOSURE_OFFSET 8` and reads the exposure maximum
+      from the driver, with the same rounding and blanking read-back as T31.
+      The two current T41 ports use offset 8, so the applied numbers do not
+      change.
 - [ ] **M6 — Pixel-rate audit.** Verify or derive `PIXEL_RATE` per mode and
       document the result. The check already reports four known findings:
       `os03b10` declares an `HTS_MIN` of 1358 for a 2304-wide mode, which
