@@ -182,6 +182,11 @@ else ifeq ($(SOC_FAMILY),t41)
 	KERNEL_BRANCH := ingenic-t41-3.10.14
 else ifeq ($(SOC_FAMILY),t40)
 	KERNEL_BRANCH := ingenic-t40
+	# The git tree gets its own fixes from
+	# package/all-patches/linux/4.4.94/soc/t40/ (applied after download).
+	ifeq ($(KERNEL_VERSION),4.4.94)
+		KERNEL_SOC := t40
+	endif
 else ifeq ($(SOC_FAMILY),t31)
 	KERNEL_BRANCH := ingenic-t31
 else ifeq ($(SOC_FAMILY),t32)
