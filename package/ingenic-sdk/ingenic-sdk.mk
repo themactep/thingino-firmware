@@ -289,7 +289,7 @@ define GENERATE_MODULE_LOADER
 		echo "avpu $(AVPU_CLK_SRC) $(AVPU_CLK)" > $(TARGET_DIR)/etc/modules.d/10-avpu; \
 	fi
 
-	if [ "$(BR2_INGENIC_SDK_PWM)" = "y" ]; then \
+	if [ "$(BR2_INGENIC_SDK_PWM)" = "y" ] && [ "$(KERNEL_VERSION_7)" != "y" ]; then \
 		echo "pwm_core tcu_channels=0,1,3" >> $(TARGET_DIR)/etc/modules.d/15-pwm; \
 		echo "pwm_hal" >> $(TARGET_DIR)/etc/modules.d/15-pwm; \
 	fi
