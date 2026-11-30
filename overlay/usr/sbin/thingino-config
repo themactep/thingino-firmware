@@ -1,0 +1,67 @@
+#!/bin/sh
+# Merge the image thingino.json with the user delta. The image file in /rom is
+# never written; /etc/thingino.user.json holds the differences and
+# /etc/thingino.json is a generated merged view.
+
+real=${THINGINO_JCT_REAL:-/usr/bin/jct.real}
+rom=${THINGINO_ROM_CONFIG:-/rom/etc/thingino.json}
+upper=${THINGINO_CONFIG_UPPER:-/overlay/etc}
+user=${THINGINO_USER_CONFIG:-/etc/thingino.user.json}
+merged=${THINGINO_CONFIG_MERGED:-$upper/thingino.json}
+marker=$upper/.thingino.merged
+
+merge() {
+	[ -f "$rom" ] || return 0
+	[ -x "$real" ] || return 0
+	mkdir -p "$upper" || return 1
+	if [ -s "$user" ]; then
+		rom_hash=$(md5sum "$rom" | awk '{print $1}')
+		stored_hash=$(cat "$marker" 2>/dev/null)
+		if [ -f "$merged" ] && [ "$rom_hash" = "$stored_hash" ] &&
+			[ ! "$user" -nt "$merged" ]; then
+			return 0
+		fi
+		tmp="$upper/.thingino.json.$$"
+		cp "$rom" "$tmp" || return 1
+		if ! "$real" "$tmp" import "$user" >/dev/null 2>&1; then
+			rm -f "$tmp"
+			return 1
+		fi
+		mv "$tmp" "$merged" || return 1
+		printf '%s\n' "$rom_hash" >"$marker"
+	else
+		rm -f "$merged" "$marker"
+	fi
+}
+
+migrate() {
+	[ -f "$rom" ] || return 0
+	if [ -f "$merged" ] && [ ! -f "$user" ] && [ ! -f "$marker" ]; then
+		tmp="$upper/.thingino.user.$$"
+		if ! "$real" "$merged" print >/dev/null 2>&1; then
+			echo "thingino-config: legacy config is not valid JSON" >&2
+			return 1
+		fi
+		if "$real" "$merged" export "$rom" >"$tmp" 2>/dev/null; then
+			if [ -s "$tmp" ] && [ "$(cat "$tmp")" != "{}" ]; then
+				mv "$tmp" "$upper/thingino.user.json" || return 1
+			else
+				rm -f "$tmp"
+			fi
+		else
+			rm -f "$tmp"
+			echo "thingino-config: cannot split the legacy config" >&2
+			return 1
+		fi
+	fi
+	merge
+}
+
+case "${1:-migrate}" in
+	merge) merge ;;
+	migrate) migrate ;;
+	*)
+		echo "Usage: $0 [merge|migrate]" >&2
+		exit 1
+		;;
+esac
