@@ -1,0 +1,121 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] rmem: validate direction and range of RMEM_CMD_FLUSH_CACHE (t41)
+
+On top of soc/t41 0001-0002.
+
+The T41 4.4.94 rmem driver hands the user's {addr, len, dir} to
+dma_sync_single_for_device(NULL, addr, ...), which treats addr as a
+physical address and, without HIGHMEM, runs the cache maintenance on
+KSEG0 + addr.  The two callers differ:
+
+- OpenIMP passes the rmem physical address with the real length.
+- The vendor libimp (T41 1.2.6, Rtos_FlushCacheMemory_Jz from the encoder
+  paths) passes a user VIRTUAL address with a fixed length of 1 MiB.  This
+  works only because 1 MiB is not smaller than the L1 (32 KiB) and L2
+  (256 KiB) size: r4k_dma_cache_wback_inv()/r4k_dma_cache_inv() and
+  mips_sc_wback_inv()/mips_sc_inv() then write back the whole caches and
+  never use the address.
+
+A range flush outside the KSEG0 window (for example a user VA with a small
+length) runs on a kseg2 address and oopses ("Unable to handle kernel paging
+request at f5d9d000"); DMA_NONE (3) or an unknown direction hits BUG() and
+len 0 hits BUG_ON().
+
+Now: unknown direction -EINVAL; len 0 no-op; a range inside the 512 MiB
+KSEG0 window is flushed as before; a range outside it (end above 512 MiB or
+wrapping) is passed to the unchanged whole-cache path when len is at least
+the larger of the L1 and L2 size (vendor-equal), and refused with -EFAULT
+only when it is smaller (that case oopsed before).  A VA range flush is not
+added: no caller needs it and it would need mm locking in this PA driver.
+BUILD_BUG_ON() keeps the KSEG0 arithmetic from silently meeting a HIGHMEM
+config.  Lu-Fi/openimp#1009, same class as #996 on the other SoCs.
+
+Tested on a T41NQ (4.4.94) with a copy of the patched driver as a module:
+the vendor libimp sends 13/13 flushes as {VA, 0x100000, 1} on the stock
+driver (rc 0); redirected to the patched copy: 13/13 rc 0 and the picture
+matches the stock run; OpenIMP 32/32 PA flushes rc 0; a dirtied cached
+page reaches DDR (4096/4096 bytes) after a PA flush and after a VA + 1 MiB
+flush; dir 3 / 7 -EINVAL; small VA, 0x80000000, wrap and end beyond
+512 MiB -EFAULT; VA with 1 MiB / 256 KiB 0, 256 KiB - 1 -EFAULT; 0 oops.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/drivers/misc/rmem.c
++++ b/drivers/misc/rmem.c
+@@ -19,6 +19,7 @@
+ #include <linux/module.h>
+ #include <linux/mm.h>
+ #include <linux/syscalls.h>
++#include <asm/cpu-info.h>
+ 
+ #define RMEM_MAGIC			'r'
+ #define RMEM_CMD_FLUSH_CACHE		_IOWR(RMEM_MAGIC, 0, struct rmem_flush_cache_info)
+@@ -33,6 +34,9 @@
+ 
+ static struct miscdevice	mdev;
+ 
++/* addr + len must stay inside the KSEG0 window (physical 0..512 MiB). */
++#define RMEM_KSEG0_LIMIT	0x20000000U
++
+ struct rmem_flush_cache_info {
+ 	unsigned int	addr;
+ 	unsigned int	len;
+@@ -51,14 +55,57 @@
+ 	return 0;
+ }
+ 
++/*
++ * Smallest length for which the stock flush writes back the whole L1 and L2
++ * instead of a range: r4k_dma_cache_wback_inv()/r4k_dma_cache_inv() blast
++ * the D-cache for size >= dcache_size (no inclusive pcaches on XBurst2) and
++ * mips_sc_wback_inv()/mips_sc_inv() blast the L2 for size >= scache_size.
++ * At or above this length the address is never used.
++ */
++static unsigned long rmem_whole_cache_len(void)
++{
++	struct cpuinfo_mips *c = &current_cpu_data;
++	unsigned long l1 = c->dcache.sets * c->dcache.ways * c->dcache.linesz;
++	unsigned long l2 = c->scache.sets * c->scache.ways * c->scache.linesz;
++
++	return max(l1, l2);
++}
++
+ static long rmem_cmd_flush_cache(long arg)
+ {
+ 	struct rmem_flush_cache_info info;
++	unsigned long whole;
+ 	long ret = 0;
+ 	if (copy_from_user(&info, (void *)arg, sizeof(info))) {
+ 		return -EFAULT;
+ 	}
+ 
++	/*
++	 * dma_sync_single_for_device() treats addr as a physical address and,
++	 * without HIGHMEM, runs the cache maintenance on KSEG0 + addr.
++	 * Callers:
++	 *  - OpenIMP passes the rmem physical address with the real length.
++	 *  - The vendor libimp (T41 1.2.6, Rtos_FlushCacheMemory_Jz) passes a
++	 *    user VIRTUAL address with a fixed length of 1 MiB.  That only
++	 *    works because 1 MiB >= the L1/L2 size: the stock code then
++	 *    writes back the whole caches and never touches the address.
++	 * A range flush outside the KSEG0 window (e.g. a user VA 0x7xxxxxxx
++	 * with a small length) runs on a kseg2 address and oopses ("Unable to
++	 * handle kernel paging request at f5d9d000"); DMA_NONE (3) or an
++	 * unknown direction hits BUG() in __dma_sync_virtual(), len 0 hits
++	 * BUG_ON() in r4k_dma_cache_wback_inv().
++	 */
++	BUILD_BUG_ON(IS_ENABLED(CONFIG_HIGHMEM));	/* KSEG0 math below */
++	if (!valid_dma_direction(info.dir))
++		return -EINVAL;
++	if (!info.len)
++		return 0;
++	whole = rmem_whole_cache_len();
++	if ((info.addr + info.len < info.addr ||
++	     info.addr + info.len > RMEM_KSEG0_LIMIT) &&
++	    (!whole || info.len < whole))
++		return -EFAULT;
++
+ 	/* dma_cache_sync(NULL, (void *)info.addr, info.len, info.dir); */
+ 	dma_sync_single_for_device(NULL, (dma_addr_t)info.addr, info.len, info.dir);
+ 
