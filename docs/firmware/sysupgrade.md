@@ -186,7 +186,7 @@ Default manifest (`/etc/cfg-backup.list`):
 /etc/default/ntp.conf                 # user NTP servers
 /etc/dropbear                         # SSH host keys
 /root/.ssh/authorized_keys            # SSH access
-/etc/thingino.json                    # Thingino config
+/etc/thingino.user.json              # runtime delta over the image config
 /etc/timps.conf /etc/onvif.json       # streamer and ONVIF settings
 /etc/raptor.conf                      # raptor streamer settings
 /etc/prudynt.user.json                # prudynt settings over the image core
@@ -194,5 +194,10 @@ Default manifest (`/etc/cfg-backup.list`):
 ```
 
 The list file itself is always included in the backup, so a restore gives you back the exact manifest that was used.
+
+`/etc/thingino.json` is not in the manifest. The image file stays in `/rom`,
+only the user delta is backed up, and the delta is applied to the new image
+at boot. A legacy backup that still carries the full file is converted to a
+delta once on restore.
 
 Format: 64-byte text header (magic `THNG_BCKUP`, size, MD5) followed by a tar archive, gzipped when `gzip` is present. Restore detects both forms by the gzip magic bytes, so backups written before compression still load. Fits in one 64KB erase block.
