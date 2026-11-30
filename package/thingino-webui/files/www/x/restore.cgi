@@ -50,18 +50,14 @@ if [ ! -f "/rom/$file" ]; then
 	exit 1
 fi
 
-# The runtime thingino.json is built in tmpfs from the image file and the user
-# delta. Resetting it means clearing the delta; the overlay config file is
-# never written.
+# The runtime thingino.json is generated from the image file and the user
+# delta; restoring it means dropping the delta.
 if [ "$file" = "/etc/thingino.json" ]; then
-	if printf '{}\n' >/etc/thingino.user.json; then
-		[ ! -x /usr/sbin/thingino-config ] || /usr/sbin/thingino-config merge
-	else
-		false
-	fi
-else
-	cp "/rom/$file" "$file"
+	rm -f /etc/thingino.user.json
 fi
+
+# Restore file from ROM
+cp "/rom/$file" "$file"
 
 if [ $? -eq 0 ]; then
 	printf 'Status: 302 Found\n'
