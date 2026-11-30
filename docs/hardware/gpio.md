@@ -91,6 +91,8 @@ Processing rules:
 - Multiple pins can be listed, and Wi-Fi bring-up tracks every pin involved
   so drivers like `bcmdhd` can unexport all of them afterwards.
 
-Update `/etc/thingino.json`, then restart the corresponding init script
-(`S09mmc` for storage power or `S36wireless` for Wi-Fi) to apply the new
-sequence.
+Update `gpio.wlan` with `jct` (which writes the user delta), then restart the
+corresponding init script (`S09mmc` for storage power or `S36wireless` for
+Wi-Fi) to apply the new sequence. On MTD, editing `/etc/thingino.json` directly
+is not persistent: the image file in `/rom` is the base and
+`/etc/thingino.user.json` holds the differences.

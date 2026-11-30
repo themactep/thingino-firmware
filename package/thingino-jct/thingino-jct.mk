@@ -37,6 +37,8 @@ endef
 
 define THINGINO_JCT_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/jct \
+		$(TARGET_DIR)/usr/bin/jct.real
+	$(INSTALL) -D -m 0755 $(THINGINO_JCT_PKGDIR)/files/jct \
 		$(TARGET_DIR)/usr/bin/jct
 	$(INSTALL) -D -m 0755 $(@D)/libjct.so \
 		$(TARGET_DIR)/usr/lib/libjct.so.1.0.0
