@@ -58,6 +58,8 @@ the AE and warns if a driver reports one that is not below VTS; it must not
 carry its own offset. The offsets differ per sensor (1 to 9 lines today)
 and [the timing roadmap](../dev/v4l2-sensor-timing-roadmap.md) covers the
 reasoning and the check that keeps them honest.
+[The porting guide](../dev/sensor-timing-porting-guide.md) is the
+step-by-step version for converting a sensor.
 
 ## The AE gain model
 

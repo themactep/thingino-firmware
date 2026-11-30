@@ -17,6 +17,9 @@ each line of whole pixel clocks, and only part of the frame is picture. See
 "Video timing", Near Field Notes note 61,
 <https://nearfieldnotes.com/notes/video-timing/>.
 
+The step-by-step process for applying this to a sensor port is in
+[sensor-timing-porting-guide.md](sensor-timing-porting-guide.md).
+
 ## Model
 
 For a sensor mode with `width` x `height`, horizontal blanking `hblank`,
