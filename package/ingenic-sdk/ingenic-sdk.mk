@@ -41,6 +41,16 @@ INGENIC_SDK_COMPONENTS = \
 # The SDK keeps one tree, 7.x, for every mainline 7 release.
 ifeq ($(KERNEL_VERSION_7),y)
 INGENIC_SDK_KERNEL_VERSION = 7.x
+# The A1's display, decoder, HDMI audio and AIP modules build by default; they
+# follow the same switches that pick their load lines.
+ifeq ($(SOC_FAMILY)$(KERNEL_VERSION_7),a1y)
+INGENIC_SDK_COMPONENTS += \
+	CONFIG_INGENIC_VO=$(if $(BR2_THINGINO_VIDEO_OUT),y,n) \
+	CONFIG_INGENIC_FB=$(if $(BR2_THINGINO_VIDEO_OUT),y,n) \
+	CONFIG_INGENIC_VDEC=$(if $(BR2_THINGINO_VDEC),y,n) \
+	CONFIG_INGENIC_HDMI_AUDIO=$(if $(BR2_THINGINO_HDMI_AUDIO),y,n) \
+	CONFIG_INGENIC_AIP=$(if $(BR2_THINGINO_AIP),y,n)
+endif
 else
 INGENIC_SDK_KERNEL_VERSION = $(KERNEL_VERSION)
 endif
