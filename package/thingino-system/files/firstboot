@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC2162
 
 erase_mtd1=true
 
@@ -29,6 +30,13 @@ wipe() {
 	fi
 	echo "Erasing overlay partition..."
 	flash_eraseall -j "/dev/${data_dev}"
+
+	# Do not leave the config backup behind for a later restore.
+	backup_dev=$(awk '$4 ~ /"backup"/ {gsub(":","",$1); print $1}' /proc/mtd)
+	if [ -n "$backup_dev" ]; then
+		echo "Erasing config backup partition..."
+		flash_eraseall "/dev/${backup_dev}"
+	fi
 
 	if [ "$erase_mtd1" = true ]; then
 		echo "Erasing U-Boot ENV..."
