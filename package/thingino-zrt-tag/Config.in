@@ -1,0 +1,17 @@
+config BR2_PACKAGE_THINGINO_ZRT_TAG
+	bool "ZRT tag generation (factory tag update)"
+	depends on BR2_THINGINO_BOOT_ZRT
+	help
+	  Generates images/zrt-tag.bin from the device's factory tag (or a full
+	  flash dump) using the SDK tag_generator. Per-device inputs: sensor,
+	  cmdline (mem/rmem/mtdparts), env, bootinfo.
+
+config BR2_PACKAGE_THINGINO_ZRT_TAG_GENERATOR
+	string "Path to the tag_generator host binary"
+	default "package/thingino-zrt-data/files/tag_generator_t23_host"
+	depends on BR2_PACKAGE_THINGINO_ZRT_TAG
+
+config BR2_PACKAGE_THINGINO_ZRT_TAG_BASE
+	string "Path to the factory tag (352 KiB) or a full flash dump"
+	default "package/thingino-zrt-data/files/zrt-tag-base.bin"
+	depends on BR2_PACKAGE_THINGINO_ZRT_TAG

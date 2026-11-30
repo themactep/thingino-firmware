@@ -154,6 +154,7 @@ $(FIRMWARE_BIN_FULL): $(U_BOOT_BIN) $(KERNEL_BIN) $(ROOTFS_BIN) $(UB_ENV_BIN)
 	@echo "NAND image: $@ (boot @ 0x0, ubi @ 0x100000)"
 
 else
+ifneq ($(BR2_THINGINO_BOOT_ZRT),y)
 # SFC (SPI flash) firmware image
 $(FIRMWARE_BIN_FULL): $(U_BOOT_BIN) $(UB_ENV_BIN) $(DATA_BIN) $(KERNEL_BIN) $(ROOTFS_BIN)
 	@$(TEAL) "$@"
@@ -176,6 +177,8 @@ $(FIRMWARE_BIN_FULL): $(U_BOOT_BIN) $(UB_ENV_BIN) $(DATA_BIN) $(KERNEL_BIN) $(RO
 	  dd if=$(DATA_BIN) bs=$(DATA_BIN_SIZE) seek=$(DATA_OFFSET)B count=1 of=$@ conv=notrunc status=none; \
 	fi
 endif
+
+endif # !BR2_THINGINO_BOOT_ZRT
 
 # create data partition image (merged config + extras, single overlay)
 $(DATA_BIN): $(ROOTFS_BIN) $(U_BOOT_BIN)
@@ -231,16 +234,18 @@ $(KERNEL_BIN):
 	$(call thingino_run_build,$(BR2_MAKE) $(BR2_MAKE_JOBS) linux-rebuild)
 #	mv -vf $(OUTPUT_DIR)/images/uImage $@
 
+ifneq ($(BR2_THINGINO_BOOT_ZRT),y)
 # rebuild rootfs (depends on kernel to ensure proper build order)
 $(ROOTFS_BIN): $(KERNEL_BIN)
 	@$(TEAL) "$@"
 	rm -f $(U_BOOT_ENV_TXT)
 	$(call thingino_run_build,$(BR2_MAKE) $(BR2_MAKE_JOBS) host-libyaml host-uboot-tools)
 	$(call thingino_run_build,$(BR2_MAKE) $(BR2_MAKE_JOBS) rootfs-squashfs)
+endif # !BR2_THINGINO_BOOT_ZRT
 
 CAMERA_UENV_FILE = $(wildcard $(BR2_EXTERNAL)/$(CAMERA_SUBDIR)/$(CAMERA)/uenv.txt)
 
-$(U_BOOT_ENV_TXT): $(ROOTFS_BIN) $(BR2_EXTERNAL)/configs/common.uenv.txt $(CAMERA_UENV_FILE) $(THINGINO_USER_UENV_FILES)
+$(U_BOOT_ENV_TXT): $(if $(filter y,$(BR2_THINGINO_BOOT_ZRT)),$(KERNEL_BIN),$(ROOTFS_BIN)) $(BR2_EXTERNAL)/configs/common.uenv.txt $(CAMERA_UENV_FILE) $(THINGINO_USER_UENV_FILES)
 	@$(TEAL) "$@"
 	rm -f $@
 	grep -v '^#' $(BR2_EXTERNAL)/configs/common.uenv.txt | awk NF | tee -a $@
