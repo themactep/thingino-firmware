@@ -9,7 +9,7 @@ OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
 # Release candidate v2026.11.07-rc3.1 for the vendor kernels. The 7.x support
 # is on the next branch only.
 ifeq ($(KERNEL_VERSION_7),y)
-OPEN_TX_ISP_VERSION = b1257a8f1f95807a2172db070ef65b8d22705f0b
+OPEN_TX_ISP_VERSION = 18601ae44c0a06dbc2e04005d2d1ad3bdcd41ba2
 else
 OPEN_TX_ISP_VERSION = v2026.11.07-rc3.1
 endif

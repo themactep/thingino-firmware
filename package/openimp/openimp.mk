@@ -9,7 +9,7 @@ OPENIMP_SITE = https://github.com/Lu-Fi/openimp
 # Release candidate v2026.11.07-rc3 (b1d17615) for the vendor kernels; on 7.x
 # the next commit that pairs with the open-tx-isp pin.
 ifeq ($(KERNEL_VERSION_7),y)
-OPENIMP_VERSION = cd7ec4af5efee5f9a995294ca9ed260ceab81ca5
+OPENIMP_VERSION = b14b292c1986091ded6953a3b6a125c709d58655
 else
 OPENIMP_VERSION = v2026.11.07-rc3
 endif
