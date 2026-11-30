@@ -50,6 +50,14 @@ wipe() {
 
 	echo "Erasing overlay partition..."
 	flash_eraseall -j "/dev/${data_dev}"
+
+	# S37cfg-autorestore would otherwise put the config back on the fresh overlay.
+	backup_dev=$(awk '$4 ~ /"backup"/ {gsub(":","",$1); print $1}' /proc/mtd)
+	if [ -n "$backup_dev" ]; then
+		echo "Erasing config backup partition..."
+		flash_eraseall "/dev/${backup_dev}"
+	fi
+
 	echo "Erase completed. Rebooting..."
 	reboot -f
 }
