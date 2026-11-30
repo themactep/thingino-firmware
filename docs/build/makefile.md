@@ -927,6 +927,9 @@ Kernels come from one of two sources:
   `github.com/gtxaspec/thingino-linux` repo. `thingino.mk` maps each branch to
   a pinned commit in the `KERNEL_HASH` table, so builds are reproducible and
   `make` does not hit the network at parse time.
+  The t40 tree also sets `KERNEL_SOC := t40`, so fixes for it live as
+  patches under `package/all-patches/linux/4.4.94/soc/t40/` (no common or
+  `0001-4.4.94-<soc>` patch there: the git tree already is the SoC kernel).
 
 When a custom-git kernel branch advances, bump its pin:
 
