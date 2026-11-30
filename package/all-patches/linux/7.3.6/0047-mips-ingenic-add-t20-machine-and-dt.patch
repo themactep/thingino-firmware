@@ -92,7 +92,7 @@ Signed-off-by: Paul Philippov <paul@themactep.com>
 +};
 --- /dev/null
 +++ b/arch/mips/boot/dts/ingenic/thingino-t20.dts
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,203 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/dts-v1/;
 +
@@ -296,7 +296,3 @@ Signed-off-by: Paul Philippov <paul@themactep.com>
 +		groups = "i2c1-data-b";
 +	};
 +};
-+
-+#include "wyze_cam2_t20x_jxf23_rtl8189ftv.dtsi"
-+
-+#include "thingino-t20-thingino-usb.dtsi"

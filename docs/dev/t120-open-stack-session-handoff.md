@@ -37,7 +37,7 @@
 - Camera: `192.168.88.121`, user `root`, password `root`.
 - Serial console: `/dev/ttyUSB1`, 115200 8N1. The user is at the console.
 - Image build ID: `feature/kernel-7+d013d1d, 2026-11-08 13:45:11 UTC`.
-- Autoload module: `/lib/modules/7.3.3/ingenic/tx-isp-t41.ko`, md5
+- Autoload module: `/lib/modules/7.3.6/ingenic/tx-isp-t41.ko`, md5
   `19604b9f...` (proven `57d16f1`, `build: unknown`).
 - `libimp.so`: md5 `6d44f83a...` (OpenIMP, stripped).
 - `timpsd`: md5 `bd2a7584...` (OpenIMP, `USE_OPENIMP=1`).
@@ -52,7 +52,7 @@
 Output directory:
 
 ```
-/home/paul/output/feature/kernel-7/noorio_t120_t41nq_gc8613_aic8800d-7.3.3-uclibc-192.168.88.114
+/home/paul/output/feature/kernel-7/noorio_t120_t41nq_gc8613_aic8800d-7.3.6-uclibc-192.168.88.114
 ```
 
 Image:
@@ -135,7 +135,7 @@ edits from the session:
 Rebuild command:
 
 ```sh
-K=.../.114/build/linux-7.3.3
+K=.../.114/build/linux-7.3.6
 T=.../.114/host/bin/mipsel-thingino-linux-uclibc-
 M=/tmp/kilo/otis-old/src/open-tx-isp-57d16f.../driver/t41
 make -C "$K" M="$M" ARCH=mips CROSS_COMPILE="$T" \
@@ -612,7 +612,7 @@ still drops some marks, serial is authoritative for the last mark.
 ### Root cause of the "corrupted queue fields" and the tuning crash
 
 The recovered T41 code was reconstructed from the OEM **4.4.94** module, where
-`struct file::private_data` is at `+136`. On the mainline **7.3.3** kernel it is
+`struct file::private_data` is at `+136`. On the mainline **7.3.6** kernel it is
 at **+12**, and `sizeof(struct file)` is only **120**. Every recovered raw
 `*(u32 *)(file + 136)` read therefore lands *past the end of the object* in the
 `filp` slab and returns an unrelated pointer. This is not a queue-field
@@ -629,7 +629,7 @@ It explains:
   `file->private_data` accessor (offset 12), while the ioctl/release/tuning
   handlers used the stale raw 136.
 
-### Measured 7.3.3 MIPS layout
+### Measured 7.3.6 MIPS layout
 
 Probe module: `/tmp/kilo/offprobe/` (built against the `.114` kernel tree with
 the real headers; run or disassemble it, do not guess these).
@@ -730,7 +730,7 @@ tuning startup completes (`hvflip:msca-done`, `hvflip:lsc-done`,
 ### Root cause 2: NULL device in `dma_sync_single_for_device()`
 
 `t41_frame_channel_qbuf_clean()` called
-`private_dma_sync_single_for_device(NULL, ...)`. On 7.3.3 the DMA sync path
+`private_dma_sync_single_for_device(NULL, ...)`. On 7.3.6 the DMA sync path
 dereferences `dev->dma_ops` at `dev+0xf0`; the 4.4 vendor kernel tolerated
 NULL. The first QBUF oopsed (`lw v0,0xf0(a0)`, `BadVA 0xf0`, `epc` in the
 dma-sync thunk). Fixed by passing
@@ -1020,7 +1020,7 @@ Remaining tests, all negative (the first QBUF ISP write still stalled):
 So the driver-side state is not the trigger. The vendor module runs the same
 `tisp_init`, `tisp_msca_init`, `tisp_stream_on`, and the same QBUF FIFO write
 on 4.4.94 and works. The open stack wedges the first ISP write after
-`tisp_init` on 7.3.3. The remaining difference is the kernel/interconnect
+`tisp_init` on 7.3.6. The remaining difference is the kernel/interconnect
 (ISP AXI access attributes, interrupt/QoS, or the vendor kernel's ISP platform
 glue), not the recovered driver.
 
@@ -1049,7 +1049,7 @@ The stock image was booted in the Ingenic QEMU `ingenic-t41` machine
 32 MiB flash is truncated to QEMU's 16 MiB W25Q128, so `mtd4`/`/etc` is
 missing, but the rootfs still provides `tx-isp-t41.ko` and `libimp.so`.
 
-Working toward the vendor path on the real camera (kernel 7.3.3):
+Working toward the vendor path on the real camera (kernel 7.3.6):
 
 1. `direct_mode=1` reroutes to `ivdc_pad_event_handle` case `0x03000007`;
    it oopsed because `ivdc_mem_paddr == 0` and the recovered

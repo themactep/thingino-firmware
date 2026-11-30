@@ -13,10 +13,10 @@ WIFI_SSV6158_MODULE_MAKE_OPTS = \
 	KSRC=$(LINUX_DIR) \
 	KBUILD_TOP=$(@D)
 
-# 7.3.3 (T31): built-in cfg80211/mac80211 push the kernel past the 2304 KiB
+# 7.3.6 (T31): built-in cfg80211/mac80211 push the kernel past the 2304 KiB
 # partition, so build them as modules there; S11modules loads the driver
 # with modprobe, which pulls them in via modules.dep.
-ifeq ($(KERNEL_VERSION),7.3.3)
+ifeq ($(KERNEL_VERSION),7.3.6)
 WIFI_SSV6158_80211 = m
 else
 WIFI_SSV6158_80211 = y

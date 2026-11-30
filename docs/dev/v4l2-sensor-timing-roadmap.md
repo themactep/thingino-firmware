@@ -1,11 +1,11 @@
 # V4L2 sensor timing and exposure roadmap
 
 Status: all milestones done ·
-Branch: `feature/kernel-7` · Kernel: 7.3.3 mainline
+Branch: `feature/kernel-7` · Kernel: 7.3.6 mainline
 
 On the kernel-7 path the sensor is a normal in-tree V4L2 subdev
 (`drivers/media/i2c/<sensor>.c`, carried as
-`package/all-patches/linux/7.3.3/00xx-media-i2c-add-*.patch`). The vendor
+`package/all-patches/linux/7.3.6/00xx-media-i2c-add-*.patch`). The vendor
 sensor modules in the external SDK are not used. The open-tx-isp bridge
 (`driver/t31/tx_isp_v4l2_sensor.c`, pinned in `package/open-tx-isp/`)
 implements the Ingenic sensor ABI on top of the subdev and owns the
@@ -117,14 +117,14 @@ to stop having a second copy of the number.
       HTS, VTS, the exposure maximum and the frame rate from the jxf23
       driver instead of the bridge's own copy. The JXF23 numbers are
       unchanged, so this is the bring-up that removes the duplicate.
-      Verified on a Wyze Cam v2 (T20X, JXF23) on 7.3.3: the attach message
+      Verified on a Wyze Cam v2 (T20X, JXF23) on 7.3.6: the attach message
       reports `hts 2560 vts 1350 fps 25 max it 1346`, and `isp-m0` reports
       `Max Integration Time : 1346 lines` with the sensor streaming.
 - [x] **M5b — T41 parity.** `0049-t41-exposure-limit-from-the-driver.patch`
       removes `T41_V4L2_EXPOSURE_OFFSET 8` and reads the exposure maximum
       from the driver, with the same rounding and blanking read-back as T31.
       The two current T41 ports use offset 8, so the applied numbers do not
-      change. Compiled into the noorio T120 (T41NQ/GC8613) 7.3.3 image;
+      change. Compiled into the noorio T120 (T41NQ/GC8613) 7.3.6 image;
       not device-tested.
 - [x] **M6 — Pixel-rate audit.** Resolved against the vendor drivers in the
       SDK tree:

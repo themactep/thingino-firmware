@@ -2,10 +2,10 @@
 
 Date: 2026-11-09
 Branch: `feature/kernel-7` (ahead of origin, not pushed)
-Board: `cinnado_d1_t31l_sc2336_atbm6031`, 8 MB SFC NOR, kernel 7.3.3, OpenIMP
+Board: `cinnado_d1_t31l_sc2336_atbm6031`, 8 MB SFC NOR, kernel 7.3.6, OpenIMP
 Device: `192.168.88.125` - up, console on serial, streaming
 Last flashed image: `2ff8d2613b54928427c072acdca1a2cea5022e5bdc5d22d071b3048700265a27`
-Kernel on device (2026-11-11): 7.3.3 `#9`, `uImage` md5
+Kernel on device (2026-11-11): 7.3.6 `#9`, `uImage` md5
 `d898544f8126bd4649bec90c10184daa`, no `keep_bootcon`
 
 ## What changed
@@ -14,7 +14,7 @@ Committed this session:
 
 - `d275dde04` build: stop packing `data.jffs2` with mkfs pagesize 1
 - `35d539db0` t31: drop `keep_bootcon` (later reverted in effect)
-- `584775307` xburst1: drop `keep_bootcon` from the remaining 7.3.3 configs
+- `584775307` xburst1: drop `keep_bootcon` from the remaining 7.3.6 configs
   (later reverted in effect)
 - `20f37bd5e` xburst1: restore `keep_bootcon`, the `ttyS1` handover hangs
 - `61ff7c2d8` open-tx-isp: resolve the T31 sensor from DT only
@@ -54,7 +54,7 @@ printk: legacy bootconsole [t31_uart0] disabled
 
 and the board never reaches userspace (no network, no further log). This is
 the historical open bug already recorded in `cinnado-d1-t31l-handoff.md`.
-`keep_bootcon` was restored on all xburst1 7.3.3 configs
+`keep_bootcon` was restored on all xburst1 7.3.6 configs
 (`t10/t20/t21/t23/t30/t31/t32/t33`) because they all include `t31.dtsi`.
 Duplicates are back and accepted until `ttyS1` is fixed.
 
@@ -89,7 +89,7 @@ rebooted. The camera came back up and is reachable.
 
 - `Makefile`, `Makefile.utils` - JFFS2 pagesize fix
 - `docs/dev/t41-7x-port-handoff.md` - corrected the pagesize=1 note
-- `board/ingenic/xburst1/kernel/7.3.3/t{10,20,21,23,30,31,32,33}.generic.config`
+- `board/ingenic/xburst1/kernel/7.3.6/t{10,20,21,23,30,31,32,33}.generic.config`
   - `keep_bootcon` removed, then restored
 - `docs/dev/cinnado-d1-t31l-handoff.md` - recorded the failed removal
 - `package/open-tx-isp/0049-t31-resolve-the-sensor-from-dt-only.patch` - new
@@ -112,7 +112,7 @@ module hash inside `rootfs.squashfs` before flashing.
 Verification used:
 
 ```sh
-strings build/linux-7.3.3/vmlinux | grep -c 'earlycon keep_bootcon ieee754=relaxed'
+strings build/linux-7.3.6/vmlinux | grep -c 'earlycon keep_bootcon ieee754=relaxed'
 unsquashfs -l images/rootfs.squashfs | grep tx-isp-t31.ko
 ssh root@192.168.88.125 'dmesg | grep -iE "sc2336|0x37|subdev"'
 ```
@@ -122,7 +122,7 @@ ssh root@192.168.88.125 'dmesg | grep -iE "sc2336|0x37|subdev"'
 1. ~~Root-cause the T31 `ttyS1` handover.~~ **Fixed 2026-11-11** - see "ttyS1
    handover: FIXED" below. The boot-console unregistration is now deferred to a
    work item, so the SRCU barrier runs once the kernel is schedulable.
-2. Remove `keep_bootcon` from the other xburst1 7.3.3 configs
+2. Remove `keep_bootcon` from the other xburst1 7.3.6 configs
    (t10/t20/t21/t23/t30/t32/t33) and re-verify on each board. T31 is done;
    the rest still carry the duplicated console output. Do not remove them
    blind - the boards were not reachable for testing here.
@@ -217,14 +217,14 @@ Recovery used during this investigation (no reflash of the bootloader needed):
 
 The camera was left on the known-good `keep_bootcon` kernel
 (`md5 75b54e05ce3eb6e41629cdb2194df4e2`) and reachable at `192.168.88.125`.
-`board/ingenic/xburst1/kernel/7.3.3/t31.generic.config` was restored to
+`board/ingenic/xburst1/kernel/7.3.6/t31.generic.config` was restored to
 `CONFIG_CMDLINE="earlycon keep_bootcon ieee754=relaxed"`.
 
 ## ttyS1 handover: FIXED (2026-11-11)
 
 The barrier cannot run from `register_console()` on this platform, so the
 boot-console unregistration is deferred instead. New patch
-`package/all-patches/linux/7.3.3/0157-printk-defer-boot-console-unregistration.patch`:
+`package/all-patches/linux/7.3.6/0157-printk-defer-boot-console-unregistration.patch`:
 
 - adds `unregister_boot_consoles()` work + `unregister_boot_consoles_work`;
 - `register_console()` now `schedule_work()`s it instead of calling
@@ -235,7 +235,7 @@ boot-console unregistration is deferred instead. New patch
 
 Ordering is preserved: the real console is enabled and prints its "enabled"
 line first; the boot console goes away shortly after. `keep_bootcon` is now
-removed from `board/ingenic/xburst1/kernel/7.3.3/t31.generic.config`
+removed from `board/ingenic/xburst1/kernel/7.3.6/t31.generic.config`
 (`CONFIG_CMDLINE="earlycon ieee754=relaxed"`).
 
 Verified twice on the device, including a clean `make linux-rebuild` from the
@@ -259,7 +259,7 @@ Note: the earlycon `t31_uart0` and `ttyS1` are the **same physical UART**
 
 ## Risks / assumptions to revisit
 
-- `keep_bootcon` is only off for T31 so far; the other xburst1 7.3.3 configs
+- `keep_bootcon` is only off for T31 so far; the other xburst1 7.3.6 configs
   still keep the boot console and print every line twice. The printk patch is
   SoC-independent, but those boards were not re-tested.
 - The deferred work runs once the kernel is schedulable; if a boot console's

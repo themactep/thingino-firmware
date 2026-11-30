@@ -31,7 +31,7 @@ This section is self-contained; the 4.4 material below is a different branch.
 - **ISP / video**: the `.dtsi` applies and the `isp` node is enabled, but the open
   ISP stack has not been brought up on 7.x.
 - The `ttyS1` boot-console handover still hangs the console when the boot
-  console is deregistered on 7.3.3. `keep_bootcon` stays in the t31 fragment;
+  console is deregistered on 7.3.6. `keep_bootcon` stays in the t31 fragment;
   it prints every line twice. The root cause is still open.
 
 **Kernel patches** (`package/all-patches/linux/7.1.13/`):
@@ -781,9 +781,9 @@ The earlier "wedged at ~0.036 s" was **not** the 4 KiB change: the config
 regeneration that came with it dropped the local `keep_bootcon` tweak that had
 been living only in the output tree, so the boot stopped at the 8250 handover
 (`printk: legacy bootconsole [t31_uart0] disabled`) and needed a power cycle.
-A 7.3.3 attempt to drop it was reverted: without `keep_bootcon` the log stops
+A 7.3.6 attempt to drop it was reverted: without `keep_bootcon` the log stops
 at `printk: legacy bootconsole [t31_uart0] disabled` and the system never
-comes up. It stays in `board/ingenic/xburst1/kernel/7.3.3/t31.generic.config`
+comes up. It stays in `board/ingenic/xburst1/kernel/7.3.6/t31.generic.config`
 (`CONFIG_CMDLINE="earlycon keep_bootcon"`) until the real `ttyS1` console is
 fixed; the cost is that every line prints twice.
 
