@@ -24,7 +24,9 @@
 #                   Wi-Fi module is SDIO (the interface is passed in); USB and
 #                   PCIe modules are left alone. A pin whose last action is a
 #                   toggle depends on prior state and cannot be a static level:
-#                   it is skipped.
+#                   it is skipped. With MSC1 enabled the fragment also names
+#                   the hosts (aliases mmc0 = &msc0, mmc1 = &msc1) on a board
+#                   that does not, so the card slot stays mmcblk0.
 #   gpio.mmc_power - the SD slot supply, as a regulator-fixed and the slot's
 #                   vmmc-supply. Same short notation as inject-uboot-mmc-dt.sh:
 #                   a bare int is an active-high pin, an object
@@ -246,6 +248,11 @@ if wifi == "sdio" and "wlan" in g:
                    "\t\treset-gpios = %s;\n\t\tpost-power-on-delay-ms = <100>;\n\t};\n};\n" % ", ".join(cells))
         out.append("&msc1 {\t/* SDIO Wi-Fi module */\n\tstatus = \"okay\";\n\tbus-width = <4>;\n"
                    "\tnon-removable;\n\tmmc-pwrseq = <&wlan_pwrseq>;\n};\n")
+        # two hosts probe in either order: without aliases the card slot is
+        # mmcblk0 on one boot and mmcblk1 on the next
+        if not re.search(r"^\s*mmc0\s*=", tree, re.M) and re.search(r"^\s*msc0\s*:", tree, re.M):
+            out.append("/ {\n\taliases {\n\t\tmmc0 = &msc0;\n\t\tmmc1 = &msc1;\n\t};\n};\n")
+            say("mmc0/mmc1 aliases for the card slot and the Wi-Fi host")
 
 # ---- gpio.mmc_power: slot supply, single pin only -------------------------
 mp = g.get("mmc_power")
