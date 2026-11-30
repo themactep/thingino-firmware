@@ -1,0 +1,10 @@
+--- a/arch/mips/Kconfig
++++ b/arch/mips/Kconfig
+@@ -244,6 +244,7 @@
+ 	select IRQ_CPU
+ 	select ARCH_REQUIRE_GPIOLIB
+ 	select ARCH_HAVE_CUSTOM_GPIO_H
++	select HAVE_KERNEL_JZ_LZMA
+ #	select SYS_HAS_EARLY_PRINTK
+ 	select HAVE_PWM
+ 	select HAVE_CLK
