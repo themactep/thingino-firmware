@@ -1,0 +1,59 @@
+#!/bin/sh
+# S33motion-white-light — night-only white flood on RMD motion
+
+DAEMON=/usr/sbin/motion-white-light
+PIDFILE=/run/motion-white-light.pid
+NAME=motion-white-light
+
+start() {
+	[ -x "$DAEMON" ] || return 0
+	[ -x /usr/bin/rmd ] || return 0
+	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+		echo "$NAME already running"
+		return 0
+	fi
+	echo "Starting $NAME..."
+	# Shebang scripts show up as /bin/sh; exec via sh so start and stop agree.
+	start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/sh -- "$DAEMON"
+}
+
+stop() {
+	echo "Stopping $NAME..."
+	if [ -f "$PIDFILE" ]; then
+		start-stop-daemon -K -p "$PIDFILE" 2>/dev/null || true
+		killall motion-white-light 2>/dev/null || true
+		# Give the daemon a moment to turn the light off if it owned it.
+		i=0
+		while [ -f /run/motion-white-light.owned ] && [ "$i" -lt 10 ]; do
+			sleep 0.1 2>/dev/null || sleep 1
+			i=$((i + 1))
+		done
+		rm -f "$PIDFILE"
+	else
+		killall motion-white-light 2>/dev/null || true
+	fi
+	# If the trap did not run, do not leave the flood on.
+	if [ -f /run/motion-white-light.owned ]; then
+		[ -x /usr/sbin/light ] && /usr/sbin/light white off 2>/dev/null || true
+		rm -f /run/motion-white-light.owned
+	fi
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart)
+		stop
+		start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}" >&2
+		exit 1
+		;;
+esac
+
+exit 0

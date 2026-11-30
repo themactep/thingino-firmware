@@ -1,0 +1,266 @@
+#!/bin/sh
+# motion-white-light — night-only white flood on RMD motion.
+#
+# When raptor-motion (RMD) reports active motion and ric is in night,
+# turn the white light on via /usr/sbin/light. Turn it off timeout_sec
+# (default 120) after the last active motion. Retriggers extend the timer.
+# Does not touch IR or ircut. Config is in /etc/thingino.json:
+#   motion_white_light.enabled         (true/false)
+#   motion_white_light.timeout_sec     (seconds, default 120)
+#   motion_white_light.settle_sec      (ignore motion after a light
+#                                       on/off transition; default 5)
+#   motion_white_light.min_motion_sec  (require this many continuous
+#                                       active seconds before ON; default 2)
+# A second detection within 3s also qualifies a new ON (detect_window_sec).
+#
+# False triggers: keep settle_sec / min_motion_sec, and/or lower RMD
+# sensitivity in /etc/raptor.conf under [motion] (0-4, this camera uses 3):
+#   raptorctl config set motion sensitivity <0-4>
+#   raptorctl config save
+# Live only (not persisted): raptorctl rmd sensitivity <0-4>
+
+JSON="${THINGINO_JSON:-/etc/thingino.json}"
+OWNED="${MOTION_WHITE_LIGHT_OWNED:-/run/motion-white-light.owned}"
+POLL="${MOTION_WHITE_LIGHT_POLL:-1}"
+DETECT_WINDOW="${MOTION_WHITE_LIGHT_DETECT_WINDOW:-3}"
+
+log() {
+	msg="$(date '+%F %T') $*"
+	logger -t motion-white-light "$*" 2>/dev/null || true
+	echo "$msg"
+}
+
+cfg_get() {
+	command -v jct >/dev/null 2>&1 || return 0
+	jct "$JSON" get "motion_white_light.$1" 2>/dev/null | tr -d '\r\n"'
+}
+
+enabled() {
+	case "$(cfg_get enabled)" in
+		true|1|yes|on) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+cfg_int() {
+	# cfg_int key default
+	key=$1
+	def=$2
+	val=$(cfg_get "$key")
+	if [ -n "$val" ] && [ "$val" -ge 0 ] 2>/dev/null; then
+		printf '%s' "$val"
+	else
+		printf '%s' "$def"
+	fi
+}
+
+timeout_sec() { cfg_int timeout_sec 120; }
+settle_sec() { cfg_int settle_sec 5; }
+min_motion_sec() { cfg_int min_motion_sec 2; }
+
+is_night() {
+	st=$(raptorctl ric status 2>/dev/null) || return 1
+	printf '%s' "$st" | grep -q '"state"[[:space:]]*:[[:space:]]*"night"'
+}
+
+# active = real motion; cooldown is not a new detection (timer already running)
+motion_kind() {
+	status=$(raptorctl rmd status 2>/dev/null) || { printf 'idle'; return; }
+	state=$(printf '%s\n' "$status" | sed -n 's/.*"state"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1)
+	case "$state" in
+		active|triggered|detecting) printf 'active' ;;
+		cooldown) printf 'cooldown' ;;
+		*) printf 'idle' ;;
+	esac
+}
+
+white_read() {
+	command -v light >/dev/null 2>&1 || { printf '0'; return; }
+	light white read 2>/dev/null | tr -d '\r\n'
+}
+
+# settle_until is seconds-since-epoch; 0 means not settling
+settle_until=0
+in_settle() {
+	now=$(date +%s)
+	[ "$settle_until" -gt 0 ] && [ "$now" -lt "$settle_until" ]
+}
+
+begin_settle() {
+	s=$(settle_sec)
+	# settle_sec=0 disables the window
+	if [ "$s" -gt 0 ] 2>/dev/null; then
+		now=$(date +%s)
+		settle_until=$((now + s))
+	else
+		settle_until=0
+	fi
+}
+
+turn_on() {
+	command -v light >/dev/null 2>&1 || return 1
+	if [ "$(white_read)" != "1" ]; then
+		light white on >/dev/null 2>&1 || return 1
+		log "white on (night motion)"
+	fi
+	touch "$OWNED"
+	begin_settle
+}
+
+turn_off_owned() {
+	if [ -f "$OWNED" ]; then
+		command -v light >/dev/null 2>&1 && light white off >/dev/null 2>&1 || true
+		rm -f "$OWNED"
+		log "white off"
+		begin_settle
+	fi
+}
+
+cleanup() {
+	turn_off_owned
+	exit 0
+}
+
+trap cleanup INT TERM HUP
+
+last=0
+prev="boot"
+active_since=0
+# timestamps of recent rising edges, space-separated, pruned to detect window
+edges=""
+light_is_on=0
+[ -f "$OWNED" ] && [ "$(white_read)" = "1" ] && light_is_on=1
+
+qualify_on() {
+	# True if continuous active long enough, or 2 rising edges within window.
+	now=$1
+	min=$(min_motion_sec)
+	if [ "$active_since" -gt 0 ] && [ $((now - active_since)) -ge "$min" ]; then
+		return 0
+	fi
+	n=0
+	first=0
+	for t in $edges; do
+		[ "$t" -ge $((now - DETECT_WINDOW)) ] || continue
+		n=$((n + 1))
+		[ "$first" -eq 0 ] && first=$t
+	done
+	# two detections whose span is within DETECT_WINDOW
+	if [ "$n" -ge 2 ] && [ $((now - first)) -le "$DETECT_WINDOW" ]; then
+		return 0
+	fi
+	return 1
+}
+
+prune_edges() {
+	now=$1
+	kept=""
+	for t in $edges; do
+		[ "$t" -ge $((now - DETECT_WINDOW)) ] && kept="$kept $t"
+	done
+	edges=$kept
+}
+
+# Ignore motion briefly after start/restart (covers a deploy/off bounce).
+begin_settle
+log "started settle=$(settle_sec)s min_motion=$(min_motion_sec)s timeout=$(timeout_sec)s"
+
+while true; do
+	if ! enabled; then
+		turn_off_owned
+		last=0
+		active_since=0
+		edges=""
+		light_is_on=0
+		if [ "$prev" != "disabled" ]; then
+			log "disabled"
+			prev=disabled
+		fi
+		sleep "$POLL"
+		continue
+	fi
+	if ! is_night; then
+		turn_off_owned
+		last=0
+		active_since=0
+		edges=""
+		light_is_on=0
+		if [ "$prev" != "day" ]; then
+			log "day: light stays off (ircut untouched)"
+			prev=day
+		fi
+		sleep "$POLL"
+		continue
+	fi
+
+	kind=$(motion_kind)
+	now=$(date +%s)
+	settling=0
+	in_settle && settling=1
+
+	# Resync with the GPIO. A manual `light white off` must not leave
+	# light_is_on=1 / the owned file, or motion will only extend the
+	# timer and never call turn_on. If the light is on but not owned,
+	# do not claim it.
+	hw=$(white_read)
+	if [ "$light_is_on" -eq 1 ] && [ "$hw" != "1" ]; then
+		rm -f "$OWNED"
+		light_is_on=0
+		last=0
+		begin_settle
+		settling=1
+		log "resync: light off (external); waiting for a new ON"
+	elif [ "$hw" = "1" ] && [ ! -f "$OWNED" ]; then
+		light_is_on=0
+	fi
+
+	if [ "$kind" = "active" ]; then
+		# rising edge
+		if [ "$prev" != "active" ]; then
+			if [ "$settling" -eq 1 ]; then
+				log "settle: ignore rmd=active (${settle_until} until)"
+			else
+				edges="$edges $now"
+				prune_edges "$now"
+				active_since=$now
+			fi
+		fi
+		if [ "$settling" -eq 1 ]; then
+			:
+		elif [ "$light_is_on" -eq 1 ]; then
+			# already on (and owned): retrigger extends the off timer
+			last=$now
+		elif [ "$hw" = "1" ] && [ ! -f "$OWNED" ]; then
+			# On but not ours — do not claim it.
+			:
+		elif qualify_on "$now"; then
+			last=$now
+			turn_on
+			light_is_on=1
+			# turn_on starts a new settle window
+		fi
+	else
+		active_since=0
+		if [ "$last" -gt 0 ] && [ "$light_is_on" -eq 1 ]; then
+			to=$(timeout_sec)
+			if [ $((now - last)) -ge "$to" ]; then
+				turn_off_owned
+				light_is_on=0
+				last=0
+				edges=""
+			fi
+		fi
+	fi
+
+	if [ "$kind" != "$prev" ]; then
+		age=0
+		[ "$last" -gt 0 ] && age=$((now - last))
+		if [ "$settling" -eq 1 ]; then
+			log "rmd=$kind ric=night settle=$((settle_until - now))s timeout=$(timeout_sec)s since_last=${age}s"
+		else
+			log "rmd=$kind ric=night timeout=$(timeout_sec)s since_last=${age}s"
+		fi
+		prev=$kind
+	fi
+	sleep "$POLL"
+done
