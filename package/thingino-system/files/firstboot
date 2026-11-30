@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC2162
 
 erase_mtd1=true
 
@@ -43,6 +44,13 @@ wipe() {
 
 	echo "Erasing extras partition..."
 	flash_eraseall -j "/dev/${extras_dev}"
+
+	# Clear any config snapshot with the rest of the reset.
+	backup_dev=$(awk '$4 ~ /"backup"/ {gsub(":","",$1); print $1}' /proc/mtd)
+	if [ -n "$backup_dev" ]; then
+		echo "Erasing config backup partition..."
+		flash_eraseall "/dev/${backup_dev}"
+	fi
 
 	if [ "$erase_mtd1" = true ]; then
 		echo "Erasing U-Boot ENV..."
