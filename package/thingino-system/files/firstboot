@@ -12,7 +12,7 @@ while getopts "efh" opt; do
 			force_wipe=true
 			;;
 		h)
-			printf 'Usage: %s [options]\n  -e    Do not erase /dev/mtd1\n  -h    Show help information\n' "$0"
+			printf 'Usage: %s [options]\n  -e    Wipe the overlay and config backup, keep the U-Boot ENV settings\n  -h    Show help information\n' "$0"
 			exit 0
 			;;
 		\?)
