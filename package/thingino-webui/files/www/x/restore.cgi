@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC1091,SC2046,SC2181
 
 # Check authentication
 . /var/www/x/auth.sh
@@ -28,6 +29,12 @@ if [ ! -f "/rom/$file" ]; then
 	printf 'Connection: close\n'
 	printf 'Location: %s?error=%s\n\n' "$referer" "$(echo "File /rom/$file not found!" | sed 's/ /%20/g;s/\//%2F/g')"
 	exit 1
+fi
+
+# The runtime thingino.json is generated from the image file and the user
+# delta; restoring it means dropping the delta.
+if [ "$file" = "/etc/thingino.json" ]; then
+	rm -f /etc/thingino.user.json
 fi
 
 # Restore file from ROM
