@@ -46,7 +46,7 @@
       document.body.appendChild(a);
       a.click();
       a.remove();
-      URL.revokeObjectURL(url);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
       setStatus("Export downloaded (" + blob.size + " bytes).", "success");
     } catch (err) {
       setStatus(err.message || "Export failed", "danger");
