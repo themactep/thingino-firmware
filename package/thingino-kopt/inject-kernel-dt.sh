@@ -32,25 +32,56 @@
 #                   than one supply pin) is not a single regulator and is left
 #                   alone. A regulator the generic board already declares as
 #                   the &vmmc label is retargeted instead of duplicated, so
-#                   two regulators never claim the same gpio.
+#                   two regulators never claim the same gpio. It is named
+#                   "sd-power", never "vmmc": a host without a vmmc-supply
+#                   (the SDIO Wi-Fi on MSC1) would otherwise find it by name
+#                   and switch the SD slot as its own supply.
 #   gpio.mmc_cd   - the SD card detect, active low with the pull-up on the pin,
 #                   closed to ground by a card, like the U-Boot one: it
 #                   replaces broken-cd and any detect the generic board has.
+#   gpio.sensor_switch - the MIPI switch pad of a two- or three-sensor T23
+#                   (7 = PA7, 54 = PB22, 62 = PB30): the ISP node gets a
+#                   "mipi-switch" pin state with the generic board's
+#                   pins_cim_mipi_switch on that pad, which the ISP module
+#                   selects when the VIC takes the pad over.
+#   gpio.speaker  - the speaker amp enable line, in the same short notation:
+#                   a bare int is an active-high pin, {pin, active_low} states
+#                   the polarity. It becomes the codec's spk-gpios. Without
+#                   the key the generic board's spk-gpios is deleted, so a
+#                   board without an amp line never has another board's pin
+#                   driven (the U-Boot injector does the same).
+#   amplifier     - a top-level object for an I2C speaker amplifier:
+#                   {"compatible": "awinic,aw87xxx_pa", "i2c": 3,
+#                   "address": "0x58", "reset": 63}. It becomes a child of
+#                   that &i2cN; "reset" (optional) takes the gpio.mmc_power
+#                   short notation: a bare int is a pin high while the amp
+#                   runs, an object {pin, active_low} states the polarity.
 #   bus-width     - how many SD data lines the board routes, passed in (the
 #                   same BR2_PACKAGE_THINGINO_KOPT_MMC0_1BIT fact U-Boot gets).
+#   dmic          - "1" when the profile has a digital microphone
+#                   (BR2_THINGINO_AUDIO_DMIC): enables the generic board's
+#                   &dmic, which it leaves disabled because its pins are often
+#                   GPIOs on boards without one.
+#   ethernet      - "0" when the profile has no wired Ethernet (no
+#                   BR2_ETHERNET): disables the generic board's &mac, so its
+#                   RMII pins are not muxed on a board that wires them to
+#                   something else or not at all; U-Boot drops the MAC on the
+#                   same condition. Empty leaves the MAC as the board has it.
 #
 # Numeric gpio flags are emitted (ACTIVE_LOW=1) so the fragment needs no
 # dt-bindings include. What the generic board does not describe is skipped
 # with a message, never guessed: no &msc1 node with its pins, no gpio bank
 # label, no pinctrl line on &msc0.
 #
-# Usage: inject-kernel-dt.sh <thingino.json> <linux-dir> [wifi-interface] [bus-width]
+# Usage: inject-kernel-dt.sh <thingino.json> <linux-dir> [wifi-interface] [bus-width] [dmic] [ethernet]
 set -e
 
 JSON="$1"
 LINUX="$2"
 WIFI="$3"
 BUSW="$4"
+DMIC="$5"
+ETH="$6"
 DTSDIR="$LINUX/arch/mips/boot/dts/ingenic"
 
 [ -f "$LINUX/.config" ] && [ -d "$DTSDIR" ] || exit 0
@@ -61,11 +92,11 @@ dts="$DTSDIR/$name.dts"
 
 inc="$name-thingino-board.dtsi"
 rm -f "$DTSDIR/$inc.tmp"
-if [ -f "$JSON" ] || [ -n "$BUSW" ]; then
-	python3 - "$JSON" "$dts" "$WIFI" "$BUSW" >"$DTSDIR/$inc.tmp" <<'PY'
+if [ -f "$JSON" ] || [ -n "$BUSW" ] || [ -n "$DMIC" ] || [ -n "$ETH" ]; then
+	python3 - "$JSON" "$dts" "$WIFI" "$BUSW" "$DMIC" "$ETH" >"$DTSDIR/$inc.tmp" <<'PY'
 import json, os, re, sys
 
-jpath, dts, wifi, busw = sys.argv[1:5]
+jpath, dts, wifi, busw, dmic, eth = sys.argv[1:7]
 name = os.path.basename(dts)
 root = json.load(open(jpath)) if os.path.isfile(jpath) else {}
 g = root.get("gpio", {})
@@ -230,10 +261,10 @@ if isinstance(pin, int) and not isinstance(pin, bool) and pin >= 0:
         # without enable-active-high the gpio core treats the pin as active low
         eah = "" if al else "\n\tenable-active-high;"
         if re.search(r"^\s*vmmc\s*:", tree, re.M):
-            out.append("&vmmc {\t/* MMC slot supply, board gpio.mmc_power=%d */\n\t%s%s\n};\n" % (pin, gpio, eah or "\n\t/delete-property/ enable-active-high;"))
+            out.append("&vmmc {\t/* MMC slot supply, board gpio.mmc_power=%d */\n\tregulator-name = \"sd-power\";\n\t%s%s\n};\n" % (pin, gpio, eah or "\n\t/delete-property/ enable-active-high;"))
         else:
             out.append("/ {\n\tvmmc: regulator-vmmc {\t/* MMC slot supply, board gpio.mmc_power=%d */\n"
-                       "\t\tcompatible = \"regulator-fixed\";\n\t\tregulator-name = \"vmmc\";\n"
+                       "\t\tcompatible = \"regulator-fixed\";\n\t\tregulator-name = \"sd-power\";\n"
                        "\t\tregulator-min-microvolt = <3300000>;\n\t\tregulator-max-microvolt = <3300000>;\n"
                        "\t\t%s%s\n\t\tstartup-delay-us = <100000>;\n\t};\n};\n" % (pin, gpio, eah.replace("\n\t", "\n\t\t")))
         out.append("&msc0 {\n\tvmmc-supply = <&vmmc>;\n};\n")
@@ -261,6 +292,90 @@ if busw in ("1", "4", "8"):
     msc0.append("bus-width = <%s>;" % busw)
 if msc0:
     out.append("&msc0 {\t/* the card slot */\n" + "".join("\t%s\n" % p for p in msc0) + "};\n")
+
+# ---- gpio.sensor_switch: the VIC's MIPI switch pad --------------------------
+sw = g.get("sensor_switch")
+sw_groups = {7: "cim-mipi-switch-a7", 54: "cim-mipi-switch-b22", 62: "cim-mipi-switch-b30"}
+if isinstance(sw, int) and not isinstance(sw, bool):
+    blk = re.search(r"^&isp\s*\{(.*?)^\};", tree, re.M | re.S)
+    m = re.search(r"pinctrl-0\s*=\s*<([^>]*)>", blk.group(1)) if blk else None
+    if sw not in sw_groups:
+        say("gpio.sensor_switch %d is not a VIC switch pad (7, 54, 62), skipped" % sw)
+    elif not re.search(r"^\s*pins_cim_mipi_switch\s*:", tree, re.M) or not m:
+        say("no pins_cim_mipi_switch or no pinctrl-0 on &isp in the generic board, "
+            "gpio.sensor_switch skipped")
+    else:
+        out.append("&pins_cim_mipi_switch {\n\tgroups = \"%s\";\n};\n" % sw_groups[sw])
+        out.append("&isp {\t/* the VIC's MIPI switch, board gpio.sensor_switch=%d */\n"
+                   "\tpinctrl-names = \"default\", \"mipi-switch\";\n"
+                   "\tpinctrl-1 = <%s>, <&pins_cim_mipi_switch>;\n};\n" % (sw, m.group(1).strip()))
+        say("gpio.sensor_switch %d" % sw)
+
+# ---- the DMIC: only on a profile that has one ------------------------------
+if dmic == "1":
+    if re.search(r"^\s*dmic\s*:", tree, re.M):
+        out.append("&dmic {\t/* BR2_THINGINO_AUDIO_DMIC */\n\tstatus = \"okay\";\n};\n")
+        say("DMIC enabled")
+    else:
+        say("no dmic node in the generic board, DMIC left alone")
+
+# ---- gpio.speaker: the codec's speaker amp enable line --------------------
+if re.search(r"^\s*codec\s*:", tree, re.M):
+    sp = g.get("speaker")
+    if isinstance(sp, dict):
+        pin, al = sp.get("pin"), is_true(sp.get("active_low"))
+    else:
+        pin, al = sp, False
+    if isinstance(pin, str) and pin.isdigit():
+        pin = int(pin)
+    if sp is None:
+        out.append("&codec {\t/* no gpio.speaker: no amp enable line */\n"
+                   "\t/delete-property/ spk-gpios;\n};\n")
+    elif isinstance(pin, bool) or not isinstance(pin, int) or pin < 0:
+        say("gpio.speaker is not a pin, skipped")
+    elif bank(pin) is None:
+        say("gpio.speaker pin %d has no gpio bank label, skipped" % pin)
+    else:
+        out.append("&codec {\t/* speaker amp, board gpio.speaker=%d */\n"
+                   "\tspk-gpios = <&%s %d %d>;\n};\n" % (pin, bank(pin), pin % 32, 1 if al else 0))
+        say("gpio.speaker %d (%s)" % (pin, "active low" if al else "active high"))
+
+# ---- amplifier: an I2C speaker amp on one of the board's I2C buses ----------
+amp = root.get("amplifier")
+if isinstance(amp, dict):
+    comp, bus, addr = amp.get("compatible"), amp.get("i2c"), amp.get("address")
+    if isinstance(addr, str):
+        try:
+            addr = int(addr, 0)
+        except ValueError:
+            addr = None
+    rst = amp.get("reset")
+    if isinstance(rst, dict):
+        rpin, ral = rst.get("pin"), is_true(rst.get("active_low"))
+    else:
+        rpin, ral = rst, False
+    if not isinstance(comp, str) or isinstance(bus, bool) or not isinstance(bus, int) \
+            or isinstance(addr, bool) or not isinstance(addr, int) or not 0 < addr < 0x80:
+        say("amplifier needs compatible, i2c and address, skipped")
+    elif not re.search(r"^&i2c%d\s*\{" % bus, tree, re.M):
+        say("no &i2c%d in the generic board, amplifier skipped" % bus)
+    else:
+        props = ["compatible = \"%s\";" % comp, "reg = <0x%02x>;" % addr]
+        if isinstance(rpin, int) and not isinstance(rpin, bool) and rpin >= 0:
+            b = bank(rpin)
+            if b is None:
+                say("amplifier reset pin %d has no gpio bank label, left out" % rpin)
+            else:
+                props.append("reset-gpio = <&%s %d %d>;" % (b, rpin % 32, 1 if ral else 0))
+        out.append("&i2c%d {\n\tamplifier@%x {\t/* board amplifier */\n%s\t};\n};\n"
+                   % (bus, addr, "".join("\t\t%s\n" % p for p in props)))
+        say("amplifier %s on i2c%d 0x%02x" % (comp, bus, addr))
+
+# ---- the on-chip MAC: off on a profile without wired Ethernet ---------------
+if eth == "0":
+    if re.search(r"^&mac\s*\{", tree, re.M):
+        out.append("&mac {\t/* no BR2_ETHERNET */\n\tstatus = \"disabled\";\n};\n")
+        say("no Ethernet, MAC disabled")
 
 if out:
     print("/* Generated by thingino-kopt from the board's thingino.json. */\n")

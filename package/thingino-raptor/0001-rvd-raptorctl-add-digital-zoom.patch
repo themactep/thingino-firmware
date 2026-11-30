@@ -1,6 +1,6 @@
-From 7f1afee684774cfa940357b693eb7495775ce502 Mon Sep 17 00:00:00 2001
+From 80bceb5186b2bc0e33f8d1721f747f044d13f24a Mon Sep 17 00:00:00 2001
 From: John Burnham <jburnham@mail.ccsf.edu>
-Date: Sun, 9 Nov 2026 20:45:55 +0000
+Date: Sat, 28 Nov 2026 06:17:05 -0800
 Subject: [PATCH] rvd, raptorctl: add digital zoom (set-zoom / get-zoom)
 
 Add runtime digital zoom: crop a centered sensor window and stream that
@@ -24,9 +24,16 @@ docs/isp-crop-zoom.md for the full rationale.
 
 Output resolution tracks the zoom (downscale-only hardware): 2x -> 960x540,
 8x -> 240x132. Tested on T31 (GC2053, 1080p30).
-
-Signed-off-by: John Burnham <jburnham@mail.ccsf.edu>
 ---
+ docs/isp-crop-zoom.md          |  68 ++++++++++++
+ raptorctl/raptorctl_dispatch.c |   4 +
+ raptorctl/raptorctl_help.c     |   2 +
+ rvd/rvd_ctrl.c                 |  44 +++++++-
+ rvd/rvd_frame_loop.c           |  10 ++
+ rvd/rvd_pipeline.c             | 193 +++++++++++++++++++++++++++++++++
+ 6 files changed, 319 insertions(+), 2 deletions(-)
+ create mode 100644 docs/isp-crop-zoom.md
+
 diff --git a/docs/isp-crop-zoom.md b/docs/isp-crop-zoom.md
 new file mode 100644
 index 0000000..c3cefbd
@@ -102,7 +109,7 @@ index 0000000..c3cefbd
 +- `rvd/rvd_frame_loop.c` — post-start apply hook.
 +- `raptorctl/raptorctl_dispatch.c`, `raptorctl/raptorctl_help.c` — CLI surface.
 diff --git a/raptorctl/raptorctl_dispatch.c b/raptorctl/raptorctl_dispatch.c
-index 73941c7..9a981e6 100644
+index c573a41..640d52a 100644
 --- a/raptorctl/raptorctl_dispatch.c
 +++ b/raptorctl/raptorctl_dispatch.c
 @@ -96,6 +96,8 @@ static const struct cmd_arg args_enc_crop[] = {{"channel", A_INT}, {"enable", A_
@@ -131,7 +138,7 @@ index 73941c7..9a981e6 100644
  	{"request-pskip", NULL, 1, args_ch},
  	{"request-gdr", NULL, 2, args_ch_val},
 diff --git a/raptorctl/raptorctl_help.c b/raptorctl/raptorctl_help.c
-index 73e0516..959db1d 100644
+index eb0a403..bd63d07 100644
 --- a/raptorctl/raptorctl_help.c
 +++ b/raptorctl/raptorctl_help.c
 @@ -42,6 +42,7 @@ const struct help_entry help_entries[] = {
@@ -151,7 +158,7 @@ index 73e0516..959db1d 100644
  	{"rvd", "get-fps <ch>                        Show frame rate"},
  	{"rvd", "get-gop <ch>                        Show GOP length"},
 diff --git a/rvd/rvd_ctrl.c b/rvd/rvd_ctrl.c
-index efbb691..515c0b7 100644
+index 990cf9e..6af0238 100644
 --- a/rvd/rvd_ctrl.c
 +++ b/rvd/rvd_ctrl.c
 @@ -56,6 +56,12 @@ static rss_wb_mode_t wb_mode_from_str(const char *s)
@@ -209,21 +216,21 @@ index efbb691..515c0b7 100644
  	if (strcmp(cmd, "set-wb") == 0) {
  		rss_wb_config_t wb = {0};
  		RSS_HAL_CALL(st->ops, isp_get_wb, st->hal_ctx, &wb);
-@@ -1458,8 +1499,7 @@ static int find_jpeg_for_video_ctrl(rvd_state_t *st, int video_idx)
-  * Returns 0 on success, or positive response length on failure
-  * (error already written to resp).
-  */
+@@ -1521,8 +1562,7 @@ static int extra_rebuild(rvd_state_t *st, int chn, const rvd_stream_t *want, cha
+ 					: "doesn't fit, stream now off");
+ }
+ 
 -static int do_stream_restart_ex(rvd_state_t *st, int chn, char *resp, int resp_size,
 -				bool recreate_fs)
 +int do_stream_restart_ex(rvd_state_t *st, int chn, char *resp, int resp_size, bool recreate_fs)
  {
- 	int jpeg = find_jpeg_for_video_ctrl(st, chn);
- 	bool has_ivs = (st->streams[chn].fs_chn == st->ivs_fs_chn && atomic_load(&st->ivs_active));
+ 	if (st->streams[chn].is_extra) {
+ 		rvd_stream_t want = st->streams[chn];
 diff --git a/rvd/rvd_frame_loop.c b/rvd/rvd_frame_loop.c
-index 38deae2..5d47e2c 100644
+index 8b497c9..945fb3e 100644
 --- a/rvd/rvd_frame_loop.c
 +++ b/rvd/rvd_frame_loop.c
-@@ -21,6 +21,8 @@
+@@ -22,6 +22,8 @@
  #include <sys/cachectl.h>
  #endif
  
@@ -232,7 +239,7 @@ index 38deae2..5d47e2c 100644
  #define RVD_STATS_INTERVAL_US 30000000 /* 30s */
  #define RVD_REAP_INTERVAL_US  10000000 /* 10s */
  #define RVD_UTC_INTERVAL_US   5000000  /* 5s — UTC mapping refresh */
-@@ -474,8 +476,16 @@ void rvd_frame_loop(rvd_state_t *st, volatile sig_atomic_t *running)
+@@ -561,8 +563,16 @@ void rvd_frame_loop(rvd_state_t *st, volatile sig_atomic_t *running)
  	}
  
  	int64_t last_vbs_check = rss_timestamp_us();
@@ -250,10 +257,10 @@ index 38deae2..5d47e2c 100644
  		 * of two silent failures: the tx-isp driver refusing the
  		 * multi-buffer schedule, and rmem too small for the buffer
 diff --git a/rvd/rvd_pipeline.c b/rvd/rvd_pipeline.c
-index 324c02f..483cc79 100644
+index f663d66..c9b6c27 100644
 --- a/rvd/rvd_pipeline.c
 +++ b/rvd/rvd_pipeline.c
-@@ -227,6 +227,196 @@ static const char *rc_mode_str(rss_rc_mode_t m)
+@@ -230,6 +230,196 @@ static const char *rc_mode_str(rss_rc_mode_t m)
  static void load_stream_config(rss_config_t *cfg, const char *section, rvd_stream_t *s,
  			       int default_w, int default_h, int default_fps, int default_br);
  
@@ -450,7 +457,7 @@ index 324c02f..483cc79 100644
  /* ── ISP tuning defaults from [image], shared by every backend whose
   * table carries the isp ops (the v4l2 backend inherits them). ── */
  static void rvd_apply_image_defaults(rvd_state_t *st)
-@@ -1213,6 +1403,9 @@ int rvd_pipeline_init(rvd_state_t *st)
+@@ -1457,6 +1647,9 @@ int rvd_pipeline_init(rvd_state_t *st)
  		}
  	}
  
@@ -460,3 +467,6 @@ index 324c02f..483cc79 100644
  	/* ── 4b. Enable crop + scaler for streams ── */
  	if (sensor_w > 0 && sensor_h > 0) {
  		for (int i = 0; i < st->stream_count; i++) {
+-- 
+2.47.3
+

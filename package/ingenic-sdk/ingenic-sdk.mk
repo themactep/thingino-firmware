@@ -1,7 +1,7 @@
 INGENIC_SDK_SITE_METHOD = git
 INGENIC_SDK_SITE = https://github.com/thingino/ingenic-sdk
 INGENIC_SDK_SITE_BRANCH = main
-INGENIC_SDK_VERSION = cd3dc25d196f3627a80516c27c670e6f144cf5ea
+INGENIC_SDK_VERSION = d12030890f53f509fcd845b3068f4892ed3d591c
 
 INGENIC_SDK_LICENSE = GPL-2.0+
 INGENIC_SDK_LICENSE_FILES = LICENSE
@@ -28,17 +28,29 @@ INGENIC_SDK_COMPONENTS = \
 	CONFIG_INGENIC_AUDIO=$(if $(BR2_THINGINO_AUDIO),y,n) \
 	CONFIG_INGENIC_AVPU=$(if $(BR2_INGENIC_SDK_AVPU),y,n) \
 	CONFIG_INGENIC_SOC_NNA=$(if $(BR2_INGENIC_SDK_SOC_NNA),y,n) \
+	CONFIG_INGENIC_TNPU=$(if $(BR2_INGENIC_SDK_TNPU),y,n) \
 	CONFIG_INGENIC_MPSYS=$(if $(BR2_INGENIC_SDK_MPSYS),y,n) \
 	CONFIG_INGENIC_JZ_DTRNG=$(if $(filter-out t33,$(SOC_FAMILY)),$(if $(BR2_INGENIC_SDK_MPSYS),y,n),n) \
 	CONFIG_INGENIC_GPIO_USERKEYS=$(if $(BR2_INGENIC_SDK_GPIO_USERKEYS),y,n) \
 	CONFIG_INGENIC_JZ_AES=$(if $(BR2_INGENIC_SDK_JZ_AES),y,n) \
 	CONFIG_INGENIC_TCU_ALLOC=$(if $(BR2_INGENIC_SDK_TCU_ALLOC),y,n) \
 	CONFIG_INGENIC_PWM=$(if $(BR2_INGENIC_SDK_PWM),y,n) \
-	CONFIG_INGENIC_MOTOR=$(if $(BR2_INGENIC_SDK_MOTOR),y,n)
+	CONFIG_INGENIC_MOTOR=$(if $(BR2_INGENIC_SDK_MOTOR),y,n) \
+	CONFIG_INGENIC_ADC_AUX=$(if $(BR2_PACKAGE_THINGINO_KOPT_ADC),y,n)
 
 # The SDK keeps one tree, 7.x, for every mainline 7 release.
 ifeq ($(KERNEL_VERSION_7),y)
 INGENIC_SDK_KERNEL_VERSION = 7.x
+# The A1's display, decoder, HDMI audio and AIP modules build by default; they
+# follow the same switches that pick their load lines.
+ifeq ($(SOC_FAMILY)$(KERNEL_VERSION_7),a1y)
+INGENIC_SDK_COMPONENTS += \
+	CONFIG_INGENIC_VO=$(if $(BR2_THINGINO_VIDEO_OUT),y,n) \
+	CONFIG_INGENIC_FB=$(if $(BR2_THINGINO_VIDEO_OUT),y,n) \
+	CONFIG_INGENIC_VDEC=$(if $(BR2_THINGINO_VDEC),y,n) \
+	CONFIG_INGENIC_HDMI_AUDIO=$(if $(BR2_THINGINO_HDMI_AUDIO),y,n) \
+	CONFIG_INGENIC_AIP=$(if $(BR2_THINGINO_AIP),y,n)
+endif
 else
 INGENIC_SDK_KERNEL_VERSION = $(KERNEL_VERSION)
 endif
@@ -103,6 +115,15 @@ ifneq ($(SENSOR_1_MODEL),)
 	endif
 endif
 
+# A board can name another sensor-iq bin, e.g. its stock tuning; it keeps the
+# file name libimp looks for.
+ifneq ($(call qstrip,$(BR2_SENSOR_1_IQ_NAME)),)
+	SENSOR_1_BIN_NAME := $(call qstrip,$(BR2_SENSOR_1_IQ_NAME))
+endif
+ifneq ($(call qstrip,$(BR2_SENSOR_2_IQ_NAME)),)
+	SENSOR_2_BIN_NAME := $(call qstrip,$(BR2_SENSOR_2_IQ_NAME))
+endif
+
 LINUX_CONFIG_LOCALVERSION = \
 	$(shell awk -F "=" '/^CONFIG_LOCALVERSION=/ {print $$2}' $(BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE))
 
@@ -165,9 +186,13 @@ define GENERATE_GPIO_USERKEYS_CONFIG
 	fi
 endef
 
-# $(call INSTALL_SENSOR_BIN, model, bin_name, config_name, iq_override_path)
+# $(call INSTALL_SENSOR_BIN, model, bin_name, config_name, iq_override_path, iq_name)
+# A dual-sensor model with its own bin in sensor-iq (e.g. sc2336ps1.bin) gets
+# that bin under its own name instead of a link to the shared bin_name one,
+# unless the board named a bin (iq_name).
 define INSTALL_SENSOR_BIN
 	if [ "$(1)" != "" ] && [ "$(1)" != "none" ]; then \
+		own=0; \
 		$(if $(filter-out $(SENSOR_2_MODEL),$(1)),ln -sf /usr/share/sensor $(TARGET_DIR)/etc/sensor;) \
 		if [ -n "$(4)" ] && [ -f "$(4)" ]; then \
 			$(INSTALL) -D -m 0644 $(4) \
@@ -190,14 +215,20 @@ define INSTALL_SENSOR_BIN
 			if [ -n "$(SENSOR_ISP_FW)" ] && [ -f $$iqdir/$(SENSOR_ISP_FW)/$(2).bin ]; then \
 				iqdir=$$iqdir/$(SENSOR_ISP_FW); \
 			fi; \
-			$(INSTALL) -D -m 0644 $$iqdir/$(2).bin \
-				$(TARGET_DIR)/usr/share/sensor/$(3); \
-			if [ -f $$iqdir/$(2)-cust.bin ]; then \
-				$(INSTALL) -D -m 0644 $$iqdir/$(2)-cust.bin \
-					$(TARGET_DIR)/usr/share/sensor/$(patsubst %.bin,$(2)-cust-$(SOC_FAMILY).bin,$(3)); \
+			if [ -z "$(5)" ] && [ "$(1)" != "$(2)" ] && [ -f $$iqdir/$(1).bin ]; then \
+				own=1; \
+				$(INSTALL) -D -m 0644 $$iqdir/$(1).bin \
+					$(TARGET_DIR)/usr/share/sensor/$(1)-$(SOC_FAMILY).bin; \
+			else \
+				$(INSTALL) -D -m 0644 $$iqdir/$(2).bin \
+					$(TARGET_DIR)/usr/share/sensor/$(3); \
+				if [ -f $$iqdir/$(2)-cust.bin ]; then \
+					$(INSTALL) -D -m 0644 $$iqdir/$(2)-cust.bin \
+						$(TARGET_DIR)/usr/share/sensor/$(patsubst %.bin,$(2)-cust-$(SOC_FAMILY).bin,$(3)); \
+				fi; \
 			fi; \
 		fi; \
-		if [ "$(1)" != "$(2)" ]; then \
+		if [ "$(1)" != "$(2)" ] && [ $$own -eq 0 ] && [ "$(3)" != "$(1)-$(SOC_FAMILY).bin" ]; then \
 			ln -sf $(3) $(TARGET_DIR)/usr/share/sensor/$(1)-$(SOC_FAMILY).bin; \
 		fi; \
 		$(if $(filter-out $(SENSOR_2_MODEL),$(1)),echo $(1) > $(TARGET_DIR)/usr/share/sensor/model;) \
@@ -256,12 +287,14 @@ define GENERATE_MODULE_LOADER
 		echo "pwm_hal" >> $(TARGET_DIR)/etc/modules.d/15-pwm; \
 	fi
 
-	if [ "$(SOC_FAMILY)" = "t33" ] || [ "$(SOC_FAMILY)" = "t40" ] || [ "$(SOC_FAMILY)" = "t41" ]; then \
+	if [ "$(BR2_INGENIC_SDK_MPSYS)" = "y" ]; then \
 		echo "mpsys-driver" >> $(TARGET_DIR)/etc/modules.d/06-mpsys; \
 	fi
 
-	if [ "$(BR2_THINGINO_NNA)" = "y" ] || [ "$(SOC_FAMILY)" = "t40" ] || [ "$(SOC_FAMILY)" = "t41" ]; then \
-		echo "soc-nna" >> $(TARGET_DIR)/etc/modules.d/07-nna; \
+	if [ "$(KERNEL_VERSION_7)" != "y" ]; then \
+		if [ "$(BR2_THINGINO_NNA)" = "y" ] || [ "$(SOC_FAMILY)" = "t40" ] || [ "$(SOC_FAMILY)" = "t41" ]; then \
+			echo "soc-nna" >> $(TARGET_DIR)/etc/modules.d/07-nna; \
+		fi; \
 	fi
 
 	if [ "$(BR2_INGENIC_SDK_JZ_AES)" = "y" ]; then \
@@ -283,14 +316,43 @@ endef
 
 # Mainline only: libimp's /dev/rmem and /dev/log_* come from modules that the
 # vendor kernels build in, and the OSD block (plus, off the T31, the encoder)
-# has a module of its own.
+# has a module of its own. The T40 and T41 encode on the AVPU and have no IPU
+# module; their I2D (libimp rotation) and the T41's JPEG helix (soc-vpu,
+# libimp's *_Ex encoder calls), built in on 4.4, are modules.
 ifeq ($(KERNEL_VERSION_7),y)
 define GENERATE_MODULE_LOADER_7X
 	printf 'rmem\nandroid_logger\n' > $(TARGET_DIR)/etc/modules.d/01-rmem
 
+	if [ "$(BR2_PACKAGE_THINGINO_KOPT_ADC)" = "y" ]; then \
+		echo "adc-aux" > $(TARGET_DIR)/etc/modules.d/03-adc-aux; \
+	fi
+
+	if [ "$(BR2_INGENIC_SDK_SOC_NNA)" = "y" ]; then \
+		echo "soc-nna" > $(TARGET_DIR)/etc/modules.d/07-nna; \
+		if [ "$(SOC_FAMILY)" = "t41" ]; then \
+			echo "ingenic-aip" > $(TARGET_DIR)/etc/modules.d/08-aip; \
+		elif [ "$(SOC_FAMILY)" = "t40" ]; then \
+			echo "bscaler" > $(TARGET_DIR)/etc/modules.d/08-bscaler; \
+		fi; \
+	fi
+
+	if [ "$(BR2_INGENIC_SDK_TNPU)" = "y" ]; then \
+		echo "tnpu" > $(TARGET_DIR)/etc/modules.d/07-tnpu; \
+	fi
+
+	if [ "$(SOC_FAMILY)" = "a1" ]; then \
+		echo "soc-vpu-a1" > $(TARGET_DIR)/etc/modules.d/10-vpu; \
+		echo "ipu-a1" > $(TARGET_DIR)/etc/modules.d/12-ipu; \
+	fi
+
 	if [ "$(BR2_THINGINO_DEV_CAMERA)" = "y" ]; then \
 		if [ "$(SOC_FAMILY)" = "t31" ]; then \
 			echo "ipu" > $(TARGET_DIR)/etc/modules.d/12-ipu; \
+		elif [ "$(SOC_FAMILY)" = "t40" ] || [ "$(SOC_FAMILY)" = "t41" ]; then \
+			if [ "$(SOC_FAMILY)" = "t41" ]; then \
+				echo "soc-vpu-t41" > $(TARGET_DIR)/etc/modules.d/10-vpu; \
+			fi; \
+			echo "i2d" > $(TARGET_DIR)/etc/modules.d/12-i2d; \
 		else \
 			echo "soc-vpu-$(SOC_FAMILY)" > $(TARGET_DIR)/etc/modules.d/10-vpu; \
 			echo "ipu-$(SOC_FAMILY)" > $(TARGET_DIR)/etc/modules.d/12-ipu; \
@@ -307,6 +369,12 @@ endif
 # level is moot). The same key is what package/thingino-uboot/
 # inject-uboot-audio-dt.sh puts in the U-Boot device tree as
 # ingenic,spk-gpio.
+# The 7.x audio module registers its DMIC host only with dmic_enable=1; the
+# DMIC node itself is enabled by thingino-kopt's device-tree injector.
+ifeq ($(KERNEL_VERSION_7)$(BR2_THINGINO_AUDIO_DMIC),yy)
+INGENIC_SDK_AUDIO_DMIC = dmic_enable=1
+endif
+
 define INSTALL_AUDIO_SUPPORT
 	spk_gpio=-1; \
 	spk_level=1; \
@@ -329,7 +397,7 @@ define INSTALL_AUDIO_SUPPORT
 				;; \
 		esac; \
 	fi; \
-	echo "audio spk_gpio=$$spk_gpio spk_level=$$spk_level $(BR2_THINGINO_AUDIO_PARAMS)" > $(TARGET_DIR)/etc/modules.d/40-audio
+	echo "audio spk_gpio=$$spk_gpio spk_level=$$spk_level $(INGENIC_SDK_AUDIO_DMIC) $(BR2_THINGINO_AUDIO_PARAMS)" > $(TARGET_DIR)/etc/modules.d/40-audio
 
 	[ -f $(@D)/config/webrtc_profile.ini ] && $(INSTALL) -D -m 0644 $(@D)/config/webrtc_profile.ini $(TARGET_DIR)/etc/
 
@@ -350,8 +418,8 @@ define INGENIC_SDK_INSTALL_TARGET_CMDS
 	done
 
 	if [ -n "$(SENSOR_1_MODEL)" ]; then \
-		$(call INSTALL_SENSOR_BIN,$(SENSOR_1_MODEL),$(SENSOR_1_BIN_NAME),$(SENSOR_1_CONFIG_NAME),$(SENSOR_1_IQ_OVERRIDE)); \
-		$(call INSTALL_SENSOR_BIN,$(SENSOR_2_MODEL),$(SENSOR_2_BIN_NAME),$(SENSOR_2_CONFIG_NAME),$(SENSOR_2_IQ_OVERRIDE)); \
+		$(call INSTALL_SENSOR_BIN,$(SENSOR_1_MODEL),$(SENSOR_1_BIN_NAME),$(SENSOR_1_CONFIG_NAME),$(SENSOR_1_IQ_OVERRIDE),$(call qstrip,$(BR2_SENSOR_1_IQ_NAME))); \
+		$(call INSTALL_SENSOR_BIN,$(SENSOR_2_MODEL),$(SENSOR_2_BIN_NAME),$(SENSOR_2_CONFIG_NAME),$(SENSOR_2_IQ_OVERRIDE),$(call qstrip,$(BR2_SENSOR_2_IQ_NAME))); \
 	fi
 
 	$(GENERATE_MODULE_LOADER)
