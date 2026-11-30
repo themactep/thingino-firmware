@@ -31,6 +31,12 @@ if [ ! -f "/rom/$file" ]; then
 	exit 1
 fi
 
+# The runtime thingino.json is generated from the image file and the user
+# delta; restoring it means dropping the delta.
+if [ "$file" = "/etc/thingino.json" ]; then
+	rm -f /etc/thingino.user.json
+fi
+
 # Restore file from ROM
 cp "/rom/$file" "$file"
 
