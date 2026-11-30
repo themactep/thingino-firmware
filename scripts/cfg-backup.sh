@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck shell=bash
 # cfg-backup — read/write config tarball to the raw 64KB backup MTD partition
 #
 # Usage:
@@ -107,6 +108,33 @@ do_restore() {
 	[ "$stored_md5" = "$computed_md5" ] || die "MD5 mismatch — backup is corrupt"
 
 	tar xf "$tmpd/payload" -C / || die "tar extract failed"
+
+	legacy_thingino=false
+	if tar tf "$tmpd/payload" 2>/dev/null | grep -Eq '^(\./|/)?etc/thingino\.json$'; then
+		legacy_thingino=true
+	fi
+
+	# Backups made before the thingino.json split carry the full config.
+	# Turn it into a user delta so the image file stays authoritative.
+	if [ "$legacy_thingino" = true ] && [ -f /etc/thingino.json ] &&
+		[ -f /rom/etc/thingino.json ] && command -v jct >/dev/null 2>&1; then
+		delta="$tmpd/thingino.user.json"
+		if jct /etc/thingino.json export /rom/etc/thingino.json >"$delta" 2>/dev/null; then
+			if [ -s "$delta" ] && [ "$(cat "$delta")" != "{}" ]; then
+				jct /etc/thingino.user.json import "$delta" >/dev/null 2>&1 || true
+			fi
+		fi
+		rm -f "$delta" /etc/thingino.json
+	fi
+
+	# The restored delta must win over the merged view generated earlier in
+	# this boot.
+	if [ -f /etc/thingino.user.json ]; then
+		touch /etc/thingino.user.json
+	fi
+	if [ -x /usr/sbin/thingino-config ]; then
+		/usr/sbin/thingino-config merge || true
+	fi
 	echo "cfg-backup: $sz bytes restored from $MTD"
 }
 

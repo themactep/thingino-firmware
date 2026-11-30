@@ -39,6 +39,12 @@ Please note, files from user overlay are not part of the rootfs partition, and t
 the .tar bundle or rootfs.squahsfs files in the output images/ directory! Instead, these files end up in
 the data.jffs2 partition image, which serves as the overlayfs upperdir covering the full filesystem.
 
+The Thingino config uses the same split. `/rom/etc/thingino.json` is the
+image file, `/etc/thingino.user.json` is the writable delta, and
+`/etc/thingino.json` is a merged view regenerated at boot and after writes.
+`jct` routes writes to the user file, so a full overlay copy of the image
+config never forms.
+
 ### Size limits
 
 Our overlay partition is not large but should be enough for basic changes to the camera configuration.

@@ -21,7 +21,8 @@
 /root/.ssh/authorized_keys
 
 # Thingino application configs
-/etc/thingino.json
+# Deltas over the image /etc/thingino.json; the image file stays in /rom.
+/etc/thingino.user.json
 
 # You can add more paths below, one per line:
 # /etc/prudynt.json
