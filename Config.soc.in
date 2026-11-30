@@ -376,11 +376,12 @@ config BR2_THINGINO_ISPMEM_MB
 config BR2_THINGINO_NMEM_MB
 	int "Neural Network Reserved RAM (nmem), MB"
 	depends on BR2_SOC_FAMILY = "t40" || BR2_SOC_FAMILY = "t41" || \
-		((BR2_SOC_FAMILY = "t32" || BR2_SOC_FAMILY = "t33") && KERNEL_VERSION_7)
+		((BR2_SOC_FAMILY = "t32" || BR2_SOC_FAMILY = "t33" || BR2_SOC_FAMILY = "a1") && KERNEL_VERSION_7)
 	default 0
 	help
 	  Specify reserved memory for the Neural Network module in MB
-	  (the T40/T41 NNA, the T32/T33 TNPU's memory pool on 7.x kernels).
+	  (the T40/T41 NNA, the T32/T33 TNPU's memory pool and the A1 NNA on 7.x
+	  kernels).
 	  0 leaves nmem off the kernel command line.
 
 
@@ -963,7 +964,7 @@ config KERNEL_VERSION_4
 config KERNEL_VERSION_7
 	bool "Kernel 7.4 (mainline, experimental)"
 	depends on BR2_THINGINO_DEV_EXPERIMENTAL
-	depends on BR2_SOC_FAMILY = "t10" || BR2_SOC_FAMILY = "t20" || BR2_SOC_FAMILY = "t21" || BR2_SOC_FAMILY = "t23" || BR2_SOC_FAMILY = "t30" || BR2_SOC_FAMILY = "t31" || BR2_SOC_FAMILY = "t32" || BR2_SOC_FAMILY = "t33" || BR2_SOC_FAMILY = "t40" || BR2_SOC_FAMILY = "t41"
+	depends on BR2_SOC_FAMILY = "t10" || BR2_SOC_FAMILY = "t20" || BR2_SOC_FAMILY = "t21" || BR2_SOC_FAMILY = "t23" || BR2_SOC_FAMILY = "t30" || BR2_SOC_FAMILY = "t31" || BR2_SOC_FAMILY = "t32" || BR2_SOC_FAMILY = "t33" || BR2_SOC_FAMILY = "t40" || BR2_SOC_FAMILY = "t41" || BR2_SOC_FAMILY = "a1"
 endchoice
 
 config BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION

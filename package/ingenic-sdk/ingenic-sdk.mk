@@ -330,6 +330,11 @@ define GENERATE_MODULE_LOADER_7X
 		echo "tnpu" > $(TARGET_DIR)/etc/modules.d/07-tnpu; \
 	fi
 
+	if [ "$(SOC_FAMILY)" = "a1" ]; then \
+		echo "soc-vpu-a1" > $(TARGET_DIR)/etc/modules.d/10-vpu; \
+		echo "ipu-a1" > $(TARGET_DIR)/etc/modules.d/12-ipu; \
+	fi
+
 	if [ "$(BR2_THINGINO_DEV_CAMERA)" = "y" ]; then \
 		if [ "$(SOC_FAMILY)" = "t31" ]; then \
 			echo "ipu" > $(TARGET_DIR)/etc/modules.d/12-ipu; \
