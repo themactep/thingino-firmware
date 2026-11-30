@@ -1,0 +1,48 @@
+# NAME: Wansview A1 (T23ZN, OS02G10, ATBM6461) - ZRT fast boot
+# FRAG: soc-xburst1 core zrt
+#
+# SoC:    Ingenic T23ZN, XBurst1 MIPS32 R1, 64MB RAM (36M os + 28M rmem)
+# Sensor: OmniVision OS02G10, I2C 0x3c, reg_addr_size=0 (ZRT bank-switch)
+# WiFi:   AltoBeam ATBM6461 on MMC1 (SDIO), manages the hardware MCU watchdog
+# Flash:  16MB NOR SPI
+# Boot:   factory ZRT SPL -> generated tag -> uImage.jzlzma -> initrd rootfs
+#
+# NOTES:
+#  - Same hardware as wansview_a1_t23zn_os02g10_atbm6461; the ZRT chain replaces
+#    U-Boot. Vendor blobs (SPL, tag base, SDK/ISP, ATBM firmware) are supplied
+#    externally and are not part of the Thingino tree.
+#  - The ATBM6461 .ko is the stock vendor blob with its vermagic patched to the
+#    Thingino kernel (package/wifi-atbm6461/files/patch_vermagic.py).
+#  - Fast-ISP is the default for ZRT builds: Zeratul arch/mips/xburst/lib/isp-t23
+#    + tx-isp-t23 + os02g10.hex, CONFIG_VIDEO_TX_ISP=y (kernel patch series).
+#  - MMC stack is built as modules (kernel fragment): with mmc_core built in the
+#    image panics in mmc_request_done at ~55 s; modules loaded by S09mmc are stable.
+#  - GPIO: ircut=58 64, ir940=62, led_b=49, led_r=50, white=60, speaker=63,
+#    mmc_cd=61 (see thingino.json).
+BR2_INGENIC_SOC_MODEL="t23zn"
+BR2_ISP_CLKA_600MHZ=y
+BR2_ISP_CLKA_SCLKA=y
+BR2_ISP_CLK_200MHZ=y
+BR2_ISP_CLK_SCLKA=y
+BR2_ISP_PRINT_LEVEL_0=y
+# BR2_LINUX_KERNEL_IMAGE is not set
+# BR2_LINUX_KERNEL_LZMA is not set
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THINGINO_PATH)/configs/cameras/wansview_a1_t23zn_zrt/wansview_a1_t23zn_zrt.kernel.config"
+# BR2_TARGET_ROOTFS_SQUASHFS is not set
+BR2_LINUX_KERNEL_UIMAGE=y
+BR2_PACKAGE_THINGINO_KOPT_MMC0=y
+BR2_PACKAGE_THINGINO_KOPT_MMC0_PB_4BIT=y
+BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_WEXT=y
+BR2_PACKAGE_THINGINO_ZRT_SPL=y
+BR2_PACKAGE_THINGINO_ZRT_TAG=y
+BR2_PACKAGE_WIFI=y
+BR2_PACKAGE_WIFI_ATBM6461=y
+BR2_SENSOR_1_NAME="os02g10"
+# BR2_TARGET_UBOOT is not set
+BR2_TARGET_ROOTFS_CPIO=y
+BR2_THINGINO_AUDIO=y
+BR2_THINGINO_BOOT_ZRT=y
+BR2_THINGINO_DEV_BATTERY=y
+BR2_THINGINO_RMEM_MB=28
+BR2_THINGINO_SDCARD=y
+FLASH_SIZE_MB=16
