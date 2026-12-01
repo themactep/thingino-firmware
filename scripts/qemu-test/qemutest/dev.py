@@ -93,6 +93,7 @@ WIFI_CHIPS = {
     "aic8800_usb_8800dc": "aic8800dc", "aic8800dc": "aic8800dc",
     "aic8800dw": "aic8800dw",
     "atbm6031": "atbm6031", "atbm6031x": "atbm6031",
+    "atbm6041": "atbm6041", "atbm6441": "atbm6441", "atbm6461": "atbm6461",
     "atbm6062s": "atbm6062s", "atbm6162s": "atbm6162s",
     "atbm6012b": "atbm6012b", "atbm6012bx": "atbm6012bx",
     "atbm6032": "atbm6032", "atbm6132u": "atbm6132u",
@@ -120,9 +121,12 @@ WIFI_CHIPS = {
     "ssv6158": "ssv6158",
 }
 # SDIO Wi-Fi sits on MSC1; the rest is USB, on the OTG port
-SDIO_WIFI = {"aic8800d80-sdio", "atbm6031", "atbm6062s", "atbm6162s",
+SDIO_WIFI = {"aic8800d80-sdio", "atbm6031", "atbm6041", "atbm6441",
+             "atbm6461", "atbm6062s", "atbm6162s",
              "rtl8189fs", "rtl8189es", "rtl8192fs", "bcm43438", "bcm43436",
              "hi3881", "ssv6158"}
+# A battery camera's Wi-Fi chip is its MCU too, on a UART of the SoC
+WIFI_MCU_UART = {"atbm6441": 0}
 # --mic's digital microphone per family; every SoC's codec is ingenic-aic
 DMIC_TYPES = {"t30": "ingenic-dmic", "t31": "ingenic-dmic",
               "t40": "ingenic-dmic", "t32": "ingenic-as-dmic",
@@ -1494,6 +1498,10 @@ def describe(s, as_json=False):
         out.append(f"  wifi     {w['model']}, running the setup portal; SSH "
                    f"did not get through the phone, so files go over the "
                    f"serial console")
+    elif w and w.get("ssid") and i.get("state") == "shell" and ports \
+            and i.get("fwd_netdev") != "w0":
+        out.append(f"  wifi     {w['model']}, set up for the access point "
+                   f"{w['ssid']} but with no address on it")
     elif w and w.get("ssid"):
         out.append(f"  wifi     {w['model']}, on the access point "
                    f"{w['ssid']}" + (" (forwards go over it)"
@@ -1628,6 +1636,9 @@ def cmd_up(args, extra):
         if wifi["model"] not in qemu_devices(qemu):
             die(f"{qemu} has no {wifi['model']} model; pass --qemu with "
                 f"ingenic-0.6.16 or a newer build of the fork")
+        if args.portal and wifi["model"] in WIFI_MCU_UART:
+            die(f"thingino runs no setup portal on the {wifi['model']}: "
+                f"its firmware joins the network the camera names")
         if args.portal and \
                 "client-netdev" not in qemu_device_props(qemu, wifi["model"]):
             die(f"{qemu} has no Wi-Fi client for --portal; pass --qemu "
@@ -1665,7 +1676,8 @@ def cmd_up(args, extra):
         shutil.copyfile(image, flash)
         if nand:
             pad_nand(flash)
-    for leaf in ("qmp", "riscv.sock", "uart0.log", "uart1.log", "isp.log"):
+    for leaf in ("qmp", "riscv.sock", "mcu.sock", "uart0.log", "uart1.log",
+                 "isp.log"):
         with contextlib.suppress(FileNotFoundError):
             os.unlink(s.path(leaf))
     if shutil.which("ssh-keygen") and not os.path.exists(s.path("id_ed25519")):
@@ -1682,7 +1694,14 @@ def cmd_up(args, extra):
             "-drive", f"file={flash},format=raw,if=none,id=flash0"]
     # Most cameras talk on UART1, a few on UART0: give both a console
     # and keep whichever speaks first
+    mcu_uart = WIFI_MCU_UART.get(wifi["model"]) if wifi else None
     for n in (0, 1):
+        if n == mcu_uart:
+            sock = s.path("mcu.sock")
+            argv += ["-chardev", f"socket,id=mcu,path={sock},server=on,"
+                     "wait=off", "-chardev", f"socket,id=uart{n},path={sock}",
+                     "-serial", f"chardev:uart{n}"]
+            continue
         argv += ["-chardev", f"pty,id=uart{n},"
                  f"logfile={s.path(f'uart{n}.log')}",
                  "-serial", f"chardev:uart{n}"]
@@ -1714,6 +1733,8 @@ def cmd_up(args, extra):
     if wifi:
         bus = "msc1" if wifi["model"] in SDIO_WIFI else "usb-bus.0,port=1"
         dev = [wifi["model"], f"bus={bus}", "netdev=w0"]
+        if mcu_uart is not None:
+            dev += ["chardev=mcu"]
         argv += ["-netdev", "user,id=w0"]
         if args.portal:
             mac = "52:55:" + ":".join(f"{int(b):02x}"
@@ -1824,7 +1845,8 @@ def cmd_up(args, extra):
             time.sleep(0.1)
         s.info["pty"] = {c["label"][-1]: c["filename"][len("pty:"):]
                          for c in qmp(s, "query-chardev")
-                         if re.fullmatch(r"uart[01]", c["label"])}
+                         if re.fullmatch(r"uart[01]", c["label"])
+                         and c["filename"].startswith("pty:")}
         # thingino stops Wi-Fi on a camera whose wired port has a link
         if wifi:
             qmp(s, "set_link", name="n0", up=False)
@@ -1864,6 +1886,10 @@ def cmd_up(args, extra):
             f"(`{PROG} log`, `{PROG} console`, `{PROG} down {name}`)", 2)
     if args.wifi and not (args.portal or args.no_wait or args.uboot):
         join_wifi(s, ssid, psk, args.timeout)
+        if ports and s.info.get("fwd_netdev") != "w0":
+            print(f"{PROG}: {name}: the camera is set up for {ssid} but its "
+                  f"Wi-Fi took no address there, so nothing is forwarded "
+                  f"(`{PROG} log {name} --boot`)", file=sys.stderr)
     if not args.no_wait:
         print(f"{name}: up in {time.time() - t0:.0f} s", file=sys.stderr)
     if sensor and not (args.no_wait or args.uboot):

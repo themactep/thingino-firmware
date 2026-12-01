@@ -138,7 +138,7 @@ scripts/qemu-dev up wyze_cam3_t31x_gc2053_atbm6031 --wifi thingino:thingino123 \
 
 The chip comes from the build's `.config`, or from the camera name for a
 release image; `--wifi-chip` overrides both. AltoBeam's ATBM60xx chips
-are emulated, on SDIO (atbm6031, atbm6062s, atbm6162s) and on USB
+are emulated, on SDIO (atbm6031, atbm6041, atbm6062s, atbm6162s) and on USB
 (atbm6012b, atbm6012bx, atbm6032, atbm6132u, atbm6062u, atbm6062cu,
 atbm6132cu, atbm6132cu-6162), and Realtek's RTL8189FS, RTL8189ES and
 RTL8192FS on SDIO (rtl8189fs, rtl8189es, rtl8192fs; cameras named
@@ -175,6 +175,23 @@ model for the chip, and `--qemu` picks one that has. atbm6132cu-6162 is
 the 6132CU part paired with Bluetooth, on USB id 0x6162: a build with
 `BR2_PACKAGE_WIFI_ATBM6132CU_6162` gets it, a release image of such a
 camera only with `--wifi-chip`, though its driver takes either id.
+
+The ATBM6441 and ATBM6461 of the battery cameras (atbm6441: jooan_s7u;
+atbm6461: wansview_a1, cinnado_b6) are emulated from ingenic-0.7.35 on.
+Their own firmware joins the network: thingino hands it the SSID and
+passphrase at boot (`atbm_iot_cli` on the 6441, `mcu_test` on the 6461)
+and runs no wpa_supplicant, and on a camera that firmware takes the DHCP
+lease too and tells the driver the address. The model joins but reports
+no address. A 6461 camera then leases one itself (its wlan0 stays on
+DHCP), so `--wifi` ends as on any other chip; a 6441 camera waits for the
+firmware's address and stays without one, which `up` says. The 6441 is
+the camera's MCU as well, on the SoC's UART0: `up` wires that UART to the
+model, which answers pir_daemon's power requests (the battery is the
+model's `battery=` and `battery-mv=`), so the console of such a camera is
+UART1 only. thingino has no setup portal on the 6441, and `--portal`
+refuses it; on the 6461 the emulated phone does not get through to the
+portal. The 6461's `mcu_test` and `atbm6461-battery` commands are
+answered by the model (version `qemu`).
 
 thingino reads its Wi-Fi mode once, at boot, so the first `up` of a
 camera that was not set up for the SSID runs `wlan configure` and reboots
