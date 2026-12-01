@@ -1,0 +1,117 @@
+From 4383313ffa48e3cdd91b1ace8985457824940f6c Mon Sep 17 00:00:00 2001
+From: Paul Philippov <paul@themactep.com>
+Date: Tue, 1 Dec 2026 02:20:29 -0500
+Subject: [PATCH] mac80211: free the HW token of a pending TX BA session on
+ teardown
+
+ieee80211_start_tx_ba_session() allocates a device-wide aggregation
+token, stores it in the new tid_ampdu_tx and parks the session in
+sta->ampdu_mlme.tid_start_tx[tid], relying on ieee80211_ba_session_work()
+to move it to tid_tx[tid].
+
+All teardown paths set WLAN_STA_BLOCK_BA before calling
+ieee80211_sta_tear_down_BA_sessions(), so the queued work either is
+cancelled or returns early without moving the session. The teardown then
+calls ___ieee80211_stop_tx_ba_session(), which only looks at tid_tx[tid]
+and returns -ENOENT for the still-parked session. The tid_ampdu_tx and
+its entry in local->tx_aggr_map are leaked.
+
+tx_aggr_map is per device, so after enough leaked tokens
+ieee80211_tx_ba_alloc_hw_token() returns -1 and no A-MPDU can be started
+again until the module is reloaded.
+
+Detach tid_start_tx[tid] under ampdu_mlme.mtx and sta->lock, free its
+token, purge its pending queue and release it. Also free the token in the
+duplicate-session branch of ieee80211_ba_session_work(), which dropped the
+pending tid_ampdu_tx without releasing its token.
+
+This is the local port of gtxaspec/atbm-wifi#15 and keeps the changes in
+ht.c only, so a single patch applies to every atbm-wifi revision pinned by
+the multi-version wifi-atbm6132u package (agg-tx.c differs in line endings
+between those revisions).
+
+Reported-by: gillenoarbe <gillenoarbe@users.noreply.github.com>
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+ hal_apollo/mac80211/ht.c | 50 ++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 48 insertions(+), 2 deletions(-)
+
+diff --git a/hal_apollo/mac80211/ht.c b/hal_apollo/mac80211/ht.c
+index 6a1f8d8..0470283 100644
+--- a/hal_apollo/mac80211/ht.c
++++ b/hal_apollo/mac80211/ht.c
+@@ -139,6 +139,50 @@ void ieee80211_ht_cap_to_sta_channel_type(struct sta_info *sta)
+ 		atbm_printk_always("[%pM]:20M channel\n",sta->sta.addr);
+ 	}
+ }
++
++#ifdef CONFIG_ATBM_DRIVER_PROCESS_BA
++static void ieee80211_free_tx_ba_hw_token(struct ieee80211_local *local, int token)
++{
++	spin_lock_bh(&local->aggr_lock);
++
++	if (!ieee80211_hw_setup_ba(&local->hw) &&
++	    token >= 0 && token < local->hw.max_hw_support_tx_aggs)
++		__clear_bit(token, local->tx_aggr_map);
++
++	spin_unlock_bh(&local->aggr_lock);
++}
++
++/*
++ * Release a TX BA session that was requested but never moved out of
++ * tid_start_tx[] by ieee80211_ba_session_work() (for example because the
++ * work was cancelled on teardown). Its hardware aggregation token belongs
++ * to the device, not the station, so it must be freed here or it is lost
++ * until the module is reloaded.
++ */
++static void ieee80211_free_pending_tx_ba_session(struct sta_info *sta, int tid)
++{
++	struct tid_ampdu_tx *tid_tx;
++
++	mutex_lock(&sta->ampdu_mlme.mtx);
++	spin_lock_bh(&sta->lock);
++
++	tid_tx = sta->ampdu_mlme.tid_start_tx[tid];
++	if (tid_tx) {
++		sta->ampdu_mlme.tid_start_tx[tid] = NULL;
++		ieee80211_free_tx_ba_hw_token(sta->local, tid_tx->hw_token);
++	}
++
++	spin_unlock_bh(&sta->lock);
++	mutex_unlock(&sta->ampdu_mlme.mtx);
++
++	if (!tid_tx)
++		return;
++
++	atbm_skb_queue_purge(&tid_tx->pending);
++	atbm_kfree(tid_tx);
++}
++#endif
++
+ void ieee80211_sta_tear_down_BA_sessions(struct sta_info *sta, bool tx)
+ {
+ 	int i;
+@@ -147,6 +191,7 @@ void ieee80211_sta_tear_down_BA_sessions(struct sta_info *sta, bool tx)
+ 
+ 	for (i = 0; i <  STA_TID_NUM; i++) {
+ #ifdef CONFIG_ATBM_DRIVER_PROCESS_BA
++		ieee80211_free_pending_tx_ba_session(sta, i);
+ 		__ieee80211_stop_tx_ba_session(sta, i, WLAN_BACK_INITIATOR, tx);
+ #endif
+ 		__ieee80211_stop_rx_ba_session(sta, i, WLAN_BACK_RECIPIENT,
+@@ -195,9 +240,10 @@ void ieee80211_ba_session_work(struct atbm_work_struct *work)
+ 
+ 			sta->ampdu_mlme.tid_start_tx[tid] = NULL;
+ 			/* could there be a race? */
+-			if (sta->ampdu_mlme.tid_tx[tid])
++			if (sta->ampdu_mlme.tid_tx[tid]) {
++				ieee80211_free_tx_ba_hw_token(sta->local, tid_tx->hw_token);
+ 				atbm_kfree(tid_tx);
+-			else
++			} else
+ 				ieee80211_assign_tid_tx(sta, tid, tid_tx);
+ 			spin_unlock_bh(&sta->lock);
+ 
+-- 
+2.55.0
+
