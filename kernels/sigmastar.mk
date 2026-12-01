@@ -24,10 +24,11 @@ ifeq ($(KERNEL_VERSION),5.10)
 
 # Linux 5.10.61 with the Infinity6C BSP applied as one patch, and the fixes
 # OpenIPC made to it after that: a vanilla 5.10.61 root, the BSP patch as the
-# second commit, then OpenIPC's seven fixes (nine commits in all). Unlike the MI 2.x families this is vanilla plus a
-# BSP patch rather than a vendor tree. See sigmastar-sdk's infinity6c/PROVENANCE
-# -- that BSP is NOT the one release_0907's modules were built against, and the
-# pairing is argued there rather than assumed.
+# second commit, then OpenIPC's seven fixes (nine commits in all). Unlike the
+# MI 2.x families this is vanilla plus a BSP patch rather than a vendor tree.
+# See sigmastar-sdk's infinity6c/PROVENANCE -- that BSP is NOT the one
+# release_0907's modules were built against, and the pairing is argued there
+# rather than assumed.
 ifeq ($(SOC_FAMILY),infinity6c)
 KERNEL_BRANCH := main
 KERNEL_HASH   := d17f67f1f90259dab41b6b6abb28fb64348d83e9

@@ -27,8 +27,8 @@ SOC_UBOOT_BIN := u-boot-$(SOC_MODEL)-nor.bin
 
 # The kernel (5.10, pinned) is named in kernels/sigmastar.mk, not here.
 
-# The vendor build the prebuilt halves come from -- see infinity6e.mk for why
-# this lives here rather than in either package.
+# The vendor build the prebuilt halves come from. It lives here rather than in
+# either package so the two cannot be pinned to different vendor builds.
 #
 # 1230 is 2024-12-30, harvested from this board's own shipped firmware, and is
 # the only drop proven to stream on it. 0907 is 2022-09-07 from the vendor
