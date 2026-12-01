@@ -1,7 +1,7 @@
 INGENIC_SDK_SITE_METHOD = git
 INGENIC_SDK_SITE = https://github.com/thingino/ingenic-sdk
 INGENIC_SDK_SITE_BRANCH = main
-INGENIC_SDK_VERSION = 9fcbf4041873493cd98f4e4e941ea0d157274a2b
+INGENIC_SDK_VERSION = d12030890f53f509fcd845b3068f4892ed3d591c
 
 INGENIC_SDK_LICENSE = GPL-2.0+
 INGENIC_SDK_LICENSE_FILES = LICENSE
@@ -41,6 +41,16 @@ INGENIC_SDK_COMPONENTS = \
 # The SDK keeps one tree, 7.x, for every mainline 7 release.
 ifeq ($(KERNEL_VERSION_7),y)
 INGENIC_SDK_KERNEL_VERSION = 7.x
+# The A1's display, decoder, HDMI audio and AIP modules build by default; they
+# follow the same switches that pick their load lines.
+ifeq ($(SOC_FAMILY)$(KERNEL_VERSION_7),a1y)
+INGENIC_SDK_COMPONENTS += \
+	CONFIG_INGENIC_VO=$(if $(BR2_THINGINO_VIDEO_OUT),y,n) \
+	CONFIG_INGENIC_FB=$(if $(BR2_THINGINO_VIDEO_OUT),y,n) \
+	CONFIG_INGENIC_VDEC=$(if $(BR2_THINGINO_VDEC),y,n) \
+	CONFIG_INGENIC_HDMI_AUDIO=$(if $(BR2_THINGINO_HDMI_AUDIO),y,n) \
+	CONFIG_INGENIC_AIP=$(if $(BR2_THINGINO_AIP),y,n)
+endif
 else
 INGENIC_SDK_KERNEL_VERSION = $(KERNEL_VERSION)
 endif
@@ -328,6 +338,11 @@ define GENERATE_MODULE_LOADER_7X
 
 	if [ "$(BR2_INGENIC_SDK_TNPU)" = "y" ]; then \
 		echo "tnpu" > $(TARGET_DIR)/etc/modules.d/07-tnpu; \
+	fi
+
+	if [ "$(SOC_FAMILY)" = "a1" ]; then \
+		echo "soc-vpu-a1" > $(TARGET_DIR)/etc/modules.d/10-vpu; \
+		echo "ipu-a1" > $(TARGET_DIR)/etc/modules.d/12-ipu; \
 	fi
 
 	if [ "$(BR2_THINGINO_DEV_CAMERA)" = "y" ]; then \
