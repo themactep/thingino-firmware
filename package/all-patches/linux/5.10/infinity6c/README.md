@@ -1,8 +1,9 @@
 # Kernel patches — Infinity6C
 
-`core-sigmastar.fragment` sets `BR2_LINUX_KERNEL_PATCH` to this directory for
-every SigmaStar family, so it has to exist even when empty: `linux.mk` errors on
-a path that is neither a file nor a directory.
+The kernel fragments point `BR2_LINUX_KERNEL_PATCH` at
+`package/all-patches/linux/$(KERNEL_VERSION)` and its `$(SOC_FAMILY)` subdirectory,
+which is this one: the same place every other kernel's patches live. The version
+directory carries no patches of its own for 5.10.
 
 ## Board device trees
 
