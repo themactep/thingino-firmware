@@ -33,6 +33,7 @@ PORTAL_CONF="/run/$DAEMON_SHORT.portal.conf"
 
 PORTAL_MODE_FLAG="/run/portal_mode"
 PORTAL_PENDING_FLAG="/run/portal_pending"
+WLAN_WAIT_FLAG="/run/wlan_wait"
 PORTAL_CNET=172.16.0
 PORTAL_IP=${PORTAL_CNET}.1
 
@@ -434,13 +435,19 @@ start() {
 
 	echo -c 15 "Starting WPA Supplicant"
 
-	# Interface is not present
-	if iface_exists "$IFACE"; then
-		echo "Found $IFACE interface"
-	else
-		echo "Wireless interface $IFACE not found" >&2
-		exit 1
+	# The radio can still be booting its firmware. Record that the boot
+	# pass could not start it; the wlan0 mdev rule starts us again when
+	# the interface appears.
+	if ! iface_exists "$IFACE"; then
+		touch "$WLAN_WAIT_FLAG"
+		# A netdev can appear between the check and the flag write.
+		if ! iface_exists "$IFACE"; then
+			echo "Wireless interface $IFACE not found" >&2
+			exit 1
+		fi
 	fi
+	rm -f "$WLAN_WAIT_FLAG"
+	echo "Found $IFACE interface"
 
 	# Interface is present but disabled
 	if grep -q "^#auto $IFACE" $WLAN_INT_FILE; then

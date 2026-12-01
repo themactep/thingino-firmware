@@ -190,6 +190,21 @@ define WIFI_INSTALL_TARGET_CMDS
 		--output $(TARGET_DIR)/etc/init.d/S36wireless $(WIFI_TEMPLATE_VARS)
 	chmod 0755 $(TARGET_DIR)/etc/init.d/S36wireless
 
+	# USB/PCIe radios enumerate on their own before the streamer starts.
+	# Load the driver in the early module phase so the radio boots its
+	# firmware while the ISP is still idle; under the running pipeline its
+	# loader loses the bus and loops.
+	if [ -n "$(filter usb pcie,$(WIFI_INTERFACE))" ] && \
+	   [ -n "$(WLAN_MODULE_NAME)" ]; then \
+		$(INSTALL) -d $(TARGET_DIR)/etc/modules.d; \
+		echo "$(WLAN_MODULE_NAME) $(WLAN_MODULE_OPTS)" > \
+			$(TARGET_DIR)/etc/modules.d/05-wifi; \
+	fi
+
+	# mdev starts the wireless stack when wlan0 appears after boot
+	$(INSTALL) -D -m 0755 $(WIFI_PKGDIR)/files/wlan0.mdev \
+		$(TARGET_DIR)/usr/lib/mdev/wlan0
+
 	# WPA supplicant script (runs before network, so DHCP can get a lease)
 	sed -e 's,@WLAN_STA_NETDEV@,$(WIFI_STA_NETDEV),g' \
 		-e 's,@WLAN_AP_NETDEV@,$(WIFI_AP_NETDEV),g' \
