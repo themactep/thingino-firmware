@@ -12,4 +12,4 @@ config BR2_PACKAGE_SIGMASTAR_LIB
 	  Normally selected by sigmastar-sdk rather than chosen directly;
 	  neither half of the vendor stack is useful alone.
 
-	  https://github.com/johnchia/sigmastar-lib
+	  https://github.com/thingino/sigmastar-lib

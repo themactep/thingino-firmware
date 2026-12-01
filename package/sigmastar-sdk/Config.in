@@ -11,7 +11,7 @@ config BR2_PACKAGE_SIGMASTAR_SDK
 	  the configured Infinity family, the ISP tuning blobs and the VENC
 	  firmware.
 
-	  The vendor modules are prebuilt against Linux 4.9.84, which is why
+	  The vendor modules are prebuilt against Linux 5.10.61, which is why
 	  this board pins that kernel: insmod checks vermagic and a mismatch
 	  is fatal. The sensor drivers are compiled here and have no such
 	  constraint; one is chosen at runtime by load_sigmastar from the
@@ -20,7 +20,7 @@ config BR2_PACKAGE_SIGMASTAR_SDK
 	  Selects sigmastar-lib, which carries the MI userspace libraries
 	  the Raptor HAL dlopens. Neither half is useful alone.
 
-	  https://github.com/johnchia/sigmastar-sdk
+	  https://github.com/thingino/sigmastar-sdk
 
 config BR2_PACKAGE_SIGMASTAR_SDK_SDCARD
 	bool "microSD slot"

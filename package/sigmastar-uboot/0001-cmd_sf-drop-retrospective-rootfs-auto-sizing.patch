@@ -27,6 +27,8 @@ the function.
 This is OpenIPC-specific code. Mainline U-Boot and SigmaStar's vendor tree
 have no equivalent, so nothing upstream of this fork depends on it.
 
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
 --- a/common/cmd_sf.c
 +++ b/common/cmd_sf.c
 @@ -171,32 +171,6 @@
