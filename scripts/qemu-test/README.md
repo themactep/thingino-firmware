@@ -40,7 +40,18 @@ For development rather than a suite run, `scripts/qemu-dev`
 (`qemutest/dev.py`) keeps an image running in the background and drives
 it one command at a time: shell commands over SSH or the serial console,
 file copies, the boot log, reboots, U-Boot. See
-[`docs/dev/qemu.md`](../../docs/dev/qemu.md).
+[`docs/dev/qemu.md`](../../docs/dev/qemu.md). It is also where a real
+camera's image gets its own Wi-Fi chip (`--wifi`) and an SD card
+(`--sd`; QEMU wires the slot's card-detect switch itself from
+ingenic-0.7.36 on); the suites here put no card in.
+
+`make-pin-tables.py INGENIC_DOCS_DIR [SOC ...]` writes
+`qemutest/pins/<soc>.json`, the pin function names `qemu-dev gpio`
+shows, from the ingenic-docs repository. The function numbers a
+datasheet leaves out come from its `KERNEL` table: what the vendor
+kernels select and, for the T21's and T30's PWM pads, what was measured
+on the chips, which is also what QEMU has from ingenic-0.7.36 on (the
+T21's PWM6 is PC15's function 1).
 
 Requirements: `dnsmasq` and `tcpdump` installed, `npm ci` in this
 directory plus `npx playwright install chromium` for the browser tests,
