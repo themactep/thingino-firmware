@@ -63,13 +63,16 @@ prompt_ip_address() {
 	printf '%s\n' "$new_ip" > "$ip_memo_file"
 }
 
+red=$'\e[31m'
+reset=$'\e[0m'
+
 # Check if there's a previous selection
 if [ -f "$memo_file" ]; then
 	prev_camera=$(cat "$memo_file")
 	if [ -n "$prev_camera" ] && [ -d "$cameras_dir/$prev_camera" ]; then
 		echo "" >&2
-		echo "Previously selected: $prev_camera" >&2
-		read -r -n 1 -s -p "Use this camera? [Y/n]: " use_prev >&2
+		printf '%s\n' "${red}Previously selected: $prev_camera${reset}" >&2
+		read -r -n 1 -s -p "${red}Use this camera? [Y/n]: ${reset}" use_prev >&2
 		echo "" >&2
 		if [ -z "$use_prev" ] || [ "$use_prev" = "y" ] || [ "$use_prev" = "Y" ]; then
 			selected_camera="$prev_camera"
