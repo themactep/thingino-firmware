@@ -31,10 +31,21 @@ if [ ! -f "/rom/$file" ]; then
 	exit 1
 fi
 
-# The runtime thingino.json is generated from the image file and the user
-# delta; restoring it means dropping the delta.
+# thingino.json is layered; restoring it means dropping the user delta and
+# any legacy overlay copy. The image core stays in /rom.
 if [ "$file" = "/etc/thingino.json" ]; then
-	rm -f /etc/thingino.user.json
+	if command -v jct >/dev/null 2>&1; then
+		jct /etc/thingino.json restore >/dev/null 2>&1 || true
+	else
+		rm -f /etc/thingino.user.json /overlay/etc/thingino.json \
+			/overlay/etc/.thingino.merged
+		[ -x /usr/sbin/thingino-config ] &&
+			/usr/sbin/thingino-config refresh >/dev/null 2>&1
+	fi
+	printf 'Status: 302 Found\n'
+	printf 'Connection: close\n'
+	printf 'Location: %s?success=%s\n\n' "$referer" "$(echo "File $file restored from ROM." | sed 's/ /%20/g')"
+	exit 0
 fi
 
 # Restore file from ROM
