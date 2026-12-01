@@ -221,7 +221,7 @@ Thingino uses a layered configuration system:
 4. **Local overrides**:
    - `user/common/local.fragment` - Local Buildroot config additions
    - `user/common/local.uenv.txt` - Local U-Boot environment
-   - `user/common/thingino.json` - Layered `/etc/thingino.json` additions and overrides
+   - `user/common/thingino.user.json` - Layered `/etc/thingino.json` additions and overrides
    - `local.mk` - Local Makefile overrides
 
 ### Configuration Targets
