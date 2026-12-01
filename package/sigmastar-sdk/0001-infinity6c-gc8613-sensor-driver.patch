@@ -11,6 +11,7 @@ before fe5d953), which sigmastar-sensor-headers supplies.
 License: GPL-2.0. The skeleton was started from SigmaStar's gc4653 driver;
 the file header records the derivation.
 
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
 ---
 diff --git a/infinity6c/sensor-src/sensor_gc8613_mipi.c b/infinity6c/sensor-src/sensor_gc8613_mipi.c
 new file mode 100644

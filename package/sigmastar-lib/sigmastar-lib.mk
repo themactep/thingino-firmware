@@ -21,8 +21,9 @@ SIGMASTAR_LIB_SITE_METHOD = git
 SIGMASTAR_LIB_SITE = https://github.com/thingino/sigmastar-lib
 SIGMASTAR_LIB_SITE_BRANCH = main
 SIGMASTAR_LIB_VERSION = 8f45f644487606554a82be011cc304e46948461e
-SIGMASTAR_LIB_LICENSE = PROPRIETARY
-SIGMASTAR_LIB_REDISTRIBUTE = NO
+# The repository's own packaging is MIT; the prebuilt libraries in it are
+# SigmaStar's and carry no public licence.
+SIGMASTAR_LIB_LICENSE = MIT (repository packaging), PROPRIETARY (prebuilt SigmaStar MI libraries)
 
 # Same shape as ingenic-lib.mk resolves: family, content type, then release,
 # C library and toolchain version. A second family, release or libc is a
@@ -32,8 +33,8 @@ SIGMASTAR_LIB_REDISTRIBUTE = NO
 # sigmastar-sdk reads them for its kernel modules. They describe the *vendor's*
 # build, not ours -- these libraries were compiled with GCC 9.1.0 against glibc
 # long before this tree's toolchain existed, and the path has to name what is in
-# the repo. The vendor names a drop by its build date, so 0607 is 2022-06-07,
-# read from the stamp the libraries carry rather than inferred:
+# the repo. The vendor names a drop by its build date, so 1230 is a 30 December
+# build, read from the stamp the libraries carry rather than inferred:
 #
 #   strings libmi_sys.so | grep 'Sigmastar Module'
 #

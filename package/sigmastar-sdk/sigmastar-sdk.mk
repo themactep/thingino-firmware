@@ -21,12 +21,12 @@ SIGMASTAR_SDK_SITE_METHOD = git
 SIGMASTAR_SDK_SITE = https://github.com/thingino/sigmastar-sdk
 SIGMASTAR_SDK_SITE_BRANCH = main
 SIGMASTAR_SDK_VERSION = 00e83259e3128793aa24639f2c56e787167e15af
-# The SigmaStar sensor drivers are not GPL: SigmaStar marks their sources
-# confidential, and drv_sensor_common.h builds them as
-# MODULE_LICENSE("Proprietary"). sensor_config.c declares MODULE_LICENSE("GPL");
-# the GC8613 driver is ours (0001), GPL-2.0.
-SIGMASTAR_SDK_LICENSE = PROPRIETARY (mi modules, SigmaStar sensor drivers), GPL-2.0+ (sensor_config.c), GPL-2.0 (sensor_gc8613_mipi.c)
-SIGMASTAR_SDK_REDISTRIBUTE = NO
+# The repository is GPL-2.0+ for its own packaging and for sensor_config.c
+# (MODULE_LICENSE("GPL")). The prebuilt MI modules and the SigmaStar sensor
+# drivers in it are SigmaStar's: drv_sensor_common.h builds the drivers as
+# MODULE_LICENSE("Proprietary"), and no public licence covers either. The
+# GC8613 and SC438HAI drivers (0001, 0002) are ours, GPL-2.0.
+SIGMASTAR_SDK_LICENSE = GPL-2.0+ (repository packaging, sensor_config.c), GPL-2.0 (sensor_gc8613_mipi.c, sensor_sc438hai_mipi.c), PROPRIETARY (prebuilt MI modules, SigmaStar sensor drivers)
 
 SIGMASTAR_SDK_DEPENDENCIES = linux
 

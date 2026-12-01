@@ -8,41 +8,43 @@ from the live unit (/proc/mi_sensor: 2-lane, mirror+flip). Exposure (whole
 lines) and the gain map follow the vendor module. Load chmap=1.
 
 License: GPL-2.0.
+
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
 ---
 diff --git a/infinity6c/sensor-src/sensor_sc438hai_mipi.c b/infinity6c/sensor-src/sensor_sc438hai_mipi.c
 new file mode 100644
-index 0000000..2222222
+index 0000000..d59c38e
 --- /dev/null
 +++ b/infinity6c/sensor-src/sensor_sc438hai_mipi.c
 @@ -0,0 +1,1748 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
-+ * sensor_sc438hai_mipi.c - SmartSens SC438HAI (2688x1520 10-bit MIPI) for
-+ * SigmaStar Infinity6C, ms_cus_sensor framework (drop-1230 headers).
-+ *
-+ * DRAFT 2026-11-13, AE path reworked 2026-11-15. The framework glue comes from
-+ * the fork's sensor_sc450ai_mipi.c; the chip-ID, the 225-register init table
-+ * and now the exposure, VTS and gain register scheme follow the vendor
-+ * sc438hai_2lane.ko (unstripped); see
++ * sensor_sc438hai_mipi.c - SmartSens SC438HAI (2688x1520 10-bit MIPI, 2 lanes) for SigmaStar Infinity6C,
++ * ms_cus_sensor framework (drop-1230 headers). The framework glue comes from
++ * sensor_sc450ai_mipi.c; the chip ID, the 225-register init table and the
++ * exposure, VTS and gain register scheme follow the vendor sc438hai_2lane.ko.
 + * Load chmap=1.
 + *
-+ * Ported from the vendor .ko (2026-11-15), not yet run on a unit:
-+ *  - exposure in whole lines (0x3e00-0x3e02 = lines << 4), min 2 lines, max
-+ *    VTS - 8, the frame stretched to lines + 8 beyond that (the sc450ai code
-+ *    wrote half lines, i.e. twice the AE's exposure on this sensor);
-+ *  - VTS written to 0x320e/0x320f only (no sc450ai 0x3800/0x3368-0x336b);
-+ *  - gain: 0x3e08 coarse {00,01,80,81,83,87,8f} with bit 7 = DCG (x2.53),
-+ *    0x3e09 fine 0x20-0x3f (1/32 steps), 0x3e06/0x3e07 digital; capped at
-+ *    128x as the OEM ISP config does (the .ko itself allows 1255x);
-+ *  - one linear mode, 2688x1520 at 3-30 fps (VTS 1600, 20833 ns a line); the
-+ *    fake 60 fps mode is gone and the HDR planes are no longer registered.
++ * Run on a Tapo C120 (SSC377, 64 MB) since 2026-11-21: it streams 2688x1520
++ * linear with the main (1920x1080) and sub (640x360) channels on top, and
++ * orientation (mirror+flip) is applied at the sensor. Exposure is in whole
++ * lines (0x3e00-0x3e02 = lines << 4), min 2 lines, max VTS - 8, the frame
++ * stretched to lines + 8 beyond that; VTS goes to 0x320e/0x320f only; gain is
++ * 0x3e08 coarse {00,01,80,81,83,87,8f} with bit 7 = DCG (x2.53), 0x3e09 fine
++ * 0x20-0x3f (1/32 steps) and 0x3e06/0x3e07 digital, capped at 128x as the OEM
++ * ISP config does (the .ko itself allows 1255x). One linear mode, 3-30 fps
++ * (VTS 1600, 20833 ns a line).
 + *
-+ * BENCH TODO, still unverified: the gain map on a unit (monotonic brightness
-+ * through 2x, 2.53x and each coarse step; the effect of 0x3e08 = 0x00 against
-+ * the .ko's power-on default 0x03); that a whole-line exposure of VTS - 8 is
-+ * clean; rounding to the nearest line (the .ko truncates); the HDR code below
-+ * is still the sc450ai placeholder (the .ko's HDR is VTS 3200, 10417 ns,
-+ * short max 196) and must not be registered until it is ported.
++ * Known limits:
++ *  - the driver leaves the MI_SNR plane's sensor name empty, so a HAL that
++ *    resolves the ISP tuning file from that name finds none (the HAL falls
++ *    back to the installed sensor model file);
++ *  - not verified on the unit: the gain map (monotonic brightness through 2x,
++ *    2.53x and each coarse step; 0x3e08 = 0x00 against the .ko's power-on
++ *    default 0x03), that an exposure of VTS - 8 is clean, and rounding to the
++ *    nearest line (the .ko truncates);
++ *  - the HDR code below is still the sc450ai placeholder (the .ko's HDR is VTS
++ *    3200, 10417 ns, short max 196) and its planes are not registered.
 + *
 + * License: GPL-2.0 (framework). SmartSens register values are hardware facts.
 + */
