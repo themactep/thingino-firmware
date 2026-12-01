@@ -15,11 +15,18 @@
 #
 set -eu
 
-: "${TARGET_DIR:=$1}"
+TARGET_DIR="${TARGET_DIR:-${1:-}}"
+if [ -z "$TARGET_DIR" ]; then
+	echo "board/sigmastar/post-build.sh: no target directory (TARGET_DIR is unset and no argument was given)" >&2
+	exit 1
+fi
 SRC="${BR2_EXTERNAL_THINGINO_PATH:-${BR2_EXTERNAL:?}}/board/sigmastar/overlay/etc/fw_env.config"
 
 cp "$SRC" "$TARGET_DIR/etc/fw_env.config"
-grep -q '^/etc/fw_env\.dat ' "$TARGET_DIR/etc/fw_env.config"
+if ! grep -q '^/etc/fw_env\.dat ' "$TARGET_DIR/etc/fw_env.config"; then
+	echo "board/sigmastar/post-build.sh: $SRC has no /etc/fw_env.dat line" >&2
+	exit 1
+fi
 if grep -q '^/dev/' "$TARGET_DIR/etc/fw_env.config"; then
 	echo "board/sigmastar/post-build.sh: fw_env.config names a device" >&2
 	exit 1

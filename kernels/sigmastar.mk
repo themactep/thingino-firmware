@@ -23,8 +23,8 @@ endif
 ifeq ($(KERNEL_VERSION),5.10)
 
 # Linux 5.10.61 with the Infinity6C BSP applied as one patch, and the fixes
-# OpenIPC made to it after that: nine commits from a vanilla 5.10.61 root, the
-# BSP patch being the second. Unlike the MI 2.x families this is vanilla plus a
+# OpenIPC made to it after that: a vanilla 5.10.61 root, the BSP patch as the
+# second commit, then OpenIPC's seven fixes (nine commits in all). Unlike the MI 2.x families this is vanilla plus a
 # BSP patch rather than a vendor tree. See sigmastar-sdk's infinity6c/PROVENANCE
 # -- that BSP is NOT the one release_0907's modules were built against, and the
 # pairing is argued there rather than assumed.

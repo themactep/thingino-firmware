@@ -51,6 +51,22 @@
 # ${memlx}/${memsz} rather than literals because the bootloader sets those from
 # the RAM size it detects at runtime (the family's chip.c), so one image serves
 # every DRAM population of this SoC.
+#
+# WHICH TABLE WINS. The partition table Linux uses is the one in the kernel's
+# command line, and every camera's kernel config fragment (the profile PRs) sets
+# CONFIG_CMDLINE with CONFIG_CMDLINE_FORCE=y: the bootloader's ${bootargs}, this
+# table included, never reaches the kernel on any board. So:
+#
+#   - MC-A85, JL12D2, N803, YMF46D keep their OEM U-Boot and never load
+#     u-boot-env.bin. Linux's table is the fixed one in the fragment, and the
+#     table computed here is informational: it is not written to a board.
+#   - The Tapo C120 runs this tree's U-Boot (sigmastar-uboot) with the
+#     environment written here. U-Boot reads the kernel at kernaddr/kernsize
+#     from it, and the full firmware image is laid out by it; Linux still takes
+#     its table from the fragment. The two name the same five partitions at the
+#     same offsets today (the computed one adds "all", which sysupgrade needs
+#     and the fragment's table lacks); a uImage that outgrew the fragment's
+#     2 MiB kernel partition would move the rootfs offset here and not there.
 
 set -eu
 
@@ -59,10 +75,19 @@ BINARIES_DIR="$1"
 # specific: the flash size comes from the camera defconfig, the two fixed
 # partitions are properties of the bootloader, and the rest is sized to the
 # images actually built.
-IMAGE_NAME="${SOC_MODEL:-sigmastar}_${OPENIPC_VARIANT:-image}"
+IMAGE_NAME="${CAMERA:-${SOC_MODEL:-sigmastar}}"
 
 ALIGN=65536
-FLASH_KB=$((${FLASH_SIZE_MB:-16} * 1024))
+# thingino.mk exports FLASH_SIZE_MB from the defconfig and falls back to 8 when
+# it is unset, so a fallback here would never run; check the value instead.
+case "${FLASH_SIZE_MB:-}" in
+	8 | 16 | 32) ;;
+	*)
+		echo "ERROR: $IMAGE_NAME FLASH_SIZE_MB is '${FLASH_SIZE_MB:-}', expected 8, 16 or 32." >&2
+		exit 1
+		;;
+esac
+FLASH_KB=$((FLASH_SIZE_MB * 1024))
 BOOT_KB=256
 ENV_KB=64
 
@@ -197,8 +222,13 @@ UENV_TXT="$BINARIES_DIR/uenv.txt"
 # checks. A plain text file written to mtd1 would be rejected as corrupt and
 # silently replaced by the compiled-in defaults, which still carry the OEM
 # table -- a failure that looks like the new table never having been written.
+# Only a build that has this tree's bootloader (sigmastar-uboot, which brings
+# host-uboot-tools) has an environment to flash. The OEM-U-Boot boards never
+# load u-boot-env.bin, so it is not made for them and mkenvimage is not needed.
 MKENVIMAGE="${HOST_DIR:-}/bin/mkenvimage"
-if [ -x "$MKENVIMAGE" ]; then
+if [ -z "$BOOT_BIN" ]; then
+	echo "$IMAGE_NAME no sigmastar-uboot in this build: u-boot-env.bin not made (the table above is informational)."
+elif [ -x "$MKENVIMAGE" ]; then
 	"$MKENVIMAGE" -s $((ENV_KB * 1024)) -o "$BINARIES_DIR/u-boot-env.bin" "$UENV_TXT"
 	# mkenvimage pads to exactly -s, so this is an assertion that the tool did
 	# what was asked, not a headroom measurement. A short image would be read
