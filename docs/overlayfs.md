@@ -41,9 +41,11 @@ the data.jffs2 partition image, which serves as the overlayfs upperdir covering 
 
 The Thingino config uses the same split. `/rom/etc/thingino.json` is the
 image file, `/etc/thingino.user.json` is the writable delta, and
-`/etc/thingino.json` is a merged view regenerated at boot and after writes.
-`jct` routes writes to the user file, so a full overlay copy of the image
-config never forms.
+`/etc/thingino.json` is a working view built in tmpfs and bind-mounted over
+the overlay path. The overlay copy is never edited or removed. `jct` routes
+writes to the user file, so a full overlay copy of the image config never
+forms. `jct /etc/thingino.json restore` is intercepted: it clears the delta
+and rebuilds the tmpfs view instead of unlinking the overlay file.
 
 ### Size limits
 
