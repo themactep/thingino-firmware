@@ -295,7 +295,7 @@ define GENERATE_MODULE_LOADER
 	fi
 
 	if [ "$(BR2_INGENIC_SDK_MPSYS)" = "y" ]; then \
-		echo "mpsys-driver" >> $(TARGET_DIR)/etc/modules.d/06-mpsys; \
+		echo "mpsys-driver" > $(TARGET_DIR)/etc/modules.d/06-mpsys; \
 	fi
 
 	if [ "$(KERNEL_VERSION_7)" != "y" ]; then \

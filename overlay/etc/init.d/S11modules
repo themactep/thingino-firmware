@@ -9,6 +9,10 @@ load_modules() {
 		case "$module" in
 			"" | "#"*) continue ;;
 		esac
+		# mpsys_driver needs an nmem= bootarg, which can change on the device.
+		if [ "$module" = "mpsys-driver" ] && ! grep -q "nmem=[^ ]" /proc/cmdline; then
+			continue
+		fi
 		echo -c 240 -e "- Loading $module $args"
 		modprobe $module $args
 	done <$file
