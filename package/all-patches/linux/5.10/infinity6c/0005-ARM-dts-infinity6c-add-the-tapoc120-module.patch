@@ -1,0 +1,92 @@
+From: Andy <andylee77@users.noreply.github.com>
+Subject: [PATCH] ARM: dts: infinity6c: add the TP-Link Tapo C120 module
+
+Decoded from the C120's OEM device tree, which this kernel
+does not expose in sysfs (CONFIG_SS_DTB builds it in): extracted from the stock
+kernel uImage (mtd5), XZ-decompressed, FDT at kernel offset 3351696, 35317 bytes.
+Full decompile of the OEM device tree.
+
+The C120 is a fixed indoor cam: SC438HAI (MIPI), 16 MB NOR, 64 MB DDR, Wi-Fi
+only (RTL8188FTV on internal USB -> rtl8188fu), a microSD slot, no PTZ/FUART and
+no Ethernet. So this board node is simpler than the JL12D2's: sensor sr0, I2C1,
+microSD, and nothing else. OEM kernel model string: "INFINITY6C SSC027A-S01A".
+
+About the node:
+  - The padmux is the OEM numeric schematic verbatim, as triplets
+    <pad pinmux puse>; it is not written with the PAD_*/PINMUX_FOR_*/
+    MDRV_PUSE_* names the sibling boards use.
+  - csi_sr0_lane_num is the OEM's 4, the PHY's maximum. The SC438HAI drives 2
+    lanes (the vendor module is "sc438hai_2lane") and its driver loads with
+    lane_num=2.
+  - The vendor isp config names GPIO 81 for the IR-cut. It is driven in
+    software by ric/raptor, so it is not a padmux function here; there is no
+    IR LED (ir_led_gpio_num=999).
+
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
+--- /dev/null
++++ b/arch/arm/boot/dts/infinity6c-ssc377-tapoc120.dts
+@@ -0,0 +1,63 @@
++/*
++ * infinity6c-ssc377-tapoc120.dts - TP-Link Tapo C120 (SSC027A-S01A reference,
++ * die marked SSC375 == a 64 MB Maruko Infinity6C, built as ssc377) + SmartSens
++ * SC438HAI (MIPI), 16 MB SPI NOR, 64 MB DDR. Wi-Fi only (RTL8188FTV on internal
++ * USB), one microSD slot, no PTZ and no Ethernet.
++ *
++ * This program is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2, as published by
++ * the Free Software Foundation.
++ *
++ * Values below are the C120's own OEM device tree (stock kernel dump). The
++ * sensor sr0 block (csi/vif) and the padmux are copied from it; the SSC027D
++ * base's eval-board defaults are overridden here. See the patch header for the
++ * open items to confirm on the bench.
++ */
++
++#include "infinity6c-ssc027d-s01a.dts"
++
++/ {
++	model = "TP-Link Tapo C120 (SSC377 + SC438HAI)";
++
++	soc {
++		/* OEM padmux, numeric (from c120-oem.dts). Triplets <pad pinmux puse>.
++		 * The leading header triplet is <GPIO_NR 0xffff MDRV_PUSE_NA> — the OEM
++		 * shipped 0x52 (82) there, but on infinity6c GPIO_NR=86=0x56 (the
++		 * out-of-range sentinel the thingino uImage padmux validator skips).
++		 * 82 is a REAL pad index, so the validator rejected it as "PAD INDEX: 82
++		 * PAD/MODE unmatch" -> corrected 0x52 -> 0x56. All other pads are <=0x3b.
++		 *   0x0e 0x42 0x70101   pad 14  (sensor/ctrl, not identified)
++		 *   0x3a 0x0e 0x50101   I2C1 SCL (pad 58)
++		 *   0x3b 0x0e 0x50102   I2C1 SDA (pad 59)
++		 *   0x12..0x14 0x30 0x201xx  SDIO1 D0-D3/CLK/CMD
++		 *   0x2d 0x00 0x20101   SDIO1 PWR  (PAD_FUART_RTS, as on the JL12D2)
++		 *   0x16 0x31 0x20102   SDIO1 CDZ  (PAD_PM_SD_CDZ)
++		 */
++		padmux {
++			schematic = <0x56 0xffff 0x00 0x0e 0x42 0x70101 0x3a 0x0e 0x50101 0x3b 0x0e 0x50102 0x12 0x30 0x20106 0x11 0x30 0x20105 0x0f 0x30 0x20103 0x10 0x30 0x20104 0x14 0x30 0x20108 0x13 0x30 0x20107 0x2d 0x00 0x20101 0x16 0x31 0x20102>;
++			status = "ok";
++		};
++
++		/* One microSD slot on SDIO IP 1 (OEM: slotnum 1, ip/pad order 1). */
++		sdmmc {
++			slotnum = <1>;
++			slot-ip-orders = <1>;
++			slot-pad-orders = <1>;
++		};
++	};
++};
++
++/* Sensor MIPI, copied from the C120 OEM tree (overrides the SSC027D base's
++ * eval-board values). */
++&csi {
++	csi_sr0_lane_num = <0x04>;
++	csi_sr0_lane_select = <0x03 0x01 0x02 0x04 0x05>;
++	csi_sr0_lane_pn_swap = <0x00 0x00 0x00 0x00 0x00>;
++};
++
++&vif {
++	vif_sr0_mipi_mode = <0x02>;
++	vif_sr0_mipi_rst_mode = <0x03>;
++	vif_sr0_mipi_pdn_mode = <0x00>;
++	vif_sr0_mclk_37p125 = <0x01>;
++};
