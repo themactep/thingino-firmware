@@ -370,7 +370,17 @@ endef
 endif
 
 ################ PWM #########################
-ifeq ($(BR2_PACKAGE_THINGINO_KOPT_PWM),y)
+ifeq ($(KERNEL_VERSION_7),y)
+# 7.x has no vendor PWM modules: a profile with PWM gets the kernel's own
+# drivers, the TCU one and the PWM block of the T32, T33 and T41.
+ifeq ($(BR2_THINGINO_PWM_ENABLE),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_PWM
+	$(call KCONFIG_ENABLE_OPT,CONFIG_PWM)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_PWM_JZ4740)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_PWM_INGENIC_T32)
+endef
+endif
+else ifeq ($(BR2_PACKAGE_THINGINO_KOPT_PWM),y)
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_PWM
 	$(call KCONFIG_ENABLE_OPT,CONFIG_MFD_CORE)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_MFD_JZ_TCU)

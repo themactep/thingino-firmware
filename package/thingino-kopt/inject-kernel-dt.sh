@@ -73,6 +73,14 @@
 #                   and _ACTIVE_LOW, read from the Buildroot .config passed
 #                   in: a gpio-leds node with one led_<c> each, off at boot,
 #                   the names the vendor kernels' board files give them.
+#   PWM pads      - with BR2_THINGINO_PWM_ENABLE, the lights (gpio.ir850,
+#                   gpio.ir940, gpio.white) and any gpio entry the web UI gave
+#                   a pwm_channel or pwm_level, when the pin is one of the PWM
+#                   pads of the kernel's pin controller: &pwm gets that pad's
+#                   group, so the pin starts on its PWM function with the
+#                   channel off (low). An active-low pin would light there and
+#                   is left a GPIO, as is a channel the system timer owns. A
+#                   later GPIO write takes the pad back; pwm-ctrl returns it.
 #
 # Numeric gpio flags are emitted (ACTIVE_LOW=1) so the fragment needs no
 # dt-bindings include. What the generic board does not describe is skipped
@@ -100,10 +108,11 @@ dts="$DTSDIR/$name.dts"
 inc="$name-thingino-board.dtsi"
 rm -f "$DTSDIR/$inc.tmp"
 if [ -f "$JSON" ] || [ -n "$BUSW" ] || [ -n "$DMIC" ] || [ -n "$ETH" ] || [ -f "$BR2CFG" ]; then
-	python3 - "$JSON" "$dts" "$WIFI" "$BUSW" "$DMIC" "$ETH" "$BR2CFG" >"$DTSDIR/$inc.tmp" <<'PY'
+	python3 - "$JSON" "$dts" "$WIFI" "$BUSW" "$DMIC" "$ETH" "$BR2CFG" \
+		"$LINUX/drivers/pinctrl/pinctrl-ingenic.c" >"$DTSDIR/$inc.tmp" <<'PY'
 import json, os, re, sys
 
-jpath, dts, wifi, busw, dmic, eth, br2cfg = sys.argv[1:8]
+jpath, dts, wifi, busw, dmic, eth, br2cfg, pinsrc = sys.argv[1:9]
 name = os.path.basename(dts)
 root = json.load(open(jpath)) if os.path.isfile(jpath) else {}
 g = root.get("gpio", {})
@@ -407,6 +416,61 @@ for c in "bgrvwy":
 if leds:
     out.append("/ {\n\tleds {\t/* BR2_THINGINO_LED_* */\n\t\tcompatible = \"gpio-leds\";\n\n\t"
                + "\n\t".join(leds) + "\t};\n};\n")
+
+# ---- PWM pads: the lights of a profile with PWM -----------------------------
+def pwm_pads():  # pin -> (group, channel), read from the kernel's pin controller
+    m = re.search(r'compatible\s*=\s*"(ingenic,[a-z0-9]+-pinctrl)"', tree)
+    src = open(pinsrc).read() if os.path.isfile(pinsrc) else ""
+    m = m and re.search(r'"%s",\s*\.data\s*=[^&}]*&(\w+)' % re.escape(m.group(1)), src)
+    m = m and re.search(r"\b%s\s*=\s*\{(.*?)^\};" % m.group(1), src, re.M | re.S)
+    m = m and re.search(r"\.groups\s*=\s*(\w+)", m.group(1))
+    m = m and re.search(r"\b%s\[\]\s*=\s*\{(.*?)^\};" % m.group(1), src, re.M | re.S)
+    pads = {}
+    for grp, ident in re.findall(r'INGENIC_PIN_GROUP\("(pwm\d+[^"]*)",\s*(\w+),', m.group(1) if m else ""):
+        p = re.search(r"\b%s_pins\[\]\s*=\s*\{\s*(\w+),?\s*\}" % ident, src)
+        if p:
+            pads.setdefault(int(p.group(1), 0), (grp, int(re.match(r"pwm(\d+)", grp).group(1))))
+    return pads
+
+
+if re.search(r"^BR2_THINGINO_PWM_ENABLE=y$", cfg, re.M) and g:
+    pads = pwm_pads()
+    m = re.search(r"ingenic,pwm-channels-mask\s*=\s*<([^>]+)>", tree)
+    mask = int(m.group(1), 0) if m else ~0
+    blk = re.search(r"^&pwm\s*\{(.*?)^\};", tree, re.M | re.S)
+    m = blk and re.search(r"pinctrl-0\s*=\s*<([^>]*)>", blk.group(1))
+    refs = [m.group(1).strip()] if m else []
+    nodes = []
+    for key in sorted(g):
+        v = g[key]
+        asked = isinstance(v, dict) and ("pwm_channel" in v or "pwm_level" in v)
+        if key not in ("ir850", "ir940", "white") and not asked:
+            continue
+        pin, al = (v.get("pin"), is_true(v.get("active_low"))) if isinstance(v, dict) else (v, False)
+        if isinstance(pin, str) and pin.isdigit():
+            pin = int(pin)
+        if isinstance(pin, bool) or not isinstance(pin, int) or pin < 0:
+            continue
+        if pin not in pads:
+            asked and say("gpio.%s pin %d is not a PWM pad, left a GPIO" % (key, pin))
+            continue
+        grp, ch = pads[pin]
+        label = "pins_" + grp.replace("-", "_")
+        if not re.search(r"^\s*pwm\s*:", tree, re.M):
+            say("no pwm node in the SoC, gpio.%s left a GPIO" % key)
+        elif al:
+            say("gpio.%s pin %d is active low, an idle PWM%d would light it: left a GPIO" % (key, pin, ch))
+        elif not mask >> ch & 1:
+            say("gpio.%s pin %d: PWM%d is the system timer's channel, left a GPIO" % (key, pin, ch))
+        elif "&%s" % label not in refs:
+            nodes.append("\t%s: %s {\t/* board gpio.%s=%d */\n\t\tfunction = \"pwm%d\";\n"
+                         "\t\tgroups = \"%s\";\n\t};\n" % (label, grp, key, pin, ch, grp))
+            refs.append("&%s" % label)
+            say("gpio.%s %d on PWM%d (%s)" % (key, pin, ch, grp))
+    if nodes:
+        out.append("&pinctrl {\n" + "\n".join(nodes) + "};\n")
+        out.append("&pwm {\t/* BR2_THINGINO_PWM_ENABLE */\n\tpinctrl-names = \"default\";\n"
+                   "\tpinctrl-0 = %s;\n\tstatus = \"okay\";\n};\n" % ", ".join("<%s>" % r for r in refs))
 
 if out:
     print("/* Generated by thingino-kopt from the board's profile. */\n")
