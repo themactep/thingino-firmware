@@ -13,10 +13,10 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 ---
 diff --git a/infinity6c/sensor-src/sensor_sc438hai_mipi.c b/infinity6c/sensor-src/sensor_sc438hai_mipi.c
 new file mode 100644
-index 0000000..d59c38e
+index 0000000..1ac5cf1
 --- /dev/null
 +++ b/infinity6c/sensor-src/sensor_sc438hai_mipi.c
-@@ -0,0 +1,1748 @@
+@@ -0,0 +1,1749 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * sensor_sc438hai_mipi.c - SmartSens SC438HAI (2688x1520 10-bit MIPI, 2 lanes) for SigmaStar Infinity6C,
@@ -43,8 +43,9 @@ index 0000000..d59c38e
 + *    2.53x and each coarse step; 0x3e08 = 0x00 against the .ko's power-on
 + *    default 0x03), that an exposure of VTS - 8 is clean, and rounding to the
 + *    nearest line (the .ko truncates);
-+ *  - the HDR code below is still the sc450ai placeholder (the .ko's HDR is VTS
-+ *    3200, 10417 ns, short max 196) and its planes are not registered.
++ *  - HDR is not supported: the HDR code below comes from sc450ai (the .ko's
++ *    HDR is VTS 3200, 10417 ns, short max 196) and its planes are not
++ *    registered.
 + *
 + * License: GPL-2.0 (framework). SmartSens register values are hardware facts.
 + */
@@ -1760,7 +1761,7 @@ index 0000000..d59c38e
 +}
 +SENSOR_DRV_ENTRY_IMPL_END_EX( SC438HAI,
 +                            cus_camsensor_init_handle,
-+                            NULL,   /* cus_camsensor_init_handle_HDR_SEF: sc450ai placeholder, not registered */
++                            NULL,   /* cus_camsensor_init_handle_HDR_SEF: HDR not supported, not registered */
 +                            NULL,   /* cus_camsensor_init_handle_HDR_LEF: likewise */
 +                            sc438hai_params
 +                         );
