@@ -128,9 +128,7 @@ do_restore() {
 	sz=$(echo "$header" | grep '^size=' | sed 's/^size=//')
 	stored_md5=$(echo "$header" | grep '^md5=' | sed 's/^md5=//')
 
-	if [ -z "$sz" ] || [ -z "$stored_md5" ]; then
-		die "corrupt backup header"
-	fi
+	[ -n "$sz" ] && [ -n "$stored_md5" ] || die "corrupt backup header"
 	[ "$sz" -le "$MAX_PAYLOAD" ] || die "stored size $sz exceeds max $MAX_PAYLOAD"
 
 	dd if="$tmpd/full" of="$tmpd/payload" bs=1 skip="$HEADER_SIZE" count="$sz" 2>/dev/null
@@ -147,13 +145,52 @@ do_restore() {
 		payload="$tmpd/payload.tar"
 	fi
 
-	tar xf "$payload" -C / || die "tar extract failed"
+	# List the payload first so a legacy full thingino.json can be pulled
+	# out without extracting it over the tmpfs working config.
+	members="$tmpd/members"
+	tar tf "$payload" >"$members" 2>/dev/null || die "tar list failed"
+	legacy_member=$(grep -E '^(\./|/)?etc/thingino\.json$' "$members" | head -n1)
 
-	# A backup made before the split carries a full /etc/thingino.json. Turn
-	# any overlay copy into the user delta, then rebuild the working copy.
+	# Extract every other member as before. The runtime thingino.json is
+	# never restored over /etc; it is rebuilt from the image and a delta.
+	set --
+	while IFS= read -r member; do
+		[ -n "$member" ] || continue
+		case "$member" in
+			etc/thingino.json | ./etc/thingino.json | /etc/thingino.json) continue ;;
+		esac
+		set -- "$@" "$member"
+	done <"$members"
+	[ $# -eq 0 ] || tar xf "$payload" -C / "$@" || die "tar extract failed"
+
+	# Backups made before the thingino.json split carry the full config.
+	# Turn it into a user delta so the image file stays authoritative.
+	if [ -n "$legacy_member" ] && [ -f /rom/etc/thingino.json ] &&
+		command -v jct >/dev/null 2>&1; then
+		tar xOf "$payload" "$legacy_member" >"$tmpd/thingino.legacy.json" ||
+			die "cannot extract legacy thingino.json"
+		if jct "$tmpd/thingino.legacy.json" export /rom/etc/thingino.json \
+			>"$tmpd/thingino.user.json" 2>/dev/null; then
+			if [ -s "$tmpd/thingino.user.json" ] &&
+				[ "$(cat "$tmpd/thingino.user.json")" != "{}" ]; then
+				cp "$tmpd/thingino.user.json" /etc/thingino.user.json ||
+					die "cannot write the thingino.json delta"
+			else
+				printf '{}\n' >/etc/thingino.user.json ||
+					die "cannot clear the thingino.json delta"
+			fi
+		else
+			die "cannot split the legacy thingino.json"
+		fi
+	fi
+
+	# The restored delta must win over the working view generated earlier in
+	# this boot.
+	if [ -f /etc/thingino.user.json ]; then
+		touch /etc/thingino.user.json
+	fi
 	if [ -x /usr/sbin/thingino-config ]; then
-		/usr/sbin/thingino-config migrate || true
-		/usr/sbin/thingino-config refresh || true
+		/usr/sbin/thingino-config merge || true
 	fi
 	echo "cfg-backup: $sz bytes restored from $MTD"
 }
