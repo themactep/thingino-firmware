@@ -2473,7 +2473,8 @@ def cmd_gpio(args, words):
     q = Qmp(s.path("qmp"))
     try:
         props = qom_props(q, path, "in-pa")
-        ports = sum(f"in-p{c}" in props for c in "abcdef")
+        # in-pa to in-pf are there whatever ports the SoC has
+        ports = sum(f"pin-p{c}" in props for c in "abcdef")
 
         def get(field, port):
             return q.cmd("qom-get", path=path,
