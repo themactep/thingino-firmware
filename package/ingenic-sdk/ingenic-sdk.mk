@@ -1,7 +1,7 @@
 INGENIC_SDK_SITE_METHOD = git
 INGENIC_SDK_SITE = https://github.com/thingino/ingenic-sdk
 INGENIC_SDK_SITE_BRANCH = main
-INGENIC_SDK_VERSION = d12030890f53f509fcd845b3068f4892ed3d591c
+INGENIC_SDK_VERSION = 3a483c6d0685c801ee93e5d9051d9ab3ae98384a
 
 INGENIC_SDK_LICENSE = GPL-2.0+
 INGENIC_SDK_LICENSE_FILES = LICENSE
@@ -22,9 +22,16 @@ SENSOR_ISP_FW = $(call qstrip,$(BR2_SENSOR_ISP_FW))
 # Config.in default already carries the SoC/kernel-correct value, and an
 # override there wins. Audio follows the top-level BR2_THINGINO_AUDIO
 # switch rather than a component-menu entry.
+# On 7.x the open ISP driver replaces the SDK's firmware module and builds
+# the sensor itself (package/open-tx-isp).
+ifeq ($(BR2_PACKAGE_OPEN_TX_ISP)$(KERNEL_VERSION_7),yy)
+INGENIC_SDK_ISP = n
+else
+INGENIC_SDK_ISP = $(if $(BR2_THINGINO_DEV_CAMERA),y,n)
+endif
 INGENIC_SDK_COMPONENTS = \
-	CONFIG_INGENIC_ISP=$(if $(BR2_THINGINO_DEV_CAMERA),y,n) \
-	CONFIG_INGENIC_SENSOR=$(if $(BR2_THINGINO_DEV_CAMERA),y,n) \
+	CONFIG_INGENIC_ISP=$(INGENIC_SDK_ISP) \
+	CONFIG_INGENIC_SENSOR=$(INGENIC_SDK_ISP) \
 	CONFIG_INGENIC_AUDIO=$(if $(BR2_THINGINO_AUDIO),y,n) \
 	CONFIG_INGENIC_AVPU=$(if $(BR2_INGENIC_SDK_AVPU),y,n) \
 	CONFIG_INGENIC_SOC_NNA=$(if $(BR2_INGENIC_SDK_SOC_NNA),y,n) \
@@ -282,7 +289,7 @@ define GENERATE_MODULE_LOADER
 		echo "avpu $(AVPU_CLK_SRC) $(AVPU_CLK)" > $(TARGET_DIR)/etc/modules.d/10-avpu; \
 	fi
 
-	if [ "$(BR2_INGENIC_SDK_PWM)" = "y" ]; then \
+	if [ "$(BR2_INGENIC_SDK_PWM)" = "y" ] && [ "$(KERNEL_VERSION_7)" != "y" ]; then \
 		echo "pwm_core tcu_channels=0,1,3" >> $(TARGET_DIR)/etc/modules.d/15-pwm; \
 		echo "pwm_hal" >> $(TARGET_DIR)/etc/modules.d/15-pwm; \
 	fi

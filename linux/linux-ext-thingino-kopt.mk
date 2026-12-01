@@ -40,7 +40,7 @@ LINUX_PRE_BUILD_HOOKS += THINGINO_KOPT_USB_DT
 endif
 
 # The mainline kernel's device tree is one generic board per SoC, so the board's
-# MMC and Wi-Fi nodes come from its thingino.json the way U-Boot's do
+# MMC, Wi-Fi and LED nodes come from its thingino.json and config the way U-Boot's do
 # (package/thingino-uboot/inject-uboot-*-dt.sh). Runs after the sync above so a
 # profile's own .dts is covered; self-skips what the json does not describe.
 ifeq ($(KERNEL_VERSION_7),y)
@@ -50,7 +50,8 @@ define THINGINO_KOPT_BOARD_DT
 		$(LINUX_DIR) "$(if $(BR2_PACKAGE_WIFI),$(WIFI_INTERFACE))" \
 		"$(if $(BR2_PACKAGE_THINGINO_KOPT_MMC0_1BIT),1)" \
 		"$(if $(BR2_THINGINO_AUDIO_DMIC),1)" \
-		"$(if $(BR2_ETHERNET),1,0)"
+		"$(if $(BR2_ETHERNET),1,0)" \
+		$(BR2_CONFIG)
 endef
 LINUX_PRE_BUILD_HOOKS += THINGINO_KOPT_BOARD_DT
 endif
