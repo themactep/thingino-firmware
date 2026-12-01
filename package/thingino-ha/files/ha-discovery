@@ -266,8 +266,8 @@ done
 # Flush all queued discovery publishes with rate limiting.
 ha_pub_flush
 
-# Mark device online (published directly, not queued — must happen after flush)
-mpub=$(ha_mpub_cmd disc)
-eval "$mpub -r -t '${HA_AVAIL_TOPIC}' -m 'online'"
+# Mark device online behind the queued discovery messages. Through the same
+# publisher stream, the availability publish lands after them in order.
+ha_avail_online
 
 echo "ha-discovery: registered ${DEVICE_NAME} (${HA_CAMERA_ID}) on ${HA_MQTT_HOST}:${HA_MQTT_PORT}"

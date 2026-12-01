@@ -423,6 +423,16 @@ ha_json_escape() {
 
 HA_AVAIL_TOPIC="cameras/${HA_CAMERA_ID}/status"
 
+# Publish retained 'online' on the availability topic. ha-daemon calls this
+# on a timer: ha-commands' mosquitto_sub reconnects in place, so the
+# non-retained LWT 'offline' from a broker blip would otherwise stay in HA.
+ha_avail_online() {
+	local tmpfile
+	tmpfile=$(mktemp /tmp/ha_avail.XXXXXX) || return 1
+	printf 'online' >"$tmpfile"
+	_ha_queue_or_pub 1 avail "$HA_AVAIL_TOPIC" "$tmpfile"
+}
+
 # ---------------------------------------------------------------------------
 # Streamer access
 # Every streamer call goes through agentctl, whose backend adapter is
