@@ -1,58 +1,78 @@
 #!/bin/sh
-# Merge the image thingino.json with the user delta. The image file in /rom is
-# never written; /etc/thingino.user.json holds the differences and
-# /etc/thingino.json is a generated merged view.
+# Build the runtime thingino.json in tmpfs from the image file and the user
+# delta, then bind-mount it over /etc/thingino.json. The image file is never
+# written, and the overlay's copy of /etc/thingino.json is never edited or
+# removed: touching the upper layer behind the running overlayfs desynchronises
+# the kernel driver and can turn the next write to /etc into an endless loop.
 
 real=${THINGINO_JCT_REAL:-/usr/bin/jct.real}
 rom=${THINGINO_ROM_CONFIG:-/rom/etc/thingino.json}
-upper=${THINGINO_CONFIG_UPPER:-/overlay/etc}
 user=${THINGINO_USER_CONFIG:-/etc/thingino.user.json}
-merged=${THINGINO_CONFIG_MERGED:-$upper/thingino.json}
-marker=$upper/.thingino.merged
+working=${THINGINO_CONFIG_WORKING:-/tmp/thingino.json}
+merged=${THINGINO_CONFIG_MERGED:-/etc/thingino.json}
+marker=${THINGINO_CONFIG_MARKER:-/tmp/.thingino.merged}
+
+is_mounted() {
+	grep -Fqs " $merged " /proc/mounts
+}
 
 merge() {
 	[ -f "$rom" ] || return 0
 	[ -x "$real" ] || return 0
-	mkdir -p "$upper" || return 1
-	if [ -s "$user" ]; then
-		rom_hash=$(md5sum "$rom" | awk '{print $1}')
-		stored_hash=$(cat "$marker" 2>/dev/null)
-		if [ -f "$merged" ] && [ "$rom_hash" = "$stored_hash" ] &&
-			[ ! "$user" -nt "$merged" ]; then
-			return 0
-		fi
-		tmp="$upper/.thingino.json.$$"
-		cp "$rom" "$tmp" || return 1
-		if ! "$real" "$tmp" import "$user" >/dev/null 2>&1; then
+
+	rom_hash=$(md5sum "$rom" | awk '{print $1}')
+	user_hash=-
+	[ -s "$user" ] && user_hash=$(md5sum "$user" | awk '{print $1}')
+	signature="$rom_hash $user_hash"
+
+	if [ ! -f "$working" ] || [ "$signature" != "$(cat "$marker" 2>/dev/null)" ]; then
+		tmp="$working.$$"
+		cp "$rom" "$tmp" || {
+			rm -f "$tmp"
+			return 1
+		}
+		if [ -s "$user" ] &&
+			! "$real" "$tmp" import "$user" >/dev/null 2>&1; then
 			rm -f "$tmp"
 			return 1
 		fi
-		mv "$tmp" "$merged" || return 1
-		printf '%s\n' "$rom_hash" >"$marker"
-	else
-		rm -f "$merged" "$marker"
+		# Keep the tmpfs inode stable; the bind mount below points at it.
+		cat "$tmp" >"$working" || {
+			rm -f "$tmp"
+			return 1
+		}
+		rm -f "$tmp"
+		printf '%s\n' "$signature" >"$marker" || return 1
 	fi
+
+	is_mounted || mount -o bind "$working" "$merged" || return 1
 }
 
 migrate() {
 	[ -f "$rom" ] || return 0
-	if [ -f "$merged" ] && [ ! -f "$user" ] && [ ! -f "$marker" ]; then
-		tmp="$upper/.thingino.user.$$"
+	# Before the tmpfs view is mounted, /etc/thingino.json can still be a
+	# pre-split full overlay copy. Convert that copy to a user delta; the
+	# overlay file itself is left untouched and is hidden once the bind
+	# mount is in place.
+	if [ -f "$merged" ] && [ ! -f "$user" ] && ! is_mounted; then
+		tmp="/tmp/.thingino.user.$$"
 		if ! "$real" "$merged" print >/dev/null 2>&1; then
 			echo "thingino-config: legacy config is not valid JSON" >&2
 			return 1
 		fi
 		if "$real" "$merged" export "$rom" >"$tmp" 2>/dev/null; then
 			if [ -s "$tmp" ] && [ "$(cat "$tmp")" != "{}" ]; then
-				mv "$tmp" "$upper/thingino.user.json" || return 1
-			else
-				rm -f "$tmp"
+				cp "$tmp" "$user" || {
+					rm -f "$tmp"
+					return 1
+				}
 			fi
 		else
 			rm -f "$tmp"
 			echo "thingino-config: cannot split the legacy config" >&2
 			return 1
 		fi
+		rm -f "$tmp"
 	fi
 	merge
 }
