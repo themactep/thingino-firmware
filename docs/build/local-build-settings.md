@@ -193,9 +193,9 @@ separate on MTD:
 - Runtime edits are stored in `/etc/thingino.user.json` as a delta. `jct`
   writes to `/etc/thingino.json` are routed there and only keys that differ
   from the image are kept.
-- `/run/thingino.json` is the consolidated working copy, rebuilt at boot and
-  after each write with `jct import`. Read it (or use `jct`) instead of
-  editing any JSON directly.
+- `/etc/thingino.json` is a working view built in tmpfs from the image file
+  and the delta, then bind-mounted over the image path. The overlay copy is
+  never edited or removed. Use `jct` or edit the user file.
 - `jct ... del` removes a user override. A key that exists only in the image
   file stays until the image changes.
 - `cfg-backup` saves only `/etc/thingino.user.json`.

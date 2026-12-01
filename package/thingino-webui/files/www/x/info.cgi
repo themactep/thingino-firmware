@@ -151,7 +151,7 @@ EOF
 			cmd="date; uptime; df -T; cat /proc/meminfo | grep Mem"
 			;;
 		thingino)
-			cmd="cat /run/thingino.json"
+			cmd="cat /etc/thingino.json"
 			extras=$(button_restore_from_rom "/etc/thingino.json")
 			;;
 		top)

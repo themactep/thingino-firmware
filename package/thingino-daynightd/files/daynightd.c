@@ -38,7 +38,7 @@
  * Configuration defaults
  * ========================================================================= */
 
-#define DEFAULT_CONFIG_FILE       "/run/thingino.json"
+#define DEFAULT_CONFIG_FILE       "/etc/thingino.json"
 #define DEFAULT_PID_FILE          "/run/daynightd.pid"
 #define DEFAULT_SAMPLE_INTERVAL_MS 1000
 #define DEFAULT_TRANSITION_DELAY_S 5
