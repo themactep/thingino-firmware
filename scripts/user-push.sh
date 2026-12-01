@@ -13,7 +13,7 @@
 #   user/<camera>/overlay/*      -> same paths on the camera
 #   user/<camera>/<ip>/overlay/* -> same paths on the camera
 #   user/*/opt/*                 -> /opt on the camera
-#   user/*/thingino.json         -> jct import into /etc/thingino.json
+#   user/*/thingino.user.json    -> jct import into /etc/thingino.json
 #   user/*/prudynt.json          -> jct import into /etc/prudynt.user.json
 #
 # Build-time-only inputs (local.fragment, local.mk, local.uenv.txt) are
@@ -64,7 +64,10 @@ VERBOSE=0
 IPS=()
 ROSTER=""
 
-die() { echo -e "\e[38;5;160mERROR: $*\e[0m" >&2; exit 1; }
+die() {
+	echo -e "\e[38;5;160mERROR: $*\e[0m" >&2
+	exit 1
+}
 warn() { echo -e "\e[38;5;214mWARN: $*\e[0m" >&2; }
 log() { echo -e "$*"; }
 
@@ -94,7 +97,7 @@ IPS+=("$@")
 rsh() { ssh $SSH_OPTS "$REMOTE_HOST" "$@"; }
 # Same but with stdin closed: required inside the roster read loop, where
 # the roster file is the loop's stdin and ssh would otherwise drain it.
-rshn() { ssh $SSH_OPTS "$REMOTE_HOST" "$@" < /dev/null; }
+rshn() { ssh $SSH_OPTS "$REMOTE_HOST" "$@" </dev/null; }
 
 # Read IMAGE_ID from the device and normalize it to a defconfig name.
 detect_camera() {
@@ -107,8 +110,15 @@ detect_camera() {
 	[ -n "$out" ] && printf '%s\n' "$out"
 }
 
-ip2int() { local IFS=. a b c d; read -r a b c d <<<"$1"; echo $((a << 24 | b << 16 | c << 8 | d)); }
-int2ip() { local n=$1; echo "$((n >> 24 & 255)).$((n >> 16 & 255)).$((n >> 8 & 255)).$((n & 255))"; }
+ip2int() {
+	local IFS=. a b c d
+	read -r a b c d <<<"$1"
+	echo $((a << 24 | b << 16 | c << 8 | d))
+}
+int2ip() {
+	local n=$1
+	echo "$((n >> 24 & 255)).$((n >> 16 & 255)).$((n >> 8 & 255)).$((n & 255))"
+}
 
 # Print one IP per line for an address or a from-to range (start-end).
 expand_ip() {
@@ -120,7 +130,9 @@ expand_ip() {
 		e=$(ip2int "$end")
 		if [ "$s" -gt "$e" ]; then
 			warn "range reversed, swapping: $arg"
-			t=$s; s=$e; e=$t
+			t=$s
+			s=$e
+			e=$t
 		fi
 		if [ $((e - s)) -ge 65536 ]; then
 			warn "range too large, capping at 65536 addresses: $arg"
@@ -147,7 +159,10 @@ collect_layers() {
 }
 
 find_host_jct() {
-	[ -n "${JCT:-}" ] && [ -x "$JCT" ] && { echo "$JCT"; return 0; }
+	[ -n "${JCT:-}" ] && [ -x "$JCT" ] && {
+		echo "$JCT"
+		return 0
+	}
 	command -v jct 2>/dev/null && return 0
 	# Output trees can live in the repo or in THINGINO_OUTPUT_ROOT_DIR
 	# (the Makefile honors both).
@@ -157,7 +172,10 @@ find_host_jct() {
 
 layer_file_count() {
 	local layer="$1" subdir="$2"
-	[ -d "$layer/$subdir" ] || { echo 0; return; }
+	[ -d "$layer/$subdir" ] || {
+		echo 0
+		return
+	}
 	find "$layer/$subdir" -mindepth 1 ! -name '.*keep' ! -name '.empty' 2>/dev/null | wc -l
 }
 
@@ -254,6 +272,11 @@ apply_camera() {
 		log "  no user files apply to this camera"
 		return 0
 	}
+
+	# Convert a legacy thingino.json layer file once, before reading it.
+	"$ROOT_DIR/scripts/migrate-user-config.sh" "${layers[@]}" ||
+		warn "user config migration failed"
+
 	log "  layers:"
 	for layer in "${layers[@]}"; do
 		log "   - $layer"
@@ -262,8 +285,8 @@ apply_camera() {
 	# Full backup of the camera's /overlay before anything changes.
 	if [ "$DRY_RUN" -eq 0 ] && [ "$DO_BACKUP" -eq 1 ]; then
 		log "  backup: full /overlay dump..."
-		"$ROOT_DIR/scripts/backup_overlay.sh" "$ip" "$BACKUP_DIR" \
-			|| warn "backup failed for $ip"
+		"$ROOT_DIR/scripts/backup_overlay.sh" "$ip" "$BACKUP_DIR" ||
+			warn "backup failed for $ip"
 	fi
 
 	# Overlay/opt files, common -> camera -> device (later wins).
@@ -275,8 +298,10 @@ apply_camera() {
 	# JSON partials, same precedence order.
 	changed_prudynt=0
 	for layer in "${layers[@]}"; do
-		if [ -s "$layer/thingino.json" ]; then
-			import_json /etc/thingino.json "$layer/thingino.json" || status=1
+		cfg_json="$layer/thingino.user.json"
+		[ -f "$cfg_json" ] || cfg_json="$layer/thingino.json"
+		if [ -s "$cfg_json" ]; then
+			import_json /etc/thingino.json "$cfg_json" || status=1
 		fi
 		if [ -s "$layer/prudynt.json" ]; then
 			import_json /etc/prudynt.user.json "$layer/prudynt.json" || status=1
@@ -318,7 +343,7 @@ if [ -n "$ROSTER" ]; then
 			count=$((count + 1))
 			apply_camera "$ip" || failures=$((failures + 1))
 		done < <(expand_ip "$entry")
-	done < "$ROSTER"
+	done <"$ROSTER"
 else
 	[ "${#IPS[@]}" -gt 0 ] || usage 1
 	for ip in "${IPS[@]}"; do
