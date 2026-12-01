@@ -1,0 +1,26 @@
+#!/bin/sh
+#
+# SigmaStar post-build step, run after scripts/rootfs_script.sh
+# (configs/fragments/core-sigmastar.fragment lists both, this one last).
+#
+# Puts back the vendor overlay's fw_env.config. rootfs_script.sh rewrites it to
+# "/dev/mtd1 0x0 0x10000" on every NOR board built with U-Boot 2026.10, the
+# default since 7331870b7. That line is right for a Thingino U-Boot layout and
+# wrong on every SigmaStar board here, which keep their OEM U-Boot:
+#   - MC-A85, JL12D2, YMF46D (BOOT, kernel, rootfs, data): mtd1 is the kernel,
+#     and the first fw_setenv after a flash erases its first 64 KB (a JL12D2
+#     was bricked that way once);
+#   - N803: mtd1 is the OEM U-Boot's own environment, never written from Linux.
+# The overlay's file explains the scratch-file choice.
+#
+set -eu
+
+: "${TARGET_DIR:=$1}"
+SRC="${BR2_EXTERNAL_THINGINO_PATH:-${BR2_EXTERNAL:?}}/board/sigmastar/overlay/etc/fw_env.config"
+
+cp "$SRC" "$TARGET_DIR/etc/fw_env.config"
+grep -q '^/etc/fw_env\.dat ' "$TARGET_DIR/etc/fw_env.config"
+if grep -q '^/dev/' "$TARGET_DIR/etc/fw_env.config"; then
+	echo "board/sigmastar/post-build.sh: fw_env.config names a device" >&2
+	exit 1
+fi
