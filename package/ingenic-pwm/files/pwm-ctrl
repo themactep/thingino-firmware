@@ -4,8 +4,26 @@
 SOC_FAMILY=$(soc -f)
 SOC_MODEL=$(soc -m)
 
+# kernel PWM drivers: no /dev/pwm, the pin controller lists the pads and
+# muxes them; the table's third column is then the pad's pin group
+PINCTRL=""
+if [ ! -e /dev/pwm ] && ls /sys/class/pwm/pwmchip* >/dev/null 2>&1; then
+	grep -q ' /sys/kernel/debug ' /proc/mounts || mount -t debugfs none /sys/kernel/debug
+	for d in /sys/kernel/debug/pinctrl/*; do
+		[ -e "$d/pinmux-select" ] && PINCTRL=$d
+	done
+fi
+if [ -n "$PINCTRL" ]; then
+	pwm_table=$(awk '
+		/^group: pwm[0-9]/ { g = $2; next }
+		/^pin / && g != "" { n = g; sub(/^pwm/, "", n); sub(/[^0-9].*/, "", n)
+			p = $3; gsub(/[()]/, "", p); print $2, "PWM" n, g, p }
+		{ g = "" }' "$PINCTRL/pingroups")
+fi
+
 # Format: GPIO CHANNEL FUNC PIN
-case "$SOC_FAMILY" in
+case "${PINCTRL:+kernel}$SOC_FAMILY" in
+	kernel*) ;;
 	t10 | t20)
 		pwm_table="
 		49 PWM0 FUNC0 PB17
@@ -79,7 +97,7 @@ esac
 list_gpios() {
 	echo "$pwm_table" | grep -v '^\s*$' | while read -r gpio pwm func pin; do
 		pin_name=$(echo "$pin" | awk '{print $NF}')
-		if [ "$SOC_MODEL" != "t31a" ]; then
+		if [ "$SOC_MODEL" != "t31a" ] && [ -z "$PINCTRL" -o "$SOC_FAMILY" = "t31" ]; then
 			case "$pin_name" in
 				PC*) continue ;;
 			esac
@@ -162,7 +180,7 @@ Arguments:
 "
 fi
 
-if [ ! -e /dev/pwm ]; then
+if [ -z "$PINCTRL" ] && [ ! -e /dev/pwm ]; then
 	echo "Error: /dev/pwm not found. Ensure the PWM device is available by loading the appropriate kernel modules."
 	exit 1
 fi
@@ -196,8 +214,13 @@ if [ -z "$BRIGHTNESS" ] || [ "$(echo "$BRIGHTNESS < 0" | bc)" -eq 1 ] || [ "$(ec
 	exit 1
 fi
 
-# Set the GPIO function using gpio-diag
-gpio-diag mode "$PIN" "func$FUNC_NUM"
+if [ -n "$PINCTRL" ]; then
+	[ -n "$pwm_info" ] || { echo "GPIO $GPIO is not a PWM pin"; exit 1; }
+	echo "$FUNC pwm$CHANNEL" >"$PINCTRL/pinmux-select" || exit 1
+else
+	# Set the GPIO function using gpio-diag
+	gpio-diag mode "$PIN" "func$FUNC_NUM"
+fi
 
 # Calculate the duty cycle with non-linear scaling
 DUTY_NS=$(awk -v b="$BRIGHTNESS" -v period=1000000 'BEGIN {
@@ -211,7 +234,18 @@ DUTY_NS=$(awk -v b="$BRIGHTNESS" -v period=1000000 'BEGIN {
 }')
 
 # Enable or disable the PWM channel based on the duty cycle
-if [ "$DUTY_NS" -eq 0 ]; then
+if [ -n "$PINCTRL" ]; then
+	# off: the channel stopped and the pad a GPIO at the off level again,
+	# as the vendor modules leave it, so GPIO users find it as they expect
+	if [ "$DUTY_NS" -eq 0 ]; then
+		pwm -c "$CHANNEL" -d || exit 1
+		pwm -c "$CHANNEL" -p $REVERSE -P 1000000 -D 0 || exit 1
+		gpio set "$GPIO" $((1 - REVERSE))
+	else
+		pwm -c "$CHANNEL" -p $REVERSE -P 1000000 -D "$DUTY_NS" -e || exit 1
+		echo "PWM channel $CHANNEL [$GPIO] enabled with duty cycle $DUTY_NS"
+	fi
+elif [ "$DUTY_NS" -eq 0 ]; then
 	if [ "$REVERSE" -eq 0 ]; then
 		pwm -c "$CHANNEL" -e -p $REVERSE -P 1000000 -D "$DUTY_NS"
 		pwm -c "$CHANNEL" -e
