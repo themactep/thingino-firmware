@@ -79,6 +79,22 @@ migrate() {
 		fi
 		rm -f "$tmp"
 	fi
+	# An earlier split could leave a full config in the user file. Keep only
+	# the keys that differ from the image so the delta stays authoritative.
+	# This is idempotent: exporting a delta against the image yields it back.
+	if [ -s "$user" ] && [ -f "$rom" ] && ! is_mounted; then
+		norm="$working.norm.$$"
+		if "$real" "$user" print >/dev/null 2>&1 &&
+			"$real" "$user" export "$rom" >"$norm" 2>/dev/null &&
+			[ -s "$norm" ] &&
+			[ "$(md5sum "$norm" | awk '{print $1}')" != "$(md5sum "$user" | awk '{print $1}')" ]; then
+			cat "$norm" >"$user" || {
+				rm -f "$norm"
+				return 1
+			}
+		fi
+		rm -f "$norm"
+	fi
 	merge
 }
 
