@@ -12,7 +12,7 @@ while getopts "efh" opt; do
 			force_wipe=true
 			;;
 		h)
-			printf 'Usage: %s [options]\n  -e    Do not erase /dev/mtd1\n  -h    Show help information\n' "$0"
+			printf 'Usage: %s [options]\n  -e    Wipe the overlay and config backup, keep the U-Boot ENV settings\n  -h    Show help information\n' "$0"
 			exit 0
 			;;
 		\?)
@@ -30,6 +30,13 @@ wipe() {
 	fi
 	echo "Erasing overlay partition..."
 	flash_eraseall -j "/dev/${data_dev}"
+
+	# Do not leave the config backup behind for a later restore.
+	backup_dev=$(awk '$4 ~ /"backup"/ {gsub(":","",$1); print $1}' /proc/mtd)
+	if [ -n "$backup_dev" ]; then
+		echo "Erasing config backup partition..."
+		flash_eraseall "/dev/${backup_dev}"
+	fi
 
 	if [ "$erase_mtd1" = true ]; then
 		echo "Erasing U-Boot ENV..."

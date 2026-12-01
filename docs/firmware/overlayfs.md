@@ -62,6 +62,12 @@ This is the contract every writer relies on. `jct /etc/foo restore` unlinks
 overlay backup/restore tars `/overlay`. The contract is identical on the 3.10 legacy
 driver and the mainline driver; the two differ only in the mount line.
 
+The Thingino config uses the same split. `/rom/etc/thingino.json` is the
+image file, `/etc/thingino.user.json` is the writable delta, and
+`/etc/thingino.json` is a merged view regenerated at boot and after writes.
+`jct` routes writes to the user file, so a full overlay copy of the image
+config never forms.
+
 A partition written by an older build may hold a flat upperdir at the partition root
 instead. On first boot it is folded under `root/` exactly once, marked with
 `DATA/.overlay-migrated`. A `root/` or `work/` entry on the legacy driver is the
