@@ -64,9 +64,10 @@ driver and the mainline driver; the two differ only in the mount line.
 
 The Thingino config uses the same split. `/rom/etc/thingino.json` is the
 image file, `/etc/thingino.user.json` is the writable delta, and
-`/etc/thingino.json` is a merged view regenerated at boot and after writes.
-`jct` routes writes to the user file, so a full overlay copy of the image
-config never forms.
+`/run/thingino.json` is the consolidated working copy, rebuilt at boot and
+after writes with `jct import`. `jct` routes writes to the user file and reads
+to the working copy, so neither the image file nor `/etc/thingino.json` is
+written.
 
 A partition written by an older build may hold a flat upperdir at the partition root
 instead. On first boot it is folded under `root/` exactly once, marked with

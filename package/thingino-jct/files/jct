@@ -1,12 +1,16 @@
 #!/bin/sh
-# Route writes to /etc/thingino.json into /etc/thingino.user.json. The image
-# config in /rom is the base; the user file keeps only the differences and
-# thingino-config regenerates the merged view.
+# thingino.json is layered:
+#   /rom/etc/thingino.json    read-only core shipped with the image
+#   /etc/thingino.user.json   the only writable copy (deltas over the core)
+#   /run/thingino.json        consolidated working copy consumers read
+# Writes land in the user file; reads use the working copy. The core is never
+# written.
 
 real=${THINGINO_JCT_REAL:-/usr/bin/jct.real}
 cfg=${THINGINO_CONFIG:-/etc/thingino.json}
 user=${THINGINO_USER_CONFIG:-/etc/thingino.user.json}
 rom=${THINGINO_ROM_CONFIG:-/rom/etc/thingino.json}
+runtime=${THINGINO_RUNTIME_CONFIG:-/run/thingino.json}
 helper=${THINGINO_CONFIG_HELPER:-/usr/sbin/thingino-config}
 
 trace=
@@ -15,6 +19,7 @@ if [ "${1:-}" = "--trace-resolve" ]; then
 	shift
 fi
 
+# Any other file, or an image without the split, is not ours.
 if [ "${1:-}" != "$cfg" ] || [ ! -f "$rom" ]; then
 	[ -n "$trace" ] && set -- --trace-resolve "$@"
 	exec "$real" "$@"
@@ -31,7 +36,7 @@ case "$cmd" in
 			exit 1
 		}
 		trap 'rm -f "$work" "$delta"' EXIT HUP INT TERM
-		cp "$cfg" "$work" || exit 1
+		cp "$rom" "$work" || exit 1
 		if [ -s "$user" ]; then
 			"$real" "$work" import "$user" >/dev/null 2>&1 || exit 1
 		fi
@@ -52,24 +57,23 @@ case "$cmd" in
 			fi
 		fi
 
-		if [ -x "$helper" ]; then
-			"$helper" merge >/dev/null 2>&1 || echo "jct: config merge failed" >&2
-		else
-			echo "jct: $helper not found" >&2
-		fi
+		[ -x "$helper" ] && "$helper" refresh >/dev/null 2>&1
 		exit 0
 		;;
 	restore)
+		# Drop the user layer and any legacy overlay copy of the core.
 		rm -f "$user"
-		exec "$real" "$cfg" restore
-		;;
-	get | print | path)
-		# A direct edit of the user file must be visible to the next read.
-		if [ -f "$user" ] && { [ ! -f "$cfg" ] || [ "$user" -nt "$cfg" ]; }; then
-			[ -x "$helper" ] && "$helper" merge >/dev/null 2>&1
-		fi
+		"$real" "$cfg" restore >/dev/null 2>&1 || true
+		[ -x "$helper" ] && "$helper" refresh >/dev/null 2>&1
+		exit 0
 		;;
 esac
 
+# Reads and every other command use the consolidated working copy.
+if [ ! -s "$runtime" ] && [ -x "$helper" ]; then
+	"$helper" refresh >/dev/null 2>&1
+fi
+shift
+set -- "$runtime" "$@"
 [ -n "$trace" ] && set -- --trace-resolve "$@"
 exec "$real" "$@"

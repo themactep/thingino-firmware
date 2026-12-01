@@ -1,5 +1,5 @@
 #!/bin/sh
-# Rebuild the runtime thingino.json from the image config and the user delta.
+# Build /run/thingino.json from the image core and the user delta.
 
 HELPER=/usr/sbin/thingino-config
 
@@ -7,6 +7,10 @@ start() {
 	[ -x "$HELPER" ] || return 0
 	echo -c 15 "Applying the Thingino config layer"
 	"$HELPER" migrate || {
+		echo -c 160 "Failed to apply the Thingino config layer" >&2
+		return 1
+	}
+	"$HELPER" refresh || {
 		echo -c 160 "Failed to apply the Thingino config layer" >&2
 		return 1
 	}
