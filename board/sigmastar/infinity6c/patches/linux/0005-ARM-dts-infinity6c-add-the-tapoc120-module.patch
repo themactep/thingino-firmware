@@ -21,6 +21,7 @@ OPEN ITEMS before this streams (bench against the live unit first):
   - IR-cut is GPIO 81 (vendor isp config), driven in software by ric/raptor, not
     a padmux function here; no IR-LED (ir_led_gpio_num=999).
 
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
 ---
 --- /dev/null
 +++ b/arch/arm/boot/dts/infinity6c-ssc377-tapoc120.dts

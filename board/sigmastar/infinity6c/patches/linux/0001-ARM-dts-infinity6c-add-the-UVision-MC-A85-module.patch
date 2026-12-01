@@ -8,6 +8,7 @@ unrouted so mi.ko's dual-sensor frame-sync wave (on by default in the dtsi)
 drives nothing instead of strobing the white LEDs. Selected with
 CONFIG_SS_DTB_NAME="infinity6c-ssc378de-mca85".
 
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
 ---
 --- /dev/null
 +++ b/arch/arm/boot/dts/infinity6c-ssc378de-mca85.dts

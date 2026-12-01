@@ -3,6 +3,7 @@ Subject: [PATCH] ARM: dts: infinity6c: add the Anjvision MCL12D2 / JL12D2 module
 
 Generated from infinity6c-ssc377d-anjvision.dtsi, infinity6c-ssc377d-jl12d2.dts by gen-board-dts-patch.sh (auto hunk count).
 
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
 ---
 --- /dev/null
 +++ b/arch/arm/boot/dts/infinity6c-ssc377d-anjvision.dtsi

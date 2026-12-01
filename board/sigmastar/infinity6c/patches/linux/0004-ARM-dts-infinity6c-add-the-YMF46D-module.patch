@@ -3,6 +3,7 @@ Subject: [PATCH] ARM: dts: infinity6c: add the Anjvision YMF46D / Anpviz IPC-B8A
 
 Generated from infinity6c-ssc377d-ymf46d.dts by gen-board-dts-patch.sh (auto hunk count).
 
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
 ---
 --- /dev/null
 +++ b/arch/arm/boot/dts/infinity6c-ssc377d-ymf46d.dts
