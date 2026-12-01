@@ -127,6 +127,8 @@ SDIO_WIFI = {"aic8800d80-sdio", "atbm6031", "atbm6041", "atbm6441",
              "hi3881", "ssv6158"}
 # A battery camera's Wi-Fi chip is its MCU too, on a UART of the SoC
 WIFI_MCU_UART = {"atbm6441": 0}
+# and the chips whose MCU runs a watchdog over the SoC
+WIFI_MCU_WDT = {"atbm6461"}
 # --mic's digital microphone per family; every SoC's codec is ingenic-aic
 DMIC_TYPES = {"t30": "ingenic-dmic", "t31": "ingenic-dmic",
               "t40": "ingenic-dmic", "t32": "ingenic-as-dmic",
@@ -1643,6 +1645,11 @@ def cmd_up(args, extra):
                 "client-netdev" not in qemu_device_props(qemu, wifi["model"]):
             die(f"{qemu} has no Wi-Fi client for --portal; pass --qemu "
                 f"with ingenic-0.6.16 or a newer build of the fork")
+    if args.mcu_wdt and not (wifi and wifi["model"] in WIFI_MCU_WDT
+                             and "mcu-wdt-ms" in
+                             qemu_device_props(qemu, wifi["model"])):
+        die("--mcu-wdt is for a camera with an ATBM6461, with --wifi and "
+            "QEMU ingenic-0.7.36 or newer")
     if args.isp_trace and not isp_trace_supported(qemu):
         die(f"{qemu} has no ISP trace; pass --qemu with ingenic-0.6.23 or "
             f"a newer build of the fork")
@@ -1735,6 +1742,12 @@ def cmd_up(args, extra):
         dev = [wifi["model"], f"bus={bus}", "netdev=w0"]
         if mcu_uart is not None:
             dev += ["chardev=mcu"]
+        # The ATBM6461's MCU resets the SoC 12 s after it switched it on
+        # unless the image stopped its watchdog by then. A boot here is not
+        # held to the camera's pace: off unless asked for
+        if (wifi["model"] in WIFI_MCU_WDT and not args.mcu_wdt and
+                "mcu-wdt-ms" in qemu_device_props(qemu, wifi["model"])):
+            dev += ["mcu-wdt-ms=0"]
         argv += ["-netdev", "user,id=w0"]
         if args.portal:
             mac = "52:55:" + ":".join(f"{int(b):02x}"
@@ -2716,6 +2729,10 @@ def main(argv=None):
                     "the camera is set up to join (a reboot the first time)")
     sp.add_argument("--wifi-chip", choices=sorted(set(WIFI_CHIPS.values())),
                     help="the Wi-Fi model, when the image cannot tell")
+    sp.add_argument("--mcu-wdt", action="store_true",
+                    help="leave the ATBM6461's master watchdog armed, as on "
+                    "the camera: the SoC is reset 12 s after its start "
+                    "unless the image stops it by then")
     sp.add_argument("--portal", action="store_true",
                     help="leave the camera in its setup portal, joined by "
                     "an emulated phone the web forwards go through; --wifi "

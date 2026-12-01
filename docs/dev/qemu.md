@@ -193,6 +193,15 @@ refuses it; on the 6461 the emulated phone does not get through to the
 portal. The 6461's `mcu_test` and `atbm6461-battery` commands are
 answered by the model (version `qemu`).
 
+The ATBM6461 is also the MCU that switches the SoC on, and its master
+watchdog resets the SoC 12 s later unless the image has stopped it by
+then; QEMU has it from ingenic-0.7.36 on. thingino stops it about 8 s
+into a boot, and a boot under QEMU is not held to the camera's pace: an
+image's first cold boot takes longer there and is reset once before it
+gets that far. So `up` turns the watchdog off (the model's
+`mcu-wdt-ms=0`), and `up --mcu-wdt` leaves it as on the camera: 12 s,
+then a reset of the whole machine.
+
 thingino reads its Wi-Fi mode once, at boot, so the first `up` of a
 camera that was not set up for the SSID runs `wlan configure` and reboots
 it onto the access point; with `--keep` it is set up already. The camera
