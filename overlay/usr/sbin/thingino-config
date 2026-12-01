@@ -1,67 +1,73 @@
 #!/bin/sh
-# Merge the image thingino.json with the user delta. The image file in /rom is
-# never written; /etc/thingino.user.json holds the differences and
-# /etc/thingino.json is a generated merged view.
+# Layered thingino configuration.
+#
+#   /rom/etc/thingino.json      read-only core shipped with the image
+#   /etc/thingino.user.json     writable deltas applied over the core
+#   /run/thingino.json          consolidated working copy all consumers read
+#
+# The core is never written. A corrupt user layer is ignored, leaving the
+# core in effect.
 
-real=${THINGINO_JCT_REAL:-/usr/bin/jct.real}
-rom=${THINGINO_ROM_CONFIG:-/rom/etc/thingino.json}
-upper=${THINGINO_CONFIG_UPPER:-/overlay/etc}
+core=${THINGINO_ROM_CONFIG:-/rom/etc/thingino.json}
 user=${THINGINO_USER_CONFIG:-/etc/thingino.user.json}
-merged=${THINGINO_CONFIG_MERGED:-$upper/thingino.json}
-marker=$upper/.thingino.merged
+runtime=${THINGINO_RUNTIME_CONFIG:-/run/thingino.json}
+overlay=${THINGINO_CONFIG_OVERLAY:-/overlay/etc/thingino.json}
+real=${THINGINO_JCT_REAL:-/usr/bin/jct.real}
 
-merge() {
-	[ -f "$rom" ] || return 0
-	[ -x "$real" ] || return 0
-	mkdir -p "$upper" || return 1
-	if [ -s "$user" ]; then
-		rom_hash=$(md5sum "$rom" | awk '{print $1}')
-		stored_hash=$(cat "$marker" 2>/dev/null)
-		if [ -f "$merged" ] && [ "$rom_hash" = "$stored_hash" ] &&
-			[ ! "$user" -nt "$merged" ]; then
-			return 0
-		fi
-		tmp="$upper/.thingino.json.$$"
-		cp "$rom" "$tmp" || return 1
-		if ! "$real" "$tmp" import "$user" >/dev/null 2>&1; then
+usage() {
+	echo "Usage: $0 {refresh|migrate}" >&2
+	exit 1
+}
+
+# A user layer is only usable as a JSON object: anything else would replace
+# the whole config instead of layering over it.
+user_layer_is_object() {
+	case "$(head -c 512 "$user" | tr -d '[:space:]' | cut -c1)" in
+		"{") return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+refresh() {
+	[ -f "$core" ] || return 0
+	tmp="${runtime%/*}/.thingino.json.$$"
+	mkdir -p "${runtime%/*}" || return 1
+	cp "$core" "$tmp" || return 1
+	if [ -s "$user" ] && user_layer_is_object; then
+		if [ ! -x "$real" ] ||
+			! "$real" "$tmp" import "$user" >/dev/null 2>&1; then
 			rm -f "$tmp"
 			return 1
 		fi
-		mv "$tmp" "$merged" || return 1
-		printf '%s\n' "$rom_hash" >"$marker"
-	else
-		rm -f "$merged" "$marker"
 	fi
+	mv "$tmp" "$runtime" || return 1
 }
 
+# Older images kept a writable /etc/thingino.json in the overlay. Turn it into
+# the user layer once, then drop the overlay copy so the image core applies.
 migrate() {
-	[ -f "$rom" ] || return 0
-	if [ -f "$merged" ] && [ ! -f "$user" ] && [ ! -f "$marker" ]; then
-		tmp="$upper/.thingino.user.$$"
-		if ! "$real" "$merged" print >/dev/null 2>&1; then
-			echo "thingino-config: legacy config is not valid JSON" >&2
-			return 1
+	[ -e "$overlay" ] || return 0
+	[ -f "$core" ] || return 0
+	[ -x "$real" ] || return 0
+	if [ -s "$user" ]; then
+		tmp="${runtime%/*}/.thingino.migrate.$$"
+		if "$real" "$overlay" export "$core" >"$tmp" 2>/dev/null &&
+			[ -s "$tmp" ]; then
+			"$real" "$user" import "$tmp" >/dev/null 2>&1 || true
 		fi
-		if "$real" "$merged" export "$rom" >"$tmp" 2>/dev/null; then
-			if [ -s "$tmp" ] && [ "$(cat "$tmp")" != "{}" ]; then
-				mv "$tmp" "$upper/thingino.user.json" || return 1
-			else
-				rm -f "$tmp"
-			fi
-		else
-			rm -f "$tmp"
-			echo "thingino-config: cannot split the legacy config" >&2
-			return 1
-		fi
+		rm -f "$tmp"
+	else
+		"$real" "$overlay" export "$core" >"$user" 2>/dev/null || true
+		[ -s "$user" ] || rm -f "$user"
 	fi
-	merge
+	rm -f /overlay/etc/.thingino.merged
+	"$real" /etc/thingino.json restore >/dev/null 2>&1 || rm -f "$overlay"
 }
 
-case "${1:-migrate}" in
-	merge) merge ;;
+case "${1:-refresh}" in
+	refresh) refresh ;;
 	migrate) migrate ;;
 	*)
-		echo "Usage: $0 [merge|migrate]" >&2
-		exit 1
+		usage
 		;;
 esac

@@ -145,34 +145,13 @@ do_restore() {
 		payload="$tmpd/payload.tar"
 	fi
 
-	legacy_thingino=false
-	if tar tf "$payload" 2>/dev/null | grep -Eq '^(\./|/)?etc/thingino\.json$'; then
-		legacy_thingino=true
-	fi
-
 	tar xf "$payload" -C / || die "tar extract failed"
 
-	# Backups made before the thingino.json split carry the full config.
-	# Turn it into a user delta so the image file stays authoritative.
-	if [ "$legacy_thingino" = true ] && [ -f /etc/thingino.json ] &&
-		[ -f /rom/etc/thingino.json ] && command -v jct >/dev/null 2>&1; then
-		local delta
-		delta="$tmpd/thingino.user.json"
-		if jct /etc/thingino.json export /rom/etc/thingino.json >"$delta" 2>/dev/null; then
-			if [ -s "$delta" ] && [ "$(cat "$delta")" != "{}" ]; then
-				jct /etc/thingino.user.json import "$delta" >/dev/null 2>&1 || true
-			fi
-		fi
-		rm -f "$delta" /etc/thingino.json
-	fi
-
-	# The restored delta must win over the merged view generated earlier in
-	# this boot.
-	if [ -f /etc/thingino.user.json ]; then
-		touch /etc/thingino.user.json
-	fi
+	# A backup made before the split carries a full /etc/thingino.json. Turn
+	# any overlay copy into the user delta, then rebuild the working copy.
 	if [ -x /usr/sbin/thingino-config ]; then
-		/usr/sbin/thingino-config merge || true
+		/usr/sbin/thingino-config migrate || true
+		/usr/sbin/thingino-config refresh || true
 	fi
 	echo "cfg-backup: $sz bytes restored from $MTD"
 }
