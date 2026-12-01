@@ -348,6 +348,7 @@ def name_table(lines):
 # datasheets leave out (soc-t*/include/mach/platform.h of the T20 3.12.0
 # SDK for the T10 and T20, the T21 1.0.33 and the T30 1.0.5 SDKs): a pin's
 # name that starts with, or has a part equal to, the prefix takes the number
+# The T21's and T30's PWM pads are as measured on a T21N and a T30X.
 KERNEL = {
     "t10": "UART0 PB19-22 0, UART1 PB23-24 0, MSC0 PB0-5 0, MSC1 PC2-7 0, "
            "SSI0 PC11-16 0, SFC PA23-28 1, I2C0 PA12-13 1, I2C1 PB25-26 0, "
@@ -358,7 +359,9 @@ KERNEL = {
            "MSC1 PC2-7 0, SSI0 PC8-9 0, SSI0 PC11-14 0, SSI1 PB8-11 1, "
            "SSI1 PB13-14 1, SFC PA23-28 1, I2C0 PA12-13 1, I2C1 PB25-26 0, "
            "I2C1 PC8-9 2, MCLK PA15 1, DRV_VBUS PB27 0, DVP PA0-11 1, "
-           "DVP PA14 1, DVP PA16-17 1, GMAC PB6-11 0, GMAC PB13-16 0",
+           "DVP PA14 1, DVP PA16-17 1, GMAC PB6-11 0, GMAC PB13-16 0, "
+           "PWM0 PB17 0, PWM0 PC17 0, PWM1 PC18 0, PWM2 PC11 1, PWM3 PC12 1, "
+           "PWM4 PC13 1, PWM5 PC14 1, PWM6 PC15 1, PWM7 PC16 1",
     "t30": "UART0 PB19-22 0, UART1 PB23-24 0, MSC0 PB0-5 0, MSC1 PC2-7 0, "
            "I2S PC18-24 0, SSI0 PC11-16 0, SSI1 PC19-24 1, SSI1 PD2-7 2, "
            "SFC PA23-28 1, "
@@ -368,7 +371,9 @@ KERNEL = {
            "DMIC PC8 2, DMIC PC25-26 2, GMAC PB6-11 0, GMAC PB13-16 0, "
            "TFT PD2-9 0, TFT PD12-19 0, TFT PD22-27 0, LCD PD8 0, "
            "SLCD PD2-7 1, SLCD PD9 1, SLCD PD12-17 1, SLCD PD19 1, "
-           "SLCD PD22-25 1, SLCD PD27 1",
+           "SLCD PD22-25 1, SLCD PD27 1, "
+           "PWM0 PC11 1, PWM1 PC12 1, PWM2 PC13 1, PWM3 PC14 1, PWM4 PC15 1, "
+           "PWM5 PC16 1, PWM6 PC17 1, PWM7 PC18 1, PWM4 PC25 0, PWM5 PC26 0",
 }
 # soc-t20 selects what soc-t10 does, but for the OTG VBUS pin
 KERNEL["t20"] = KERNEL["t10"]

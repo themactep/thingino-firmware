@@ -322,9 +322,10 @@ is named from Ingenic's pinout sheet for the SoC, or its datasheet where
 there is no sheet; the T20, the T10 die with other clocks, uses the T10
 datasheet with the names its reference schematic adds
 (`scripts/qemu-test/make-pin-tables.py` makes the tables). The T10, T21
-and T30 datasheets don't number the functions. The vendor kernels and
-the order the datasheets list them in fix most numbers; a name ending in
-`?` has a guessed one.
+and T30 datasheets don't number the functions. The vendor kernels, the
+T21's and T30's PWM pads as measured on the chips, and the order the
+datasheets list them in fix most numbers; a name ending in `?` has a
+guessed one.
 Sessions log pin changes from QEMU ingenic-0.6.15 on.
 
 ```bash

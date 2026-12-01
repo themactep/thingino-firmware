@@ -508,7 +508,7 @@
   },
   "PB17": {
    "func": [
-    "PWM0?",
+    "PWM0",
     "",
     "",
     "SLCD_CS?"
@@ -785,7 +785,7 @@
   "PC11": {
    "func": [
     "SSI0_DR",
-    "PWM2?",
+    "PWM2",
     "UART2_CTS?",
     ""
    ],
@@ -797,7 +797,7 @@
   "PC12": {
    "func": [
     "SSI0_DT",
-    "PWM3?",
+    "PWM3",
     "UART2_RTS?",
     ""
    ],
@@ -832,9 +832,9 @@
   },
   "PC15": {
    "func": [
-    "PWM6?",
-    "SLCD_WR?",
     "",
+    "PWM6",
+    "SLCD_WR?",
     ""
    ],
    "reset": "Pulldown-rst Schmitt-rst",
@@ -844,8 +844,8 @@
   },
   "PC16": {
    "func": [
-    "CLK32K_OUT?",
-    "PWM7?",
+    "CLK32K_OUT",
+    "PWM7",
     "SLCD_TE?",
     ""
    ],
