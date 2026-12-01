@@ -77,10 +77,9 @@ ha-discovery || {
 	exit 1
 }
 
-# Restart ha-commands automatically if it exits (e.g. transient broker disconnect).
-# The restart delay escalates while the subscriber keeps failing fast (broker
-# down, auth error) so we do not spin in a tight reconnect cycle; it resets
-# after a healthy run.
+# Restart ha-commands automatically if it exits. A transient broker
+# disconnect does not get here: mosquitto_sub reconnects in place. This
+# covers fatal subscriber failures (auth, malformed broker replies).
 run_commands() {
 	local mpub delay=5 started ran
 	while true; do
@@ -197,10 +196,22 @@ case "$DISC_INTERVAL" in
 esac
 [ "$DISC_INTERVAL" -lt 60 ] && DISC_INTERVAL=60
 
+# Re-assert availability at this interval. ha-commands cannot do it: its
+# mosquitto_sub reconnects in place, so the restart path above never runs
+# after a broker blip and the non-retained LWT 'offline' stays in HA. The
+# publish goes through ha-mqtt-pubd, so it adds no extra connection.
+AVAIL_INTERVAL=60
+
 elapsed=0
+avail_elapsed=0
 while true; do
 	sleep "$STATE_INTERVAL"
 	elapsed=$((elapsed + STATE_INTERVAL))
+	avail_elapsed=$((avail_elapsed + STATE_INTERVAL))
+	if [ "$avail_elapsed" -ge "$AVAIL_INTERVAL" ]; then
+		ha_avail_online
+		avail_elapsed=0
+	fi
 	# No "force" argument: only publishes entities that changed since last poll.
 	ha-state
 	if [ "$elapsed" -ge "$DISC_INTERVAL" ]; then

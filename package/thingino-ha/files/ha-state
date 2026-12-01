@@ -32,13 +32,11 @@ FORCE=0
 # at the end with rate limiting instead of firing simultaneously.
 ha_pub_begin
 
-# Assert availability on startup sync only. The 'online' message is retained
-# by the broker, ha-commands re-publishes it after every reconnect, and the
-# LWT 'offline' is not retained — so re-asserting it on every poll cycle
-# would only add a needless MQTT connection every state_interval seconds.
+# The startup sync asserts availability. ha-daemon re-asserts it on a timer:
+# its subscriber reconnects in place, so no local process sees a broker blip
+# and the non-retained LWT 'offline' would otherwise stay in HA.
 if [ "$FORCE" = "1" ]; then
-	mpub=$(ha_mpub_cmd state)
-	eval "$mpub -r -t '${HA_AVAIL_TOPIC}' -m 'online'"
+	ha_avail_online
 fi
 
 # Doorbell binary sensor (momentary: doorbell_event publishes ON instantly,
