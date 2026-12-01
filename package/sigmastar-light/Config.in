@@ -1,0 +1,16 @@
+config BR2_PACKAGE_SIGMASTAR_LIGHT
+	bool "sigmastar-light"
+	depends on BR2_SOC_VENDOR_SIGMASTAR
+	help
+	  The light tool for SigmaStar boards whose IR and white LED banks
+	  are PWM-dimmed: /usr/sbin/light, with the command line of
+	  thingino's GPIO light script (the web UI's light buttons call
+	  it), plus "on <percent>" and "brightness",
+	  and S30light, which sets the channels up at boot.
+
+	  Which PWM channel drives which bank is a board fact, read at
+	  build from the camera's thingino.json (gpio.ir850.pwm_channel
+	  for the IR bank, gpio.white.pwm_channel for the white one; a
+	  bank the file does not name is absent) and written to
+	  /etc/default/light. The board device tree must mux the pads to
+	  those channels.

@@ -1,0 +1,166 @@
+#!/bin/sh
+# light -- IR and white LED control for SigmaStar boards whose LED banks are
+# PWM-dimmed (sigmastar-light)
+#
+#   light <ir|ir850|white|flood> <on|off|toggle|read|1|0|~>
+#   light <ir|ir850|white|flood> on <0-100>
+#   light <ir|ir850|white|flood> brightness [0-100]
+#   light init | status
+#
+# Same command line as thingino's GPIO light script (the web UI's light
+# buttons call "light <type> <0|1|~>"), but each bank is a PWM channel. Which
+# channel drives which bank is a board fact: /etc/default/light, written at
+# build time from the camera's thingino.json (gpio.ir850.pwm_channel and
+# gpio.white.pwm_channel), says so (IR_CH, WHITE_CH; -1 = the board has no such bank), with the PWM period and
+# the default brightness. The board device tree muxes the pads at boot.
+#
+# Brightness persists in /etc/light.conf. "on <percent>" lights the bank at
+# that level once without saving it. Off is duty 0 with the channel left
+# enabled, so switching does not re-export. ric drives the IR bank's channel
+# itself at night (its own levels, [ircut] ir_levels), on the same period.
+
+CONF=/etc/light.conf
+PWM=/sys/class/pwm/pwmchip0
+
+IR_CH=-1
+WHITE_CH=-1
+PERIOD=50000 # ns
+# The level for a plain "on" (web UI buttons, manual use).
+IR_BRIGHTNESS=40
+WHITE_BRIGHTNESS=100
+# shellcheck source=/dev/null
+[ -f /etc/default/light ] && . /etc/default/light
+# shellcheck source=/dev/null
+[ -f "$CONF" ] && . "$CONF"
+
+die() {
+	echo "light: $*" >&2
+	exit 1
+}
+
+usage() {
+	echo "Usage: light <ir|ir850|white|flood> <on|off|toggle|read|brightness [0-100]>
+       light init | status" >&2
+	exit 1
+}
+
+save_conf() {
+	cat >"$CONF" <<EOF
+IR_BRIGHTNESS=$IR_BRIGHTNESS
+WHITE_BRIGHTNESS=$WHITE_BRIGHTNESS
+EOF
+}
+
+has() { [ "$1" -ge 0 ] 2>/dev/null; }
+
+ch_setup() {
+	ch=$1
+	[ -d "$PWM/pwm$ch" ] || echo "$ch" >"$PWM/export" || return 1
+	echo 0 >"$PWM/pwm$ch/duty_cycle" 2>/dev/null
+	echo "$PERIOD" >"$PWM/pwm$ch/period"
+	echo 0 >"$PWM/pwm$ch/duty_cycle"
+	echo 1 >"$PWM/pwm$ch/enable"
+}
+
+init() {
+	if has "$IR_CH"; then ch_setup "$IR_CH" || die "cannot set up pwm$IR_CH"; fi
+	if has "$WHITE_CH"; then ch_setup "$WHITE_CH" || die "cannot set up pwm$WHITE_CH"; fi
+	return 0
+}
+
+ready() {
+	if has "$IR_CH" && [ ! -f "$PWM/pwm$IR_CH/duty_cycle" ]; then
+		init
+		return
+	fi
+	if has "$WHITE_CH" && [ ! -f "$PWM/pwm$WHITE_CH/duty_cycle" ]; then init; fi
+}
+
+duty_of() { cat "$PWM/pwm$1/duty_cycle" 2>/dev/null || echo 0; }
+
+set_level() { # set_level <ch> <percent>
+	echo $((PERIOD * $2 / 100)) >"$PWM/pwm$1/duty_cycle"
+}
+
+state() { [ "$(duty_of "$1")" -gt 0 ] && echo 1 || echo 0; }
+
+# status fields for one bank: its state and brightness, or null without one
+bank_json() { # bank_json <name> <ch> <brightness>
+	if has "$2"; then
+		printf '"%s":%s,"%s_brightness":%s' "$1" "$(state "$2")" "$1" "$3"
+	else
+		printf '"%s":null,"%s_brightness":null' "$1" "$1"
+	fi
+}
+
+case "$1" in
+	init)
+		init
+		exit 0
+		;;
+	status)
+		ready
+		echo "{$(bank_json ir "$IR_CH" "$IR_BRIGHTNESS"),$(bank_json white "$WHITE_CH" "$WHITE_BRIGHTNESS")}"
+		exit 0
+		;;
+	ir | ir850)
+		has "$IR_CH" || die "this board has no IR bank"
+		CH=$IR_CH
+		VAR=IR_BRIGHTNESS
+		;;
+	white | flood)
+		has "$WHITE_CH" || die "this board has no white bank"
+		CH=$WHITE_CH
+		VAR=WHITE_BRIGHTNESS
+		;;
+	ir940)
+		die "this board has no 940 nm bank"
+		;;
+	*)
+		usage
+		;;
+esac
+
+ready
+eval "LEVEL=\$$VAR"
+
+case "${2:-read}" in
+	1 | on)
+		if [ -n "$3" ]; then
+			case "$3" in
+				*[!0-9]*) die "level must be 0-100" ;;
+			esac
+			[ "$3" -le 100 ] || die "level must be 0-100"
+			set_level "$CH" "$3"
+		else
+			set_level "$CH" "$LEVEL"
+		fi
+		;;
+	0 | off)
+		set_level "$CH" 0
+		;;
+	~ | toggle)
+		if [ "$(state "$CH")" = 1 ]; then set_level "$CH" 0; else set_level "$CH" "$LEVEL"; fi
+		;;
+	\? | read)
+		printf '%s' "$(state "$CH")"
+		;;
+	brightness)
+		if [ -z "$3" ]; then
+			echo "$LEVEL"
+			exit 0
+		fi
+		case "$3" in
+			*[!0-9]* | "") die "brightness must be 0-100" ;;
+		esac
+		[ "$3" -le 100 ] || die "brightness must be 0-100"
+		eval "$VAR=$3"
+		save_conf
+		# a bank that is on follows the new level at once
+		[ "$(state "$CH")" = 1 ] && set_level "$CH" "$3"
+		;;
+	*)
+		usage
+		;;
+esac
+exit 0
