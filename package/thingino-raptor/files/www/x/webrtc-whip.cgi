@@ -2,7 +2,110 @@
 
 set -eu
 
+# WHIP proxy backend. rwd binds its HTTP endpoint on all interfaces
+# (http_port, default 8554); this proxy targets loopback by default so
+# browser signaling flows through the authenticated web server. Deployments
+# that restrict rwd to loopback at the firewall, or run rwd on a separate
+# device, can point the proxy at a different backend:
+#
+#   raptorctl config set webrtc whip_backend 'https://192.168.1.10:8554'
+#
+# The value is admin-controlled config (apply: restart raptor), never client
+# input. It is validated against an allowlist (https scheme only, IPv4/
+# hostname or bracketed IPv6 host, optional numeric port, no userinfo, no
+# path or query); unset or invalid values fall back to the loopback default.
+
+get_webrtc_value() {
+	key="$1"
+	raptorctl config get webrtc "$key" 2>/dev/null | tr -d ' \t\r\n'
+}
+
+is_valid_backend() {
+	# Accepts exactly https://<host>[:<port>] and sets valid_backend to the
+	# normalized form. The scheme is accepted in any case.
+	backend="$1"
+	case "$backend" in
+		[Hh][Tt][Tt][Pp][Ss]://*) ;;
+		*) return 1 ;;
+	esac
+	rest="${backend#*://}"
+	case "$rest" in
+		*@* | */* | *\?* | *\#*) return 1 ;;
+	esac
+	port=""
+	case "$rest" in
+		\[*\]:*)
+			port="${rest##*\]:}"
+			host="${rest%:*}"
+			[ -n "$port" ] || return 1
+			;;
+		\[*\]) host="$rest" ;;
+		\[* | *\]*) return 1 ;;
+		*:*)
+			port="${rest##*:}"
+			host="${rest%:*}"
+			[ -n "$port" ] || return 1
+			;;
+		*) host="$rest" ;;
+	esac
+	case "$host" in
+		\[*\])
+			host="${host#\[}"
+			host="${host%\]}"
+			case "$host" in
+				'' | :: | *[!0-9A-Fa-f:.]*) return 1 ;;
+			esac
+			case "$host" in
+				*[0-9A-Fa-f]*) ;;
+				*) return 1 ;;
+			esac
+			host_out="[$host]"
+			;;
+		'') return 1 ;;
+		*[!0-9a-zA-Z.-]*) return 1 ;;
+		*)
+			case "$host" in
+				*[0-9A-Za-z]*) ;;
+				*) return 1 ;;
+			esac
+			[ "$host" = "0.0.0.0" ] && return 1
+			host_out="$host"
+			;;
+	esac
+	case "$port" in
+		'') valid_backend="https://$host_out" ;;
+		*[!0-9]*) return 1 ;;
+		*)
+			[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || return 1
+			valid_backend="https://$host_out:$port"
+			;;
+	esac
+	return 0
+}
+
 BACKEND_BASE="https://127.0.0.1:8554"
+backend="$(get_webrtc_value whip_backend || true)"
+valid_backend=""
+if [ -n "$backend" ] && is_valid_backend "$backend"; then
+	BACKEND_BASE="$valid_backend"
+fi
+
+# rwd serves a self-signed certificate. Only skip TLS verification for the
+# loopback default; a configured remote backend is verified normally.
+CURL_INSECURE=""
+case "$BACKEND_BASE" in
+	https://127.0.0.1 | https://127.0.0.1:* | https://\[::1\] | https://\[::1\]:* | https://localhost | https://localhost:*)
+		CURL_INSECURE="-k"
+		;;
+esac
+
+whip_curl() {
+	if [ -n "$CURL_INSECURE" ]; then
+		curl -k -sS "$@"
+	else
+		curl -sS "$@"
+	fi
+}
 
 send_json() {
 	code="$1"
@@ -35,11 +138,6 @@ json_escape() {
 	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e ':a;N;$!ba;s/\n/\\n/g'
 }
 
-get_webrtc_value() {
-	key="$1"
-	raptorctl config get webrtc "$key" 2>/dev/null | tr -d ' \t\r\n'
-}
-
 qs_get() {
 	key="$1"
 	printf '%s' "${QUERY_STRING:-}" | tr '&' '\n' | grep "^${key}=" | head -1 | cut -d= -f2-
@@ -67,14 +165,14 @@ if [ "${REQUEST_METHOD:-}" = "POST" ]; then
 
 	if [ -n "$webrtc_user" ] || [ -n "$webrtc_pass" ]; then
 		curl_rc=0
-		curl -skS -D "$hdr_file" -o "$body_file" \
+		whip_curl -D "$hdr_file" -o "$body_file" \
 			-u "$webrtc_user:$webrtc_pass" \
 			-H 'Content-Type: application/sdp' \
 			--data-binary @"$req_file" \
 			"$BACKEND_BASE/whip?stream=$stream" || curl_rc=$?
 	else
 		curl_rc=0
-		curl -skS -D "$hdr_file" -o "$body_file" \
+		whip_curl -D "$hdr_file" -o "$body_file" \
 			-H 'Content-Type: application/sdp' \
 			--data-binary @"$req_file" \
 			"$BACKEND_BASE/whip?stream=$stream" || curl_rc=$?
@@ -128,9 +226,9 @@ if [ "${REQUEST_METHOD:-}" = "DELETE" ]; then
 	esac
 
 	if [ -n "$webrtc_user" ] || [ -n "$webrtc_pass" ]; then
-		code="$(curl -skS -o /dev/null -w '%{http_code}' -u "$webrtc_user:$webrtc_pass" -X DELETE "$target" || true)"
+		code="$(whip_curl -o /dev/null -w '%{http_code}' -u "$webrtc_user:$webrtc_pass" -X DELETE "$target" || true)"
 	else
-		code="$(curl -skS -o /dev/null -w '%{http_code}' -X DELETE "$target" || true)"
+		code="$(whip_curl -o /dev/null -w '%{http_code}' -X DELETE "$target" || true)"
 	fi
 
 	[ -n "$code" ] || code=502
