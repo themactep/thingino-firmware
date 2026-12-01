@@ -190,6 +190,10 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 	# WebUI plugin (streamer pages, audio, save/restart CGIs)
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/raptor.webui.json \
 		$(TARGET_DIR)/var/www/a/plugins/raptor.webui.json
+	if [ "$(BR2_PACKAGE_THINGINO_RAPTOR_WEBTORRENT)" = "y" ]; then \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/raptor-webtorrent.webui.json \
+			$(TARGET_DIR)/var/www/a/plugins/raptor-webtorrent.webui.json; \
+	fi
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/config-audio.html \
 		$(TARGET_DIR)/var/www/config-audio.html
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/config-privacy.html \
@@ -208,6 +212,10 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/var/www/streamer-sensor.html
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/streamer-substream.html \
 		$(TARGET_DIR)/var/www/streamer-substream.html
+	if [ "$(BR2_PACKAGE_THINGINO_RAPTOR_WEBTORRENT)" = "y" ]; then \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/streamer-webtorrent.html \
+			$(TARGET_DIR)/var/www/streamer-webtorrent.html; \
+	fi
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/tool-timelapse.html \
 		$(TARGET_DIR)/var/www/tool-timelapse.html
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer.js \
@@ -224,6 +232,10 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/var/www/a/audio.js
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/tool-timelapse.js \
 		$(TARGET_DIR)/var/www/a/tool-timelapse.js
+	if [ "$(BR2_PACKAGE_THINGINO_RAPTOR_WEBTORRENT)" = "y" ]; then \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer-webtorrent.js \
+			$(TARGET_DIR)/var/www/a/streamer-webtorrent.js; \
+	fi
 	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/json-config-save.cgi \
 		$(TARGET_DIR)/var/www/x/json-config-save.cgi
 	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/restart-streamer.cgi \
@@ -232,6 +244,10 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/var/www/x/json-sensor-upload.cgi
 	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/json-timelapse.cgi \
 		$(TARGET_DIR)/var/www/x/json-timelapse.cgi
+	if [ "$(BR2_PACKAGE_THINGINO_RAPTOR_WEBTORRENT)" = "y" ]; then \
+		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/json-webtorrent.cgi \
+			$(TARGET_DIR)/var/www/x/json-webtorrent.cgi; \
+	fi
 	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/dl0.jpg \
 		$(TARGET_DIR)/var/www/x/dl0.jpg
 	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/dl1.jpg \
