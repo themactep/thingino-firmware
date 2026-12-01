@@ -80,13 +80,17 @@ again for a session that is already up replaces it. Other options:
 - `--keep` boots the flash as the last session left it, to test what
   survives a power cycle.
 - `--sd card.img` puts an SD card in MSC0; that file is written in place.
-  The slot's card-detect switch holds its pin low from power-on, so
-  U-Boot sees the card too: the pin is `gpio.mmc_cd` in the camera's
-  thingino.json, or for a stock image MSC0's in its kernel's device tree
-  (the 4.4 kernels have one). `--sd-cd PB26` names it when neither says,
-  `--sd-cd none` leaves it. The pinned QEMU does this from
-  ingenic-0.6.17 on; with an older one, insert the card with `gpio` once
-  Linux is up.
+  The slot's card-detect switch holds its pin low while a card is in,
+  from power-on, so U-Boot sees the card too: the pin is `gpio.mmc_cd`
+  in the camera's thingino.json, or for a stock image MSC0's in its
+  kernel's device tree (the 4.4 kernels have one), else the pin of the
+  SoC's reference board. `--sd-cd PB26` names another, `--sd-cd none`
+  leaves every pin alone. QEMU wires the switch from ingenic-0.7.36 on,
+  and `up` tells it the camera's pin (`-global ingenic-t31.sd-cd=PB17`).
+  From ingenic-0.6.17 to ingenic-0.7.35 `up` holds the camera's pin low
+  itself, for as long as the session runs, and knows no reference
+  board; with an older QEMU, insert the card with `gpio` once Linux is
+  up.
 - `--wifi SSID:PASS` gives the camera its Wi-Fi chip and an access point to
   join (see Wi-Fi).
 - `--portal` leaves the camera in its setup portal, with an emulated phone
