@@ -21,25 +21,32 @@ get_webrtc_value() {
 }
 
 is_valid_backend() {
-	# Accepts exactly https://<host>[:<port>].
+	# Accepts exactly https://<host>[:<port>] and sets valid_backend to the
+	# normalized form. The scheme is accepted in any case.
 	backend="$1"
-	host="${backend#https://}"
-	[ "$host" != "$backend" ] || return 1
-	case "$host" in
+	case "$backend" in
+		[Hh][Tt][Tt][Pp][Ss]://*) ;;
+		*) return 1 ;;
+	esac
+	rest="${backend#*://}"
+	case "$rest" in
 		*@* | */* | *\?* | *\#*) return 1 ;;
 	esac
 	port=""
-	case "$host" in
+	case "$rest" in
 		\[*\]:*)
-			port="${host##*\]:}"
-			host="${host%:*}"
+			port="${rest##*\]:}"
+			host="${rest%:*}"
+			[ -n "$port" ] || return 1
 			;;
-		\[*\]) : ;;
+		\[*\]) host="$rest" ;;
 		\[* | *\]*) return 1 ;;
 		*:*)
-			port="${host##*:}"
-			host="${host%:*}"
+			port="${rest##*:}"
+			host="${rest%:*}"
+			[ -n "$port" ] || return 1
 			;;
+		*) host="$rest" ;;
 	esac
 	case "$host" in
 		\[*\])
@@ -48,14 +55,29 @@ is_valid_backend() {
 			case "$host" in
 				'' | :: | *[!0-9A-Fa-f:.]*) return 1 ;;
 			esac
+			case "$host" in
+				*[0-9A-Fa-f]*) ;;
+				*) return 1 ;;
+			esac
+			host_out="[$host]"
 			;;
-		'' | 0.0.0.0 | *[!0-9a-zA-Z.-]*) return 1 ;;
+		'') return 1 ;;
+		*[!0-9a-zA-Z.-]*) return 1 ;;
+		*)
+			case "$host" in
+				*[0-9A-Za-z]*) ;;
+				*) return 1 ;;
+			esac
+			[ "$host" = "0.0.0.0" ] && return 1
+			host_out="$host"
+			;;
 	esac
 	case "$port" in
-		'') : ;;
+		'') valid_backend="https://$host_out" ;;
 		*[!0-9]*) return 1 ;;
 		*)
 			[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || return 1
+			valid_backend="https://$host_out:$port"
 			;;
 	esac
 	return 0
@@ -63,9 +85,27 @@ is_valid_backend() {
 
 BACKEND_BASE="https://127.0.0.1:8554"
 backend="$(get_webrtc_value whip_backend || true)"
+valid_backend=""
 if [ -n "$backend" ] && is_valid_backend "$backend"; then
-	BACKEND_BASE="$backend"
+	BACKEND_BASE="$valid_backend"
 fi
+
+# rwd serves a self-signed certificate. Only skip TLS verification for the
+# loopback default; a configured remote backend is verified normally.
+CURL_INSECURE=""
+case "$BACKEND_BASE" in
+	https://127.0.0.1 | https://127.0.0.1:* | https://\[::1\] | https://\[::1\]:* | https://localhost | https://localhost:*)
+		CURL_INSECURE="-k"
+		;;
+esac
+
+whip_curl() {
+	if [ -n "$CURL_INSECURE" ]; then
+		curl -k -sS "$@"
+	else
+		curl -sS "$@"
+	fi
+}
 
 send_json() {
 	code="$1"
@@ -125,14 +165,14 @@ if [ "${REQUEST_METHOD:-}" = "POST" ]; then
 
 	if [ -n "$webrtc_user" ] || [ -n "$webrtc_pass" ]; then
 		curl_rc=0
-		curl -skS -D "$hdr_file" -o "$body_file" \
+		whip_curl -D "$hdr_file" -o "$body_file" \
 			-u "$webrtc_user:$webrtc_pass" \
 			-H 'Content-Type: application/sdp' \
 			--data-binary @"$req_file" \
 			"$BACKEND_BASE/whip?stream=$stream" || curl_rc=$?
 	else
 		curl_rc=0
-		curl -skS -D "$hdr_file" -o "$body_file" \
+		whip_curl -D "$hdr_file" -o "$body_file" \
 			-H 'Content-Type: application/sdp' \
 			--data-binary @"$req_file" \
 			"$BACKEND_BASE/whip?stream=$stream" || curl_rc=$?
@@ -186,9 +226,9 @@ if [ "${REQUEST_METHOD:-}" = "DELETE" ]; then
 	esac
 
 	if [ -n "$webrtc_user" ] || [ -n "$webrtc_pass" ]; then
-		code="$(curl -skS -o /dev/null -w '%{http_code}' -u "$webrtc_user:$webrtc_pass" -X DELETE "$target" || true)"
+		code="$(whip_curl -o /dev/null -w '%{http_code}' -u "$webrtc_user:$webrtc_pass" -X DELETE "$target" || true)"
 	else
-		code="$(curl -skS -o /dev/null -w '%{http_code}' -X DELETE "$target" || true)"
+		code="$(whip_curl -o /dev/null -w '%{http_code}' -X DELETE "$target" || true)"
 	fi
 
 	[ -n "$code" ] || code=502
