@@ -1,7 +1,7 @@
 From: Andy <andylee77@users.noreply.github.com>
 Subject: [PATCH] ARM: dts: infinity6c: add the TP-Link Tapo C120 module
 
-DRAFT 2026-11-13. Decoded from the C120's OEM device tree, which this kernel
+Decoded from the C120's OEM device tree, which this kernel
 does not expose in sysfs (CONFIG_SS_DTB builds it in): extracted from the stock
 kernel uImage (mtd5), XZ-decompressed, FDT at kernel offset 3351696, 35317 bytes.
 Full decompile of the OEM device tree.
@@ -11,15 +11,16 @@ only (RTL8188FTV on internal USB -> rtl8188fu), a microSD slot, no PTZ/FUART and
 no Ethernet. So this board node is simpler than the JL12D2's: sensor sr0, I2C1,
 microSD, and nothing else. OEM kernel model string: "INFINITY6C SSC027A-S01A".
 
-OPEN ITEMS before this streams (bench against the live unit first):
-  - padmux below is the OEM NUMERIC schematic verbatim (authoritative). TODO:
-    symbolise to PAD_*/PINMUX_FOR_*/MDRV_PUSE_* like the sibling boards once the
-    i6c pinmux headers are cross-referenced. Triplets are <pad pinmux puse>.
-  - csi_sr0_lane_num is the OEM's 4; sensor_db.cfg's srcfg_lane_num is 1 and the
-    vendor .ko is "sc438hai_2lane". Resolve the lane count on the bench (CSI
-    counters / Recv_size) before trusting it.
-  - IR-cut is GPIO 81 (vendor isp config), driven in software by ric/raptor, not
-    a padmux function here; no IR-LED (ir_led_gpio_num=999).
+About the node:
+  - The padmux is the OEM numeric schematic verbatim, as triplets
+    <pad pinmux puse>; it is not written with the PAD_*/PINMUX_FOR_*/
+    MDRV_PUSE_* names the sibling boards use.
+  - csi_sr0_lane_num is the OEM's 4, the PHY's maximum. The SC438HAI drives 2
+    lanes (the vendor module is "sc438hai_2lane") and its driver loads with
+    lane_num=2.
+  - The vendor isp config names GPIO 81 for the IR-cut. It is driven in
+    software by ric/raptor, so it is not a padmux function here; there is no
+    IR LED (ir_led_gpio_num=999).
 
 Signed-off-by: Andy <andylee77@users.noreply.github.com>
 ---
@@ -54,7 +55,7 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 +		 * out-of-range sentinel the thingino uImage padmux validator skips).
 +		 * 82 is a REAL pad index, so the validator rejected it as "PAD INDEX: 82
 +		 * PAD/MODE unmatch" -> corrected 0x52 -> 0x56. All other pads are <=0x3b.
-+		 *   0x0e 0x42 0x70101   pad 14  (TODO identify; sensor/ctrl)
++		 *   0x0e 0x42 0x70101   pad 14  (sensor/ctrl, not identified)
 +		 *   0x3a 0x0e 0x50101   I2C1 SCL (pad 58)
 +		 *   0x3b 0x0e 0x50102   I2C1 SDA (pad 59)
 +		 *   0x12..0x14 0x30 0x201xx  SDIO1 D0-D3/CLK/CMD

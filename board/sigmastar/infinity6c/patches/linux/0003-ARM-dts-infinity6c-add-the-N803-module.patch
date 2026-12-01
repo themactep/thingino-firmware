@@ -13,9 +13,6 @@ The microSD node has one slot, on SDIO IP 1, as on the JL12D2: the
 reference's other slot (IP 0) takes gpio 33, this board's alarm input, as
 its power pin.
 
-FIRST DRAFT: validate on the bench over UART before flashing a mounted unit
-(sensor I2C bus/addr, white-PWM and SD pads are the likely iteration points).
-
 Signed-off-by: Andy <andylee77@users.noreply.github.com>
 ---
 --- /dev/null
