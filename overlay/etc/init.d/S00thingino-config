@@ -1,5 +1,5 @@
 #!/bin/sh
-# Rebuild the runtime thingino.json from the image config and the user delta.
+# Build the tmpfs working view of thingino.json from the image and user delta.
 
 HELPER=/usr/sbin/thingino-config
 
