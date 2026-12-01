@@ -41,11 +41,15 @@ fi
 
 selected_camera=""
 
+green=$'\e[32m'
+red=$'\e[31m'
+reset=$'\e[0m'
+
 # If a suggested camera was provided (e.g., from SSH auto-detection), offer it first.
 if [ -n "$suggested_camera" ] && [ -d "$cameras_dir/$suggested_camera" ]; then
 	echo "" >&2
-	echo "Detected from device: $suggested_camera" >&2
-	read -r -n 1 -s -p "Use this camera? [Y/n]: " use_suggested >&2
+	printf '%s\n' "${green}Detected from device: $suggested_camera${reset}" >&2
+	read -r -n 1 -s -p "${green}Use this camera? [Y/n]: ${reset}" use_suggested >&2
 	echo "" >&2
 	if [ -z "$use_suggested" ] || [ "$use_suggested" = "y" ] || [ "$use_suggested" = "Y" ]; then
 		selected_camera="$suggested_camera"
@@ -87,8 +91,8 @@ if [ -z "$selected_camera" ] && [ -f "$memo_file" ]; then
 	prev_camera=$(cat "$memo_file")
 	if [ -n "$prev_camera" ] && [ -d "$cameras_dir/$prev_camera" ]; then
 		echo "" >&2
-		echo "Previously selected: $prev_camera" >&2
-		read -r -n 1 -s -p "Use this camera? [Y/n]: " use_prev >&2
+		printf '%s\n' "${red}Previously selected: $prev_camera${reset}" >&2
+		read -r -n 1 -s -p "${red}Use this camera? [Y/n]: ${reset}" use_prev >&2
 		echo "" >&2
 		if [ -z "$use_prev" ] || [ "$use_prev" = "y" ] || [ "$use_prev" = "Y" ]; then
 			selected_camera="$prev_camera"
