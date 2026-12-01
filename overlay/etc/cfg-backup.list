@@ -24,7 +24,8 @@
 /root/.ssh/authorized_keys
 
 # Thingino application configs
-/etc/thingino.json
+# Deltas over the image /etc/thingino.json; the image file stays in /rom.
+/etc/thingino.user.json
 /etc/timps.conf
 /etc/onvif.json
 /etc/raptor.conf
