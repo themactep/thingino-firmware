@@ -88,9 +88,14 @@ THINGINO_USER_DEVICE_DIR := $(THINGINO_USER_CAMERA_DIR)/$(CAMERA_IP_ADDRESS)
 endif
 endif
 
+# Migrate a pre-split per-layer thingino.json to the split user file name
+# before the wildcards below read the layers. Runs once; later builds see
+# only thingino.user.json.
+$(foreach _dir,$(THINGINO_USER_COMMON_DIR) $(THINGINO_USER_CAMERA_DIR) $(THINGINO_USER_DEVICE_DIR),$(shell [ -d "$(_dir)" ] && $(SCRIPTS_DIR)/migrate-user-config.sh "$(_dir)" >/dev/null;))
+
 THINGINO_USER_FRAGMENT_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/local.fragment)
 THINGINO_USER_MK_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/local.mk)
-THINGINO_USER_JSON_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/thingino.json)
+THINGINO_USER_JSON_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/thingino.user.json)
 THINGINO_USER_MOTORS_JSON_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/motors.json)
 THINGINO_USER_PRUDYNT_JSON_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/prudynt.json)
 THINGINO_USER_UENV_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/local.uenv.txt)
@@ -101,7 +106,7 @@ THINGINO_ROOT_LOCAL_MK_FILES := $(wildcard $(BR2_EXTERNAL)/local.mk)
 ifdef THINGINO_USER_CAMERA_DIR
 THINGINO_USER_FRAGMENT_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/local.fragment)
 THINGINO_USER_MK_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/local.mk)
-THINGINO_USER_JSON_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/thingino.json)
+THINGINO_USER_JSON_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/thingino.user.json)
 THINGINO_USER_MOTORS_JSON_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/motors.json)
 THINGINO_USER_PRUDYNT_JSON_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/prudynt.json)
 THINGINO_USER_UENV_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/local.uenv.txt)
@@ -112,7 +117,7 @@ endif
 ifdef THINGINO_USER_DEVICE_DIR
 THINGINO_USER_FRAGMENT_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/local.fragment)
 THINGINO_USER_MK_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/local.mk)
-THINGINO_USER_JSON_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/thingino.json)
+THINGINO_USER_JSON_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/thingino.user.json)
 THINGINO_USER_MOTORS_JSON_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/motors.json)
 THINGINO_USER_PRUDYNT_JSON_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/prudynt.json)
 THINGINO_USER_UENV_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/local.uenv.txt)
@@ -158,7 +163,7 @@ $(info THINGINO_USER_DIR: $(THINGINO_USER_DIR))
 $(call print_build_user_files_section,repo local.mk,$(THINGINO_ROOT_LOCAL_MK_FILES))
 $(call print_build_user_files_section,local.fragment,$(THINGINO_USER_FRAGMENT_FILES))
 $(call print_build_user_files_section,user local.mk,$(THINGINO_USER_MK_FILES))
-$(call print_build_user_files_section,thingino.json,$(THINGINO_USER_JSON_FILES))
+$(call print_build_user_files_section,thingino.user.json,$(THINGINO_USER_JSON_FILES))
 $(call print_build_user_files_section,motors.json,$(THINGINO_USER_MOTORS_JSON_FILES))
 $(call print_build_user_files_section,prudynt.json,$(THINGINO_USER_PRUDYNT_JSON_FILES))
 $(call print_build_user_files_section,local.uenv.txt,$(THINGINO_USER_UENV_FILES))
@@ -394,7 +399,7 @@ ifeq (run,$(firstword $(MAKECMDGOALS)))
 endif
 
 # Create user directory skeleton for common, per-camera, and per-device levels
-USER_DIR_FILES := local.fragment local.mk local.uenv.txt thingino.json motors.json
+USER_DIR_FILES := local.fragment local.mk local.uenv.txt thingino.user.json motors.json
 
 define create_user_dir
 	@mkdir -p $(1)/overlay $(1)/opt

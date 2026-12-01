@@ -144,14 +144,14 @@ THINGINO_OVERRIDES_DIR = $(BR2_EXTERNAL_THINGINO_PATH)/overrides
 INGENIC_SDK_OVERRIDE_SRCDIR = $(THINGINO_OVERRIDES_DIR)/ingenic-sdk
 ```
 
-### `thingino.json`
+### `thingino.user.json`
 
 Paths:
 
 ```text
-user/common/thingino.json
-user/<camera>/thingino.json
-user/<camera>/<ip>/thingino.json
+user/common/thingino.user.json
+user/<camera>/thingino.user.json
+user/<camera>/<ip>/thingino.user.json
 ```
 
 Purpose:
@@ -167,6 +167,10 @@ Build behavior:
 
 That means device-scoped user values win over camera-scoped user values, which
 win over global user values, which win over common and camera defaults.
+
+A pre-split layer file named `thingino.json` is renamed to
+`thingino.user.json` the first time the build or `user-push` sees it. If
+both names exist, the build keeps `thingino.user.json` and warns.
 
 These layers are build-time and land in the image file. Runtime edits are
 separate on MTD:
@@ -337,9 +341,9 @@ auto-generated partition layout.
 The user-scoped JSON import hooks wired into the build are:
 
 ```text
-user/common/thingino.json
-user/<camera>/thingino.json
-user/<camera>/<ip>/thingino.json
+user/common/thingino.user.json
+user/<camera>/thingino.user.json
+user/<camera>/<ip>/thingino.user.json
 
 user/common/motors.json
 user/<camera>/motors.json
@@ -348,7 +352,7 @@ user/<camera>/<ip>/motors.json
 
 Other JSON files are handled differently:
 
-- `/etc/thingino.json` supports user-layered import through `thingino.json`
+- `/etc/thingino.json` supports user-layered import through `thingino.user.json`
 - `/etc/motors.json` supports user-layered import through `motors.json`
 - `/etc/prudynt.json` camera defaults are controlled through camera-scoped
   `prudynt.json`, not through `THINGINO_USER_DIR`
@@ -375,8 +379,8 @@ Use `local.fragment` when you need to change Buildroot symbols.
 Use `local.mk` when you need Buildroot `OVERRIDE_SRCDIR` or other package
 override variables.
 
-Use `thingino.json` when you need to add or override keys in
-`/etc/thingino.json`.
+Use `thingino.user.json` when you need to add or override keys in the user
+layer of `/etc/thingino.json`.
 
 Use `user/common/overlay/` when you need to place complete files into the writable
 config partition.
@@ -398,7 +402,7 @@ user/
 ├── common/
 │   ├── local.fragment
 │   ├── local.mk
-│   ├── thingino.json
+│   ├── thingino.user.json
 │   ├── local.uenv.txt
 │   ├── opt/
 │   │   └── bin/
@@ -412,12 +416,12 @@ user/
 └── atom_cam2_t31x_gc2053_atbm6031/
   ├── local.fragment
   ├── local.mk
-  ├── thingino.json
+  ├── thingino.user.json
   ├── local.uenv.txt
   └── 192.168.88.31/
     ├── local.fragment
     ├── local.mk
-    ├── thingino.json
+    ├── thingino.user.json
     ├── local.uenv.txt
     └── overlay/
       └── etc/
