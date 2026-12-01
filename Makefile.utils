@@ -45,7 +45,26 @@ $(OUTPUT_DIR)/.config:
 	@$(TEAL) "$@"
 	$(MAKE) force-config
 
-ifeq ($(BR2_PACKAGE_THINGINO_KOPT_MMC0_BOOT),y)
+ifeq ($(SOC_VENDOR),sigmastar)
+# board/sigmastar/post-image.sh owns this vendor's NOR layout end to end: it
+# sizes the kernel and rootfs partitions to the images actually built, writes
+# the environment describing them, and assembles the firmware image.
+#
+# BR2_ROOTFS_POST_IMAGE_SCRIPT names it, but Buildroot runs post-image scripts
+# only from target-post-image, reachable via world/all, and this Makefile builds
+# rootfs-squashfs directly. Left to the generic SFC path below, a SigmaStar
+# board gets an Ingenic environment: jz_sfc mtdparts the kernel cannot match,
+# env at the wrong offset, and no LX_MEM/mma_heap carveout.
+#
+# The script writes u-boot-env.bin and $(FIRMWARE_NAME_FULL) itself, so neither
+# $(UB_ENV_BIN) nor the assembly below is a prerequisite here.
+$(FIRMWARE_BIN_FULL): $(U_BOOT_BIN) $(KERNEL_BIN) $(ROOTFS_BIN)
+	@$(TEAL) "$@"
+	CAMERA=$(CAMERA) SOC_MODEL=$(SOC_MODEL) FLASH_SIZE_MB=$(FLASH_SIZE_MB) \
+	HOST_DIR=$(HOST_DIR) \
+	$(BR2_EXTERNAL)/board/sigmastar/post-image.sh $(OUTPUT_DIR)/images
+
+else ifeq ($(BR2_PACKAGE_THINGINO_KOPT_MMC0_BOOT),y)
 # MMC SD card image layout:
 #   Block 0:      INGE header (total size + descriptor terminator)
 #   Block 1-33:   Reserved
@@ -300,10 +319,21 @@ endif
 	fi
 	exit
 
-# Rebuild U-Boot with actual partition sizes after rootfs is ready
+# Rebuild U-Boot with actual partition sizes after rootfs is ready.
+#
+# Ingenic only: its U-Boot has the partition table compiled in. SigmaStar's
+# comes from sigmastar-uboot, which Buildroot has already installed under
+# SOC_UBOOT_BIN by now, and reads its table from the environment, so there is
+# nothing to feed back -- and uboot-dirclean does not exist without
+# BR2_TARGET_UBOOT.
 $(U_BOOT_BIN): $(U_BOOT_ENV_TXT)
+ifeq ($(SOC_VENDOR),sigmastar)
+	@test -f $@ || { echo "ERROR: $@ not found -- is BR2_PACKAGE_SIGMASTAR_UBOOT set?"; exit 1; }
+	@touch $@
+else
 	$(info -------------------------------- $@ (rebuilding with actual partition sizes))
 	$(call thingino_run_build,$(BR2_MAKE) $(BR2_MAKE_JOBS) host-libyaml host-uboot-tools uboot-dirclean uboot)
+endif
 
 $(UB_ENV_BIN): $(U_BOOT_ENV_TXT)
 	@$(TEAL) "$@"
