@@ -144,32 +144,58 @@ THINGINO_OVERRIDES_DIR = $(BR2_EXTERNAL_THINGINO_PATH)/overrides
 INGENIC_SDK_OVERRIDE_SRCDIR = $(THINGINO_OVERRIDES_DIR)/ingenic-sdk
 ```
 
-### `thingino.json`
+### `thingino.user.json`
 
 Paths:
 
 ```text
-user/common/thingino.json
-user/<camera>/thingino.json
-user/<camera>/<ip>/thingino.json
+user/common/thingino.user.json
+user/<camera>/thingino.user.json
+user/<camera>/<ip>/thingino.user.json
 ```
 
 Purpose:
 
-- Adds or overrides entries in `/etc/thingino.json`
-- This is the user-scoped JSON add-on hook for Thingino core settings
+- Adds or overrides entries in the user layer of Thingino core settings
+- On MTD images the layers become `/etc/thingino.user.json`, the runtime
+  delta over the image file, rather than part of the image file
 
 Build behavior:
 
-1. `configs/common.thingino.json` is installed first
-2. The camera's `thingino.json` is imported next, if present
-3. User JSON files are imported in scope order: global, then camera, then device
+1. `configs/common.thingino.json` is installed as the base
+2. The camera's `thingino.json` is staged as `10-camera.json`
+3. Each package that contributes defaults drops a JSON fragment into
+   `/usr/share/thingino-defaults/<NN>-<name>.json` during its install step
+4. At `target-finalize`, `thingino-core` merges all staged fragments in
+   sorted priority order
+5. The user layers are combined on top of that and written to
+   `/etc/thingino.user.json` as a delta. On MMC roots, which have no
+   `/rom`, they are merged into the image file instead
 
-That means device-scoped user values win over camera-scoped user values, which
-win over global user values, which win over common and camera defaults.
+A pre-split layer file named `thingino.json` is renamed to
+`thingino.user.json` the first time the build or `user-push` sees it. If
+both names exist, the build keeps `thingino.user.json` and warns.
 
-These layers are build-time and land in the image file. Runtime edits are
-separate on MTD:
+Merge order (later wins for conflicting keys):
+
+| Priority | Source | Description |
+|----------|--------|-------------|
+| base | `configs/common.thingino.json` | Common defaults |
+| `10-camera.json` | camera `thingino.json` | Per-camera overrides |
+| `20-agent.json` | `thingino-agent` | Agent defaults |
+| `30-motors.json` | `thingino-motors` | Motor defaults |
+| `40-daynightd.json` | `thingino-daynightd` | Day/night defaults |
+| `50-ha.json` | `thingino-ha` | Home Assistant defaults |
+| `55-ha-doorbell.json` | `thingino-ha` (conditional) | Doorbell entity |
+| user common | `user/common/thingino.user.json` | User global overrides |
+| user camera | `user/<camera>/thingino.user.json` | User camera overrides |
+| user device | `user/<camera>/<ip>/thingino.user.json` | User device overrides |
+
+Device-scoped user values win over camera-scoped user values, which
+win over global user values, which win over package and camera defaults.
+
+On MTD images the user layers are part of the runtime delta, not the image
+file. Runtime edits are separate on MTD:
 
 - The image config stays in `/rom/etc/thingino.json` and is never written.
 - Runtime edits are stored in `/etc/thingino.user.json` as a delta. `jct`
@@ -303,15 +329,14 @@ auto-generated partition layout.
 The user-scoped JSON import hooks wired into the build are:
 
 ```text
-user/common/thingino.json
-user/<camera>/thingino.json
-user/<camera>/<ip>/thingino.json
-
+user/common/thingino.user.json
+user/<camera>/thingino.user.json
+user/<camera>/<ip>/thingino.user.json
 ```
 
 Other JSON files are handled differently:
 
-- `/etc/thingino.json` supports user-layered import through `thingino.json`
+- `/etc/thingino.json` supports user-layered import through `thingino.user.json`
   (this includes PTZ/motor tuning under its `motors` section)
 - `/etc/prudynt.json` camera defaults are controlled through camera-scoped
   `prudynt.json`, not through `THINGINO_USER_DIR`
@@ -338,8 +363,8 @@ Use `local.fragment` when you need to change Buildroot symbols.
 Use `local.mk` when you need Buildroot `OVERRIDE_SRCDIR` or other package
 override variables.
 
-Use `thingino.json` when you need to add or override keys in
-`/etc/thingino.json`.
+Use `thingino.user.json` when you need to add or override keys in the user
+layer of `/etc/thingino.json`.
 
 Use `user/common/overlay/` when you need to place complete files into the writable
 config partition.
@@ -361,7 +386,7 @@ user/
 ├── common/
 │   ├── local.fragment
 │   ├── local.mk
-│   ├── thingino.json
+│   ├── thingino.user.json
 │   ├── local.uenv.txt
 │   ├── opt/
 │   │   └── bin/
@@ -375,12 +400,12 @@ user/
 └── atom_cam2_t31x_gc2053_atbm6031/
   ├── local.fragment
   ├── local.mk
-  ├── thingino.json
+  ├── thingino.user.json
   ├── local.uenv.txt
   └── 192.168.88.31/
     ├── local.fragment
     ├── local.mk
-    ├── thingino.json
+    ├── thingino.user.json
     ├── local.uenv.txt
     └── overlay/
       └── etc/
