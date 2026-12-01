@@ -223,7 +223,7 @@
       // enabled=false on a cold start and required a second click).
       await post(
         buildParams({ action: "save_restart" }),
-        "Saving and restarting the streamer (up to 30 seconds)..."
+        "Saving and restarting the streamer (up to about 10 seconds)..."
       );
       // rwd answers status as soon as its socket is up, but the share
       // subsystem (torrent session + tracker announce) can lag behind.

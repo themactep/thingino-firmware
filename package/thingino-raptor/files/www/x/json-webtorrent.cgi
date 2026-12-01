@@ -511,9 +511,12 @@ process_save() {
 
 # Restart rwd so pending settings take effect, then return fresh state so
 # the page can refill keys and URLs without another round trip.
+# uhttpd runs CGIs with -T 15 (S60uhttpd): 8 s of readiness polling plus a
+# 2 s settle stays under it. A slow restart answers 504 instead of being
+# killed mid-response, which is what the page can explain.
 wait_for_rwd() {
 	local n=0
-	while [ "$n" -lt 15 ]; do
+	while [ "$n" -lt 8 ]; do
 		raptorctl rwd status >/dev/null 2>&1 && return 0
 		usleep 1000000 2>/dev/null || sleep 1
 		n=$((n + 1))
@@ -536,12 +539,11 @@ restart_rwd_or_die() {
 		json_error 504 "Streamer restarted but did not become ready in time - reload the page to check state" "504 Gateway Timeout"
 	fi
 	# rwd answers `status` as soon as its control socket is up, but the
-	# share subsystem (torrent session + tracker announce) can lag a few
-	# seconds behind; without this settle the state response still shows
-	# the pre-restart key and no share URL. The payload carries whatever
-	# is live by the time it is built; the page also re-fetches after
-	# the restart as a belt-and-suspenders refresh.
-	sleep 5
+	# share subsystem (torrent session + tracker announce) can lag behind;
+	# without this settle the state response still shows the pre-restart
+	# key and no share URL. The page also re-fetches after the restart as
+	# a belt-and-suspenders refresh.
+	sleep 2
 }
 
 process_restart() {
