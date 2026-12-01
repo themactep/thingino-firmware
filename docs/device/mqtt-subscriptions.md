@@ -7,8 +7,10 @@ turns any MQTT-capable home-automation system (Home Assistant, Node-RED,
 openHAB, ioBroker, etc.) into a remote control for the camera.
 
 Configuration is managed through the Web UI at
-**Services → MQTT Subscriptions** or directly in `/etc/thingino.json` under
-the `mqtt_sub` key.
+**Services → MQTT Subscriptions** or with `jct /etc/thingino.json set` under
+the `mqtt_sub` key. On MTD, `/etc/thingino.json` is a generated view; editing
+the file directly is not persistent. Use `jct` or edit
+`/etc/thingino.user.json`.
 
 
 ## How it works

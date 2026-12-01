@@ -206,7 +206,8 @@ file. Runtime edits are separate on MTD:
   never edited or removed. Use `jct` or edit the user file.
 - `jct ... del` removes a user override. A key that exists only in the image
   file stays until the image changes.
-- `cfg-backup` saves only `/etc/thingino.user.json`.
+- `cfg-backup` saves only `/etc/thingino.user.json`; on restore it merges the
+  saved delta over the user delta shipped in the image.
 
 Example:
 
