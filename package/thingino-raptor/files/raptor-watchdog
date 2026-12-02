@@ -277,6 +277,26 @@ while :; do
 		t && NF == 0 { exit }
 		END { printf "%s", keep >st; close(st); printf "%s", list }' "$VENC" 2>/dev/null)
 
+	# A stream with on_demand set encodes only while a client reads its ring, so
+	# a count that stands still there is idle, not stuck: leave those channels
+	# out. Asked only once a channel is a candidate. If rvd does not answer in
+	# time, nothing is left out and the stall is handled as before.
+	if [ -n "$stalled" ]; then
+		od=$(timeout 3 raptorctl rvd status 2>/dev/null | sed 's/{"chn"/\n&/g' |
+			sed -n 's/^{"chn":\([0-9][0-9]*\),.*"on_demand":true.*/\1/p' | tr '\n' ' ')
+		if [ -n "$od" ]; then
+			kept=
+			oldifs=$IFS
+			IFS=-
+			for k in $stalled; do
+				case " $od " in *" ${k%%.*} "*) continue ;; esac
+				kept="$kept${kept:+-}$k"
+			done
+			IFS=$oldifs
+			stalled=$kept
+		fi
+	fi
+
 	if [ "$_state" = D ]; then
 		d_since=${d_since:-$now}
 	else
