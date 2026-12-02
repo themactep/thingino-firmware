@@ -37,7 +37,13 @@
   }
 
   function unique(values) {
-    return values.filter((value, i) => values.indexOf(value) === i);
+    const seen = new Set();
+    return values.filter((value) => {
+      const key = value.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }
 
   // The input's place is taken by a select with the same id and name, so
