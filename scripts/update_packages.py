@@ -370,6 +370,97 @@ def update_package_hash_file(mk_path: Path, tarball_name: str, sha256_hash: str)
         return False
 
 
+def commit_archive_hash_re(package_name: str) -> "re.Pattern[str]":
+    """Match a tarball hash entry whose name embeds a commit hash."""
+    return re.compile(
+        rf"^sha256\s+[a-f0-9]{{64}}\s+{re.escape(package_name)}-[a-f0-9]{{7,40}}\.tar\.gz\s*$"
+    )
+
+
+def download_commit_archive_hash(repo_url: str, commit: str, package_name: str) -> Optional[Tuple[str, str]]:
+    """
+    Download the GitHub archive of *commit* and compute its SHA-256.
+    Returns ``(sha256_hex, tarball_filename)``, or ``None`` on failure.
+    """
+    m = re.match(r'https://github\.com/([^/]+)/([^/]+?)(?:\.git)?$', repo_url)
+    if not m:
+        log_error(f"Cannot parse GitHub URL for tarball download: {repo_url}")
+        return None
+    user, repo = m.group(1), m.group(2)
+    tarball_name = f"{package_name}-{commit}.tar.gz"
+    # The same URL buildroot's wget method builds from $(call github,...):
+    # <site>/<source>
+    archive_url = f"https://github.com/{user}/{repo}/archive/{commit}/{tarball_name}"
+    log_debug(f"Downloading {archive_url} to compute hash...")
+    try:
+        result = subprocess.run(
+            ["curl", "-sfL", "--max-time", "120", archive_url],
+            capture_output=True, timeout=180,
+        )
+        if result.returncode != 0 or not result.stdout:
+            log_error(f"Failed to download {archive_url}: {result.stderr.decode(errors='ignore')[:200]}")
+            return None
+    except Exception as e:
+        log_error(f"Failed to download {archive_url}: {e}")
+        return None
+    payload = result.stdout
+    if not payload.startswith(b"\x1f\x8b"):
+        log_error(f"{archive_url} did not return a gzip archive; hash not computed")
+        return None
+    sha = hashlib.sha256(payload).hexdigest()
+    log_debug(f"Computed SHA-256 for {tarball_name}: {sha}")
+    return sha, tarball_name
+
+
+def refresh_commit_archive_hash(mk_path: Path, package_name: str, repo_url: str, commit: str) -> bool:
+    """
+    Refresh the tarball hash of a package that pins a commit but fetches a
+    GitHub archive (``$(call github,...)``). Such archives are named after the
+    commit, so after a version bump the old entry no longer matches the file
+    Buildroot downloads and the build aborts with a missing-hash error.
+
+    Packages fetched over git are left alone: buildroot validates those by the
+    ``-git<N>`` archive name instead of a recorded hash.
+    """
+    hash_path = mk_path.parent / f"{mk_path.parent.name}.hash"
+    if not hash_path.exists():
+        return True
+    try:
+        lines = hash_path.read_text(encoding='utf-8', errors='ignore').splitlines()
+    except Exception as e:
+        log_error(f"Failed to read {hash_path}: {e}")
+        return False
+
+    commit_re = commit_archive_hash_re(package_name)
+    if not any(commit_re.match(line) for line in lines):
+        return True
+
+    result = download_commit_archive_hash(repo_url, commit, package_name)
+    if not result:
+        log_warn(f"Could not compute tarball hash for {package_name} {get_short_hash(commit)}; .hash file not updated")
+        return False
+    sha, tarball_name = result
+
+    new_entry = f"sha256  {sha}  {tarball_name}"
+    updated: List[str] = []
+    inserted = False
+    for line in lines:
+        if commit_re.match(line):
+            if not inserted:
+                updated.append(new_entry)
+                inserted = True
+            continue
+        updated.append(line)
+
+    try:
+        hash_path.write_text('\n'.join(updated) + '\n', encoding='utf-8')
+        log_success(f"Updated hash in {hash_path.name} for {tarball_name}")
+        return True
+    except Exception as e:
+        log_error(f"Failed to write {hash_path}: {e}")
+        return False
+
+
 def create_package_commit(package_name: str, mk_path: Path, old_hash: str, new_hash: str, commit_log: List[str],
                           note: Optional[str] = None) -> bool:
     """
@@ -1000,6 +1091,9 @@ def process_package_release(mk_path: Path, package_name: str, repo_url: str,
                     # the version is meaningless and breaks the download step.
                     # Only release-tarball (tag) packages get a hash (see the
                     # download_release_tarball_hash call in the tag branch above).
+                    # Packages that pin a commit but fetch a GitHub archive still
+                    # need their (commit-named) tarball entry refreshed.
+                    refresh_commit_archive_hash(mk_path, package_name, repo_url, remote_hash)
                     log_lines = get_commit_log(repo_url, raw_version, remote_hash, branch)
                     if create_package_commit(package_name, mk_path, raw_version, remote_hash, log_lines):
                         PACKAGES_UPDATED += 1
