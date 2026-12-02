@@ -5,7 +5,7 @@ THINGINO_RAPTOR_SITE_METHOD = git
 THINGINO_RAPTOR_LICENSE = GPL-3.0
 THINGINO_RAPTOR_LICENSE_FILES = COPYING
 
-THINGINO_RAPTOR_DEPENDENCIES += compy libschrift
+THINGINO_RAPTOR_DEPENDENCIES += ingenic-lib compy libschrift
 THINGINO_RAPTOR_DEPENDENCIES += thingino-raptor-hal thingino-raptor-ipc thingino-raptor-common
 THINGINO_RAPTOR_DEPENDENCIES += thingino-webui thingino-agent
 ifeq ($(BR2_PACKAGE_OPENIMP),y)
@@ -21,16 +21,6 @@ ifeq ($(BR2_PACKAGE_LIBAUDIOPROCESS_NEO),y)
 THINGINO_RAPTOR_DEPENDENCIES += libaudioprocess-neo
 endif
 
-# The vendor libraries. Ingenic links libimp/libalog and, by libc, a shim.
-# SigmaStar links nothing -- the HAL dlopens the MI libraries -- but declares
-# them anyway: the linker never sees a dlopen, so build order is the only place
-# this can be stated, and without it a parallel build can install the daemons
-# before the libraries exist.
-ifeq ($(BR2_SOC_VENDOR_SIGMASTAR),y)
-THINGINO_RAPTOR_DEPENDENCIES += sigmastar-lib
-else
-THINGINO_RAPTOR_DEPENDENCIES += ingenic-lib
-
 ifeq ($(BR2_TOOLCHAIN_USES_MUSL),y)
 THINGINO_RAPTOR_DEPENDENCIES += ingenic-musl
 endif
@@ -39,7 +29,6 @@ endif
 ifeq ($(BR2_TOOLCHAIN_USES_UCLIBC),y)
 ifeq ($(filter t40 t41,$(SOC_FAMILY)),)
 THINGINO_RAPTOR_DEPENDENCIES += ingenic-uclibc
-endif
 endif
 endif
 
