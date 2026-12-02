@@ -13,6 +13,9 @@
 #   - N803: mtd1 is the OEM U-Boot's own environment, never written from Linux.
 # The overlay's file explains the scratch-file choice.
 #
+# The copy is unconditional and runs after the overlays are applied, so a camera
+# overlay's own fw_env.config does not survive it.
+#
 set -eu
 
 TARGET_DIR="${TARGET_DIR:-${1:-}}"
