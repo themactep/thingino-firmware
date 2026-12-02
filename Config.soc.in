@@ -43,6 +43,16 @@ config BR2_SIGMASTAR_SOC_MODEL
 
 	  Note: Model name is case-insensitive.
 
+config BR2_SIGMASTAR_SENSOR_SOURCE
+	bool "Build sensor drivers from source"
+	depends on BR2_SOC_VENDOR_SIGMASTAR
+	help
+	  Build the sensor drivers in sigmastar-sdk's sensor-src as well as
+	  installing the ones the MI drop ships prebuilt. Needed for a sensor
+	  the drop has no prebuilt driver for. Where both exist, the drop's
+	  prebuilt driver is the one installed. Without it a family gets
+	  whatever its drop supports (see soc/sigmastar/<family>.mk).
+
 config BR2_SOC_FAMILY
 	string
 	default "t10" if BR2_INGENIC_SOC_MODEL = "t10l" || BR2_INGENIC_SOC_MODEL = "t10n" || BR2_INGENIC_SOC_MODEL = "t10a"
