@@ -324,6 +324,10 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/S32raptor-motion \
 			$(TARGET_DIR)/etc/init.d/S32raptor-motion; \
 		ln -sf raptor-motion $(TARGET_DIR)/usr/sbin/motion; \
+		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/motion-white-light \
+			$(TARGET_DIR)/usr/sbin/motion-white-light; \
+		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/S33motion-white-light \
+			$(TARGET_DIR)/etc/init.d/S33motion-white-light; \
 	fi
 
 
