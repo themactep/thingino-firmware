@@ -1,0 +1,42 @@
+#!/bin/sh
+#
+# S36wlanmac -- TP-Link Tapo C120: keep the Wi-Fi dongle's label MAC.
+#
+# The C120's only network interface is its USB Wi-Fi dongle (rtl8188fu; the
+# Ethernet pads are unpopulated). With wlan.mac unset, S36wireless leaves wlan0
+# on whatever address the driver reads at boot: normally the dongle's own label
+# MAC, but on a boot where the driver does not read the dongle's efuse it falls
+# back to a Realtek-prefixed 00:e0:4c address that changes from boot to boot.
+# a deployed unit did that on 2026-11-24 and came back as a new host to DHCP, to the
+# fleet tools and to its own hostname (lib-serial-mac names a Wi-Fi-only board
+# after wlan0). The OEM copy of the label MAC in factory_info (S02oemmac) is
+# gone after the full first flash, so nothing else could put it back.
+#
+# So, once wlan0 is up (after S36wireless, before S37hostname names the board),
+# the first good address is saved as wlan.mac, and S36wireless applies it on
+# every boot after. Only on the C120, only while wlan.mac is unset (the web UI
+# or a manual `jct set` still win), and never the 00:e0:4c fallback or a
+# locally administered address, which are not the dongle's label.
+
+[ "$1" = "start" ] || exit 0
+command -v jct >/dev/null 2>&1 || exit 0
+grep -qa "Tapo C120" /proc/device-tree/model 2>/dev/null || exit 0
+
+CONFIG=/etc/thingino.json
+jct "$CONFIG" get wlan.mac >/dev/null 2>&1 && exit 0
+
+mac=$(tr 'A-F' 'a-f' </sys/class/net/wlan0/address 2>/dev/null)
+echo "$mac" | grep -qE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$' || exit 0
+
+case "$mac" in
+	00:e0:4c:*)
+		echo "S36wlanmac: wlan0 is on the driver's fallback $mac, not the dongle's own; not kept" >/dev/console 2>&1
+		exit 0
+		;;
+esac
+# The locally administered bit: a generated address, not a label.
+[ $((0x${mac%%:*} & 2)) -eq 0 ] || exit 0
+
+jct "$CONFIG" set wlan.mac "$mac"
+echo "S36wlanmac: wlan.mac <- $mac (the Wi-Fi dongle's own address)" >/dev/console 2>&1
+exit 0

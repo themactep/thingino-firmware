@@ -129,7 +129,16 @@ get_override_path() {
     fi
 
     # Try active override first, then disabled one
-    grep "^${pkg_upper}_OVERRIDE_SRCDIR\|^#\s*${pkg_upper}_OVERRIDE_SRCDIR" "$LOCAL_MK" 2>/dev/null | head -1 | sed 's/^#\s*//' | sed 's/^.*=\s*//' | tr -d ' '
+    local path=$(grep "^${pkg_upper}_OVERRIDE_SRCDIR\|^#\s*${pkg_upper}_OVERRIDE_SRCDIR" "$LOCAL_MK" 2>/dev/null | head -1 | sed 's/^#\s*//' | sed 's/^.*=\s*//' | tr -d ' ')
+
+    # add_override() stores tree-relative overrides as the make-variable
+    # form "$(BR2_EXTERNAL)/..." which buildroot expands at build time,
+    # but shell-side consumers need a real filesystem path. Expand it
+    # literally ($(BR2_EXTERNAL) = this firmware tree root); no eval --
+    # the value comes from local.mk and must never be executed.
+    # shellcheck disable=SC2016  # literal $( ) is the point, must not expand here
+    local needle='$(BR2_EXTERNAL)'
+    echo "${path/"$needle"/$BASE_DIR}"
 }
 
 # Add override to local.mk

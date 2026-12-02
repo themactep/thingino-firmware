@@ -71,6 +71,7 @@ menuconfig BR2_THINGINO_SYSTEM_PACKAGES
 	# Vendor-specific system packages live in one block per vendor; see
 	# package/thingino-system/Config.<vendor>.in.
 	select BR2_THINGINO_SYSTEM_PACKAGES_INGENIC if BR2_SOC_VENDOR_INGENIC
+	select BR2_THINGINO_SYSTEM_PACKAGES_SIGMASTAR if BR2_SOC_VENDOR_SIGMASTAR
 	select BR2_PACKAGE_THINGINO_CORE
 	select BR2_PACKAGE_THINGINO_JCT
 	select BR2_PACKAGE_THINGINO_KOPT
@@ -78,7 +79,9 @@ menuconfig BR2_THINGINO_SYSTEM_PACKAGES
 	select BR2_PACKAGE_THINGINO_ONVIF if BR2_THINGINO_DEV_IPCAM
 	select BR2_PACKAGE_THINGINO_WEBUI
 	select BR2_PACKAGE_UBOOT_TOOLS
-	select BR2_TARGET_UBOOT
+	# Ingenic only: a SigmaStar board keeps its vendor bootloader, or builds
+	# one through sigmastar-uboot, never through BR2_TARGET_UBOOT.
+	select BR2_TARGET_UBOOT if BR2_SOC_VENDOR_INGENIC
 	select BR2_THINGINO_PACKAGES
 	# buildroot package configuration
 	select BR2_PACKAGE_DROPBEAR_SMALL if BR2_PACKAGE_DROPBEAR
@@ -125,7 +128,11 @@ source "$BR2_EXTERNAL_THINGINO_PATH/package/mbedtls-certgen/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/open-tx-isp/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/openimp/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-isp/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/sigmastar-lib/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/sigmastar-light/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/sigmastar-sdk/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/sigmastar-sensor-headers/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/sigmastar-uboot/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/spi-tmi8152/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/subzeroclaw/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/telegrambot/Config.in"
@@ -159,6 +166,7 @@ source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-ssl/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-secureboop/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-system/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-system/Config.ingenic.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-system/Config.sigmastar.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-sysupgrade/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-uboot/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-ubus/Config.in"

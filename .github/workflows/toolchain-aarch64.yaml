@@ -360,14 +360,17 @@ jobs:
 
       - name: Rename toolchain package for release
         run: |
-          INGTC=$(find ${GITHUB_WORKSPACE}/output/${GIT_BRANCH}/${{ matrix.toolchain-version }}*/images/ -name "mipsel-thingino-linux-*_sdk-buildroot.tar.gz" | head -n 1)
+          INGTC=$(find ${GITHUB_WORKSPACE}/output/${GIT_BRANCH}/${{ matrix.toolchain-version }}*/images/ -name "*-thingino-linux-*_sdk-buildroot.tar.gz" | head -n 1)
           if [[ -n "$INGTC" ]]; then
             DIR_PATH=$(dirname "$INGTC")
+            # First field of the tuple is the target architecture: mipsel, arm, ...
+            TC_ARCH=$(basename "$INGTC" | cut -d- -f1)
             TOOLCHAIN_VERSION="${{ matrix.toolchain-version }}"
             CLEAN_VERSION=${TOOLCHAIN_VERSION#toolchain_}
-            INGTC_FINAL="${DIR_PATH}/thingino-toolchain-aarch64_${CLEAN_VERSION}-linux-mipsel.tar.gz"
+            INGTC_FINAL="${DIR_PATH}/thingino-toolchain-aarch64_${CLEAN_VERSION}-linux-${TC_ARCH}.tar.gz"
             mv "$INGTC" "$INGTC_FINAL"
             echo "INGTC=$INGTC_FINAL" >> $GITHUB_ENV
+            echo "TC_ARCH=$TC_ARCH" >> $GITHUB_ENV
           else
             echo "Matching file not found."
             exit 1
@@ -376,7 +379,7 @@ jobs:
       - name: Upload toolchain artifact
         uses: actions/upload-artifact@v7.0.0
         with:
-          name: thingino-toolchain_aarch64_${{ matrix.toolchain-version }}-linux-mipsel.tar.gz
+          name: thingino-toolchain_aarch64_${{ matrix.toolchain-version }}-linux-${{ env.TC_ARCH }}.tar.gz
           path: ${{ env.INGTC }}
 
       - name: Upload toolchain to release
