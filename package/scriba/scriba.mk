@@ -19,12 +19,14 @@ define HOST_SCRIBA_BUILD_CMDS
 		-DGIT_COMMIT_HASH=\"$(SCRIBA_VERSION)\" \
 		-DEEPROM_SUPPORT -I$(@D)/src \
 		$(@D)/src/flashcmd_api.c \
+		$(@D)/src/flash_layout.c \
 		$(@D)/src/spi_controller.c \
 		$(@D)/src/spi_nand_flash.c \
 		$(@D)/src/spi_nand_flash_protocol.c \
 		$(@D)/src/spi_nand_flash_tables.c \
 		$(@D)/src/spi_nor_flash.c \
 		$(@D)/src/ch341a_spi.c \
+		$(@D)/src/ch347_spi.c \
 		$(@D)/src/ezp2019_spi.c \
 		$(@D)/src/timer.c \
 		$(@D)/src/main.c \
