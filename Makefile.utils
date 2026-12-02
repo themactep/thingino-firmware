@@ -60,7 +60,7 @@ ifeq ($(SOC_VENDOR),sigmastar)
 # $(UB_ENV_BIN) nor the assembly below is a prerequisite here.
 $(FIRMWARE_BIN_FULL): $(U_BOOT_BIN) $(KERNEL_BIN) $(ROOTFS_BIN)
 	@$(TEAL) "$@"
-	CAMERA=$(CAMERA) SOC_MODEL=$(SOC_MODEL) FLASH_SIZE_MB=$(FLASH_SIZE_MB) \
+	CAMERA=$(CAMERA) SOC_MODEL=$(SOC_MODEL) \
 	HOST_DIR=$(HOST_DIR) \
 	$(BR2_EXTERNAL)/board/sigmastar/post-image.sh $(OUTPUT_DIR)/images
 
