@@ -13,7 +13,8 @@ BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_THINGINO_PATH)/package/all-patches"
 BR2_PER_PACKAGE_DIRECTORIES=y
 
 # The toolchain fragment is picked from TYPE/GCC/LIBC alone, so the camera
-# defconfig re-points the URL and prefix at the ARM toolchain after the fragments.
+# defconfig re-points the URL and prefix at the ARM toolchain after the fragments
+# and re-asserts the 4.9 kernel headers that Makefile.targets appends as 3.10.
 # uClibc, as in core.fragment: the MI libraries need libc.so.0.
 BR2_THINGINO_TOOLCHAIN_TYPE_EXTERNAL=y
 BR2_THINGINO_TOOLCHAIN_GCC_16=y
@@ -28,9 +29,9 @@ BR2_TARGET_GENERIC_PASSWD_SHA512=y
 BR2_TARGET_GENERIC_ROOT_PASSWD="root"
 BR2_SYSTEM_DEFAULT_PATH="/bin:/sbin:/usr/bin:/usr/sbin"
 # BR2_TARGET_TZ_INFO is not set
-# The vendor overlay comes after the shared one. Its fw_env.config points fw_setenv at a
-# scratch file instead of a flash offset. scripts/rootfs_script.sh rewrites the shared
-# file to /dev/mtd1 for NOR boards on U-Boot 2026.10, both of which are the defaults, so
+# The vendor overlay comes after the shared one, and its fw_env.config points fw_setenv
+# at a scratch file instead of a flash offset. scripts/rootfs_script.sh rewrites it to
+# /dev/mtd1 for NOR boards on U-Boot 2026.10, both of which are the defaults, so
 # board/sigmastar/post-build.sh runs after it and copies the vendor file back. The copy is
 # unconditional: a camera overlay's own fw_env.config does not survive it.
 BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_THINGINO_PATH)/overlay $(BR2_EXTERNAL_THINGINO_PATH)/board/sigmastar/overlay"
