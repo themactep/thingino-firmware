@@ -57,14 +57,45 @@ discover_from_sysfs() {
 }
 
 channel_defined() {
-	local letter_u sysfs_dir
+	local letter_u sysfs_dir gpio_pin
 	letter_u=$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')
 	eval "sysfs_dir=\${LED_SYSFS_${letter_u}:-}"
-	[ -n "$sysfs_dir" ]
+	[ -n "$sysfs_dir" ] && return 0
+	eval "gpio_pin=\${LED_GPIO_${letter_u}:-}"
+	[ -n "$gpio_pin" ]
+}
+
+gpio_json_pin() {
+	local key="$1" val
+	val=$(jct /etc/thingino.json get "gpio.$key.pin" 2>/dev/null) || true
+	[ -n "$val" ] || val=$(jct /etc/thingino.json get "gpio.$key" 2>/dev/null) || true
+	[ -n "$val" ] || return 1
+	printf '%s\n' "$(printf '%s' "$val" | tr -d '\r\n\"')"
+}
+
+register_gpio_channel() {
+	local letter="$1" pin="$2" upper existed=1
+	[ -n "$letter" ] && [ -n "$pin" ] || return 1
+	upper=$(printf '%s' "$letter" | tr '[:lower:]' '[:upper:]')
+	eval "LED_GPIO_${upper}='$pin'"
+	if ! letter_in_list "$letter"; then
+		LED_LETTERS="$LED_LETTERS $letter"
+		existed=0
+	fi
+	[ "$existed" -eq 0 ] && CHANNEL_COUNT=$((CHANNEL_COUNT + 1))
+}
+
+discover_from_gpio_json() {
+	local pin
+	pin=$(gpio_json_pin led_r) && register_gpio_channel r "$pin"
+	pin=$(gpio_json_pin led_g) && register_gpio_channel g "$pin"
+	pin=$(gpio_json_pin led_b) && register_gpio_channel b "$pin"
+	pin=$(gpio_json_pin led_w) || pin=$(gpio_json_pin white)
+	[ -n "$pin" ] && register_gpio_channel w "$pin"
 }
 
 set_channel_state() {
-	local letter="$1" state="$2" letter_u sysfs_dir max_brightness
+	local letter="$1" state="$2" letter_u sysfs_dir max_brightness gpio_pin
 	letter_u=$(printf '%s' "$letter" | tr '[:lower:]' '[:upper:]')
 	eval "sysfs_dir=\${LED_SYSFS_${letter_u}:-}"
 	if [ -n "$sysfs_dir" ]; then
@@ -80,6 +111,15 @@ set_channel_state() {
 			off)
 				printf '0\n' >"$sysfs_dir/brightness"
 				;;
+			*) return 0 ;;
+		esac
+		return 0
+	fi
+	eval "gpio_pin=\${LED_GPIO_${letter_u}:-}"
+	if [ -n "$gpio_pin" ]; then
+		case "$state" in
+			on) gpio set "$gpio_pin" 1 ;;
+			off) gpio set "$gpio_pin" 0 ;;
 			*) return 0 ;;
 		esac
 		return 0
@@ -147,6 +187,11 @@ apply_targets() {
 
 discover_leds() {
 	discover_from_sysfs
+	# Many Ingenic boards, including Wyze Cam 4, map status LEDs only in
+	# thingino.json and never create /sys/class/leds/led_* channels.
+	if [ "$CHANNEL_COUNT" -eq 0 ]; then
+		discover_from_gpio_json
+	fi
 }
 
 [ $# -eq 1 ] || show_help

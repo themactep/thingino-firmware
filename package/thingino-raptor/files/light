@@ -28,10 +28,34 @@ command_present() {
 }
 
 get_config_pin() {
-	local type="$1"
-	jct /etc/thingino.json get "gpio.$type.pin" 2>/dev/null ||
-		jct /etc/thingino.json get "gpio.$type" 2>/dev/null ||
-		get_dt_pin "$type"
+	local type="$1" val
+	val=$(jct /etc/thingino.json get "gpio.$type.pin" 2>/dev/null) || true
+	[ -n "$val" ] || val=$(jct /etc/thingino.json get "gpio.$type" 2>/dev/null) || true
+	# Official Wyze Cam 4 name is gpio.white; some Gino maps used gpio.led_w.
+	if [ -z "$val" ] && [ "$type" = "white" -o "$type" = "flood" ]; then
+		val=$(jct /etc/thingino.json get gpio.led_w.pin 2>/dev/null) || true
+		[ -n "$val" ] || val=$(jct /etc/thingino.json get gpio.led_w 2>/dev/null) || true
+	fi
+	if [ -n "$val" ]; then
+		printf '%s\n' "$(printf '%s' "$val" | tr -d '\r\n\"')"
+		return 0
+	fi
+	get_dt_pin "$type"
+}
+
+# Optional separate enable pin (Gino gpio.white_light_en on this model).
+get_white_enable_pin() {
+	local val
+	val=$(jct /etc/thingino.json get gpio.white_light_en.pin 2>/dev/null) || true
+	[ -n "$val" ] || val=$(jct /etc/thingino.json get gpio.white_light_en 2>/dev/null) || true
+	[ -n "$val" ] || return 1
+	printf '%s\n' "$(printf '%s' "$val" | tr -d '\r\n\"')"
+}
+
+set_white_enable() {
+	local en_pin want="$1"
+	en_pin=$(get_white_enable_pin) || return 0
+	gpio set "$en_pin" "$want"
 }
 
 get_config_active_low() {
@@ -147,12 +171,18 @@ case "$mode" in
 			:
 		else
 			gpio set "$pin" "$pin_off"
+			if [ "$type" = "white" ] || [ "$type" = "flood" ]; then
+				set_white_enable 0
+			fi
 		fi
 		;;
 	1 | on)
 		if [ -n "$ric_bank" ] && ric_ir "$ric_bank" on; then
 			:
 		else
+			if [ "$type" = "white" ] || [ "$type" = "flood" ]; then
+				set_white_enable 1
+			fi
 			gpio set "$pin" "$pin_on"
 		fi
 		;;
@@ -165,7 +195,17 @@ case "$mode" in
 		if [ -n "$ric_bank" ] && ric_ir "$ric_bank" "$want"; then
 			:
 		else
-			gpio toggle "$pin"
+			if [ "$type" = "white" ] || [ "$type" = "flood" ]; then
+				if [ "$want" = "on" ]; then
+					set_white_enable 1
+					gpio set "$pin" "$pin_on"
+				else
+					gpio set "$pin" "$pin_off"
+					set_white_enable 0
+				fi
+			else
+				gpio toggle "$pin"
+			fi
 		fi
 		;;
 	\? | read | status)
