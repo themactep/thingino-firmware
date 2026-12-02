@@ -121,7 +121,24 @@ send_state_response() {
 }
 
 urldecode() {
-	printf '%b' "$(echo "$1" | sed 's/+/ /g; s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"
+	# POSIX printf %b does not decode \xHH (dash/busybox ash print it
+	# literally), so percent-escapes are decoded in awk instead.
+	printf '%s' "$1" | sed 's/+/ /g' | awk '{
+		s = $0; out = ""
+		for (i = 1; i <= length(s); i++) {
+			c = substr(s, i, 1)
+			if (c == "%") {
+				h = substr(s, i + 1, 2)
+				v = index("0123456789abcdef", tolower(substr(h, 1, 1))) - 1
+				v = v * 16 + index("0123456789abcdef", tolower(substr(h, 2, 1))) - 1
+				out = out sprintf("%c", v)
+				i += 2
+			} else {
+				out = out c
+			}
+		}
+		print out
+	}'
 }
 
 read_request_body() {
