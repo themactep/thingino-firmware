@@ -1,13 +1,9 @@
 # SigmaStar counterpart to core.fragment.
 #
-# One core fragment per vendor rather than overrides layered on core.fragment:
-# that file hardcodes board/ingenic/$(SOC_ARCH)/... for the kernel config,
-# selects BR2_TARGET_UBOOT with an Ingenic JZ SFC flash controller, and strips
-# Ingenic vendor libraries. Overriding those from a later fragment would leave
-# the Ingenic values in .config for olddefconfig to trip over.
-#
-# Everything not vendor-specific is kept identical to core.fragment, so the two
-# can be diffed to see exactly what the vendor changes.
+# core.fragment hardcodes the Ingenic kernel config path, selects BR2_TARGET_UBOOT
+# with an Ingenic SFC flash controller and strips Ingenic vendor libraries, so a
+# SigmaStar profile names this fragment instead of it. What is not vendor specific
+# is the same as in core.fragment.
 
 BR2_CCACHE=y
 BR2_CCACHE_USE_BASEDIR=y
@@ -16,13 +12,8 @@ BR2_OPTIMIZE_S=y
 BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_THINGINO_PATH)/package/all-patches"
 BR2_PER_PACKAGE_DIRECTORIES=y
 
-# The toolchain fragment is picked by name from TYPE/GCC/LIBC alone
-# (TOOLCHAIN_FRAGMENT_FILE in the Makefile), which has no vendor in it, so its
-# URL names a toolchain this vendor does not have. The camera defconfig
-# re-points URL and PREFIX at the ARM toolchain afterwards -- see the comment
-# there. Must track the gcc version the camera defconfig declares: Buildroot
-# hard-checks the declared version against the real toolchain at configure
-# time, and a version with no ext-gccNN-<libc>.fragment fails force-config.
+# The toolchain fragment is picked from TYPE/GCC/LIBC alone, so the camera
+# defconfig re-points the URL and prefix at the ARM toolchain after the fragments.
 # uClibc, as in core.fragment: the MI libraries need libc.so.0.
 BR2_THINGINO_TOOLCHAIN_TYPE_EXTERNAL=y
 BR2_THINGINO_TOOLCHAIN_GCC_16=y
@@ -37,60 +28,29 @@ BR2_TARGET_GENERIC_PASSWD_SHA512=y
 BR2_TARGET_GENERIC_ROOT_PASSWD="root"
 BR2_SYSTEM_DEFAULT_PATH="/bin:/sbin:/usr/bin:/usr/sbin"
 # BR2_TARGET_TZ_INFO is not set
-# The vendor overlay comes after the shared one and before the camera's own
-# (Makefile.targets appends that). Its fw_env.config points fw_setenv at a
-# scratch file: the shared overlay's "/dev/mtd1 0x0" is the kernel's first
-# block on the OEM flash layouts, and the first fw_setenv after a flash once
-# erased a JL12D2's uImage header. A board needs nothing of its own to be safe.
-# scripts/rootfs_script.sh rewrites that file to "/dev/mtd1" on NOR boards
-# with U-Boot 2026.10, so board/sigmastar/post-build.sh runs after it and puts
-# the vendor overlay's file back.
+# The vendor overlay comes after the shared one. Its fw_env.config points fw_setenv at
+# a scratch file; scripts/rootfs_script.sh rewrites the shared one, so
+# board/sigmastar/post-build.sh runs after it and puts the vendor file back.
 BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_THINGINO_PATH)/overlay $(BR2_EXTERNAL_THINGINO_PATH)/board/sigmastar/overlay"
 BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_THINGINO_PATH)/scripts/rootfs_script.sh $(BR2_EXTERNAL_THINGINO_PATH)/board/sigmastar/post-build.sh"
 
-# Kernel: a fork of OpenIPC's sigmastar-* trees, pinned by hash, one branch per
-# family. KERNEL_SITE and KERNEL_HASH come from kernels/sigmastar.mk, because
-# each family carries its own vendor BSP -- see that file.
-#
-# It was fetched as archive/sigmastar-$(SOC_FAMILY).tar.gz, which names a branch
-# rather than a commit: the tree could change under a build with nothing in the
-# image recording what was used. The fork exists so the vendor fixes this port
-# needs are commits with a history instead of a patch directory, and so the
-# revision is pinned.
-#
-# No BR2_LINUX_KERNEL_CUSTOM_REPO_BRANCH here -- Buildroot has no such symbol
-# (linux/Config.in defines only _REPO_VERSION), so the line in core.fragment is
-# inert. The hash is the only thing that selects the revision.
+# The kernel comes from kernels/sigmastar.mk (KERNEL_SITE and KERNEL_HASH). There is
+# no BR2_LINUX_KERNEL_CUSTOM_REPO_BRANCH: the hash selects the revision.
 BR2_LINUX_KERNEL=y
 BR2_LINUX_KERNEL_CUSTOM_GIT=y
 BR2_LINUX_KERNEL_CUSTOM_REPO_URL="$(KERNEL_SITE)"
 BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION="$(KERNEL_HASH)"
 BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
 BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_THINGINO_PATH)/board/sigmastar/$(SOC_FAMILY)/kernel/$(KERNEL_VERSION)/$(SOC_FAMILY).generic.config"
-
-# This family's patch directory, in package/all-patches where every kernel's
-# patches live, named explicitly so core.fragment's Ingenic one can never apply
-# here. Infinity6E needs no patch
-# for the Sun/Solaris section flags binutils 2.42+ rejects -- that is a commit in
-# its branch of the fork -- but Infinity6B0's branch is unmodified upstream, so
-# it carries the same fix as a patch.
-BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_THINGINO_PATH)/package/all-patches/linux/$(KERNEL_VERSION)/$(SOC_FAMILY)"
-
+# The version dir and the family dir, as in core.fragment; a dir that does not exist
+# is skipped.
+BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_THINGINO_PATH)/package/all-patches/linux/$(KERNEL_VERSION) $(BR2_EXTERNAL_THINGINO_PATH)/package/all-patches/linux/$(KERNEL_VERSION)/$(SOC_FAMILY)"
 BR2_LINUX_KERNEL_UIMAGE=y
-# XZ rather than LZMA: with the ARMTHUMB filter the patch directory above
-# restores, XZ is ~86KB smaller here than lzma -9.
 BR2_LINUX_KERNEL_XZ=y
 # BR2_LINUX_KERNEL_INSTALL_TARGET is not set
 
 BR2_PACKAGE_HOST_BUILDSCOPE=y
 BR2_PACKAGE_HOST_MTD=y
-# Host tools come from the distro where possible rather than being rebuilt, so
-# BR2_PACKAGE_HOST_UBOOT_TOOLS is not selected here. Note that does not avoid
-# the build: buildroot/linux/Config.in:252 hard-selects it from
-# BR2_LINUX_KERNEL_UIMAGE, so any uImage target builds mkimage from source
-# whatever this file says. Listing it here as well would only make it look
-# like our choice. Dropping it would mean giving up uImage, which vendor
-# U-Boot needs.
 BR2_PACKAGE_BUSYBOX_CONFIG="$(BR2_EXTERNAL_THINGINO_PATH)/package/busybox/busybox.config"
 # BR2_PACKAGE_COREUTILS is not set
 BR2_PACKAGE_OVERRIDE_FILE="$(BR2_EXTERNAL_THINGINO_PATH)/package/thingino-overrides.mk"
@@ -99,39 +59,23 @@ BR2_PACKAGE_MDNSD_HTTP_SERVICE=y
 BR2_PACKAGE_MDNSD_MQUERY=y
 # BR2_PACKAGE_MDNSD_SSH_SERVICE is not set
 
-# The application layer. Deliberately the same set core.fragment selects, so a
-# SigmaStar board is a thingino camera and not a subset of one. Packages whose
-# helpers this board has no hardware for still build; the agent's capability
-# probes report them false at runtime and the web UI hides the controls.
+# The application layer: the set core.fragment selects, plus thingino-ethernet (eth0's
+# files on every board; a board without the port ships them too) and sigmastar-light.
 BR2_PACKAGE_THINGINO_AGENT=y
 BR2_PACKAGE_THINGINO_DIAG=y
-# eth0's files on every board. BR2_ETHERNET in a defconfig says the board has the
-# port (and selects this too); a board without one, the Tapo C120, ships it all the same.
 BR2_PACKAGE_THINGINO_ETHERNET=y
 BR2_PACKAGE_THINGINO_HA=y
 BR2_PACKAGE_THINGINO_SYSTEM=y
 BR2_PACKAGE_THINGINO_SYSUPGRADE=y
-# Carried here for the same reason core.fragment carries it: the VPN choice
-# defaults to NONE, so the camera baseline is what turns WireGuard on.
 BR2_PACKAGE_THINGINO_VPN_WIREGUARD=y
-
-# The SigmaStar half of the same rule: every board ships these, and what its
-# hardware has is config in the camera defconfig, not a different package set.
-#   - sigmastar-light: the PWM light tool; the profile's thingino.json names
-#     the channels (gpio.ir850.pwm_channel, gpio.white.pwm_channel).
-# The sensor-driver build belongs to the same set but cannot live here:
-# BR2_SIGMASTAR_SENSOR_SOURCE is read by soc/sigmastar/infinity6c.mk from the
-# camera defconfig included as a makefile, which never sees this fragment:
-# fragments are appended to .config and never included as makefiles. Every
-# camera defconfig sets it.
+# The PWM light tool; the profile's thingino.json names the channels
+# (gpio.ir850.pwm_channel, gpio.white.pwm_channel).
 BR2_PACKAGE_SIGMASTAR_LIGHT=y
 
 # Omitted on purpose, unlike core.fragment:
 #   BR2_PACKAGE_THINGINO_GPIO / _LEDD / _DAYNIGHT  - Ingenic GPIO register access
-#   BR2_PACKAGE_THINGINO_KOPT_IPV6  - the family kernel configs have IPv6 off,
-#                                     and boards on an OEM flash layout have a
-#                                     fixed kernel partition to fit
-#   BR2_TARGET_UBOOT and BR2_PACKAGE_THINGINO_UBOOT_*  - vendor U-Boot is kept
+#   BR2_PACKAGE_THINGINO_KOPT_IPV6  - the family kernel configs have IPv6 off
+#   BR2_TARGET_UBOOT and BR2_PACKAGE_THINGINO_UBOOT_*  - the vendor U-Boot is kept
 #   BR2_STRIP_EXCLUDE_FILES="libimp.so ..."  - Ingenic vendor libraries
 #   BR2_TARGET_LDFLAGS="-z max-page-size=0x1000"  - MIPS page-size workaround
 
@@ -140,8 +84,8 @@ BR2_PACKAGE_THINGINO_MOSQUITTO_20X=y
 # BR2_PACKAGE_MOSQUITTO_BROKER is not set
 # BR2_PACKAGE_MOSQUITTO_APPS is not set
 
-# Flashed per-partition against the vendor partition table, so no full-chip
-# image is packed and no CPIO initramfs is needed. See the camera defconfig.
+# Flashed per partition against the vendor partition table, so no full-chip image is
+# packed and no CPIO initramfs is needed.
 BR2_TARGET_ROOTFS_SQUASHFS=y
 BR2_TARGET_ROOTFS_SQUASHFS_BS_256K=y
 BR2_TARGET_ROOTFS_SQUASHFS4_XZ=y
