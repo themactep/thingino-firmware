@@ -1,0 +1,33 @@
+--- a/arch/mips/Kconfig
++++ b/arch/mips/Kconfig
+@@ -2660,3 +2660,10 @@
+ source "lib/Kconfig"
+ 
+ source "arch/mips/kvm/Kconfig"
++
++config ZRT_UIMAGE_JZLZMA
++	bool "ZRT: build uImage.jzlzma for the Zeratul SPL"
++	depends on MACH_XBURST
++	help
++	  Force the kernel image to jzlzma (uImage.jzlzma) regardless of the
++	  kernel compression choice, for boards booted by the Zeratul SPL.
+--- a/arch/mips/boot/Makefile
++++ b/arch/mips/boot/Makefile
+@@ -47,7 +47,9 @@
+ endif
+ UIMAGE_ENTRYADDR = $(VMLINUX_ENTRY_ADDRESS)
+ 
+-ifeq ($(CONFIG_KERNEL_LZMA),y)
++ifeq ($(CONFIG_ZRT_UIMAGE_JZLZMA),y)
++  uImage_compress_type = jzlzma
++else ifeq ($(CONFIG_KERNEL_LZMA),y)
+   uImage_compress_type = lzma
+ else ifeq ($(CONFIG_KERNEL_GZIP),y)
+   uImage_compress_type = gzip
+@@ -63,5 +65,5 @@
+ targets += uImage.$(uImage_compress_type)
+-ifeq ($(CONFIG_KERNEL_JZ_LZMA),y)
++ifneq ($(CONFIG_KERNEL_JZ_LZMA)$(CONFIG_ZRT_UIMAGE_JZLZMA),)
+ $(obj)/uImage.$(uImage_compress_type): $(obj)/vmlinux.bin.$(uImage_compress_type) FORCE
+ 	$(call if_changed,jzuimage,none)
+ else

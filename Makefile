@@ -562,3 +562,7 @@ endef
 include $(BR2_EXTERNAL)/Makefile.targets
 include $(BR2_EXTERNAL)/Makefile.ota
 include $(BR2_EXTERNAL)/Makefile.utils
+
+ifeq ($(BR2_THINGINO_BOOT_ZRT),y)
+include $(BR2_EXTERNAL)/scripts/zrt/zrt.mk
+endif

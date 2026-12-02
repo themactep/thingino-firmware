@@ -1,0 +1,45 @@
+config BR2_PACKAGE_THINGINO_ZRT_SPL
+	bool "ZRT factory SPL blob"
+	depends on BR2_THINGINO_BOOT_ZRT
+	help
+	  Installs the device's factory Zeratul SPL (256 KiB) as images/zrt-spl.bin.
+	  The SPL is proprietary and supplied by the builder.
+
+config BR2_PACKAGE_THINGINO_ZRT_SPL_FILE
+	string "Path to the factory SPL (256 KiB)"
+	default "package/thingino-zrt-data/files/zrt-spl.bin"
+	depends on BR2_PACKAGE_THINGINO_ZRT_SPL
+
+config BR2_PACKAGE_THINGINO_ZRT_BASE_IMAGE
+	string "Base image for recovery/system/config slots (16 MiB)"
+	default "package/thingino-zrt-data/files/zrt-base-16m.bin"
+	depends on BR2_THINGINO_BOOT_ZRT
+	help
+	  A full 16 MiB reference/factory image used as the base of the ZRT image.
+	  Its boot/tag/kernel/rootfs regions are replaced; recovery/common/system/
+	  config are kept.
+
+config BR2_PACKAGE_THINGINO_ZRT_LZMA_TOOL
+	string "Path to the SDK ingenic_hardlzma lzma tool"
+	default "package/thingino-zrt-data/files/lzma"
+	depends on BR2_THINGINO_BOOT_ZRT
+	help
+	  The SDK host LZMA tool used to build rootfs.jzlzma (e.g.
+	  <sdk>/kernel/kernel/scripts/ingenic_hardlzma/lzma).
+
+config BR2_PACKAGE_THINGINO_ZRT_LZMA_LEVEL
+	int "jz_lzma compression level (1-9)"
+	default 1
+	depends on BR2_THINGINO_BOOT_ZRT
+	help
+	  1 = 64 KiB dictionary (SPL hardware profile proven so far);
+	  5/7 = larger dictionaries, better ratio, needs a boot test.
+
+config BR2_PACKAGE_THINGINO_ZRT_ATBM_STOCK
+	string "Path to the stock ATBM6461 .ko (vermagic-patched to the Thingino kernel)"
+	default "package/thingino-zrt-data/files/atbm6461_wifi_sdio.ko"
+	depends on BR2_THINGINO_BOOT_ZRT
+	help
+	  Replaces the wifi-atbm6461 package module at pack time. The stock unit
+	  driver (e.g. md5 65971e25 -> f7a55b6c pike-patched) is the ABI-verified
+	  pairing for the MCU; the package driver is not a drop-in.

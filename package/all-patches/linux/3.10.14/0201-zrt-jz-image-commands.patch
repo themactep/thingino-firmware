@@ -1,0 +1,15 @@
+--- a/scripts/Makefile.lib
++++ b/scripts/Makefile.lib
+@@ -341,6 +341,12 @@
+ 			-a $(UIMAGE_LOADADDR) -e $(UIMAGE_ENTRYADDR) \
+ 			-n $(UIMAGE_NAME) -d $(UIMAGE_IN) $(UIMAGE_OUT)
+ 
++quiet_cmd_jzlzma = JZLZMA    $@
++      cmd_jzlzma = (sh ./scripts/ingenic_hardlzma/ingenic_lzmacomp.sh $(filter-out FORCE,$^) $@) || (rm -f $@ ; false)
++
++quiet_cmd_jzuimage = UIMAGE  $(UIMAGE_OUT)
++      cmd_jzuimage = ($(CONFIG_SHELL) $(MKIMAGE) -A $(UIMAGE_ARCH) -O linux -C none $(UIMAGE_OPTS-y) -T $(UIMAGE_TYPE) -a $(UIMAGE_LOADADDR) -e $(UIMAGE_ENTRYADDR) -n $(UIMAGE_NAME) -d $(UIMAGE_IN) $(UIMAGE_OUT)) && (sh ./scripts/ingenic_hardlzma/ingenic_mkinfo.sh $(UIMAGE_OUT))
++
+ # XZ
+ # ---------------------------------------------------------------------------
+ # Use xzkern to compress the kernel image and xzmisc to compress other things.

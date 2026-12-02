@@ -1,0 +1,8 @@
+# ZRT boot chain (Buildroot fragment, applied last via the profile's FRAG list)
+BR2_THINGINO_BOOT_ZRT=y
+# BR2_TARGET_UBOOT is not set
+BR2_TARGET_ROOTFS_CPIO=y
+# BR2_TARGET_ROOTFS_SQUASHFS is not set
+BR2_LINUX_KERNEL_UIMAGE=y
+# BR2_LINUX_KERNEL_IMAGE is not set
+# BR2_LINUX_KERNEL_LZMA is not set
