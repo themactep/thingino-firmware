@@ -20110,10 +20110,10 @@ index 0000000000..703c32e116
 +}
 diff --git a/arch/mips/mach-xburst/t10/soc.c b/arch/mips/mach-xburst/t10/soc.c
 new file mode 100644
-index 0000000000..9f5a801376
+index 0000000000..d64ea8a9f7
 --- /dev/null
 +++ b/arch/mips/mach-xburst/t10/soc.c
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,154 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic T10 SoC SPL bring-up
@@ -20139,6 +20139,7 @@ index 0000000000..9f5a801376
 +#include <init.h>
 +#include <ram.h>
 +#include <spl.h>
++#include <asm/cache.h>
 +#include <asm/global_data.h>
 +#include <asm/io.h>
 +#include <asm/sections.h>
@@ -20239,6 +20240,8 @@ index 0000000000..9f5a801376
 +
 +	memset(__bss_start, 0, (size_t)__bss_end - (size_t)__bss_start);
 +	gd = &gdata;
++	/* Without the cache geometry the cache flushes of this stage do nothing */
++	mips_cache_probe();
 +
 +	if (fdtdec_setup())
 +		hang();
@@ -20750,10 +20753,10 @@ index 0000000000..5f83a6d0dc
 +}
 diff --git a/arch/mips/mach-xburst/t20/soc.c b/arch/mips/mach-xburst/t20/soc.c
 new file mode 100644
-index 0000000000..b4d15136b5
+index 0000000000..420448ad33
 --- /dev/null
 +++ b/arch/mips/mach-xburst/t20/soc.c
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,158 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic T20 SoC SPL bring-up
@@ -20779,6 +20782,7 @@ index 0000000000..b4d15136b5
 +#include <init.h>
 +#include <ram.h>
 +#include <spl.h>
++#include <asm/cache.h>
 +#include <asm/global_data.h>
 +#include <asm/io.h>
 +#include <asm/sections.h>
@@ -20883,6 +20887,8 @@ index 0000000000..b4d15136b5
 +
 +	memset(__bss_start, 0, (size_t)__bss_end - (size_t)__bss_start);
 +	gd = &gdata;
++	/* Without the cache geometry the cache flushes of this stage do nothing */
++	mips_cache_probe();
 +
 +	if (fdtdec_setup())
 +		hang();
@@ -21382,10 +21388,10 @@ index 0000000000..21972685b7
 +}
 diff --git a/arch/mips/mach-xburst/t21/soc.c b/arch/mips/mach-xburst/t21/soc.c
 new file mode 100644
-index 0000000000..1666375428
+index 0000000000..c23bab4ffb
 --- /dev/null
 +++ b/arch/mips/mach-xburst/t21/soc.c
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,154 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic T21 SoC SPL bring-up
@@ -21411,6 +21417,7 @@ index 0000000000..1666375428
 +#include <init.h>
 +#include <ram.h>
 +#include <spl.h>
++#include <asm/cache.h>
 +#include <asm/global_data.h>
 +#include <asm/io.h>
 +#include <asm/sections.h>
@@ -21511,6 +21518,8 @@ index 0000000000..1666375428
 +
 +	memset(__bss_start, 0, (size_t)__bss_end - (size_t)__bss_start);
 +	gd = &gdata;
++	/* Without the cache geometry the cache flushes of this stage do nothing */
++	mips_cache_probe();
 +
 +	if (fdtdec_setup())
 +		hang();
@@ -22651,10 +22660,10 @@ index 0000000000..d136f39594
 +}
 diff --git a/arch/mips/mach-xburst/t30/soc.c b/arch/mips/mach-xburst/t30/soc.c
 new file mode 100644
-index 0000000000..4f9912a9f1
+index 0000000000..0b2dd23ce7
 --- /dev/null
 +++ b/arch/mips/mach-xburst/t30/soc.c
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,247 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic T30 SoC SPL bring-up
@@ -22697,6 +22706,7 @@ index 0000000000..4f9912a9f1
 +#include <init.h>
 +#include <ram.h>
 +#include <spl.h>
++#include <asm/cache.h>
 +#include <asm/global_data.h>
 +#include <asm/io.h>
 +#include <asm/sections.h>
@@ -22866,6 +22876,8 @@ index 0000000000..4f9912a9f1
 +
 +	memset(__bss_start, 0, (size_t)__bss_end - (size_t)__bss_start);
 +	gd = &gdata;
++	/* Without the cache geometry the cache flushes of this stage do nothing */
++	mips_cache_probe();
 +
 +	/*
 +	 * Wash the stale L2 now, before fdtdec/the DM scan/board_init_r read
@@ -24124,10 +24136,10 @@ index 0000000000..e0318f2ddc
 +}
 diff --git a/arch/mips/mach-xburst/t32/soc.c b/arch/mips/mach-xburst/t32/soc.c
 new file mode 100644
-index 0000000000..8e74bec9f9
+index 0000000000..0077abeb6e
 --- /dev/null
 +++ b/arch/mips/mach-xburst/t32/soc.c
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,132 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic T32 SoC SPL bring-up
@@ -24152,6 +24164,7 @@ index 0000000000..8e74bec9f9
 +#include <init.h>
 +#include <ram.h>
 +#include <spl.h>
++#include <asm/cache.h>
 +#include <asm/global_data.h>
 +#include <asm/io.h>
 +#include <asm/sections.h>
@@ -24231,6 +24244,8 @@ index 0000000000..8e74bec9f9
 +
 +	memset(__bss_start, 0, (size_t)__bss_end - (size_t)__bss_start);
 +	gd = &gdata;
++	/* Without the cache geometry the cache flushes of this stage do nothing */
++	mips_cache_probe();
 +
 +	if (fdtdec_setup())
 +		hang();
@@ -25699,10 +25714,10 @@ index 0000000000..cf3e26c3db
 +}
 diff --git a/arch/mips/mach-xburst/t33/soc.c b/arch/mips/mach-xburst/t33/soc.c
 new file mode 100644
-index 0000000000..3988a74a1a
+index 0000000000..ac89f0179e
 --- /dev/null
 +++ b/arch/mips/mach-xburst/t33/soc.c
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,148 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic T33 SoC SPL bring-up
@@ -25718,6 +25733,7 @@ index 0000000000..3988a74a1a
 + */
 +
 +#include <config.h>
++#include <asm/cache.h>
 +#include <asm/global_data.h>
 +#include <asm/io.h>
 +#include <asm/sections.h>
@@ -25795,6 +25811,8 @@ index 0000000000..3988a74a1a
 +	u32 socid;
 +
 +	gd = &gdata;
++	/* Without the cache geometry the cache flushes of this stage do nothing */
++	mips_cache_probe();
 +	memset(__bss_start, 0, (size_t)__bss_end - (size_t)__bss_start);
 +
 +	/*
