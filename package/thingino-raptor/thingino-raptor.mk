@@ -265,6 +265,14 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/var/www/x/json-sensor-upload.cgi
 	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/json-timelapse.cgi \
 		$(TARGET_DIR)/var/www/x/json-timelapse.cgi
+	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/tool-record.html \
+		$(TARGET_DIR)/var/www/tool-record.html
+	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/tool-record.js \
+		$(TARGET_DIR)/var/www/a/tool-record.js
+	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/json-record.cgi \
+		$(TARGET_DIR)/var/www/x/json-record.cgi
+	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/rec-status.cgi \
+		$(TARGET_DIR)/var/www/x/rec-status.cgi
 	if [ "$(BR2_PACKAGE_THINGINO_RAPTOR_WEBTORRENT)" = "y" ]; then \
 		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/json-webtorrent.cgi \
 			$(TARGET_DIR)/var/www/x/json-webtorrent.cgi; \

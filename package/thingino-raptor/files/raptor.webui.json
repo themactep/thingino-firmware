@@ -75,6 +75,10 @@
       "position": "append",
       "items": [
         {
+          "label": "Recording",
+          "href": "/tool-record.html"
+        },
+        {
           "label": "Timelapse Recorder",
           "href": "/tool-timelapse.html"
         }
@@ -103,7 +107,9 @@
     "/x/ch1.mjpg",
     "/x/ch0.jpg",
     "/x/ch1.jpg",
-    "/x/json-timelapse.cgi"
+    "/x/json-timelapse.cgi",
+    "/x/json-record.cgi",
+    "/x/rec-status.cgi"
   ],
   "pages": [
     "/streamer-main.html",
@@ -112,6 +118,7 @@
     "/streamer-osd.html",
     "/streamer-sensor.html",
     "/config-audio.html",
-    "/streamer-webtorrent.html"
+    "/streamer-webtorrent.html",
+    "/tool-record.html"
   ]
 }
