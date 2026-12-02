@@ -30,7 +30,7 @@
 # /etc/network/if-pre-up.d/set_mac_address falls back to `ethaddr` at the point
 # of use. Silence here is a working degradation, not a failure.
 #
-# wlan.mac is deliberately not derived. This board has no wifi.
+# wlan.mac is deliberately not derived here: a Wi-Fi board sets it in S36wlanmac.
 
 CONFIG_JSON="/etc/thingino.json"
 
@@ -45,7 +45,7 @@ jct "$CONFIG_JSON" get eth.mac >/dev/null 2>&1 && exit 0
 # carry the per-die X/Y and come through whole.
 #
 # The last byte is forced odd so that a wlan.mac of eth.mac + 1 can never carry
-# into the byte above. This board has no wifi, but the convention is shared and
+# into the byte above. The convention is shared with the Wi-Fi boards, and
 # breaking it here would surprise the next SigmaStar camera.
 #
 # `soc -s` prints nothing unless the generation tag matches and the die ID is

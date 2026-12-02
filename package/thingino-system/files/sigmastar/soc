@@ -118,7 +118,7 @@ show_usage() {
 	-w	raw info for wiki
 	-a	CPU architecture
 	-c	CPU Clocks
-	-s	Serial number (unavailable on SigmaStar, prints nothing)
+	-s	Serial number (Infinity6E only; prints nothing on Infinity6C)
 " >&2
 }
 

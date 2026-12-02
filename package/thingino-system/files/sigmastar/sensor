@@ -15,7 +15,7 @@
 #   height,   from rvd, so these follow a runtime change rather than the
 #   fps       build-time defconfig.
 #
-# See the header of overlay/usr/sbin/soc for why this is a camera overlay
+# See the header of the `soc` replacement in this directory for why this is a camera overlay
 # rather than a package.
 
 sensor_name() {
