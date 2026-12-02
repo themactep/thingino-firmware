@@ -1,0 +1,28 @@
+#!/bin/sh
+# S02oemmac -- TP-Link Tapo C120: restore the unit's label MAC on thingino.
+#
+# The C120 keeps its label/DHCP MAC in the OEM "factory_info" partition, inside BOOT
+# (= /dev/mtdblock0 on the thingino mtdparts; the factory_info JSON sits at abs
+# 0x30000). The full first flash overwrites it with the U-Boot tail, so on such a
+# unit this finds nothing and S36wlanmac keeps the Wi-Fi dongle's own address
+# instead. The OEM app applies it to wlan0; thingino's
+# S03mac would otherwise derive a 02:* MAC from the die-ID. So, BEFORE S03mac and only
+# on the C120, pull "mac":"XX-XX-.." from factory_info and seed wlan.mac -- but only if
+# it is unset, so the web UI / a manual `jct set` still win and persist on the overlay.
+CONFIG=/etc/thingino.json
+
+command -v jct >/dev/null 2>&1 || exit 0
+# C120 only: the DTB model string identifies the board.
+grep -qa "Tapo C120" /proc/device-tree/model 2>/dev/null || exit 0
+# already provisioned (overlay/web UI) -> leave it
+jct "$CONFIG" get wlan.mac >/dev/null 2>&1 && exit 0
+
+# factory_info = BOOT (mtdblock0) offset 0x30000, 64 KiB. Strip NULs, grab the JSON mac.
+raw=$(dd if=/dev/mtdblock0 bs=65536 skip=3 count=1 2>/dev/null | tr -d '\000')
+mac=$(printf '%s' "$raw" | grep -oE '"mac":"[0-9A-Fa-f-]{17}"' | head -n1 |
+	sed -e 's/.*"mac":"//' -e 's/"$//' -e 's/-/:/g' | tr 'A-F' 'a-f')
+echo "$mac" | grep -qE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$' || exit 0
+
+jct "$CONFIG" set wlan.mac "$mac"
+echo "S02oemmac: wlan.mac <- $mac (from OEM factory_info)" >/dev/console 2>&1
+exit 0

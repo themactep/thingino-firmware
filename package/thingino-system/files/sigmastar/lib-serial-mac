@@ -1,0 +1,60 @@
+#!/bin/sh
+# shellcheck disable=SC2034
+#
+# Unit ID -> MAC bytes, for S04hostname. Sourced, not an init entry point.
+#
+# The OTP die ID where soc can read it (S03mac's derivation); otherwise the
+# address the Ethernet driver comes up with. S04hostname runs before
+# S40network applies any configured MAC, so that one is the board's own.
+# A board with no Ethernet port is left with SigmaStar U-Boot's placeholder
+# there; it is named after wlan0 minus one (the eth/wlan pair's convention)
+# once S36wireless has brought wlan0 up, and S37hostname names it again then.
+
+# SigmaStar U-Boot's MY_MAC, programmed into the EMAC when ethaddr is unset.
+UBOOT_PLACEHOLDER_MAC="00:00:23:34:45:66"
+
+# m1..m5 from the last five bytes of a colon-separated MAC.
+mac_bytes() {
+	IFS=: read -r _ b2 b3 b4 b5 b6 <<EOF
+$1
+EOF
+	m1=$((0x$b2))
+	m2=$((0x$b3))
+	m3=$((0x$b4))
+	m4=$((0x$b5))
+	m5=$((0x$b6))
+}
+
+# Sets m1..m5; returns 1 when no source is available.
+derive_serial_mac() {
+	die_id=$(soc -s 2>/dev/null)
+	if [ ${#die_id} -eq 12 ]; then
+		a=$(printf '%d' "0x${die_id%????????}")
+		b=$(printf '%d' "0x$(echo "$die_id" | cut -c5-8)")
+		c=$(printf '%d' "0x$(echo "$die_id" | cut -c9-12)")
+
+		m1=$((((a >> 8) ^ (a & 255)) & 255))
+		m2=$(((b >> 8) & 255))
+		m3=$((b & 255))
+		m4=$(((c >> 8) & 255))
+		m5=$(((c & 255) | 1))
+		return 0
+	fi
+
+	mac=$(cat /sys/class/net/eth0/address 2>/dev/null)
+	wlan=$(cat /sys/class/net/wlan0/address 2>/dev/null)
+	if [ "$mac" = "$UBOOT_PLACEHOLDER_MAC" ] && [ ${#wlan} -eq 17 ]; then
+		mac_bytes "$wlan"
+		v=$(((m1 << 32 | m2 << 24 | m3 << 16 | m4 << 8 | m5) - 1))
+		m1=$(((v >> 32) & 255))
+		m2=$(((v >> 24) & 255))
+		m3=$(((v >> 16) & 255))
+		m4=$(((v >> 8) & 255))
+		m5=$((v & 255))
+		return 0
+	fi
+
+	[ ${#mac} -eq 17 ] && [ "$mac" != "00:00:00:00:00:00" ] || return 1
+	mac_bytes "$mac"
+	return 0
+}
