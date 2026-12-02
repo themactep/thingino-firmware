@@ -1,13 +1,11 @@
 /**
  * Pulldowns for the raptor stream pages, from the camera's profile.
  *
- * /a/stream-choices.js is written at build from BR2_PACKAGE_THINGINO_RAPTOR_UI_*
- * and sets window.thinginoStreamChoices. For each list a camera has, the text
- * box of that setting becomes a <select>; a setting without a list stays a text
- * box. This runs before preview.js, which binds its change handlers to the
- * fields on load, so the select must already be in place.
+ * Runs before preview.js, which binds its change handlers when it loads, so the
+ * selects must already be in place. /a/stream-choices.js (written at build)
+ * holds the lists; a setting without one stays a text box.
  *
- * A value the camera already has is never lost: whatever preview.js assigns to a
+ * A value the camera already has is never lost: what preview.js assigns to a
  * select that is not in its list becomes an option of its own.
  */
 (function () {
@@ -24,8 +22,9 @@
   function bitrateLabel(value) {
     const n = Number(value);
     if (!Number.isFinite(n) || n <= 0) return String(value);
-    if (n >= 1000000)
+    if (n >= 1000000) {
       return String(n / 1000000).replace(/\.0+$/, "") + " Mbit/s";
+    }
     return String(n / 1000).replace(/\.0+$/, "") + " kbit/s";
   }
 
@@ -34,16 +33,21 @@
     option.value = value;
     option.textContent = label ? label(value) : value;
     select.appendChild(option);
+    return option;
   }
 
   function unique(values) {
     return values.filter((value, i) => values.indexOf(value) === i);
   }
 
-  function toSelect(id, values, label) {
+  // The input's place is taken by a select with the same id and name, so
+  // preview.js finds it where it expects the box. `onSet` runs after every
+  // value assignment.
+  function toSelect(id, values, label, onSet) {
     const input = document.getElementById(id);
-    if (!input || input.tagName !== "INPUT" || !values || !values.length)
-      return;
+    if (!input || input.tagName !== "INPUT" || !values || !values.length) {
+      return null;
+    }
 
     const select = document.createElement("select");
     select.id = input.id;
@@ -55,42 +59,108 @@
     if (!/\bform-select\b/.test(select.className)) {
       select.className += " form-select";
     }
-    select.className = select.className.replace(/\btext-end\b/, "").trim();
     select.disabled = input.disabled;
 
-    addOption(select, "", () => "- Select -");
-    values.forEach((value) => addOption(select, String(value), label));
+    const placeholder = addOption(select, "", () => "- Select -");
+    placeholder.disabled = true;
+    unique(values.map(String)).forEach((value) =>
+      addOption(select, value, label),
+    );
 
-    // preview.js sets el.value from the camera's config; keep a value that is
-    // not in the list instead of showing an empty box.
     Object.defineProperty(select, "value", {
       configurable: true,
       get() {
         return selectValue.get.call(this);
       },
       set(value) {
-        const text = value === null || value === undefined ? "" : String(value);
-        if (
-          text !== "" &&
-          !Array.from(this.options).some((o) => o.value === text)
-        ) {
-          addOption(this, text, label);
+        let text = value === null || value === undefined ? "" : String(value);
+        if (text !== "") {
+          const wanted = text.toLowerCase();
+          const match = Array.from(this.options).find(
+            (o) => o.value.toLowerCase() === wanted,
+          );
+          if (match) text = match.value;
+          else addOption(this, text, label);
         }
         selectValue.set.call(this, text);
+        if (onSet) onSet();
       },
     });
 
     input.replaceWith(select);
+    return select;
+  }
+
+  // Offer only the listed values that go with the other setting's value; the
+  // value the camera has stays offered.
+  function allow(select, values) {
+    Array.from(select.options).forEach((option) => {
+      if (option.value === "") return;
+      option.disabled =
+        !!values &&
+        !values.includes(option.value) &&
+        option.value !== select.value;
+    });
+  }
+
+  function sizeSelects(id, resolutions) {
+    const pairs = (resolutions || [])
+      .map((r) => String(r).match(/^(\d+)[xX](\d+)$/))
+      .filter(Boolean)
+      .map((m) => [m[1], m[2]]);
+    if (!pairs.length) return;
+
+    // Width and height are two controls, and each change is its own request, so
+    // after one of them changes the other offers only the sizes listed with it.
+    // The one just changed keeps its whole list, so there is always a way on.
+    let last = null;
+    let width = null;
+    let height = null;
+    function refilter() {
+      if (!width || !height) return;
+      if (last === "height") {
+        allow(
+          width,
+          pairs.filter((p) => p[1] === height.value).map((p) => p[0]),
+        );
+        allow(height, null);
+      } else {
+        allow(
+          height,
+          pairs.filter((p) => p[0] === width.value).map((p) => p[1]),
+        );
+        allow(width, null);
+      }
+    }
+
+    width = toSelect(
+      "stream" + id + "_width",
+      unique(pairs.map((p) => p[0])),
+      null,
+      refilter,
+    );
+    height = toSelect(
+      "stream" + id + "_height",
+      unique(pairs.map((p) => p[1])),
+      null,
+      refilter,
+    );
+    if (width && height) {
+      width.addEventListener("change", () => {
+        last = "width";
+        refilter();
+      });
+      height.addEventListener("change", () => {
+        last = "height";
+        refilter();
+      });
+    }
   }
 
   [0, 1].forEach((id) => {
     const c = choices["stream" + id];
     if (!c) return;
-    const sizes = (c.resolutions || [])
-      .map((r) => String(r).match(/^(\d+)x(\d+)$/))
-      .filter(Boolean);
-    toSelect("stream" + id + "_width", unique(sizes.map((m) => m[1])));
-    toSelect("stream" + id + "_height", unique(sizes.map((m) => m[2])));
+    sizeSelects(id, c.resolutions);
     toSelect("stream" + id + "_bitrate", c.bitrates, bitrateLabel);
     toSelect("stream" + id + "_profile", c.profiles);
   });

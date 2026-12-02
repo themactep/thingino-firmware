@@ -235,8 +235,6 @@ config BR2_PACKAGE_THINGINO_RAPTOR_DEBUG
 endmenu
 
 
-endif # BR2_PACKAGE_THINGINO_RAPTOR
-
 menu "WebUI stream choices"
 
 comment "Space-separated lists; an empty list leaves the text box as it is"
@@ -270,3 +268,5 @@ config BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES
 	  Profiles the Profile box offers, on both stream pages.
 
 endmenu
+
+endif # BR2_PACKAGE_THINGINO_RAPTOR

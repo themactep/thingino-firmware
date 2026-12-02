@@ -157,20 +157,20 @@ define THINGINO_RAPTOR_BUILD_CMDS
 		-C $(@D) $(THINGINO_RAPTOR_TARGETS)
 endef
 
-raptor_ui = $(call qstrip,$(BR2_PACKAGE_THINGINO_RAPTOR_UI_$(1)))
-raptor_ui_empty :=
-raptor_ui_space := $(raptor_ui_empty) $(raptor_ui_empty)
-raptor_ui_json = [$(subst $(raptor_ui_space),$(comma),$(foreach v,$(call raptor_ui,$(1)),"$(v)"))]
+THINGINO_RAPTOR_UI_LIST = $(call qstrip,$(BR2_PACKAGE_THINGINO_RAPTOR_UI_$(1)))
+THINGINO_RAPTOR_UI_EMPTY :=
+THINGINO_RAPTOR_UI_SPACE := $(THINGINO_RAPTOR_UI_EMPTY) $(THINGINO_RAPTOR_UI_EMPTY)
+THINGINO_RAPTOR_UI_JSON = [$(subst $(THINGINO_RAPTOR_UI_SPACE),$(comma),$(foreach v,$(call THINGINO_RAPTOR_UI_LIST,$(1)),"$(v)"))]
 
 # The choices the stream pages offer, from the camera profile, as the script
 # the pages load before preview.js. Empty lists leave the text boxes alone.
 define THINGINO_RAPTOR_INSTALL_STREAM_CHOICES
-	mkdir -p $(TARGET_DIR)/var/www/a
+	$(INSTALL) -d $(TARGET_DIR)/var/www/a
 	{ \
 		echo '// Written at build from BR2_PACKAGE_THINGINO_RAPTOR_UI_*.'; \
 		echo 'window.thinginoStreamChoices = {'; \
-		echo '  stream0: {resolutions: $(call raptor_ui_json,STREAM0_RESOLUTIONS), bitrates: $(call raptor_ui_json,STREAM0_BITRATES), profiles: $(call raptor_ui_json,PROFILES)},'; \
-		echo '  stream1: {resolutions: $(call raptor_ui_json,STREAM1_RESOLUTIONS), bitrates: $(call raptor_ui_json,STREAM1_BITRATES), profiles: $(call raptor_ui_json,PROFILES)}'; \
+		echo '  stream0: {resolutions: $(call THINGINO_RAPTOR_UI_JSON,STREAM0_RESOLUTIONS), bitrates: $(call THINGINO_RAPTOR_UI_JSON,STREAM0_BITRATES), profiles: $(call THINGINO_RAPTOR_UI_JSON,PROFILES)},'; \
+		echo '  stream1: {resolutions: $(call THINGINO_RAPTOR_UI_JSON,STREAM1_RESOLUTIONS), bitrates: $(call THINGINO_RAPTOR_UI_JSON,STREAM1_BITRATES), profiles: $(call THINGINO_RAPTOR_UI_JSON,PROFILES)}'; \
 		echo '};'; \
 	} > $(TARGET_DIR)/var/www/a/stream-choices.js
 endef
