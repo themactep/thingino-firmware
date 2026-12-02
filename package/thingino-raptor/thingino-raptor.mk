@@ -157,6 +157,24 @@ define THINGINO_RAPTOR_BUILD_CMDS
 		-C $(@D) $(THINGINO_RAPTOR_TARGETS)
 endef
 
+raptor_ui = $(call qstrip,$(BR2_PACKAGE_THINGINO_RAPTOR_UI_$(1)))
+raptor_ui_empty :=
+raptor_ui_space := $(raptor_ui_empty) $(raptor_ui_empty)
+raptor_ui_json = [$(subst $(raptor_ui_space),$(comma),$(foreach v,$(call raptor_ui,$(1)),"$(v)"))]
+
+# The choices the stream pages offer, from the camera profile, as the script
+# the pages load before preview.js. Empty lists leave the text boxes alone.
+define THINGINO_RAPTOR_INSTALL_STREAM_CHOICES
+	mkdir -p $(TARGET_DIR)/var/www/a
+	{ \
+		echo '// Written at build from BR2_PACKAGE_THINGINO_RAPTOR_UI_*.'; \
+		echo 'window.thinginoStreamChoices = {'; \
+		echo '  stream0: {resolutions: $(call raptor_ui_json,STREAM0_RESOLUTIONS), bitrates: $(call raptor_ui_json,STREAM0_BITRATES), profiles: $(call raptor_ui_json,PROFILES)},'; \
+		echo '  stream1: {resolutions: $(call raptor_ui_json,STREAM1_RESOLUTIONS), bitrates: $(call raptor_ui_json,STREAM1_BITRATES), profiles: $(call raptor_ui_json,PROFILES)}'; \
+		echo '};'; \
+	} > $(TARGET_DIR)/var/www/a/stream-choices.js
+endef
+
 define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 	# Install the thingino-agent backend adapter at the fixed path, overwriting
 	# the null fallback installed by thingino-agent.
@@ -224,6 +242,9 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/var/www/a/preview-endpoints.js
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer-config.js \
 		$(TARGET_DIR)/var/www/a/streamer-config.js
+	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer-choices.js \
+		$(TARGET_DIR)/var/www/a/streamer-choices.js
+	$(call THINGINO_RAPTOR_INSTALL_STREAM_CHOICES)
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer-osd.js \
 		$(TARGET_DIR)/var/www/a/streamer-osd.js
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer-image.js \
