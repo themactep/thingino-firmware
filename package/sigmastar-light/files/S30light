@@ -1,0 +1,20 @@
+#!/bin/sh
+# S30light -- set up the LED banks' PWM channels (/etc/default/light) and
+# leave the banks off. Runs before S31raptor; ric sets the IR bank's channel
+# up again for itself and drives it from then on.
+
+case "$1" in
+	start | restart | reload)
+		printf "Starting light: "
+		if /usr/sbin/light init; then echo "OK"; else echo "FAIL"; fi
+		;;
+	stop)
+		/usr/sbin/light ir off 2>/dev/null
+		/usr/sbin/light white off 2>/dev/null
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac
+exit 0
