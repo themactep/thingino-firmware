@@ -706,6 +706,10 @@ get_mtd_dev() { awk -F: "/\"$1\"$/{print \$1}" /proc/mtd; }
 create_config_backup() {
 	[ "$do_backup" = "true" ] || return 0
 	echo_c 112 "\nCreating config backup before upgrade"
+	if [ -z "$(get_mtd_dev backup)" ]; then
+		echo_c 160 "Warning: no backup partition on this board, config is not saved (non-fatal)"
+		return 0
+	fi
 	if cfg-backup write 2>/dev/null; then
 		echo "Config backup written to /dev/$(get_mtd_dev backup)"
 	else
