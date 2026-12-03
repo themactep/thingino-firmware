@@ -56,6 +56,10 @@ require_network_mirror() {
 	fi
 }
 
+# Ownership is not carried across the mirror: local caches are owned by the
+# invoking user, and a network server (e.g. Synology NFS) may reject a chgrp to
+# a gid it does not know with EINVAL. Permissions and timestamps are preserved.
+
 # Relative names of local cache files that are actual sources. Lock, manifest,
 # update stamps and cache archives are internal bookkeeping.
 list_local() {
@@ -82,7 +86,7 @@ do_pull() {
 	require_dirs
 	require_network_mirror
 	echo "Pulling $DL_MIRROR_DIR -> $BR2_DL_DIR"
-	rsync -a --ignore-existing "$DL_MIRROR_DIR/" "$BR2_DL_DIR/"
+	rsync -a --no-owner --no-group --ignore-existing "$DL_MIRROR_DIR/" "$BR2_DL_DIR/"
 }
 
 do_push() {
@@ -106,7 +110,8 @@ do_push() {
 		return 0
 	fi
 
-	rsync -a --ignore-existing --files-from="$new" "$BR2_DL_DIR/" "$DL_MIRROR_DIR/"
+	rsync -a --no-owner --no-group --ignore-existing --files-from="$new" \
+		"$BR2_DL_DIR/" "$DL_MIRROR_DIR/"
 
 	# Keep the manifest sorted and unique: comm needs a sorted input, and the
 	# new names are not necessarily greater than every recorded one.
