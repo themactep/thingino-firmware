@@ -312,6 +312,10 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/sbin/speaker
 	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/color \
 		$(TARGET_DIR)/usr/sbin/color
+	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/camera-link \
+		$(TARGET_DIR)/usr/sbin/camera-link
+	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/if-pre-up-camera-link \
+		$(TARGET_DIR)/etc/network/if-pre-up.d/camera-link
 	# Day/night wrappers belong to RIC; with daynightd selected its
 	# own scripts of the same names are the day/night interface.
 	if [ "$(BR2_PACKAGE_THINGINO_RAPTOR_RIC)" = "y" ]; then \
