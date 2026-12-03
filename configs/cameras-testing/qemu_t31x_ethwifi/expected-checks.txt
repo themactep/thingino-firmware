@@ -62,6 +62,9 @@ link_down_datapath
 link_down_carrier
 link_up_datapath
 link_flap_addr_kept
+handoff_unplug_radio_back
+handoff_routerless_radio_kept
+handoff_late_lease_stops_radio
 persist_reboot_complete
 persist_file
 persist_config

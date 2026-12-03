@@ -6,6 +6,10 @@
 case "$2" in
 	up)
 		ifup "$1"
+		# An interface configured before the cable came has its client
+		# retrying on a timer; have it ask now.
+		pidfile="/var/run/udhcpc.$1.pid"
+		[ -f "$pidfile" ] && kill -USR1 "$(cat "$pidfile")" 2>/dev/null
 		;;
 	down)
 		ifdown "$1"
