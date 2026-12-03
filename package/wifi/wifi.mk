@@ -221,6 +221,8 @@ define WIFI_INSTALL_TARGET_CMDS
 		--output $(TARGET_DIR)/etc/init.d/S40wired-gateway \
 		$(WIFI_TEMPLATE_VARS)
 	chmod 0755 $(TARGET_DIR)/etc/init.d/S40wired-gateway
+	$(INSTALL) -D -m 0755 $(WIFI_PKGDIR)/files/udhcpc-wired-gateway \
+		$(TARGET_DIR)/usr/share/udhcpc/default.script.d/wired-gateway
 
 	# Network interface config
 	$(INSTALL) -D -m 0644 $(WIFI_PKGDIR)/files/wlan0 \

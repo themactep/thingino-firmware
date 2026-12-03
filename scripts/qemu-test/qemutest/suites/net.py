@@ -36,6 +36,49 @@ def test_ethwifi_behavior(ctx):
     res.check("wlan_ifaces_gone", "wlan0" not in out)
 
 
+def test_wired_handoff(ctx):
+    guest, res, qmp, lab = ctx.guest, ctx.res, ctx.qmp, ctx.lab
+    """Runtime wired/WiFi handoff: losing the wired uplink brings the radio
+    back, a wired link whose network has no router leaves it alone, and a
+    wired lease stops it again however late the lease arrives."""
+    def radio():
+        rc, out = guest.run("cat /sys/class/net/wlan0/ifindex 2>/dev/null",
+                            via="serial")
+        out = out.strip()
+        return int(out) if out.isdigit() else None
+
+    def wired_default():
+        rc, out = guest.run("ip -4 route show default dev eth0", via="serial")
+        return "default" in out
+
+    qmp.set_link("n0", False)
+    back = until(radio, 90, 3)
+    res.check("handoff_unplug_radio_back", back is not None,
+              "the radio must come back without a wired uplink")
+    # The portal can recreate wlan0 while it starts: compare against the
+    # settled interface, not the first one seen.
+    time.sleep(20)
+    idx = radio()
+
+    lab.dhcp_pause()
+    try:
+        qmp.set_link("n0", True)
+        # Longer than ifup's 15 s of DHCP tries plus the radio restart a
+        # teardown would cost.
+        time.sleep(35)
+        now = radio()
+        res.check("handoff_routerless_radio_kept",
+                  idx is not None and now == idx and not wired_default(),
+                  f"wlan0 ifindex {idx} -> {now}: a link with no router "
+                  "must not touch the radio")
+    finally:
+        lab.dhcp_resume()
+
+    stopped = until(lambda: radio() is None and wired_default(), 120, 3)
+    res.check("handoff_late_lease_stops_radio", bool(stopped),
+              "the wired lease must stop the radio when it arrives")
+
+
 def get_guest_addrs(guest):
     """Return dict of guest eth0 addresses:
     v4 [addr], v6_ll [addr], v6_global [(addr, prefixlen)]."""

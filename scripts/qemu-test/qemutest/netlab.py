@@ -14,6 +14,7 @@ never touched, and several runs can share one host.
 import fcntl
 import os
 import select
+import signal
 import socket
 import termios
 import tty
@@ -422,7 +423,17 @@ log-facility={log_path}
         self.http_echo = FamilyEchoHttp()
         self.http_echo.start()
 
+    def dhcp_pause(self):
+        """Stop answering DHCP, DNS and RA: the link stays, the router goes."""
+        if self.dnsmasq and self.dnsmasq.poll() is None:
+            self.dnsmasq.send_signal(signal.SIGSTOP)
+
+    def dhcp_resume(self):
+        if self.dnsmasq and self.dnsmasq.poll() is None:
+            self.dnsmasq.send_signal(signal.SIGCONT)
+
     def down(self):
+        self.dhcp_resume()
         for t in (self.sntp, self.syslog, self.http_echo):
             if t:
                 t.stop()
