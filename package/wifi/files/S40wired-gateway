@@ -6,14 +6,15 @@ WLAN_MODULE_NAME="@WLAN_MODULE_NAME@"
 # that later has no usable route can bring the wireless back instead of
 # leaving the camera with no network at all.
 STOPPED_FLAG="/run/wired_gateway_stopped"
+LOCK="/run/wired_gateway.lock"
 
-# Wired uplinks are the on-board and USB Ethernet ports. The WLAN and an AP
-# interface are not candidates, and neither is a loopback.
+# Wired uplinks are the on-board and USB Ethernet ports. The WLAN, an AP
+# interface, a loopback and the external cameras' link are not candidates.
 wired_ifaces() {
-	ip -o link show 2>/dev/null | awk -F': ' '{
+	ip -o link show 2>/dev/null | awk -F': ' -v skip="$(camera-link 2>/dev/null)" '{
 		n = $2
 		sub(/@.*/, "", n)
-		if (n ~ /^(eth|usb)/)
+		if (n ~ /^(eth|usb)/ && n != skip)
 			print n
 	}'
 }
@@ -70,16 +71,8 @@ has_any_wired_uplink() {
 	return 1
 }
 
-has_any_wired_link() {
-	local iface
-
-	for iface in $(wired_ifaces); do
-		[ "$(cat "/sys/class/net/$iface/carrier" 2>/dev/null)" = "1" ] && return 0
-	done
-	return 1
-}
-
 stop_wireless() {
+	[ -f "$STOPPED_FLAG" ] && return 0
 	[ -x /etc/init.d/S38wpa_supplicant ] && /etc/init.d/S38wpa_supplicant stop
 	[ -x /etc/init.d/S36wireless ] && /etc/init.d/S36wireless stop
 	unload_wlan_module
@@ -119,7 +112,9 @@ watch_wired_uplink() {
 		while [ "$attempt" -lt 10 ]; do
 			if has_any_wired_uplink; then
 				echo "Wired uplink found, stopping WiFi" >&2
-				stop_wireless
+				exec 9>"$LOCK"
+				flock 9
+				stop_wireless 9>&-
 				exit 0
 			fi
 			attempt=$((attempt + 1))
@@ -132,55 +127,19 @@ watch_wired_uplink() {
 	fi
 }
 
-# Link-state follow-up from ifplugd. The boot probe only runs once, so
-# without this a plugged/unplugged USB Ethernet adapter leaves the WLAN
-# module either unloaded with no way back or running beside the cable.
+# The lock is on fd 9; the radio helpers run with it closed so daemons they
+# start do not inherit it and hold it forever.
+# Link and lease follow-up from ifplugd.action and the udhcpc hook. A wired
+# link's DHCP runs beside the WLAN (the wired route wins on metric), so the
+# radio stops only once a wired uplink exists and comes back when it is gone.
 recheck() {
 	case "$1" in
 		up)
-			# A wired link that comes up second cannot install its
-			# default route while the wireless owns it. Prefer the wired:
-			# stop the wireless, force the wired ifup, and only then
-			# decide. Fall back to the wireless if it has no uplink.
-			if has_any_wired_link && ! has_any_wired_uplink; then
-				stop_wireless
-				# Drop the wired address first: ifup -a does not touch an
-				# interface that is already configured, and a named ifup
-				# leaves no /run/ifstate entry for the next ifdown.
-				for iface in $(wired_ifaces); do
-					ip addr flush dev "$iface" 2>/dev/null
-				done
-				ifup -a 2>/dev/null
-				# ifup -a does not record an interface that was already
-				# configured, so record it here for the next ifdown.
-				for iface in $(wired_ifaces); do
-					grep -q "^$iface=" /run/ifstate 2>/dev/null || echo "$iface=$iface" >>/run/ifstate
-				done
-				has_any_wired_uplink && return 0
-				[ -f "$STOPPED_FLAG" ] && start_wireless
-				return 0
-			fi
-			# Give DHCP a moment to install the default route before
-			# deciding that this really is the uplink.
-			attempt=0
-			while [ "$attempt" -lt 10 ]; do
-				if has_any_wired_uplink; then
-					stop_wireless
-					return 0
-				fi
-				attempt=$((attempt + 1))
-				sleep 1
-			done
-			# A link with no usable route is not an uplink: leave a
-			# running wireless alone, and bring it back only if the
-			# gateway stopped it for a wired uplink that has since
-			# lost its route.
-			[ -f "$STOPPED_FLAG" ] && start_wireless
+			has_any_wired_uplink && stop_wireless 9>&-
 			;;
 		down)
-			# Another wired interface may still be the uplink.
 			has_any_wired_uplink && return 0
-			[ -f "$STOPPED_FLAG" ] && start_wireless
+			[ -f "$STOPPED_FLAG" ] && start_wireless 9>&-
 			;;
 	esac
 }
@@ -192,6 +151,8 @@ case "$1" in
 		watch_wired_uplink &
 		;;
 	recheck)
+		exec 9>"$LOCK"
+		flock 9
 		recheck "$2"
 		;;
 esac

@@ -1,0 +1,7 @@
+#!/bin/sh
+
+link=$(camera-link)
+[ -n "$link" ] && [ "$IFACE" = "$link" ] || exit 0
+
+echo "$IFACE is the external cameras' link, left to rcd" >&2
+exit 1

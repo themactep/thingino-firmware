@@ -4,7 +4,7 @@ from .config import SLIP_GUEST_IP, SSH_FWD_PORT
 from .playwright import run_playwright
 from .probes import tcp_open, until
 from .suites.common import setup_ssh, test_boot, test_health, test_services
-from .suites.net import test_dns_and_pref, test_dual_stack_listeners, test_ethernet, test_ethwifi_behavior, test_ipv4_dhcp, test_ipv6, test_link_flap, test_mdns, test_ntp, test_persist_reboot, test_syslog_remote
+from .suites.net import test_dns_and_pref, test_dual_stack_listeners, test_ethernet, test_ethwifi_behavior, test_ipv4_dhcp, test_ipv6, test_link_flap, test_wired_handoff, test_mdns, test_ntp, test_persist_reboot, test_syslog_remote
 from .suites.onvif import test_onvif
 from .suites.usb import test_usb_direct, test_usb_direct_client
 from .suites.webcam import test_usb_webcam
@@ -142,6 +142,8 @@ SUITES = [
           header="Host access"),
     Suite("linkflap", test_link_flap, WIRED + ("lab", "qmp", "v4"),
           header="Link flap"),
+    Suite("handoff", test_wired_handoff, BOTH + ("lab", "qmp"),
+          header="Wired / WiFi handoff"),
     Suite("persist", test_persist_reboot, WIRED + ("reboot",)),
 ]
 

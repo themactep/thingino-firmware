@@ -1,0 +1,25 @@
+#!/bin/sh
+# shellcheck disable=SC2154
+
+case "$interface" in
+	eth* | usb*) ;;
+	*) exit 0 ;;
+esac
+
+case "$1" in
+	bound | renew)
+		[ -n "$router" ] || exit 0
+		event=up
+		;;
+	deconfig)
+		event=down
+		;;
+	*)
+		exit 0
+		;;
+esac
+
+[ -x /etc/init.d/S40wired-gateway ] || exit 0
+/etc/init.d/S40wired-gateway recheck "$event" </dev/null >/dev/null 2>&1 &
+
+exit 0
