@@ -1740,6 +1740,11 @@ config RAPTOR_RECORDING_CLIP_MAX_MB
 	string "clip_max_mb (default 100)"
 	default ""
 
+config RAPTOR_RECORDING_CLIP_MAX_PCT
+	string "clip_max_pct (clips' share of the card, 0=off, default 0)"
+	default "20" if (RAPTOR_ENV_DEV_DASHCAM = "y")
+	default ""
+
 choice
 	prompt "sei_timecode - per-frame UTC timecode SEI (default false)"
 	default RAPTOR_RECORDING_SEI_TIMECODE_TRUE if (RAPTOR_ENV_DEV_DASHCAM = "y")
