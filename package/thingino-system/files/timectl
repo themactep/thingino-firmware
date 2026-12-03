@@ -410,7 +410,7 @@ cmd_set_time() {
 		return 1
 	fi
 
-	hwclock -w >/dev/null 2>&1
+	hwclock -w -u >/dev/null 2>&1
 	# A manual set is a hint: reconcile with NTP so a wrong client value is
 	# corrected instead of persisting in the system clock.
 	ntpd -q -N >/dev/null 2>&1 &
