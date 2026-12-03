@@ -75,7 +75,7 @@
       "position": "append",
       "items": [
         {
-          "label": "Recording",
+          "label": "Live Recorder",
           "href": "/tool-record.html"
         },
         {
