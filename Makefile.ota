@@ -65,13 +65,13 @@ distclean: clean-nfs-debug
 	if [ -d "$(OUTPUT_DIR)" ]; then rm -rf $(OUTPUT_DIR); fi
 
 # assemble final images
-ifeq ($(SOC_VENDOR),ingenic)
+ifneq ($(SOC_VENDOR),novatek)
 PACK_DEPS := $(FIRMWARE_BIN_FULL)
 endif
 pack: $(PACK_DEPS)
 	@$(TEAL) "$@"
-ifneq ($(SOC_VENDOR),ingenic)
-	@# Other vendors' images come from their Buildroot post-image script
+ifeq ($(SOC_VENDOR),novatek)
+	@# Novatek's images come from its Buildroot post-image script
 	@ls -l $(OUTPUT_DIR)/images
 	@$(ORANGE) "Camera: $(CAMERA)"
 else ifeq ($(BR2_PACKAGE_THINGINO_KOPT_MMC0_BOOT),y)
@@ -90,6 +90,13 @@ else ifeq ($(BR2_THINGINO_FLASH_NAND),y)
 	@$(ORANGE) "Camera: $(CAMERA)"
 	@$(ORANGE) "Device IP: $(CAMERA_IP_ADDRESS)"
 	@if [ $(FIRMWARE_BIN_FULL_SIZE) -gt $(FLASH_SIZE) ]; then $(RED) "OVERSIZE"; fi
+	@echo "Image: $(FIRMWARE_BIN_FULL)"
+else ifeq ($(SOC_VENDOR),sigmastar)
+	# board/sigmastar/post-image.sh already printed the layout it wrote and
+	# failed on overflow; the Ingenic partition report below does not apply.
+	@$(SCRIPTS_DIR)/generate_release_artifacts.sh "$(OUTPUT_DIR)"
+	@$(ORANGE) "Camera: $(CAMERA)"
+	@$(ORANGE) "Device IP: $(CAMERA_IP_ADDRESS)"
 	@echo "Image: $(FIRMWARE_BIN_FULL)"
 else
 	$(info Aligned at: $(ALIGN_BLOCK))

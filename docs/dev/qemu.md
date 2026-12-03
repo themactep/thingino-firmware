@@ -80,13 +80,13 @@ again for a session that is already up replaces it. Other options:
 - `--keep` boots the flash as the last session left it, to test what
   survives a power cycle.
 - `--sd card.img` puts an SD card in MSC0; that file is written in place.
-  The slot's card-detect switch holds its pin low from power-on, so
-  U-Boot sees the card too: the pin is `gpio.mmc_cd` in the camera's
-  thingino.json, or for a stock image MSC0's in its kernel's device tree
-  (the 4.4 kernels have one). `--sd-cd PB26` names it when neither says,
-  `--sd-cd none` leaves it. The pinned QEMU does this from
-  ingenic-0.6.17 on; with an older one, insert the card with `gpio` once
-  Linux is up.
+  The slot's card-detect switch holds its pin low while a card is in,
+  from power-on, so U-Boot sees the card too: the pin is `gpio.mmc_cd`
+  in the camera's thingino.json, or for a stock image MSC0's in its
+  kernel's device tree (the 4.4 kernels have one), else the pin of the
+  SoC's reference board. `--sd-cd PB26` names another, `--sd-cd none`
+  leaves every pin alone. QEMU wires the switch from ingenic-0.7.36 on,
+  and `up` tells it the camera's pin (see SD card).
 - `--wifi SSID:PASS` gives the camera its Wi-Fi chip and an access point to
   join (see Wi-Fi).
 - `--portal` leaves the camera in its setup portal, with an emulated phone
@@ -125,6 +125,46 @@ reached from the host unless they come up on Wi-Fi (`--wifi`), so files
 go over the console too: a few seconds per 100 KB instead of well under a
 second, still binary-safe and checked with md5sum.
 
+## SD card
+
+A vendor kernel does not look for a card until the slot's card-detect
+switch says one is in. From ingenic-0.7.36 on QEMU wires that switch, for
+a machine started with a card, to the pin of the SoC's reference board,
+low while a card is in:
+
+| SoC | Pin | QEMU's property |
+|---|---|---|
+| T10, T20, T23, T30, T31 | PB27 | `ingenic-t31.sd-cd` |
+| T21 | PB20 | `ingenic-t31.sd-cd` |
+| T32, T33 | PB28 | `ingenic-t31.sd-cd` |
+| T40 | PC6 | `ingenic-t40.sd-cd` |
+| T41 | PB27 | `ingenic-t40.sd-cd` |
+| A1 | PC11 | `ingenic-a1.sd-cd` |
+
+Many cameras have the switch elsewhere and the reference pin on
+something else: dml16_z533 (T41) detects its card on PB26 and has its
+reset button on PB27. So `up --sd` always names the pin it knows for the
+camera (`-global ingenic-t40.sd-cd=PB26`), from `--sd-cd`, thingino.json
+or the device tree as under Booting, and `sd-cd=none` for `--sd-cd none`
+and for a switch that reads high with a card in. Only an image it knows
+no pin for, a stock 3.10 firmware as a rule, gets the reference board's,
+and `up` says so.
+
+The switch follows the card, so a card can be taken out and another put
+in while the camera runs:
+
+```bash
+scripts/qemu-dev up wyze_cam4_t41nq_os04d10_atbm6062s --sd card.img
+scripts/qemu-dev monitor -- eject sd0
+scripts/qemu-dev monitor -- change sd0 other.img raw
+```
+
+With QEMU ingenic-0.6.17 to ingenic-0.7.35 `up` holds the camera's pin
+low itself for as long as the session runs: the camera sees the card from
+power-on, but never sees it leave, and an image with no known pin needs
+`--sd-cd`. With an older QEMU still, insert the card with `gpio` once
+Linux is up.
+
 ## Wi-Fi
 
 `--wifi SSID:PASS` adds the camera's Wi-Fi chip to the machine, with a
@@ -138,7 +178,7 @@ scripts/qemu-dev up wyze_cam3_t31x_gc2053_atbm6031 --wifi thingino:thingino123 \
 
 The chip comes from the build's `.config`, or from the camera name for a
 release image; `--wifi-chip` overrides both. AltoBeam's ATBM60xx chips
-are emulated, on SDIO (atbm6031, atbm6062s, atbm6162s) and on USB
+are emulated, on SDIO (atbm6031, atbm6041, atbm6062s, atbm6162s) and on USB
 (atbm6012b, atbm6012bx, atbm6032, atbm6132u, atbm6062u, atbm6062cu,
 atbm6132cu, atbm6132cu-6162), and Realtek's RTL8189FS, RTL8189ES and
 RTL8192FS on SDIO (rtl8189fs, rtl8189es, rtl8192fs; cameras named
@@ -175,6 +215,46 @@ model for the chip, and `--qemu` picks one that has. atbm6132cu-6162 is
 the 6132CU part paired with Bluetooth, on USB id 0x6162: a build with
 `BR2_PACKAGE_WIFI_ATBM6132CU_6162` gets it, a release image of such a
 camera only with `--wifi-chip`, though its driver takes either id.
+
+The ATBM6441 and ATBM6461 of the battery cameras (atbm6441: jooan_s7u;
+atbm6461: wansview_a1, cinnado_b6) are emulated from ingenic-0.7.35 on,
+and from ingenic-0.7.36 on as their firmware behaves. That firmware joins
+the network itself: thingino hands it the SSID and passphrase at boot
+(`atbm_iot_cli` on the 6441, `mcu_test` on the 6461) and runs no
+wpa_supplicant. The chip takes the DHCP lease too and reports the address
+in its connect event, and thingino puts that address on wlan0. The model
+leases from the DHCP server of the user network `up --wifi` puts behind
+the access point, so the camera ends with an address as on any other
+chip; without a DHCP server the chip reports no connection at all, as on
+a camera. With ingenic-0.7.35 the model joins but reports no address: a
+6461 camera then leases one itself, and a 6441 camera stays without one,
+which `up` says. The 6441 is the camera's MCU as well, on the SoC's
+UART0: `up` wires that UART to the model, which answers pir_daemon's
+power requests (the battery is the model's `battery=` and `battery-mv=`),
+so the console of such a camera is UART1 only. thingino has no setup
+portal on the 6441, and `--portal` refuses it; on the 6461 the emulated
+phone does not get through to the portal. The 6461's `mcu_test` and
+`atbm6461-battery` commands are answered by the model (version `qemu`).
+
+The ATBM6461 is also the MCU that switches the SoC on, and its master
+watchdog resets the SoC 12 s later unless the image has stopped it by
+then; QEMU has it from ingenic-0.7.36 on. thingino stops it about 8 s
+into a boot, and a boot under QEMU is not held to the camera's pace: an
+image's first cold boot takes longer there and is reset once before it
+gets that far. So `up` turns the watchdog off (the model's
+`mcu-wdt-ms=0`), and `up --mcu-wdt` leaves it as on the camera: 12 s,
+then a reset of the whole machine.
+
+With ingenic-0.7.36, jooan_s7u (`--sensor sc2336,address=0x32`) joins
+and is reached over its Wi-Fi. wansview_a1 does not get that far with a
+master image: its prebuilt atbm6461 driver expects a kernel with
+`CONFIG_XFRM` and faults on the first frame it receives. On a kernel
+built with it the chip joins, but `up --wifi` can stop at
+`wlan configure`, as that image does not let a file be created in /etc,
+and S38wpa_supplicant does not take the chip's lease when its last byte
+is below 16 (the user network's first, 10.0.2.15, is) and asks udhcpc
+instead. cinnado_b6 and the ATBM6041 have not been run with a thingino
+image.
 
 thingino reads its Wi-Fi mode once, at boot, so the first `up` of a
 camera that was not set up for the SSID runs `wlan configure` and reboots
@@ -292,9 +372,10 @@ is named from Ingenic's pinout sheet for the SoC, or its datasheet where
 there is no sheet; the T20, the T10 die with other clocks, uses the T10
 datasheet with the names its reference schematic adds
 (`scripts/qemu-test/make-pin-tables.py` makes the tables). The T10, T21
-and T30 datasheets don't number the functions. The vendor kernels and
-the order the datasheets list them in fix most numbers; a name ending in
-`?` has a guessed one.
+and T30 datasheets don't number the functions. The vendor kernels, the
+T21's and T30's PWM pads as measured on the chips, and the order the
+datasheets list them in fix most numbers; a name ending in `?` has a
+guessed one.
 Sessions log pin changes from QEMU ingenic-0.6.15 on.
 
 ```bash
@@ -315,7 +396,9 @@ The PWM outputs, the timer unit's channels and (T32, T33, T41, A1) the
 PWM block's, are logged too, from the QEMU that traces them on, and read
 with the fork's `pin-trace.py`: each change with its frequency and share
 of time high, every edge as a waveform, or a live page. An IR LED's
-brightness is its output's duty.
+brightness is its output's duty. A pad carries its channel only in the
+pad's PWM function: the T21's PWM6 is PC15's function 1, as on the chip,
+from QEMU ingenic-0.7.36 on (function 0 before).
 
 ```bash
 scripts/qemu-dev pwm
@@ -563,7 +646,9 @@ the session's QEMU (the fork's Linux and macOS releases ship one from
 ingenic-0.6.18), linked to it over a socket in the session's directory;
 it ends with the session, and `info` shows its log. The T23, T31, T32,
 T33, T40, T41 and A1 have a core; the T10, T20, T21 and T30 have none.
-thingino's own images do not use it.
+thingino's own images do not use it. A T23 or T31 Zeratul kernel takes
+the camera over from the core without hanging on the VIC and ISP
+interrupts from QEMU ingenic-0.7.36 on.
 
 ```bash
 scripts/qemu-dev up stock.bin --soc t31zx --riscv --console -- \

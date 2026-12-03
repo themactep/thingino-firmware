@@ -370,7 +370,17 @@ endef
 endif
 
 ################ PWM #########################
-ifeq ($(BR2_PACKAGE_THINGINO_KOPT_PWM),y)
+ifeq ($(KERNEL_VERSION_7),y)
+# 7.x has no vendor PWM modules: a profile with PWM gets the kernel's own
+# drivers, the TCU one and the PWM block of the T32, T33 and T41.
+ifeq ($(BR2_THINGINO_PWM_ENABLE),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_PWM
+	$(call KCONFIG_ENABLE_OPT,CONFIG_PWM)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_PWM_JZ4740)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_PWM_INGENIC_T32)
+endef
+endif
+else ifeq ($(BR2_PACKAGE_THINGINO_KOPT_PWM),y)
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_PWM
 	$(call KCONFIG_ENABLE_OPT,CONFIG_MFD_CORE)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_MFD_JZ_TCU)
@@ -389,7 +399,14 @@ endif
 
 ################ SADC #########################
 ifeq ($(BR2_PACKAGE_THINGINO_KOPT_ADC),y)
-ifeq ($(KERNEL_VERSION_4),y)
+ifeq ($(KERNEL_VERSION_7),y)
+# The SADC is the ingenic-sadc IIO driver; ingenic-sdk's adc-aux module puts
+# the vendor /dev/jz_adc_aux_N (ingenic_adc_aux_N) on it.
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_ADC
+	$(call KCONFIG_ENABLE_OPT,CONFIG_IIO)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_INGENIC_SADC)
+endef
+else ifeq ($(KERNEL_VERSION_4),y)
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_ADC
 	$(call KCONFIG_ENABLE_OPT,CONFIG_MFD_INGENIC_SADC_V13)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_MFD_INGENIC_SADC_AUX)

@@ -5,10 +5,14 @@
 ################################################################################
 
 OPEN_TX_ISP_SITE_METHOD = git
-OPEN_TX_ISP_SITE = https://github.com/opensensor/open-tx-isp
-# Release candidate v2026.11.07-rc3 (728ee0d8); the same tag is published
-# on the Lu-Fi/open-tx-isp open-stack fork.
+OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
+# Release candidate v2026.11.07-rc3.1 for the vendor kernels. The 7.x support
+# is on the next branch only.
+ifeq ($(KERNEL_VERSION_7),y)
+OPEN_TX_ISP_VERSION = 18601ae44c0a06dbc2e04005d2d1ad3bdcd41ba2
+else
 OPEN_TX_ISP_VERSION = v2026.11.07-rc3.1
+endif
 
 # Upstream identifies the project as GPLv3 but does not currently ship a
 # top-level license file for legal-info to collect.
@@ -25,11 +29,41 @@ OPEN_TX_ISP_MODULE_MAKE_OPTS = \
 	INSTALL_MOD_DIR=ingenic \
 	DIR=.
 
+ifeq ($(KERNEL_VERSION_7),y)
+# Mainline 7.x: the SDK's 7.x sensor modules are built for its firmware
+# adapter, so the sensor is built here, against this driver, from the SDK's
+# vendor source (the driver's own sensor-src copies carry workarounds for
+# other kernel ports). The two i2c callbacks get their 7.x signatures, the
+# driver registers with its i2c address (the streamer reads it from the ISP's
+# sensor registry before the sensor is bound) and the SDK's header name is
+# aliased to the driver's.
+OPEN_TX_ISP_MODULE_SUBDIRS += sensor-src/$(SOC_FAMILY)
+OPEN_TX_ISP_SENSOR_MODELS = $(filter-out none,$(SENSOR_1_MODEL) $(SENSOR_2_MODEL))
+OPEN_TX_ISP_SENSOR_SRC = $(INGENIC_SDK_DIR)/3.10.14/sensor-src/$(SOC_FAMILY)
+define OPEN_TX_ISP_SDK_SENSORS
+	$(SED) '/^sensor_.*-objs/d; /^obj-m += sensor_/d' $(@D)/sensor-src/$(SOC_FAMILY)/Kbuild
+	rm -f $(@D)/sensor-src/$(SOC_FAMILY)/*.c
+	ln -sf tx_isp_common.h $(@D)/driver/$(SOC_FAMILY)/include/tx-isp-common.h
+	for m in $(OPEN_TX_ISP_SENSOR_MODELS); do \
+		sed -e 's/^static int sensor_probe(struct i2c_client \*client, const struct i2c_device_id \*id)/static int sensor_probe(struct i2c_client *client)/' \
+		    -e 's/^static int sensor_remove(struct i2c_client \*client)/static void sensor_remove(struct i2c_client *client)/' \
+		    -e '/^static void sensor_remove/,/^}/{/^\treturn 0;$$/d}' \
+		    -e 's/private_i2c_add_driver(&sensor_driver)/private_i2c_add_driver_addr(\&sensor_driver, SENSOR_I2C_ADDRESS)/' \
+			$(OPEN_TX_ISP_SENSOR_SRC)/$$m.c > $(@D)/sensor-src/$(SOC_FAMILY)/$$m.c || exit 1; \
+		grep -q '^static int sensor_probe(struct i2c_client \*client)' $(@D)/sensor-src/$(SOC_FAMILY)/$$m.c || \
+			{ echo "open-tx-isp: $$m.c: sensor_probe not converted"; exit 1; }; \
+		printf 'sensor_%s_$(SOC_FAMILY)-objs := %s.o\nobj-m += sensor_%s_$(SOC_FAMILY).o\n' $$m $$m $$m \
+			>> $(@D)/sensor-src/$(SOC_FAMILY)/Kbuild; \
+	done
+endef
+OPEN_TX_ISP_PRE_BUILD_HOOKS += OPEN_TX_ISP_SDK_SENSORS
+else
 # Add XBurst platform include paths for soc headers
 OPEN_TX_ISP_MODULE_MAKE_OPTS += \
 	EXTRA_CFLAGS="-I$(LINUX_DIR)/arch/mips/xburst/soc-$(SOC_FAMILY)/include \
 	-I$(LINUX_DIR)/arch/mips/xburst/core/include \
 	-I$(LINUX_DIR)/arch/mips/xburst/common/include"
+endif
 
 ifeq ($(BR2_PACKAGE_OPENIMP_USE_V4L2),y)
 ifeq ($(SOC_FAMILY),t31)

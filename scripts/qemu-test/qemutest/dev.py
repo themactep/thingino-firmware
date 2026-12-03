@@ -93,6 +93,7 @@ WIFI_CHIPS = {
     "aic8800_usb_8800dc": "aic8800dc", "aic8800dc": "aic8800dc",
     "aic8800dw": "aic8800dw",
     "atbm6031": "atbm6031", "atbm6031x": "atbm6031",
+    "atbm6041": "atbm6041", "atbm6441": "atbm6441", "atbm6461": "atbm6461",
     "atbm6062s": "atbm6062s", "atbm6162s": "atbm6162s",
     "atbm6012b": "atbm6012b", "atbm6012bx": "atbm6012bx",
     "atbm6032": "atbm6032", "atbm6132u": "atbm6132u",
@@ -120,9 +121,14 @@ WIFI_CHIPS = {
     "ssv6158": "ssv6158",
 }
 # SDIO Wi-Fi sits on MSC1; the rest is USB, on the OTG port
-SDIO_WIFI = {"aic8800d80-sdio", "atbm6031", "atbm6062s", "atbm6162s",
+SDIO_WIFI = {"aic8800d80-sdio", "atbm6031", "atbm6041", "atbm6441",
+             "atbm6461", "atbm6062s", "atbm6162s",
              "rtl8189fs", "rtl8189es", "rtl8192fs", "bcm43438", "bcm43436",
              "hi3881", "ssv6158"}
+# A battery camera's Wi-Fi chip is its MCU too, on a UART of the SoC
+WIFI_MCU_UART = {"atbm6441": 0}
+# and the chips whose MCU runs a watchdog over the SoC
+WIFI_MCU_WDT = {"atbm6461"}
 # --mic's digital microphone per family; every SoC's codec is ingenic-aic
 DMIC_TYPES = {"t30": "ingenic-dmic", "t31": "ingenic-dmic",
               "t40": "ingenic-dmic", "t32": "ingenic-as-dmic",
@@ -281,6 +287,7 @@ def sfc_type(family):
 _GPIO_TRACE = {}
 _DEVICES = {}
 _PROPS = {}
+_TYPE_PROPS = {}
 _AUDIO = {}
 
 
@@ -404,6 +411,31 @@ def qemu_device_props(qemu, model):
     return _PROPS[qemu, model]
 
 
+def qemu_type_props(qemu, name):
+    """{property: type} of any of this QEMU's types, a SoC's too, which
+    -device help does not list."""
+    if (qemu, name) not in _TYPE_PROPS:
+        cmds = [{"execute": "qmp_capabilities"},
+                {"execute": "device-list-properties",
+                 "arguments": {"typename": name}}, {"execute": "quit"}]
+        try:
+            out = subprocess.run(
+                [qemu, "-M", "none", "-display", "none", "-S", "-qmp",
+                 "stdio"], input="".join(json.dumps(c) + "\n" for c in cmds),
+                capture_output=True, text=True, timeout=30).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            out = ""
+        props = {}
+        for line in out.splitlines():
+            with contextlib.suppress(ValueError, TypeError, KeyError,
+                                     AttributeError):
+                ret = json.loads(line).get("return")
+                if isinstance(ret, list):
+                    props = {p["name"]: p["type"] for p in ret}
+        _TYPE_PROPS[qemu, name] = props
+    return _TYPE_PROPS[qemu, name]
+
+
 def wifi_model(image, cfg, explicit):
     """The model of the camera's Wi-Fi: --wifi-chip, else the build's
     .config, else the Wi-Fi in the camera name (release images)."""
@@ -426,9 +458,10 @@ def card_detect(image, explicit):
     low while a card is in: --sd-cd, else gpio.mmc_cd in the camera's
     thingino.json (a bare number is active low, as U-Boot and S09mmc take
     it), else MSC0's in the image's own device tree (stock 4.4 firmware).
-    None when there is none, or it reads high with a card in."""
+    "none" when the slot has no such pin, or it reads high with a card in;
+    None when nothing says."""
     if explicit:
-        return None if explicit == "none" else gpio_pin(explicit)
+        return "none" if explicit == "none" else gpio_pin(explicit)
     m = re.fullmatch(r"thingino-(.+)\.bin", os.path.basename(image))
     found = glob.glob(os.path.join(REPO_ROOT, "configs", "cameras*",
                                    m.group(1), "thingino.json")) if m else []
@@ -439,16 +472,13 @@ def card_detect(image, explicit):
         cd = None
     if isinstance(cd, dict):
         if cd.get("active_low") is False:
-            return None
+            return "none"
         cd = cd.get("pin")
-    if isinstance(cd, int) and not isinstance(cd, bool) and cd >= 0:
-        return cd // 32, cd % 32
+    if isinstance(cd, int) and not isinstance(cd, bool):
+        return (cd // 32, cd % 32) if cd >= 0 else "none"
     tree = msc0_card_detect(image)
     if tree:
-        return tree[:2] if tree[2] else None
-    if not found:
-        print(f"{PROG}: no card-detect pin known for this image; if the "
-              f"firmware waits for one, pass --sd-cd PIN", file=sys.stderr)
+        return tree[:2] if tree[2] else "none"
     return None
 
 
@@ -1494,6 +1524,10 @@ def describe(s, as_json=False):
         out.append(f"  wifi     {w['model']}, running the setup portal; SSH "
                    f"did not get through the phone, so files go over the "
                    f"serial console")
+    elif w and w.get("ssid") and i.get("state") == "shell" and ports \
+            and i.get("fwd_netdev") != "w0":
+        out.append(f"  wifi     {w['model']}, set up for the access point "
+                   f"{w['ssid']} but with no address on it")
     elif w and w.get("ssid"):
         out.append(f"  wifi     {w['model']}, on the access point "
                    f"{w['ssid']}" + (" (forwards go over it)"
@@ -1628,10 +1662,18 @@ def cmd_up(args, extra):
         if wifi["model"] not in qemu_devices(qemu):
             die(f"{qemu} has no {wifi['model']} model; pass --qemu with "
                 f"ingenic-0.6.16 or a newer build of the fork")
+        if args.portal and wifi["model"] in WIFI_MCU_UART:
+            die(f"thingino runs no setup portal on the {wifi['model']}: "
+                f"its firmware joins the network the camera names")
         if args.portal and \
                 "client-netdev" not in qemu_device_props(qemu, wifi["model"]):
             die(f"{qemu} has no Wi-Fi client for --portal; pass --qemu "
                 f"with ingenic-0.6.16 or a newer build of the fork")
+    if args.mcu_wdt and not (wifi and wifi["model"] in WIFI_MCU_WDT
+                             and "mcu-wdt-ms" in
+                             qemu_device_props(qemu, wifi["model"])):
+        die("--mcu-wdt is for a camera with an ATBM6461, with --wifi and "
+            "QEMU ingenic-0.7.36 or newer")
     if args.isp_trace and not isp_trace_supported(qemu):
         die(f"{qemu} has no ISP trace; pass --qemu with ingenic-0.6.23 or "
             f"a newer build of the fork")
@@ -1665,7 +1707,8 @@ def cmd_up(args, extra):
         shutil.copyfile(image, flash)
         if nand:
             pad_nand(flash)
-    for leaf in ("qmp", "riscv.sock", "uart0.log", "uart1.log", "isp.log"):
+    for leaf in ("qmp", "riscv.sock", "mcu.sock", "uart0.log", "uart1.log",
+                 "isp.log"):
         with contextlib.suppress(FileNotFoundError):
             os.unlink(s.path(leaf))
     if shutil.which("ssh-keygen") and not os.path.exists(s.path("id_ed25519")):
@@ -1682,7 +1725,14 @@ def cmd_up(args, extra):
             "-drive", f"file={flash},format=raw,if=none,id=flash0"]
     # Most cameras talk on UART1, a few on UART0: give both a console
     # and keep whichever speaks first
+    mcu_uart = WIFI_MCU_UART.get(wifi["model"]) if wifi else None
     for n in (0, 1):
+        if n == mcu_uart:
+            sock = s.path("mcu.sock")
+            argv += ["-chardev", f"socket,id=mcu,path={sock},server=on,"
+                     "wait=off", "-chardev", f"socket,id=uart{n},path={sock}",
+                     "-serial", f"chardev:uart{n}"]
+            continue
         argv += ["-chardev", f"pty,id=uart{n},"
                  f"logfile={s.path(f'uart{n}.log')}",
                  "-serial", f"chardev:uart{n}"]
@@ -1714,6 +1764,14 @@ def cmd_up(args, extra):
     if wifi:
         bus = "msc1" if wifi["model"] in SDIO_WIFI else "usb-bus.0,port=1"
         dev = [wifi["model"], f"bus={bus}", "netdev=w0"]
+        if mcu_uart is not None:
+            dev += ["chardev=mcu"]
+        # The ATBM6461's MCU resets the SoC 12 s after it switched it on
+        # unless the image stopped its watchdog by then. A boot here is not
+        # held to the camera's pace: off unless asked for
+        if (wifi["model"] in WIFI_MCU_WDT and not args.mcu_wdt and
+                "mcu-wdt-ms" in qemu_device_props(qemu, wifi["model"])):
+            dev += ["mcu-wdt-ms=0"]
         argv += ["-netdev", "user,id=w0"]
         if args.portal:
             mac = "52:55:" + ":".join(f"{int(b):02x}"
@@ -1754,15 +1812,30 @@ def cmd_up(args, extra):
         argv += ["-drive", f"if=sd,index=0,format=raw,"
                  f"file={os.path.abspath(args.sd)}"]
         cd = card_detect(image, args.sd_cd)
-        if cd and "in-pa" in qemu_device_props(qemu, "ingenic-gpio"):
+        pad = cd and cd != "none" and f"P{chr(ord('A') + cd[0])}{cd[1]}"
+        soc = soc_type(family)
+        if qemu_type_props(qemu, soc).get("sd-cd") == "str":
+            # QEMU wires the slot's switch itself (ingenic-0.7.36 on), to
+            # the SoC's reference board's pin unless told the camera's,
+            # which may have that pin on a button
+            if cd:
+                argv += ["-global", f"{soc}.sd-cd={pad or 'none'}"]
+            else:
+                print(f"{PROG}: no card-detect pin known for this image: "
+                      f"QEMU holds the one of the SoC's reference board; "
+                      f"--sd-cd PIN names another", file=sys.stderr)
+        elif pad and "in-pa" in qemu_device_props(qemu, "ingenic-gpio"):
             port, pin = cd
             argv += ["-global", f"ingenic-gpio.in-p{chr(ord('a') + port)}="
                      f"{0xffffffff & ~(1 << pin):#x}"]
-        elif cd:
-            name = f"P{chr(ord('A') + cd[0])}{cd[1]}"
-            print(f"{qemu} cannot hold the card-detect pin {name} low from "
+        elif pad:
+            print(f"{qemu} cannot hold the card-detect pin {pad} low from "
                   f"the start (ingenic-0.6.17 can), so U-Boot will not see "
-                  f"the card; `{PROG} gpio {name}=0` inserts it for Linux",
+                  f"the card; `{PROG} gpio {pad}=0` inserts it for Linux",
+                  file=sys.stderr)
+        elif not cd:
+            print(f"{PROG}: no card-detect pin known for this image; if "
+                  f"the firmware waits for one, pass --sd-cd PIN",
                   file=sys.stderr)
     if sensor:
         argv += ["-device", sensor["device"]]
@@ -1824,7 +1897,8 @@ def cmd_up(args, extra):
             time.sleep(0.1)
         s.info["pty"] = {c["label"][-1]: c["filename"][len("pty:"):]
                          for c in qmp(s, "query-chardev")
-                         if re.fullmatch(r"uart[01]", c["label"])}
+                         if re.fullmatch(r"uart[01]", c["label"])
+                         and c["filename"].startswith("pty:")}
         # thingino stops Wi-Fi on a camera whose wired port has a link
         if wifi:
             qmp(s, "set_link", name="n0", up=False)
@@ -1864,6 +1938,10 @@ def cmd_up(args, extra):
             f"(`{PROG} log`, `{PROG} console`, `{PROG} down {name}`)", 2)
     if args.wifi and not (args.portal or args.no_wait or args.uboot):
         join_wifi(s, ssid, psk, args.timeout)
+        if ports and s.info.get("fwd_netdev") != "w0":
+            print(f"{PROG}: {name}: the camera is set up for {ssid} but its "
+                  f"Wi-Fi took no address there, so nothing is forwarded "
+                  f"(`{PROG} log {name} --boot`)", file=sys.stderr)
     if not args.no_wait:
         print(f"{name}: up in {time.time() - t0:.0f} s", file=sys.stderr)
     if sensor and not (args.no_wait or args.uboot):
@@ -2395,7 +2473,8 @@ def cmd_gpio(args, words):
     q = Qmp(s.path("qmp"))
     try:
         props = qom_props(q, path, "in-pa")
-        ports = sum(f"in-p{c}" in props for c in "abcdef")
+        # in-pa to in-pf are there whatever ports the SoC has
+        ports = sum(f"pin-p{c}" in props for c in "abcdef")
 
         def get(field, port):
             return q.cmd("qom-get", path=path,
@@ -2684,12 +2763,17 @@ def main(argv=None):
                     "(the image is written in place)")
     sp.add_argument("--sd-cd", metavar="PIN", help="the slot's card-detect "
                     "pin, held low with --sd (PB26 or 58; default: gpio."
-                    "mmc_cd in the camera's thingino.json; none for no pin)")
+                    "mmc_cd in the camera's thingino.json, else the SoC's "
+                    "reference board's; none for no pin)")
     sp.add_argument("--wifi", metavar="SSID:PASS",
                     help="the camera's Wi-Fi chip, with a WPA2 access point "
                     "the camera is set up to join (a reboot the first time)")
     sp.add_argument("--wifi-chip", choices=sorted(set(WIFI_CHIPS.values())),
                     help="the Wi-Fi model, when the image cannot tell")
+    sp.add_argument("--mcu-wdt", action="store_true",
+                    help="leave the ATBM6461's master watchdog armed, as on "
+                    "the camera: the SoC is reset 12 s after its start "
+                    "unless the image stops it by then")
     sp.add_argument("--portal", action="store_true",
                     help="leave the camera in its setup portal, joined by "
                     "an emulated phone the web forwards go through; --wifi "

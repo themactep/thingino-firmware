@@ -175,7 +175,9 @@ The list file itself is always included in the backup, so a restore gives you ba
 
 `/etc/thingino.json` is not in the manifest. The image file stays in `/rom`,
 only the user delta is backed up, and the delta is applied to the new image
-at boot. A legacy backup that still carries the full file is converted to a
-delta once on restore.
+at boot. On restore the saved delta is merged over any user delta shipped in
+the image, so an upgrade does not shadow build-time user settings. A legacy
+backup that still carries the full file, or a user file that still holds a
+full config, is converted to a delta once.
 
 Format: 64-byte text header (magic `THNG_BCKUP`, size, MD5) followed by a tar archive, gzipped when `gzip` is present. Restore detects both forms by the gzip magic bytes, so backups written before compression still load. Fits in one 64KB erase block.

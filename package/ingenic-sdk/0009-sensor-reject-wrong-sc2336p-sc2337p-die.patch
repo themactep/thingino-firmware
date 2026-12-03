@@ -1,0 +1,66 @@
+From 0000000000000000000000000000000000000009 Mon Sep 17 00:00:00 2001
+From: Paul Philippov <paul@themactep.com>
+Date: Sun, 29 Nov 2026 23:55:00 +0000
+Subject: [PATCH] sensor: reject the wrong t23 SC2336P/SC2337P die at probe
+
+SC2336P and SC2337P share chip id 0x9b/0x3a, so both drivers' chip-id
+check accepted either die and a wrong profile bound silently with the
+wrong init timings and IQ. The low nibble of register 0x801e is the die
+revision (SC2336P zero, SC2337P non-zero); read it in the detect path
+and return -ENODEV for the other die. The ISP core then fails AddSensor
+instead of binding the wrong sensor.
+
+Ported from themactep/ingenic-sdk commit 7a16093 (common/sensor/t23/)
+to the per-kernel 3.10.14/sensor-src/t23/ layout used on master.
+
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+ 3.10.14/sensor-src/t23/sc2336p.c | 10 ++++++++++
+ 3.10.14/sensor-src/t23/sc2337p.c | 10 ++++++++++
+ 2 files changed, 20 insertions(+)
+
+diff --git a/3.10.14/sensor-src/t23/sc2336p.c b/3.10.14/sensor-src/t23/sc2336p.c
+index 2cb972f..d8e21d4 100644
+--- a/3.10.14/sensor-src/t23/sc2336p.c
++++ b/3.10.14/sensor-src/t23/sc2336p.c
+@@ -1031,6 +1031,16 @@ static int sensor_detect(struct tx_isp_subdev *sd, unsigned int *ident)
+ 
+ 	*ident = (*ident << 8) | v;
+ 
++	/* SC2336P and SC2337P report the same 0x9b/0x3a chip id; the low
++	 * nibble of 0x801e is the die revision (SC2336P zero, SC2337P
++	 * non-zero). Reject the other die so a wrong profile fails to bind
++	 * instead of running with the wrong init/iq. */
++	ret += sensor_read(sd, 0x801e, &v);
++	if (ret < 0)
++		return ret;
++	if ((v & 0x0f) != 0)
++		return -ENODEV;
++
+ 	return 0;
+ }
+ 
+diff --git a/3.10.14/sensor-src/t23/sc2337p.c b/3.10.14/sensor-src/t23/sc2337p.c
+index cb130fd..2d83d5b 100644
+--- a/3.10.14/sensor-src/t23/sc2337p.c
++++ b/3.10.14/sensor-src/t23/sc2337p.c
+@@ -817,6 +817,16 @@ static int sc2337p_detect(struct tx_isp_subdev *sd, unsigned int *ident)
+ 		return -ENODEV;
+ 	*ident = (*ident << 8) | v;
+ 
++	/* SC2336P and SC2337P report the same 0x9b/0x3a chip id; the low
++	 * nibble of 0x801e is the die revision (SC2336P zero, SC2337P
++	 * non-zero). Reject the other die so a wrong profile fails to bind
++	 * instead of running with the wrong init/iq. */
++	ret += sc2337p_read(sd, 0x801e, &v);
++	if (ret < 0)
++		return ret;
++	if ((v & 0x0f) == 0)
++		return -ENODEV;
++
+ 	return 0;
+ }
+ 
+-- 
+2.43.0
+

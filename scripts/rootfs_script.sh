@@ -32,10 +32,10 @@ if grep -q "^KERNEL_VERSION_7=y" "$BR2_CONFIG"; then
 	sed -i 's/ 0x8000$/ 0x10000/' "${TARGET_DIR}/etc/fw_env.config"
 fi
 
-# Both locations above are Ingenic layouts. Elsewhere mtd1 holds something else
-# (the device tree on Novatek): use the location the vendor's bootloader package
-# ships, or leave fw_setenv nothing to write through.
-if ! grep -q "^BR2_SOC_VENDOR_INGENIC=y" "$BR2_CONFIG"; then
+# Both locations above are Ingenic layouts. On Novatek mtd1 holds the device
+# tree: use the location its bootloader package ships, or leave fw_setenv
+# nothing to write through.
+if grep -q "^BR2_SOC_VENDOR_NOVATEK=y" "$BR2_CONFIG"; then
 	if [ -f "${TARGET_DIR}/usr/share/u-boot/fw_env.config" ]; then
 		mv "${TARGET_DIR}/usr/share/u-boot/fw_env.config" "${TARGET_DIR}/etc/fw_env.config"
 	else
@@ -125,6 +125,7 @@ TOOLCHAIN=${LIBC}
 TOOLCHAIN_TYPE=${TOOLCHAIN_TYPE}
 TOOLCHAIN_GCC=${TOOLCHAIN_GCC}
 SOC=${SOC_FAMILY}
+SOC_MODEL=${SOC_MODEL}
 SOC_ARCH=${SOC_ARCH}
 IMAGE_ID=${IMAGE_ID}
 IMAGE_NAME=\"${IMAGE_NAME}\"

@@ -6,6 +6,7 @@ config BR2_PACKAGE_OPEN_TX_ISP_SUPPORTED
 	default y if BR2_SOC_FAMILY = "t23" && KERNEL_VERSION_3
 	default y if BR2_SOC_FAMILY = "t30" && KERNEL_VERSION_3
 	default y if BR2_SOC_FAMILY = "t31" && BR2_INGENIC_SOC_MODEL != "c100" && KERNEL_VERSION_3
+	default y if BR2_SOC_FAMILY = "t31" && BR2_INGENIC_SOC_MODEL != "c100" && KERNEL_VERSION_7
 	default y if BR2_SOC_FAMILY = "t40" && KERNEL_VERSION_4
 	default y if BR2_SOC_FAMILY = "t41" && KERNEL_VERSION_4
 
@@ -29,6 +30,11 @@ config BR2_PACKAGE_OPEN_TX_ISP
 	  This package builds after ingenic-sdk so its module replaces
 	  the proprietary module while retaining the SDK sensor, audio,
 	  and AVPU modules.
+
+	  On the mainline 7.x kernel (T31 only) the SDK builds neither
+	  its ISP firmware module nor its sensor module: this package
+	  builds the driver natively and the SDK's vendor sensor source
+	  against it. The SDK's rmem, AVPU, IPU and audio modules stay.
 
 	  https://github.com/opensensor/open-tx-isp
 

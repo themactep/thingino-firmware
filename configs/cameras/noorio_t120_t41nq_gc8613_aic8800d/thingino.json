@@ -6,25 +6,21 @@
     },
     "ir850": 46,
     "ircut": "50 49",
-    "led_b": {
-      "pin": 73,
-      "active_low": false
-    },
-    "led_r": {
-      "pin": 75,
-      "active_low": false
-    },
+    "led_b": 73,
+    "led_r": 75,
     "mmc_cd": {
       "pin": 58,
       "active_low": true
     },
-    "mmc_power": [
-      { "pin": 61, "active_low": true }
-    ],
+    "mmc_power": {
+      "pin": 61,
+      "active_low": true
+    },
     "speaker": 63,
-    "wlan": [
-      { "pin": 57, "state": 1 }
-    ]
+    "wlan": {
+      "pin": 57,
+      "state": 1
+    }
   },
   "motors": {
     "accel_pan": 0,

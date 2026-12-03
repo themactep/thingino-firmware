@@ -111,9 +111,14 @@ THINGINO_USER_DEVICE_DIR := $(THINGINO_USER_CAMERA_DIR)/$(CAMERA_IP_ADDRESS)
 endif
 endif
 
+# Migrate a pre-split per-layer thingino.json to the split user file name
+# before the wildcards below read the layers. Runs once; later builds see
+# only thingino.user.json.
+$(foreach _dir,$(THINGINO_USER_COMMON_DIR) $(THINGINO_USER_CAMERA_DIR) $(THINGINO_USER_DEVICE_DIR),$(shell [ -d "$(_dir)" ] && $(SCRIPTS_DIR)/migrate-user-config.sh "$(_dir)" >/dev/null;))
+
 THINGINO_USER_FRAGMENT_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/local.fragment)
 THINGINO_USER_MK_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/local.mk)
-THINGINO_USER_JSON_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/thingino.json)
+THINGINO_USER_JSON_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/thingino.user.json)
 THINGINO_USER_PRUDYNT_JSON_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/prudynt.json)
 THINGINO_USER_UENV_FILES := $(wildcard $(THINGINO_USER_COMMON_DIR)/local.uenv.txt)
 THINGINO_USER_OVERLAY_DIRS := $(wildcard $(THINGINO_USER_COMMON_DIR)/overlay)
@@ -123,7 +128,7 @@ THINGINO_ROOT_LOCAL_MK_FILES := $(wildcard $(BR2_EXTERNAL)/local.mk)
 ifdef THINGINO_USER_CAMERA_DIR
 THINGINO_USER_FRAGMENT_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/local.fragment)
 THINGINO_USER_MK_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/local.mk)
-THINGINO_USER_JSON_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/thingino.json)
+THINGINO_USER_JSON_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/thingino.user.json)
 THINGINO_USER_PRUDYNT_JSON_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/prudynt.json)
 THINGINO_USER_UENV_FILES += $(wildcard $(THINGINO_USER_CAMERA_DIR)/local.uenv.txt)
 THINGINO_USER_OVERLAY_DIRS += $(wildcard $(THINGINO_USER_CAMERA_DIR)/overlay)
@@ -133,7 +138,7 @@ endif
 ifdef THINGINO_USER_DEVICE_DIR
 THINGINO_USER_FRAGMENT_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/local.fragment)
 THINGINO_USER_MK_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/local.mk)
-THINGINO_USER_JSON_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/thingino.json)
+THINGINO_USER_JSON_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/thingino.user.json)
 THINGINO_USER_PRUDYNT_JSON_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/prudynt.json)
 THINGINO_USER_UENV_FILES += $(wildcard $(THINGINO_USER_DEVICE_DIR)/local.uenv.txt)
 THINGINO_USER_OVERLAY_DIRS += $(wildcard $(THINGINO_USER_DEVICE_DIR)/overlay)
@@ -181,7 +186,7 @@ $(info THINGINO_USER_DIR: $(THINGINO_USER_DIR))
 $(call print_build_user_files_section,repo local.mk,$(THINGINO_ROOT_LOCAL_MK_FILES))
 $(call print_build_user_files_section,local.fragment,$(THINGINO_USER_FRAGMENT_FILES))
 $(call print_build_user_files_section,user local.mk,$(THINGINO_USER_MK_FILES))
-$(call print_build_user_files_section,thingino.json,$(THINGINO_USER_JSON_FILES))
+$(call print_build_user_files_section,thingino.user.json,$(THINGINO_USER_JSON_FILES))
 $(call print_build_user_files_section,prudynt.json,$(THINGINO_USER_PRUDYNT_JSON_FILES))
 $(call print_build_user_files_section,local.uenv.txt,$(THINGINO_USER_UENV_FILES))
 $(call print_build_user_files_section,overlay files,$(THINGINO_USER_OVERLAY_FILES))
@@ -340,10 +345,17 @@ ALIGN_BLOCK := 65536
 # cleanmarkers: a 32 KiB cleanmarker in the middle of an empty 64 KiB block
 # makes jffs2 write over it (see Makefile.utils,
 # scripts/check-jffs2-cleanmarkers.sh).
+ifeq ($(SOC_VENDOR),sigmastar)
+# SigmaStar's NOR is erased in 64 KiB blocks (mtd erasesize 0x10000) and its
+# kernel config has no CONFIG_ERASE_SIZE_64K, so the erase block is stated here.
+KERNEL_CONFIG_FILE := $(BR2_EXTERNAL)/board/sigmastar/$(SOC_FAMILY)/kernel/$(KERNEL_VERSION)/$(SOC_FAMILY).generic.config
+JFFS2_ERASE_BLOCK := 65536
+else
 KERNEL_CONFIG_FILE := $(BR2_EXTERNAL)/board/ingenic/$(SOC_ARCH)/kernel/$(KERNEL_VERSION)/$(SOC_FAMILY).generic.config
 # Mainline's spi-nor erases 64 KiB blocks: the 7.4 configs turn its 4 KiB
 # sectors off, which JFFS2 cannot pack into.
 JFFS2_ERASE_BLOCK := $(shell if [ "$(KERNEL_VERSION)" = "7.4" ] || grep -q '^CONFIG_ERASE_SIZE_64K=y' "$(KERNEL_CONFIG_FILE)" 2>/dev/null; then echo 65536; else echo 32768; fi)
+endif
 export JFFS2_ERASE_BLOCK
 
 # The kernel's NOR driver block size, as opposed to the mkfs packing size
@@ -436,12 +448,25 @@ ROOTFS_PARTITION_MAX = $(shell v=$$(( $(FLASH_SIZE) - $(ROOTFS_OFFSET) - $(JFFS2
 # boots with a read-only overlay. Cap the rootfs at ROOTFS_PARTITION_MAX and
 # let the data image recipe fail loudly when the squashfs no longer fits under
 # the cap, rather than emit an image that cannot mount its own data partition.
+# A profile may fix the rootfs partition (ROOTFS_PARTITION_KB, set beside
+# FLASH_SIZE_MB): the layout then stays the same from build to build, so a
+# rootfs-only upgrade keeps fitting and the data partition never moves.
 ROOTFS_PARTITION_SIZE = $(shell \
-	if [ $(ROOTFS_BIN_SIZE_ALIGNED) -gt $(ROOTFS_PARTITION_MAX) ]; then \
+	if [ -n "$(ROOTFS_PARTITION_KB)" ]; then \
+		echo $$(( $(ROOTFS_PARTITION_KB) * 1024 )); \
+	elif [ $(ROOTFS_BIN_SIZE_ALIGNED) -gt $(ROOTFS_PARTITION_MAX) ]; then \
 		echo $(ROOTFS_PARTITION_MAX); \
 	else \
 		echo $(ROOTFS_BIN_SIZE_ALIGNED); \
 	fi)
+
+# The rootfs partition starts at a 64 KiB-aligned offset, so a fixed size has
+# to be 64 KiB-aligned too or the data partition starts mid-erase-block.
+ifneq ($(ROOTFS_PARTITION_KB),)
+ifneq ($(shell echo $$(( $(ROOTFS_PARTITION_KB) % ( $(ALIGN_BLOCK) / 1024 ) ))),0)
+$(error ROOTFS_PARTITION_KB=$(ROOTFS_PARTITION_KB) must be a multiple of $(shell echo $$(( $(ALIGN_BLOCK) / 1024 ))) KiB)
+endif
+endif
 
 export U_BOOT_PARTITION_SIZE
 export UB_ENV_PARTITION_SIZE
@@ -482,6 +507,7 @@ ROOTFS_OFFSET :=
 DATA_OFFSET :=
 endif
 export FLASH_SIZE_MB
+export ROOTFS_PARTITION_KB
 export U_BOOT_SIZE_KB
 export UB_ENV_SIZE_KB
 export BACKUP_SIZE_KB
@@ -530,7 +556,7 @@ ifeq (run,$(firstword $(MAKECMDGOALS)))
 endif
 
 # Create user directory skeleton for common, per-camera, and per-device levels
-USER_DIR_FILES := local.fragment local.mk local.uenv.txt thingino.json
+USER_DIR_FILES := local.fragment local.mk local.uenv.txt thingino.user.json
 
 define create_user_dir
 	@mkdir -p $(1)/overlay $(1)/opt

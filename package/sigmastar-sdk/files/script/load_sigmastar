@@ -1,0 +1,183 @@
+#!/bin/sh
+#
+# Insert the SigmaStar MI kernel modules and bind the sensor driver.
+#
+# Ported from OpenIPC (general/package/sigmastar-sdk-infinity6e). Three
+# deliberate changes from their version:
+#
+#   1. The module directory is derived from `uname -r` rather than hardcoded
+#      to 4.9.84. The modules are installed under the kernel release Buildroot
+#      probed, and hardcoding it here means a kernel bump silently loads
+#      nothing -- the loop just finds no files and every later insmod fails
+#      with a message about the module, not about the path.
+#   2. The OpenIPC-specific bits are gone: the `fpv` check against
+#      /etc/os-release, and the OpenIPC logger tag.
+#   3. There is no sensor autodetection. The U-Boot `sensor` variable is the
+#      per-unit override; when it is unset the build-time name installed at
+#      /usr/share/sensor/model is used instead.
+#
+# The i2c probe used to come from OpenIPC's ipctool. That package is gone, and
+# thingino's own detector (sensor-info/sinfo) is Ingenic-only, so this platform
+# has no native probe to fall back on yet. Restore autodetection here once
+# sensor-info learns SigmaStar -- do not reintroduce ipctool.
+#
+# Argument: accepted and ignored, so the init script's `-i` keeps working. It
+# used to mean "trust the stored variable rather than re-probing", a
+# distinction with no meaning now that the variable is the only source.
+
+MODULE=/lib/modules/$(uname -r)/sigmastar
+SENSOR=$(fw_printenv -n sensor 2>/dev/null)
+
+# A full sysupgrade erases the environment, so the variable cannot be the only
+# source: without this the camera does not stream until it is re-entered by
+# hand, and there is no remote recovery. The environment is never written back
+# -- it stays the per-unit override and wins wherever it exists.
+# model is written by sigmastar-sdk-infinity6e from SENSOR_1_MODEL.
+if [ -z "$SENSOR" ] && [ -r /usr/share/sensor/model ]; then
+	SENSOR=$(cat /usr/share/sensor/model)
+	SENSOR_FROM_BUILD=1
+fi
+
+log() { echo "$@" | logger -s -t sigmastar; }
+
+set_sensor() {
+	case $SENSOR in
+		gc8613)
+			insmod "$MODULE"/sensor_"${SENSOR}"_mipi.ko chmap=1 lane_num=4
+			;;
+		sc438hai)
+			# TP-Link Tapo C120: SmartSens SC438HAI, 2-lane MIPI (OEM drv_ms_cus_sc438hai_2lane).
+			insmod "$MODULE"/sensor_"${SENSOR}"_mipi.ko chmap=1 lane_num=2
+			;;
+		gc2053 | gc4653 | imx274 | imx307 | imx335 | imx347 | imx415 | sc501ai | sc8235 | os04a10 | os04c10)
+			insmod "$MODULE"/sensor_"${SENSOR}"_mipi.ko chmap=1
+			;;
+		tp9950)
+			insmod "$MODULE"/sensor_"${SENSOR}"_mipi.ko chmap=1 mode=3 channel=0
+			;;
+		tp9951)
+			insmod "$MODULE"/sensor_"${SENSOR}"_mipi.ko chmap=1 mode=0 channel=2
+			;;
+		*)
+			log "unsupported sensor - $SENSOR"
+			return 1
+			;;
+	esac
+}
+
+# The module set is per family and the two barely overlap. Infinity6E has
+# mhal, mi_mipitx, mi_divp and mi_vpe; Infinity6C ships none of them and needs
+# mi_vcodec -- which carries the MHAL_* symbols mi_venc links against -- plus
+# mi_isp, mi_scl and mi_aio. 6E's list on 6C leaves mi_venc and the sensor
+# driver with unresolved symbols and nothing streams.
+#
+# The device tree is the only family source that is correct before any module
+# is loaded.
+SOC_COMPAT=$(tr -d '\0' </proc/device-tree/compatible 2>/dev/null)
+
+# Load order is the vendor's and is not arbitrary -- mi_sys owns the buffer
+# pool every later module registers against, and 6E's mi_venc wants the VENC
+# firmware path at insmod time.
+insert_ko_infinity6e() {
+	insmod "$MODULE"/mhal.ko
+	insmod "$MODULE"/mi_common.ko
+	insmod "$MODULE"/mi_sys.ko cmdQBufSize=768 logBufSize=256
+	insmod "$MODULE"/mi_rgn.ko
+	insmod "$MODULE"/mi_ldc.ko
+	insmod "$MODULE"/mi_ai.ko
+	insmod "$MODULE"/mi_ao.ko
+	insmod "$MODULE"/mi_mipitx.ko
+	insmod "$MODULE"/mi_sensor.ko
+	insmod "$MODULE"/mi_shadow.ko
+	insmod "$MODULE"/mi_divp.ko
+	insmod "$MODULE"/mi_vif.ko
+	insmod "$MODULE"/mi_vpe.ko
+	insmod "$MODULE"/mi_venc.ko fw_path=/etc/firmware/chagall.bin
+}
+
+# 6C ships in two shapes. From the 2024-12 drop the whole MI stack is one
+# mi.ko; before that it is nineteen modules whose load order matters. Which one
+# is installed is a build-time choice, but testing for the file keeps this
+# script independent of it.
+#
+# g_ModParamPath and the VENC firmware path both default to /config paths that
+# thingino does not have. vdisp_bufq_depth is the vendor's own value from
+# script/demo.sh.
+insert_ko_infinity6c_mono() {
+	insmod "$MODULE"/mi.ko \
+		g_ModParamPath=/etc/firmware/modparam.json \
+		vdisp_bufq_depth=4 \
+		drv_codec40_common.fw_load_path=/etc/firmware/chagall.bin
+}
+
+# Order is modules.dep's, verified on an SSC377QE. 6C's mi_sys rejects
+# cmdQBufSize and logBufSize by name. sensor_config only registers /dev/srcfg
+# and configures nothing until something writes to it.
+#
+# 6C loads the VENC firmware through mi_vcodec, not mi_venc, and the parameter
+# carries the vendor's per-object prefix. Without it the driver keeps its
+# compiled-in /config/venc_fw path, finds nothing, and MI_VENC_CreateDev fails.
+insert_ko_infinity6c() {
+	if [ -f "$MODULE"/mi.ko ]; then
+		insert_ko_infinity6c_mono
+		return
+	fi
+
+	insmod "$MODULE"/mi_common.ko
+	insmod "$MODULE"/mi_sys.ko
+	insmod "$MODULE"/mi_rgn.ko
+	insmod "$MODULE"/mi_vif.ko
+	insmod "$MODULE"/mi_sensor.ko
+	insmod "$MODULE"/mi_isp.ko
+	insmod "$MODULE"/mi_ldc.ko
+	insmod "$MODULE"/mi_shadow.ko
+	insmod "$MODULE"/mi_scl.ko
+	insmod "$MODULE"/mi_vcodec.ko \
+		drv_codec40_common.fw_load_path=/etc/firmware/chagall.bin
+	insmod "$MODULE"/mi_venc.ko
+	insmod "$MODULE"/mi_aio.ko
+	insmod "$MODULE"/mi_ai.ko
+	insmod "$MODULE"/mi_ao.ko
+	insmod "$MODULE"/sensor_config.ko
+}
+
+insert_ko() {
+	case "$SOC_COMPAT" in
+		*infinity6c*) insert_ko_infinity6c ;;
+		*) insert_ko_infinity6e ;;
+	esac
+
+	# mi_poll registers a chrdev with no class, so devtmpfs does not create
+	# the node for it. Everything else under /dev/mi_* appears on its own.
+	MAJOR=$(awk '$2=="mi_poll" {print $1}' /proc/devices)
+	[ -n "$MAJOR" ] && mknod /dev/mi_poll c "$MAJOR" 0
+	echo isproot /etc/firmware >/dev/ispmid
+}
+
+if [ ! -d "$MODULE" ]; then
+	log "no vendor modules at $MODULE"
+	exit 1
+fi
+
+if [ ! -e /sys/module/mi_common ]; then
+	insert_ko
+fi
+
+if [ -z "$SENSOR" ]; then
+	log "no sensor identified -- set the U-Boot 'sensor' variable"
+	exit 1
+fi
+
+# Named explicitly: a board whose sensor differs from the target's is corrected
+# by setting the variable, and the log is the only place that is visible.
+[ -n "$SENSOR_FROM_BUILD" ] && log "U-Boot 'sensor' unset, using build-time $SENSOR"
+
+# Re-binding: drop whatever driver is already bound before inserting one.
+for d in /sys/module/*"$SENSOR"*; do
+	[ -e "$d" ] && rmmod "${d##*/}"
+done
+
+log "sensor $SENSOR"
+set_sensor
+
+exit $?

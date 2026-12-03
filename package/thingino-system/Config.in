@@ -36,6 +36,21 @@ config BR2_PACKAGE_THINGINO_SYSTEM_NOVATEK
 	  soc and lib-serial-mac, from files/novatek/. Both read the chip ID
 	  register and the OTP unique ID the Novatek kernel exposes.
 
+config BR2_PACKAGE_THINGINO_SYSTEM_SIGMASTAR
+	default y
+	bool "SigmaStar platform utilities"
+	depends on BR2_PACKAGE_THINGINO_SYSTEM && BR2_SOC_VENDOR_SIGMASTAR
+	help
+	  soc, sensor, usb-role and S03mac, from files/sigmastar/.
+
+	  None of them touches the Ingenic registers, which fault here. soc
+	  reports the build-stamped model and family and, on an Infinity6E,
+	  the OTP die ID. S03mac derives the MAC from that die ID where soc
+	  reports one and otherwise writes nothing, so the board keeps its
+	  ethaddr. sensor reports the configured sensor and the streamer's
+	  geometry, and usb-role is a no-op: these SoCs have no software USB
+	  role switch.
+
 config BR2_PACKAGE_THINGINO_SYSTEM_USB_ROLE
 	default y
 	depends on BR2_PACKAGE_THINGINO_SYSTEM

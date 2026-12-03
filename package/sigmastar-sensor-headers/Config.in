@@ -1,0 +1,12 @@
+config BR2_PACKAGE_SIGMASTAR_SENSOR_HEADERS
+	bool
+	help
+	  The Infinity6C sensor-framework headers that match the 1230 MI
+	  drop's mi.ko (ms_cus_sensor with spi_cfg/spi_bus), for
+	  sigmastar-sdk's sensor-src build. sigmastar-sdk selects it when
+	  BR2_SIGMASTAR_SENSOR_SOURCE is set; nothing else uses it.
+
+	  Our own clean-room declarations of the interface, reconstructed
+	  from the 1230 mi.ko ABI and validated to build every sensor-src
+	  driver to byte-identical code. MIT; carried in this package, not
+	  fetched.

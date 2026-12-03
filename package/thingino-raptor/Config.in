@@ -174,9 +174,10 @@ config BR2_PACKAGE_THINGINO_RAPTOR_AAC
 	default n if BR2_THINGINO_DEV_WEBCAM
 	default y
 	select BR2_PACKAGE_FAAC
-	select BR2_PACKAGE_LIBHELIX_AAC
+	select BR2_PACKAGE_FAAC_DECODER
 	help
-	  AAC audio codec for encoding and decoding.
+	  AAC audio codec for encoding and decoding: libfaac for the
+	  encoder and libfaad3 for the decoder, both from FAAC 3.0.
 
 config BR2_PACKAGE_THINGINO_RAPTOR_OPUS
 	bool "Opus audio support"
@@ -253,5 +254,39 @@ config BR2_PACKAGE_THINGINO_RAPTOR_DEBUG
 
 endmenu
 
+
+menu "WebUI stream choices"
+
+comment "Space-separated lists; an empty list leaves the text box as it is"
+comment "Written at build to /var/www/a/stream-choices.js"
+
+config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS
+	string "Main stream resolutions (WIDTHxHEIGHT)"
+	help
+	  Sizes the Main stream page offers, e.g. "2560x1440 1920x1080".
+	  The Width and Height boxes become pulldowns of the widths and
+	  heights in the list. A size the camera already has is kept and
+	  shown even when it is not listed.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_RESOLUTIONS
+	string "Substream resolutions (WIDTHxHEIGHT)"
+	help
+	  Sizes the Substream page offers, e.g. "1280x720 640x360".
+
+config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES
+	string "Main stream bitrates (bit/s)"
+	help
+	  Bitrates the Main stream page offers, in the unit the Bitrate
+	  box holds (bit/s), e.g. "2000000 4000000 8000000".
+
+config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_BITRATES
+	string "Substream bitrates (bit/s)"
+
+config BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES
+	string "H.264 profiles (baseline main high)"
+	help
+	  Profiles the Profile box offers, on both stream pages.
+
+endmenu
 
 endif # BR2_PACKAGE_THINGINO_RAPTOR

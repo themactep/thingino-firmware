@@ -957,12 +957,22 @@ config RAPTOR_AUDIO_AO_ENABLED_FALSE
 endchoice
 
 config RAPTOR_AUDIO_AO_VOLUME
-	string "ao_volume (default 80)"
-	default ""
+	string "ao_volume (default 60)"
+	default "60"
+	help
+	  IMP_AO_SetVol units, not a percentage: 60 is unity, each step
+	  is 0.5 dB, range -30 (mute) to 120 (+30 dB). Raptor's own
+	  fallback is 80, which is +10 dB over unity and clips every
+	  shipped sound (they peak at -0.1..-5 dBFS).
 
 config RAPTOR_AUDIO_AO_GAIN
-	string "ao_gain (default 25)"
-	default ""
+	string "ao_gain (default 22)"
+	default "22"
+	help
+	  IMP_AO_SetGain units: 1.5 dB per step over 0-31 for -39..+6 dB,
+	  so 26 is 0 dB and 22 is -6 dB. The step is coarse and lands
+	  after the software volume, so use ao_volume for level and keep
+	  this for the analog-side trim.
 
 if (RAPTOR_ENV_AUDIO_EFFECTS = "y")
 
