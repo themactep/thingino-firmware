@@ -13981,10 +13981,10 @@ index 0000000000..f650af30a5
 +	U_BOOT_SUBCMD_MKENT(boot, 2, 0, do_zrt_boot));
 diff --git a/arch/mips/mach-xburst/cpu.c b/arch/mips/mach-xburst/cpu.c
 new file mode 100644
-index 0000000000..dd112f0803
+index 0000000000..f63dd92aa3
 --- /dev/null
 +++ b/arch/mips/mach-xburst/cpu.c
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,97 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic XBurst common CPU routines (XBurst1 + XBurst2)
@@ -14042,8 +14042,7 @@ index 0000000000..dd112f0803
 +	return 0;
 +}
 +
-+#if !defined(CONFIG_XPL_BUILD) && \
-+    (defined(CONFIG_SOC_A1) || defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41))
++#if defined(CONFIG_SOC_A1) || defined(CONFIG_SOC_T40) || defined(CONFIG_SOC_T41)
 +/*
 + * XBurst2 cache flush. The generic MIPS flush_cache() is a no-op on
 + * XBurst2: mips_cache_probe() reads CP0 Config1 and its IL/DL fields
