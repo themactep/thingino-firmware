@@ -123,6 +123,7 @@ str image max_dgain RAPTOR_IMAGE_MAX_DGAIN
 str image dpc_strength RAPTOR_IMAGE_DPC_STRENGTH
 str image drc_strength RAPTOR_IMAGE_DRC_STRENGTH
 str image defog_strength RAPTOR_IMAGE_DEFOG_STRENGTH
+str image wdr RAPTOR_IMAGE_WDR
 str image highlight_depress RAPTOR_IMAGE_HIGHLIGHT_DEPRESS
 str image backlight_comp RAPTOR_IMAGE_BACKLIGHT_COMP
 str image hflip RAPTOR_IMAGE_HFLIP
