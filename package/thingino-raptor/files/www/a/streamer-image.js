@@ -191,6 +191,26 @@
       showSwitch(id, image[SWITCHES[id][0]]);
     });
     if (image.hdr !== null && image.hdr !== undefined) applyHdrFpsRule(config);
+    if (image.anti_flicker === null || image.anti_flicker === undefined) {
+      hide("image_anti_flicker");
+    } else {
+      populate("image_anti_flicker", String(image.anti_flicker));
+      enable("image_anti_flicker");
+    }
+  }
+
+  function saveAntiFlicker() {
+    var helper = window.thinginoStreamer;
+    var node = el("image_anti_flicker");
+    if (!helper || !node) return;
+    helper
+      .agentRequest("/api/v1/settings/image/anti-flicker", {
+        method: "PATCH",
+        body: { anti_flicker: Number(node.value) },
+      })
+      .catch(function (err) {
+        console.warn("Failed to save anti-flicker", err);
+      });
   }
 
   function init() {
@@ -216,6 +236,8 @@
         saveSwitch(id);
       });
     });
+    var af = el("image_anti_flicker");
+    if (af) af.addEventListener("change", saveAntiFlicker);
     load();
   }
 
