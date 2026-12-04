@@ -1,0 +1,9 @@
+config BR2_PACKAGE_THINGINO_SDLOG
+	bool "thingino-sdlog"
+	help
+	  Debug logging to the SD card: at boot, the previous boot's crash
+	  log (pstore), then dmesg, syslog and a once-a-minute line of
+	  recorder, memory and temperature figures, in
+	  <card>/logs/<boot time>/. Off until thingino.json sets
+	  debug.sdlog = true; the newest debug.sdlog_keep boots are kept
+	  (default 20).
