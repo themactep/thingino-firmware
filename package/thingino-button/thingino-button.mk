@@ -85,13 +85,14 @@ define IGNITION_BUTTON_CONF
 endef
 endif
 
-# A dashcam's short press protects the moment (an event clip) instead of
-# speaking the IP. The power button toggles the access point: the RTC
+# A dashcam's short press protects the moment instead of speaking the IP: it
+# locks the current and previous segment (loop deletion skips them) and asks
+# for an event clip. The power button toggles the access point: the RTC
 # reports a press as down and up at once, and holding it is the hardware's
 # own power cycle, so a press is all there is.
 ifeq ($(BR2_THINGINO_DEV_DASHCAM),y)
 define DASHCAM_BUTTON_CONF
-	sed -i 's|^KEY_ENTER TIMED 0.1 tell %ip$$|KEY_ENTER TIMED 0.1 raptorctl rtd event|' \
+	sed -i 's|^KEY_ENTER TIMED 0.1 tell %ip$$|KEY_ENTER TIMED 0.1 raptorctl rmr lock >/dev/null 2>\&1; raptorctl rtd event|' \
 		$(TARGET_DIR)/etc/thingino-button.conf
 	printf 'KEY_POWER PRESS 0 wlanap toggle\n' \
 		>> $(TARGET_DIR)/etc/thingino-button.conf

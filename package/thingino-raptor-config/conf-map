@@ -265,6 +265,9 @@ str recording write_buffer_kb RAPTOR_RECORDING_WRITE_BUFFER_KB
 str recording clip_length_sec RAPTOR_RECORDING_CLIP_LENGTH_SEC
 str recording clip_max_mb RAPTOR_RECORDING_CLIP_MAX_MB
 str recording clip_max_pct RAPTOR_RECORDING_CLIP_MAX_PCT
+str recording lock_max_pct RAPTOR_RECORDING_LOCK_MAX_PCT
+str recording lock_max_mb RAPTOR_RECORDING_LOCK_MAX_MB
+str recording lock_after_sec RAPTOR_RECORDING_LOCK_AFTER_SEC
 bool recording sei_timecode RAPTOR_RECORDING_SEI_TIMECODE
 bool recording sign RAPTOR_RECORDING_SIGN
 str recording sign_key RAPTOR_RECORDING_SIGN_KEY

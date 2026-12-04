@@ -1170,6 +1170,19 @@ config RAPTOR_RTSP_BACKCHANNEL_CODECS
 	  Empty offers everything the build carries. PCMU is the ONVIF
 	  Profile T baseline; excluding it is honored but warned.
 
+config RAPTOR_RECORDING_LOCK_MAX_PCT
+	string "lock_max_pct (locked recordings' share of the card, default 15)"
+	default "15" if (RAPTOR_ENV_DEV_DASHCAM = "y")
+	default ""
+
+config RAPTOR_RECORDING_LOCK_MAX_MB
+	string "lock_max_mb (locked recordings' size cap, wins over lock_max_pct)"
+	default ""
+
+config RAPTOR_RECORDING_LOCK_AFTER_SEC
+	string "lock_after_sec (a lock also covers segments opened this long after it, default 0)"
+	default ""
+
 choice
 	prompt "sei_timecode - per-frame UTC timecode SEI (default false)"
 	default RAPTOR_RTSP_SEI_TIMECODE_DEFAULT
