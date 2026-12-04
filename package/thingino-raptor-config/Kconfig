@@ -98,7 +98,7 @@ config RAPTOR_SENSOR_POWER_GPIO
 	default ""
 
 config RAPTOR_SENSOR_BOOT
-	string "boot - T40/T41 (0=linear, 1=WDR, 2=60fps)"
+	string "boot - T40/T41 (0=linear, 1=WDR, 2=60fps); Novatek 1=HDR"
 	default ""
 
 config RAPTOR_SENSOR_MCLK
@@ -723,7 +723,11 @@ config RAPTOR_IMAGE_DRC_STRENGTH
 	default ""
 
 config RAPTOR_IMAGE_DEFOG_STRENGTH
-	string "defog_strength - dehaze (0-255, T23/T31)"
+	string "defog_strength - dehaze (0-255, T23/T31; Novatek 0=off)"
+	default ""
+
+config RAPTOR_IMAGE_WDR
+	string "wdr - wide dynamic range (0/1, Novatek; empty = tuning)"
 	default ""
 
 config RAPTOR_IMAGE_HIGHLIGHT_DEPRESS
