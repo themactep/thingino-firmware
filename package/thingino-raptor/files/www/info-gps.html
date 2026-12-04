@@ -17,6 +17,22 @@
     .gps-value { font-size: 1.6rem; font-weight: 600; font-variant-numeric: tabular-nums; }
     .gps-label { font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; opacity: .7; }
     .gsensor-bar { height: .5rem; }
+    .sat-axis { width: 1.75rem; height: 140px; margin-top: 1rem; position: relative; font-size: .7rem; color: var(--bs-secondary-color); text-align: right; }
+    .sat-axis span { position: absolute; right: 0; transform: translateY(50%); }
+    .sat-scroll { overflow-x: auto; flex: 1 1 auto; }
+    .sat-plot { position: relative; display: flex; gap: 4px; min-width: min-content; padding-top: 1rem; }
+    .sat-grid { position: absolute; left: 0; right: 0; top: 1rem; height: 140px; pointer-events: none; }
+    .sat-grid i { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--bs-border-color); }
+    .sat-col { position: relative; flex: 0 0 26px; text-align: center; }
+    .sat-bars { position: relative; height: 140px; }
+    .sat-fill { position: absolute; bottom: 0; left: 15%; right: 15%; box-sizing: border-box; border-radius: 3px 3px 0 0;
+      border: 2px solid var(--c); background: transparent; background: color-mix(in srgb, var(--c) 18%, transparent); }
+    .sat-fill.used { background: var(--c); }
+    .sat-fill.none { height: 2px; border-width: 0; border-top: 2px dotted var(--c); background: none; }
+    .sat-snr { position: absolute; left: -4px; right: -4px; font-size: .65rem; line-height: 1; padding-bottom: 1px; font-variant-numeric: tabular-nums; }
+    .sat-prn { font-size: .75rem; font-variant-numeric: tabular-nums; color: var(--bs-body-color); }
+    .sat-swatch { display: inline-block; width: .8rem; height: .8rem; border-radius: 2px; vertical-align: -.1rem; border: 2px solid var(--c); box-sizing: border-box; background: color-mix(in srgb, var(--c) 18%, transparent); }
+    .sat-swatch.used { background: var(--c); }
   </style>
 </head>
 
@@ -53,6 +69,28 @@
           <div class="row row-cols-1 row-cols-md-2 g-2">
             <div class="col"><span class="gps-label">GPS time (UTC)</span> <span id="gpsUtc">–</span></div>
             <div class="col"><span class="gps-label">Camera clock</span> <span id="gpsClock">–</span> <small class="ms-1" id="gpsClockDiff"></small></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card mb-3 d-none" id="satCard">
+        <div class="card-header">
+          <h2 class="card-title mb-0">Satellites</h2>
+          <small id="satCount">–</small>
+        </div>
+        <div class="card-body">
+          <div id="satChartWrap" class="d-flex gap-1">
+            <div class="sat-axis" aria-hidden="true">
+              <span style="bottom:100%">50</span><span style="bottom:50%">25</span><span style="bottom:0">0</span>
+            </div>
+            <div class="sat-scroll"><div class="sat-plot" id="satPlot"></div></div>
+          </div>
+          <p class="text-muted mb-0" id="satNone">No satellites in view</p>
+          <div class="small mt-3 d-flex flex-wrap gap-3 align-items-center" id="satLegend">
+            <span id="satSystems" class="d-flex flex-wrap gap-3"></span>
+            <span style="--c:var(--bs-secondary-color)"><span class="sat-swatch used"></span> used in fix</span>
+            <span style="--c:var(--bs-secondary-color)"><span class="sat-swatch"></span> in view only</span>
+            <span class="text-muted">bar height = signal strength, dB-Hz</span>
           </div>
         </div>
       </div>

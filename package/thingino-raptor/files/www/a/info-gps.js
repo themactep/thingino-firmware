@@ -7,6 +7,16 @@
   let speedUnit = "kmh";
   let lastStatus = null;
 
+  const SNR_FULL = 50; // dB-Hz at the top of the chart
+  const SYS_COLOR = {
+    GPS: "#0d6efd",
+    GLONASS: "#dc3545",
+    Galileo: "#198754",
+    BeiDou: "#fd7e14",
+    QZSS: "#8e5bd8",
+    "?": "#8a929a",
+  };
+
   const el = (id) => document.getElementById(id);
   const set = (id, text) => {
     const e = el(id);
@@ -27,6 +37,80 @@
 
   function coord(v, pos, neg) {
     return Math.abs(v).toFixed(5) + "° " + (v >= 0 ? pos : neg);
+  }
+
+  function make(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+
+  function renderSky(s) {
+    const card = el("satCard");
+    // Older rtd has no sky: no card
+    card.classList.toggle("d-none", !Array.isArray(s.sky));
+    if (!Array.isArray(s.sky)) return;
+
+    const sky = s.sky;
+    const used = sky.filter((x) => x.used).length;
+    let line = sky.length + " in view, " + used + " used";
+    if (s.fix_type > 1) line += " · " + s.fix_type + "D fix";
+    if (s.pdop > 0) line += " · PDOP " + Number(s.pdop).toFixed(1);
+    set("satCount", line);
+
+    const empty = sky.length === 0;
+    el("satChartWrap").classList.toggle("d-none", empty);
+    el("satLegend").classList.toggle("d-none", empty);
+    el("satNone").classList.toggle("d-none", !empty);
+
+    const cols = sky.map((x) => {
+      const col = make("div", "sat-col");
+      col.style.setProperty("--c", SYS_COLOR[x.sys] || SYS_COLOR["?"]);
+      const parts = [x.sys + " " + x.prn];
+      if (x.snr != null) parts.push(x.snr + " dB-Hz");
+      else parts.push("not tracked");
+      if (x.el != null) parts.push("el " + x.el + "°");
+      if (x.az != null) parts.push("az " + x.az + "°");
+      parts.push(x.used ? "used in fix" : "not in fix");
+      col.title = parts.join(", ");
+
+      const bars = make("div", "sat-bars");
+      const fill = make("div", "sat-fill" + (x.used ? " used" : ""));
+      if (x.snr == null) {
+        fill.className = "sat-fill none";
+      } else {
+        const pct = Math.max(0, Math.min(100, (x.snr / SNR_FULL) * 100));
+        fill.style.height = pct + "%";
+        const v = make("div", "sat-snr", x.snr);
+        v.style.bottom = "calc(" + pct + "% + 1px)";
+        bars.appendChild(v);
+      }
+      bars.appendChild(fill);
+      col.appendChild(bars);
+      col.appendChild(make("div", "sat-prn", x.prn));
+      return col;
+    });
+    el("satPlot").replaceChildren(make("div", "sat-grid"), ...cols);
+    const grid = el("satPlot").firstChild;
+    [0, 50, 100].forEach((p) => {
+      const i = make("i");
+      i.style.bottom = p + "%";
+      grid.appendChild(i);
+    });
+
+    const seen = [];
+    sky.forEach((x) => {
+      if (!seen.includes(x.sys)) seen.push(x.sys);
+    });
+    el("satSystems").replaceChildren(
+      ...seen.map((name) => {
+        const item = make("span");
+        item.style.setProperty("--c", SYS_COLOR[name] || SYS_COLOR["?"]);
+        item.append(make("span", "sat-swatch used"), " " + name);
+        return item;
+      })
+    );
   }
 
   function render(s) {
@@ -65,6 +149,8 @@
       set("gpsUtc", "–");
       set("gpsClockDiff", "");
     }
+
+    renderSky(s);
 
     const hasAccel = Array.isArray(s.accel);
     el("gsensorAxes").classList.toggle("d-none", !hasAccel);
