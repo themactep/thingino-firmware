@@ -2922,6 +2922,10 @@ agent_get_setting() {
 			agent_ignition_present || return 1
 			agent_print_setting_leaf park "$(agent_json_value_or "$(agent_json_config_value "$THINGINO_CONFIG_FILE" ignition.park)" true)"
 			;;
+		ignition/park-timelapse)
+			agent_ignition_present || return 1
+			agent_print_setting_leaf park_timelapse "$(agent_json_value_or "$(agent_json_config_value "$THINGINO_CONFIG_FILE" ignition.park_timelapse)" false)"
+			;;
 		ignition/park-impact-g)
 			agent_ignition_present || return 1
 			agent_print_setting_leaf park_impact_g "$(agent_json_value_or "$(agent_json_config_value "$THINGINO_CONFIG_FILE" ignition.park_impact_g)" 0.5)"
@@ -3548,6 +3552,13 @@ agent_set_setting() {
 			agent_validate_bool "$value" || return 1
 			agent_ignition_set park "$value" || return 1
 			agent_print_setting_update "$path" park "$value"
+			;;
+		ignition/park-timelapse)
+			agent_ignition_present || return 1
+			value=$(agent_setting_value "$body_file" park_timelapse) || return 1
+			agent_validate_bool "$value" || return 1
+			agent_ignition_set park_timelapse "$value" || return 1
+			agent_print_setting_update "$path" park_timelapse "$value"
 			;;
 		ignition/park-impact-g)
 			agent_ignition_present || return 1
