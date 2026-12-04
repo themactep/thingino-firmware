@@ -290,6 +290,8 @@ agent_ctl() {
 # Sinter/temper strength exist only on T20-T31; the HAL reports them as not
 # supported on later SoCs.
 agent_has_nr() {
+	# Novatek maps sinter/temper onto the IQ NR and 3DNR levels
+	agent_is_novatek && return 0
 	[ -n "$AGENT_SOC_FAMILY" ] || AGENT_SOC_FAMILY=$(soc -f 2>/dev/null)
 	case "$AGENT_SOC_FAMILY" in
 		t20 | t21 | t23 | t30 | t31) return 0 ;;
