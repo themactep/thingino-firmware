@@ -97,6 +97,14 @@
                 <label for="image_ae_compensation"><abbr title="Automatic Exposure">AE</abbr> compensation</label>
                 <input type="text" id="image_ae_compensation" name="image_ae_compensation" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
               </p>
+              <p class="select d-none" id="image_anti_flicker_wrap">
+                <label for="image_anti_flicker">Light source frequency</label>
+                <select id="image_anti_flicker" class="form-select" disabled>
+                  <option value="0">Off</option>
+                  <option value="1">50 Hz</option>
+                  <option value="2">60 Hz</option>
+                </select>
+              </p>
             </div>
             <div class="col">
               <p class="boolean form-switch" id="image_hflip_wrap">
