@@ -3,10 +3,12 @@
 # thingino.json ignition.park pauses continuous recording while parked; events (impacts
 # past ignition.park_impact_g, the protect button) still record. ignition.off_delay
 # powers the camera off that many seconds after the ignition goes off; 0 or unset
-# keeps it running.
+# keeps it running. ignition.park_timelapse records a time-lapse while parked (for
+# as long as off_delay allows), like the stock dashcam's parking time-lapse.
 
 CONFIG_JSON="/etc/thingino.json"
 PIDFILE="/run/ignition-off.pid"
+TLFLAG="/run/ignition-timelapse"
 
 cfg() {
 	jct "$CONFIG_JSON" get "ignition.$1" 2>/dev/null
@@ -26,6 +28,11 @@ case "$1" in
 			g=$(cfg park_impact_g)
 			[ -n "$g" ] && raptorctl rtd set-impact-g "$g" >/dev/null 2>&1
 			logger -t ignition "parked: continuous recording paused, impact threshold ${g:-unchanged} g"
+			if [ "$(cfg park_timelapse)" = "true" ] &&
+				! raptorctl rmr timelapse-status 2>/dev/null | grep -q '"enabled":true'; then
+				raptorctl rmr timelapse-enable >/dev/null 2>&1 && touch "$TLFLAG"
+				logger -t ignition "parked: time-lapse on"
+			fi
 		fi
 		delay=$(cfg off_delay)
 		case "$delay" in
@@ -44,6 +51,11 @@ case "$1" in
 			raptorctl rtd set-impact-g "${g:-1.5}" >/dev/null 2>&1
 			raptorctl rmr resume >/dev/null 2>&1
 			logger -t ignition "driving: continuous recording resumed"
+		fi
+		# only undo a time-lapse this script started
+		if [ -f "$TLFLAG" ]; then
+			raptorctl rmr timelapse-disable >/dev/null 2>&1
+			rm -f "$TLFLAG"
 		fi
 		;;
 	*)

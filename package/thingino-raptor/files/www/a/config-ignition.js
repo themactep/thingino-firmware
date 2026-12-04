@@ -13,17 +13,20 @@
 
   async function load(helper) {
     try {
-      const [park, g, delay] = await Promise.all([
+      const [park, tl, g, delay] = await Promise.all([
         helper.agentRequest(BASE + "park", { cache: "no-store" }),
+        helper.agentRequest(BASE + "park-timelapse", { cache: "no-store" }),
         helper.agentRequest(BASE + "park-impact-g", { cache: "no-store" }),
         helper.agentRequest(BASE + "off-delay", { cache: "no-store" }),
       ]);
       loaded = {
         park: park.park === true || park.park === "true",
+        tl: tl.park_timelapse === true || tl.park_timelapse === "true",
         g: Number(g.park_impact_g),
         minutes: Math.round(Number(delay.off_delay) / 60),
       };
       el("ignitionPark").checked = loaded.park;
+      el("ignitionParkTimelapse").checked = loaded.tl;
       el("ignitionImpactG").value = loaded.g;
       el("ignitionOffDelay").value = loaded.minutes;
     } catch (err) {
@@ -35,6 +38,7 @@
   async function save(helper, ev) {
     ev.preventDefault();
     const park = el("ignitionPark").checked;
+    const tl = el("ignitionParkTimelapse").checked;
     const g = Number(el("ignitionImpactG").value);
     const minutes = Number(el("ignitionOffDelay").value);
     if (!(g >= 0 && g <= 16)) return status("Impact threshold must be 0 to 16 g", "text-danger");
@@ -44,6 +48,7 @@
     const writes = [];
     const patch = (leaf, body) => helper.agentRequest(BASE + leaf, { method: "PATCH", body });
     if (!loaded || park !== loaded.park) writes.push(patch("park", { park }));
+    if (!loaded || tl !== loaded.tl) writes.push(patch("park-timelapse", { park_timelapse: tl }));
     if (!loaded || g !== loaded.g) writes.push(patch("park-impact-g", { park_impact_g: g }));
     if (!loaded || minutes !== loaded.minutes) writes.push(patch("off-delay", { off_delay: minutes * 60 }));
     if (!writes.length) return status("No changes", "text-muted");
@@ -51,7 +56,7 @@
     el("ignitionSubmit").disabled = true;
     try {
       await Promise.all(writes);
-      loaded = { park, g, minutes };
+      loaded = { park, tl, g, minutes };
       status("Saved", "text-success");
     } catch (err) {
       status("Save failed: " + (err && err.message ? err.message : err), "text-danger");
