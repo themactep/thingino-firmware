@@ -34,6 +34,15 @@
         <div class="col col-xl-8">
           <div class="row g-2">
             <div class="col">
+              <p class="select d-none" id="stream0_preset_wrap">
+                <label for="stream0_preset">Preset</label>
+                <select class="form-select" id="stream0_preset" name="stream0_preset" disabled>
+                  <option value="4k30">4K 30 fps</option>
+                  <option value="2k60">2K 60 fps</option>
+                  <option value="custom" hidden>Custom</option>
+                </select>
+                <small class="d-block text-body-secondary">4K 30 fps runs with HDR available; 2K 60 fps turns HDR off. The streamer restarts to apply.</small>
+              </p>
               <p>
                 <label for="stream0_width">Width</label>
                 <input type="text" id="stream0_width" name="stream0_width" class="form-control" value="">
@@ -131,5 +140,6 @@
 <script src="/a/streamer-choices.js"></script>
 <script src="/a/preview.js"></script>
 <script src="/a/streamer-config.js"></script>
+<script src="/a/streamer-preset.js"></script>
 </body>
 </html>

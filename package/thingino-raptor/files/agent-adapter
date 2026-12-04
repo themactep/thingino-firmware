@@ -595,6 +595,106 @@ agent_image_bool() {
 	agent_bool01_to_json "$(agent_image_raw "$1")" false
 }
 
+# Novatek HDAL stacks only: novatek-hdal installs /etc/hdal-board.conf at build
+# time, and the kernel side exposes /proc/hdal once its modules are loaded.
+agent_is_novatek() {
+	[ -f /etc/hdal-board.conf ] || [ -d /proc/hdal ]
+}
+
+# A get-isp field as 0/1, empty when the HAL does not report it. Unlike
+# agent_image_raw there is no raptor.conf fallback: an unset config key says
+# nothing about whether the platform supports the control.
+agent_isp_flag() {
+	_isp=$(agent_isp_json)
+	[ -n "$_isp" ] || return 0
+	_flag=$(agent_json_number_field "$1" "$_isp")
+	if [ -z "$_flag" ]; then
+		_flag=$(agent_json_bool_field "$1" "$_isp") || return 0
+	fi
+	case "$_flag" in
+		true) _flag=1 ;;
+		false) _flag=0 ;;
+	esac
+	printf '%s' "$_flag"
+}
+
+# null when get-isp has no "wdr".
+agent_image_wdr() {
+	_wdr=$(agent_isp_flag wdr)
+	[ -n "$_wdr" ] || {
+		printf 'null'
+		return 0
+	}
+	[ "$_wdr" = 0 ] && printf 'false' || printf 'true'
+}
+
+# Novatek defog is a switch: strength 0 is off, anything else on. null
+# elsewhere, where defog is a strength control this UI does not offer.
+agent_image_defog() {
+	agent_is_novatek || {
+		printf 'null'
+		return 0
+	}
+	_defog=$(agent_json_number_field defog_strength "$(agent_isp_json)")
+	[ -n "$_defog" ] || {
+		printf 'null'
+		return 0
+	}
+	[ "$_defog" = 0 ] && printf 'false' || printf 'true'
+}
+
+# [sensor] boot is read once when rvd starts, so it is the persisted value
+# (not a get-isp field). null where the camera has no HDR sensor mode.
+agent_image_hdr() {
+	agent_is_novatek || {
+		printf 'null'
+		return 0
+	}
+	agent_config_bool sensor boot false
+}
+
+agent_require_hdr() {
+	[ "$(agent_image_hdr)" != null ] && return 0
+	echo "HDR is not supported on this camera" >&2
+	return 1
+}
+
+# The streamer rereads raptor.conf only at start: restart it after the reply
+# is out, so the PATCH that asked for it still gets an answer.
+agent_restart_streamer_later() {
+	script=$(agent_service_script)
+	[ -n "$script" ] || return 1
+	(
+		sleep 1
+		"$script" restart
+	) </dev/null >/dev/null 2>&1 &
+}
+
+agent_print_restart_update() {
+	path=$1
+	key=$2
+	value=$3
+	printf '{"status":"accepted","applied":["settings.%s"],"staged":[],"restart_required":["streaming"],"resource":{"%s":%s}}\n' \
+		"$(agent_setting_path_label "$path")" "$key" "$(agent_json_value_or "$value" null)"
+}
+
+# Stream 0 presets that exist on HDR-capable cameras: HDR needs the 4K30
+# sensor mode, 2K60 only runs with it off.
+agent_stream0_preset() {
+	[ "$(agent_image_hdr)" != null ] || {
+		printf 'null'
+		return 0
+	}
+	_pw=$(agent_stream_field 0 width)
+	_ph=$(agent_stream_field 0 height)
+	_pf=$(agent_stream_field 0 fps)
+	case "$_pw:$_ph:$_pf" in
+		3840:2160:30) printf '"4k30"' ;;
+		2560:1440:60) printf '"2k60"' ;;
+		*) printf '"custom"' ;;
+	esac
+}
+
 # Map UI / prudynt-style WB mode integers onto raptor set-wb names (and back).
 agent_wb_mode_to_int() {
 	mode=$(printf '%s' "$1" | tr 'A-Z' 'a-z' | tr '-' '_')
@@ -2005,6 +2105,9 @@ agent_print_config() {
 	printf '"anti_flicker":'
 	agent_json_value_or "$(agent_config_get sensor antiflicker)" null
 	printf ','
+	printf '"wide_dynamic_range":%s,' "$(agent_image_wdr)"
+	printf '"defog":%s,' "$(agent_image_defog)"
+	printf '"hdr":%s,' "$(agent_image_hdr)"
 	printf '"ae_compensation":'
 	agent_json_value_or "$(agent_image_raw ae_comp)" null
 	printf ','
@@ -2712,6 +2815,15 @@ agent_get_setting() {
 		image/anti-flicker)
 			agent_print_setting_leaf anti_flicker "$(agent_json_value_or "$(agent_config_get sensor antiflicker)" null)"
 			;;
+		image/wdr)
+			agent_print_setting_leaf wide_dynamic_range "$(agent_image_wdr)"
+			;;
+		image/defog)
+			agent_print_setting_leaf defog "$(agent_image_defog)"
+			;;
+		image/hdr)
+			agent_print_setting_leaf hdr "$(agent_image_hdr)"
+			;;
 		image/hflip)
 			agent_print_setting_leaf hflip "$(agent_image_bool hflip)"
 			;;
@@ -2918,6 +3030,9 @@ agent_get_setting() {
 			stream_id=${stream_id%/mode}
 			printf '{"mode":%s}\n' "$(agent_json_string_or_null "$(agent_stream_mode "$stream_id")")"
 			;;
+		streams/0/preset)
+			agent_print_setting_leaf preset "$(agent_stream0_preset)"
+			;;
 		streams/[01]/osd/*)
 			agent_print_osd_setting "$path"
 			;;
@@ -3007,6 +3122,64 @@ agent_set_setting() {
 			agent_config_set sensor antiflicker "$value" || return 1
 			agent_config_save
 			agent_print_setting_update "$path" anti_flicker "$value"
+			;;
+		image/wdr)
+			value=$(agent_setting_value "$body_file" wide_dynamic_range) || return 1
+			agent_validate_bool "$value" || return 1
+			# agent_config_set reuses $value
+			reply=$value
+			[ "$(agent_image_wdr)" != null ] || {
+				echo "WDR is not supported on this camera" >&2
+				return 1
+			}
+			raw=$(agent_json_bool_to_01 "$value") || return 1
+			agent_ctl rvd set-wdr "$raw" >/dev/null 2>&1 || return 1
+			agent_config_set image wdr "$raw" || return 1
+			agent_config_save
+			agent_print_setting_update "$path" wide_dynamic_range "$reply"
+			;;
+		image/defog)
+			value=$(agent_setting_value "$body_file" defog) || return 1
+			agent_validate_bool "$value" || return 1
+			reply=$value
+			[ "$(agent_image_defog)" != null ] || {
+				echo "defog is not supported on this camera" >&2
+				return 1
+			}
+			raw=$(agent_json_bool_to_01 "$value") || return 1
+			agent_ctl rvd set-defog "$raw" >/dev/null 2>&1 || return 1
+			# Novatek treats any non-zero strength as on; 128 is its own default.
+			[ "$raw" = 1 ] && strength=128 || strength=0
+			agent_config_set image defog_strength "$strength" || return 1
+			agent_config_save
+			agent_print_setting_update "$path" defog "$reply"
+			;;
+		image/hdr)
+			value=$(agent_setting_value "$body_file" hdr) || return 1
+			agent_validate_bool "$value" || return 1
+			reply=$value
+			agent_require_hdr || return 1
+			if [ "$value" = "$(agent_image_hdr)" ]; then
+				agent_print_setting_update "$path" hdr "$value"
+				return 0
+			fi
+			if [ "$value" = true ]; then
+				_fps=$(agent_stream_field 0 fps)
+				case "$_fps" in
+					'' | *[!0-9]*) ;;
+					*)
+						[ "$_fps" -le 30 ] || {
+							echo "HDR needs stream 0 at 30 fps or less" >&2
+							return 1
+						}
+						;;
+				esac
+			fi
+			raw=$(agent_json_bool_to_01 "$value") || return 1
+			agent_config_set sensor boot "$raw" || return 1
+			agent_config_save
+			agent_restart_streamer_later || return 1
+			agent_print_restart_update "$path" hdr "$reply"
 			;;
 		image/hflip)
 			value=$(agent_setting_value "$body_file" hflip) || return 1
@@ -3574,6 +3747,38 @@ agent_set_setting() {
 			agent_config_set "$(agent_stream_section "$stream_id")" rc_mode "$rc_mode" || return 1
 			agent_config_save
 			agent_print_setting_update "$path" mode "$(agent_json_string "$value")"
+			;;
+		streams/0/preset)
+			value=$(agent_setting_value "$body_file" preset) || return 1
+			value=$(agent_unquote_string "$value")
+			reply=$value
+			agent_require_hdr || return 1
+			case "$value" in
+				4k30)
+					p_width=3840 p_height=2160 p_fps=30 p_boot=1
+					;;
+				2k60)
+					p_width=2560 p_height=1440 p_fps=60 p_boot=0
+					;;
+				*)
+					echo "preset must be 4k30 or 2k60" >&2
+					return 1
+					;;
+			esac
+			if [ "$(agent_stream0_preset)" = "\"$value\"" ] &&
+				[ "$(agent_image_hdr)" = "$([ "$p_boot" = 1 ] && printf true || printf false)" ]; then
+				agent_print_setting_update "$path" preset "$(agent_json_string "$value")"
+				return 0
+			fi
+			# No live set-resolution/set-fps: the sensor mode follows boot and is
+			# only picked at start, so the three values land together on restart.
+			agent_config_set stream0 width "$p_width" || return 1
+			agent_config_set stream0 height "$p_height" || return 1
+			agent_config_set stream0 fps "$p_fps" || return 1
+			agent_config_set sensor boot "$p_boot" || return 1
+			agent_config_save
+			agent_restart_streamer_later || return 1
+			agent_print_restart_update "$path" preset "$(agent_json_string "$reply")"
 			;;
 		streams/[01]/osd/*)
 			agent_set_osd_setting "$path" "$body_file"

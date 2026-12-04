@@ -260,6 +260,8 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/var/www/a/streamer-config.js
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer-choices.js \
 		$(TARGET_DIR)/var/www/a/streamer-choices.js
+	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer-preset.js \
+		$(TARGET_DIR)/var/www/a/streamer-preset.js
 	$(call THINGINO_RAPTOR_INSTALL_STREAM_CHOICES)
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer-osd.js \
 		$(TARGET_DIR)/var/www/a/streamer-osd.js

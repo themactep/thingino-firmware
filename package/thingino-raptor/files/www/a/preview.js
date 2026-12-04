@@ -893,9 +893,7 @@ const imagingFields = [
   "sharpness",
   "saturation",
   "backlight",
-  "wide_dynamic_range",
   "tone",
-  "defog",
 ];
 
 const imageConfigKeyMap = {
@@ -904,9 +902,7 @@ const imageConfigKeyMap = {
   sharpness: "sharpness",
   saturation: "saturation",
   backlight: "backlight_compensation",
-  wide_dynamic_range: "drc_strength",
   tone: "highlight_depress",
-  defog: "defog_strength",
 };
 
 const previewSliderIds = [
@@ -915,9 +911,7 @@ const previewSliderIds = [
   "sharpness",
   "saturation",
   "backlight",
-  "wide_dynamic_range",
   "tone",
-  "defog",
   "noise_reduction",
   "temporal_noise_reduction",
   "image_wb_bgain",
