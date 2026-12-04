@@ -307,6 +307,15 @@ config BR2_PACKAGE_THINGINO_KOPT_NVT_AUDIO
 	  The NA51055 embedded codec through the vendor ALSA SoC driver:
 	  capture, playback and loopback cards.
 
+config BR2_PACKAGE_THINGINO_KOPT_NVT_WATCHDOG
+	bool "Novatek hardware watchdog"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	depends on BR2_SOC_VENDOR_NOVATEK
+	help
+	  Builds the NA51055 watchdog driver into the kernel, so
+	  /dev/watchdog exists when inittab starts the watchdog daemon
+	  at sysinit (a module would load too late). Range 1-89 s.
+
 config BR2_PACKAGE_THINGINO_KOPT_PSTORE_RAM
 	bool "Crash log in RAM (pstore/ramoops)"
 	depends on BR2_PACKAGE_THINGINO_KOPT
