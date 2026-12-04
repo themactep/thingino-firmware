@@ -307,6 +307,15 @@ config BR2_PACKAGE_THINGINO_KOPT_NVT_AUDIO
 	  The NA51055 embedded codec through the vendor ALSA SoC driver:
 	  capture, playback and loopback cards.
 
+config BR2_PACKAGE_THINGINO_KOPT_PSTORE_RAM
+	bool "Crash log in RAM (pstore/ramoops)"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Keeps the kernel console, panics and oopses in a reserved RAM
+	  region that survives a reset (not a power cut). After the next
+	  boot the previous run's log is in /sys/fs/pstore. The board's
+	  device tree must carry a ramoops reserved-memory node.
+
 config BR2_PACKAGE_THINGINO_KOPT_AF_ALG_HASH
 	bool "Kernel hashes for userspace (AF_ALG)"
 	depends on BR2_PACKAGE_THINGINO_KOPT
