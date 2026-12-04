@@ -55,6 +55,8 @@ const previewEndpointState = {
     username: "thingino",
     password: "thingino",
     port: "554",
+    endpoint_s1_main: "",
+    endpoint_s1_sub: "",
   },
   stream0: {
     rtsp_endpoint: "ch0",
@@ -164,6 +166,12 @@ function renderPreviewEndpoints() {
     previewEndpointState.rtsp.username,
     previewEndpointState.rtsp.password,
   );
+  const rear = [
+    ["RTSP Ch2 (rear)", previewEndpointState.rtsp.endpoint_s1_main],
+    ["RTSP Ch3 (rear sub)", previewEndpointState.rtsp.endpoint_s1_sub],
+  ]
+    .filter(([, ep]) => ep)
+    .map(([label, ep]) => ({ label, url: `rtsp://${rtspAuth}@${rtspHost}/${ep}` }));
   const entries = [
     {
       label: "RTSP Ch0",
@@ -190,6 +198,7 @@ function renderPreviewEndpoints() {
       url: buildPreviewEndpointUrl(`${httpOrigin}/x/ch1.jpg`),
     },
   ];
+  entries.splice(2, 0, ...rear);
 
   if (list) {
     list.innerHTML = "";
@@ -252,6 +261,14 @@ function updatePreviewEndpointState(msg) {
     previewEndpointState.rtsp.port = previewEndpointValue(
       msg.rtsp.port,
       previewEndpointState.rtsp.port,
+    );
+    previewEndpointState.rtsp.endpoint_s1_main = previewEndpointValue(
+      msg.rtsp.endpoint_s1_main,
+      "",
+    );
+    previewEndpointState.rtsp.endpoint_s1_sub = previewEndpointValue(
+      msg.rtsp.endpoint_s1_sub,
+      "",
     );
   }
   if (msg.stream0) {
