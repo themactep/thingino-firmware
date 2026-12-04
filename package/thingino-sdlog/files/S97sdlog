@@ -1,0 +1,28 @@
+#!/bin/sh
+
+PIDFILE=/run/sdlog.pid
+
+enabled() {
+	[ "$(jct /etc/thingino.json get debug.sdlog 2>/dev/null)" = "true" ]
+}
+
+case "$1" in
+	start)
+		enabled || exit 0
+		start-stop-daemon -S -b -m -p $PIDFILE -x /usr/sbin/sdlog
+		;;
+	stop)
+		[ -f $PIDFILE ] || exit 0
+		pkill -P "$(cat $PIDFILE)" 2>/dev/null
+		start-stop-daemon -K -p $PIDFILE -q
+		rm -f $PIDFILE
+		;;
+	restart)
+		$0 stop
+		$0 start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac

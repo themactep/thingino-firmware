@@ -1,0 +1,55 @@
+#!/bin/sh
+# Debug log to the recording card: boot logs, then a line a minute.
+
+card() {
+	p=$(raptorctl rmr status 2>/dev/null | sed -n 's/.*"storage_path":"\([^"]*\)".*/\1/p')
+	[ -n "$p" ] && dirname "$p"
+}
+
+base=
+i=0
+while [ -z "$base" ] && [ $i -lt 60 ]; do
+	base=$(card)
+	[ -n "$base" ] || sleep 5
+	i=$((i + 1))
+done
+[ -n "$base" ] && [ -w "$base" ] || exit 1
+
+keep=$(jct /etc/thingino.json get debug.sdlog_keep 2>/dev/null)
+case "$keep" in '' | *[!0-9]*) keep=20 ;; esac
+logs=$base/logs
+mkdir -p "$logs" || exit 1
+
+# once per card: sequential write speed, while recording runs
+cid=$(cat /sys/block/mmcblk0/device/cid 2>/dev/null)
+if [ -n "$cid" ] && [ ! -f "$logs/card-$cid.txt" ]; then
+	t0=$(cut -d' ' -f1 /proc/uptime)
+	dd if=/dev/zero of="$logs/.speed" bs=1M count=32 conv=fsync 2>/dev/null
+	t1=$(cut -d' ' -f1 /proc/uptime)
+	rm -f "$logs/.speed"
+	kbs=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%d", 32768 / (b - a + 0.01) }')
+	echo "$(date) $(cat /sys/block/mmcblk0/device/name) write ${kbs} KB/s" >"$logs/card-$cid.txt"
+	[ "$kbs" -lt 10240 ] && logger -t sdlog -p user.warn "slow card: ${kbs} KB/s sequential write, recordings may drop frames"
+fi
+ls -1d "$logs"/*/ 2>/dev/null | sort -r | tail -n +"$keep" | while read -r d; do rm -rf "$d"; done
+
+dir=$logs/$(date +%Y%m%d-%H%M%S)
+mkdir -p "$dir" || exit 1
+for f in /sys/fs/pstore/*; do
+	[ -f "$f" ] && cp "$f" "$dir/pstore-${f##*/}"
+done
+cat /proc/cmdline /etc/os-release >"$dir/system.txt" 2>/dev/null
+cp /etc/raptor.conf "$dir/" 2>/dev/null
+
+{ logread; logread -f; } >>"$dir/syslog.txt" 2>&1 &
+
+echo "time uptime temp_c memfree_kb cached_kb dirty_kb writeback_kb load rmr" >"$dir/stats.txt"
+while :; do
+	dmesg >"$dir/dmesg.new" && mv "$dir/dmesg.new" "$dir/dmesg.txt"
+	t=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null)
+	m=$(awk '/^(MemFree|Cached|Dirty|Writeback):/ {printf "%s ", $2}' /proc/meminfo)
+	r=$(raptorctl rmr status 2>/dev/null | sed 's/"file":"[^"]*",//g')
+	echo "$(date +%T) $(cut -d' ' -f1 /proc/uptime) $((${t:-0} / 1000)) $m$(cut -d' ' -f1-3 /proc/loadavg) $r" >>"$dir/stats.txt"
+	sync -f "$dir/stats.txt" 2>/dev/null
+	sleep 60
+done
