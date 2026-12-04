@@ -1076,13 +1076,15 @@ config RAPTOR_RTSP_ENDPOINT_SUB
 
 config RAPTOR_RTSP_ENDPOINT_S1_MAIN
 	string "endpoint_s1_main - sensor 1 main (default /stream2)"
+	default "ch2" if RAPTOR_CAMERAS_ENABLED_TRUE
 	default ""
-	depends on RAPTOR_ENV_SENSOR_QTY > 1
+	depends on RAPTOR_ENV_SENSOR_QTY > 1 || RAPTOR_CAMERAS_ENABLED_TRUE
 
 config RAPTOR_RTSP_ENDPOINT_S1_SUB
 	string "endpoint_s1_sub - sensor 1 sub (default /stream3)"
+	default "ch3" if RAPTOR_CAMERAS_ENABLED_TRUE
 	default ""
-	depends on RAPTOR_ENV_SENSOR_QTY > 1
+	depends on RAPTOR_ENV_SENSOR_QTY > 1 || RAPTOR_CAMERAS_ENABLED_TRUE
 
 config RAPTOR_RTSP_ENDPOINT_S2_MAIN
 	string "endpoint_s2_main - sensor 2 main (default /stream4)"
