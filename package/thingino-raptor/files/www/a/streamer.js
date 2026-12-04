@@ -198,9 +198,7 @@
     const unsupportedImage = [
       "max_gop",
       "backlight",
-      "wide_dynamic_range",
       "tone",
-      "defog",
       "noise_reduction",
     ];
     [0, 1].forEach((id) => {

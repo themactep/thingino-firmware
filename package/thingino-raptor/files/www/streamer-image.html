@@ -57,16 +57,8 @@
                 <input type="text" id="backlight" name="backlight" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="10" data-step="1">
               </p>
               <p>
-                <label for="wide_dynamic_range">WDR</label><span class="input-group">
-                <input type="text" id="wide_dynamic_range" name="wide_dynamic_range" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
-              </p>
-              <p>
                 <label for="tone">Highlights</label>
                 <input type="text" id="tone" name="tone" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
-              </p>
-              <p>
-                <label for="defog">Defog</label>
-                <input type="text" id="defog" name="defog" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
               </p>
               <p>
                 <label for="noise_reduction">Noise reduction</label>
@@ -116,6 +108,19 @@
                 <input type="hidden" id="image_vflip-false" name="image_vflip" value="false">
                 <input type="checkbox" id="image_vflip" name="image_vflip" value="true" role="switch" class="form-check-input">
                 <label for="image_vflip" class="form-check-label">V-Flip</label>
+              </p>
+              <p class="boolean form-switch d-none" id="image_wide_dynamic_range_wrap">
+                <input type="checkbox" id="image_wide_dynamic_range" role="switch" class="form-check-input" disabled>
+                <label for="image_wide_dynamic_range" class="form-check-label"><abbr title="Wide Dynamic Range">WDR</abbr></label>
+              </p>
+              <p class="boolean form-switch d-none" id="image_defog_wrap">
+                <input type="checkbox" id="image_defog" role="switch" class="form-check-input" disabled>
+                <label for="image_defog" class="form-check-label">Defog</label>
+              </p>
+              <p class="boolean form-switch d-none" id="image_hdr_wrap">
+                <input type="checkbox" id="image_hdr" role="switch" class="form-check-input" disabled>
+                <label for="image_hdr" class="form-check-label"><abbr title="High Dynamic Range">HDR</abbr></label>
+                <small id="image_hdr_note" class="d-block text-body-secondary">Changing HDR restarts the streamer.</small>
               </p>
             </div>
           </div>
