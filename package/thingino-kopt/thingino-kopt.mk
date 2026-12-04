@@ -741,9 +741,12 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_PSTORE_RAM
 	$(call KCONFIG_ENABLE_OPT,CONFIG_PSTORE_CONSOLE)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_PSTORE_PMSG)
 endef
+# An init script, not fstab: the rootfs overlay's fstab lands after this.
 define THINGINO_KOPT_INSTALL_TARGET_CMDS_PSTORE_RAM
-	grep -q pstore $(TARGET_DIR)/etc/fstab || \
-		echo "pstore		/sys/fs/pstore	pstore	defaults	0	0" >> $(TARGET_DIR)/etc/fstab
+	mkdir -p $(TARGET_DIR)/etc/init.d
+	printf '#!/bin/sh\n[ "$$1" = start ] || exit 0\ngrep -q " /sys/fs/pstore " /proc/mounts || mount -t pstore pstore /sys/fs/pstore\n' \
+		> $(TARGET_DIR)/etc/init.d/S01pstore
+	chmod 0755 $(TARGET_DIR)/etc/init.d/S01pstore
 endef
 endif
 
