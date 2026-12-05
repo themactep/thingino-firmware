@@ -415,7 +415,7 @@ handle_payload() {
 
 		echo_c 112 "\nDownload firmware"
 		if [ -n "$curl_range" ]; then
-			# curl range request – use -o to write directly
+			# curl range request - use -o to write directly
 			echo "Range: $curl_range"
 			if ! curl -fL# --url "$bin_url" -o "$fw_file" $curl_range; then
 				die "Cannot download firmware from specified URL."
@@ -622,7 +622,7 @@ case "$1" in
 		esac
 		;;
 	"")
-		# No file argument – default to GitHub for modes that support it
+		# No file argument - default to GitHub for modes that support it
 		case "$upgrade" in
 			rootfs | kernel | boot) url="$GITHUB_URL" ;;
 		esac
@@ -730,7 +730,7 @@ extract_rootfs_data() {
 		echo "Appended data partition: $((src_size - sqfs_aligned)) bytes"
 		dd if="$src" of="$workdir/data.bin" bs=1 skip=$sqfs_aligned 2>/dev/null
 	else
-		echo "No appended data — data partition unchanged"
+		echo "No appended data - data partition unchanged"
 	fi
 }
 
@@ -869,7 +869,7 @@ if [ "rootfs" = "$upgrade" ]; then
 		sync
 		flash_partition "/dev/$ddev" "$workdir/data.bin" || die "data flash failed"
 	else
-		echo "No data partition in image — data unchanged"
+		echo "No data partition in image - data unchanged"
 	fi
 
 	echo_c 46 "\nRootfs upgrade complete. Rebooting..."
