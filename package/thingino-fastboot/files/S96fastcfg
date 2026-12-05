@@ -1,0 +1,28 @@
+#!/bin/sh
+# Fast boot (thingino-fastboot): the timpsd that /fastinit started from the
+# initramfs keeps the initramfs as its root directory, so its own config
+# writes (/control "persist") would land in RAM, and its config came from a
+# snapshot.
+# - Bind the real /etc over its /etc: writes go to the overlay again.
+# - Refresh the snapshot fastinit reads at the next boot (written only when
+#   it differs; /usr/libexec/xr871/standby also saves before the T30 sleeps).
+
+case "$1" in
+	start)
+		p=$(pidof timpsd)
+		p=${p%% *}
+		if [ -n "$p" ] && [ -d "/proc/$p/root/etc" ] &&
+			! [ "/proc/$p/root/etc" -ef /etc ]; then
+			mount --bind /etc "/proc/$p/root/etc" &&
+				echo "timpsd (fast path): /etc bound to the overlay"
+		fi
+		[ -x /usr/sbin/fastcfg ] && /usr/sbin/fastcfg save
+		;;
+	stop | restart | reload)
+		;;
+	*)
+		echo "Usage: $0 {start}"
+		exit 1
+		;;
+esac
+exit 0
