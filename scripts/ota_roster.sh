@@ -105,7 +105,7 @@ while IFS=, read -r col1 col2 col3 col4; do
 	needs_build "$camera" "$group"
 	case $? in
 		0)
-			log "✓ Firmware is fresh; reusing existing image."
+			log "[ok] Firmware is fresh; reusing existing image."
 			;;
 		1)
 			log "Building firmware..."

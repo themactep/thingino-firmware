@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# doorbell_event – Event-driven chime dispatcher for Thingino
+# doorbell_event - Event-driven chime dispatcher for Thingino
 #
 # Reads chime.events configuration from /etc/thingino.json, determines
 # day/night state from /tmp/nightmode.txt, dispatches the chime, and
@@ -59,7 +59,7 @@ group=$(jctval "chime.events.$EVENT.$MODE.group")
 # Check bypass: skip chime playback entirely, but still fire HA + LED blink
 BYPASS=$(jct "$CONFIG" get chime.bypass 2>/dev/null | tr -d '"')
 if [ "$BYPASS" = "true" ]; then
-	echo "[doorbell_event] $EVENT ($MODE) → bypassed (no chime)"
+	echo "[doorbell_event] $EVENT ($MODE) -> bypassed (no chime)"
 	# Brief LED blink to confirm event
 	led b 2>/dev/null
 	sleep 0.15
@@ -117,5 +117,5 @@ if [ -f /usr/share/ha-common ] &&
 fi
 touch /tmp/doorbell_pressed 2>/dev/null || true
 
-echo "[doorbell_event] $EVENT ($MODE) → $*"
+echo "[doorbell_event] $EVENT ($MODE) -> $*"
 exec "$@"

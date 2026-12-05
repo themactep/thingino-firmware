@@ -89,7 +89,7 @@ port="${port:-1883}"
 
 # Build topic arguments and precompile dispatch rules from enabled
 # subscriptions. Doing this once at startup keeps the per-message loop free
-# of jct forks — previously the config was re-read (3 jct invocations per
+# of jct forks - previously the config was re-read (3 jct invocations per
 # subscription) for every incoming message, which is expensive on chatty
 # topics. Config changes require a service restart, matching the existing
 # behavior for broker settings.
@@ -133,7 +133,7 @@ CMD="$CMD $TOPICS"
 start_presence_heartbeat
 
 # Run subscriber loop. Matching uses only shell builtins against the rules
-# precompiled at startup — no process is forked unless an action fires.
+# precompiled at startup - no process is forked unless an action fires.
 sh -c "$CMD" | while IFS= read -r line; do
 	mqtt_topic="${line%% *}"
 	mqtt_payload="${line#* }"

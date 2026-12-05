@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# doorbell_alarm – Doorbell chime LED indicator
+# doorbell_alarm - Doorbell chime LED indicator
 #
 # When chimes are paired, lights the indicator LED:
 #   blue  = day mode
@@ -29,10 +29,10 @@ last_mode=""
 bypass_logged=0
 
 while true; do
-	# Check for bypass mode — no chime required, no alarm
+	# Check for bypass mode - no chime required, no alarm
 	BYPASS=$(jct "$CONFIG" get chime.bypass 2>/dev/null | tr -d '"')
 	if [ "$BYPASS" = "true" ]; then
-		[ "$bypass_logged" = "0" ] && logger -t doorbell_alarm "Chime bypass active – alarm suppressed"
+		[ "$bypass_logged" = "0" ] && logger -t doorbell_alarm "Chime bypass active - alarm suppressed"
 		bypass_logged=1
 		led off 2>/dev/null
 		sleep 30
@@ -50,8 +50,8 @@ while true; do
 	[ -z "$MODE" ] && MODE="day"
 
 	if [ "$have_chimes" -eq 0 ]; then
-		# No chimes — flash alarm
-		logger -t doorbell_alarm "No chimes paired – signaling alarm"
+		# No chimes - flash alarm
+		logger -t doorbell_alarm "No chimes paired - signaling alarm"
 		while true; do
 			if doorbell_ctrl list 2>/dev/null | grep -q '^ '; then
 				break
@@ -69,7 +69,7 @@ while true; do
 		continue
 	fi
 
-	# Chimes present — steady LED, update on mode change
+	# Chimes present - steady LED, update on mode change
 	if [ "$MODE" != "$last_mode" ]; then
 		if [ "$MODE" = "night" ]; then
 			led y 2>/dev/null

@@ -2,7 +2,7 @@
 # Publishes Home Assistant MQTT auto-discovery payloads for all enabled entities.
 # Disabled or unsupported entities have their retained discovery topics cleared
 # so HA removes them automatically.
-# Config: /etc/thingino.json under "ha" key — see /usr/share/ha-common.
+# Config: /etc/thingino.json under "ha" key - see /usr/share/ha-common.
 
 . /usr/share/ha-common
 
@@ -66,7 +66,7 @@ light_gpio_ok() {
 ha_pub_begin
 
 # ---------------------------------------------------------------------------
-# Entity definitions — each entity either publishes or clears its topic
+# Entity definitions - each entity either publishes or clears its topic
 # ---------------------------------------------------------------------------
 
 # Binary sensor: Motion detected
@@ -227,7 +227,7 @@ done
 # Flush all queued discovery publishes with rate limiting.
 ha_pub_flush
 
-# Mark device online (published directly, not queued — must happen after flush)
+# Mark device online (published directly, not queued - must happen after flush)
 mpub=$(ha_mpub_cmd disc)
 eval "$mpub -r -t '${HA_AVAIL_TOPIC}' -m 'online'"
 

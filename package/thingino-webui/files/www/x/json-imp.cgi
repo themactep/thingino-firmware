@@ -1,6 +1,6 @@
 #!/bin/sh
 # shellcheck disable=SC2039
-# Day/night control — writes to /etc/thingino.json (daynightd's config)
+# Day/night control - writes to /etc/thingino.json (daynightd's config)
 # and notifies daynightd via SIGHUP on changes.
 
 . /var/www/x/auth.sh
@@ -78,11 +78,11 @@ case "$cmd" in
 		esac
 		;;
 	color)
-		# Direct ISP color mode toggle — prudynt still handles this
+		# Direct ISP color mode toggle - prudynt still handles this
 		echo "{\"image\":{\"running_mode\": $val}}" | prudyntctl json - >/dev/null 2>&1
 		;;
 	daynight)
-		# Direct day/night force — disable photosensing, set mode
+		# Direct day/night force - disable photosensing, set mode
 		jct "$CONFIG" set daynight.enabled false >/dev/null 2>&1
 		jct "$CONFIG" set daynight.force_mode "$val" >/dev/null 2>&1
 		/sbin/daynight "$val" >/dev/null 2>&1

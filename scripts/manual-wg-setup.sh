@@ -1,5 +1,5 @@
 #!/bin/sh
-# manual-wg-setup.sh — Fully interactive WireGuard setup for Thingino hardware
+# manual-wg-setup.sh - Fully interactive WireGuard setup for Thingino hardware
 
 set -e
 

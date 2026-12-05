@@ -1268,7 +1268,7 @@ thingino_agent_raptor_send2_motion_set() {
 
 # Map canonical OSD leaf paths onto raptor's global [osd] / [osd.<element>] model.
 # Raptor OSD is mostly global; streamN only owns osd_enabled. Stream-scoped agent
-# paths still work — both streams read/write the same global element config.
+# paths still work - both streams read/write the same global element config.
 thingino_agent_raptor_osd_element_name() {
 	case "$1" in
 		time) printf 'timestamp' ;;
@@ -2080,7 +2080,7 @@ thingino_agent_adapter_raptor_privacy() {
 	}
 
 	# Privacy state lives in RVD (rod privacy is redirected). Capture the
-	# command response — status queries do not include the privacy array.
+	# command response - status queries do not include the privacy array.
 	if [ "$channel" = "all" ]; then
 		resp=$(raptorctl rod privacy "$state" 2>/dev/null) || return 1
 	else

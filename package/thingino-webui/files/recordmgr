@@ -144,7 +144,7 @@ cleanup() {
 	fi
 
 	# Build sorted file list once. Filenames are in Y/M/D/H-M-S lexicographic order,
-	# so sorting by path yields chronological order — no per-file stat needed.
+	# so sorting by path yields chronological order - no per-file stat needed.
 	local tmplist
 	tmplist=$(mktemp /tmp/recordmgr.XXXXXX)
 	if [ -n "$file_pattern" ]; then

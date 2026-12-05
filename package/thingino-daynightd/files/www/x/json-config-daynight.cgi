@@ -3,8 +3,8 @@
 # thingino day/night configuration access
 # Backed by /etc/thingino.json under the "daynight" key.
 # Defaults merged at build time by thingino-daynightd package.
-# GET  → returns current daynight config
-# POST → updates daynight config
+# GET  -> returns current daynight config
+# POST -> updates daynight config
 
 . /var/www/x/auth.sh
 require_auth

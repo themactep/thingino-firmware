@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# json-chime-status.cgi – check whether any chimes are configured
+# json-chime-status.cgi - check whether any chimes are configured
 #
 # Returns {"configured": true} or {"configured": false}.
 # Used by the web UI to show a warning banner when the doorbell

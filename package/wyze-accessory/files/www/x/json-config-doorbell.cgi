@@ -1,9 +1,9 @@
 #!/bin/sh
 #
-# json-config-doorbell.cgi – manage Wyze Doorbell Chime configuration
+# json-config-doorbell.cgi - manage Wyze Doorbell Chime configuration
 #
-# GET  → returns current chime config from /etc/thingino.json
-# POST → executes actions: pair, unpair, play, play-group, play-all,
+# GET  -> returns current chime config from /etc/thingino.json
+# POST -> executes actions: pair, unpair, play, play-group, play-all,
 #         save-groups, save-events
 #
 
@@ -36,7 +36,7 @@ json_error() {
 	send_json "{\"error\":{\"code\":$code,\"message\":\"$(json_escape "$message")\"}}" "${3:-400 Bad Request}"
 }
 
-# ── GET: return full chime config ─────────────────────────────────
+# -- GET: return full chime config ---------------------------------
 
 handle_get() {
 	chime=$(jct "$CONFIG_FILE" get chime 2>/dev/null)
@@ -59,7 +59,7 @@ handle_get() {
 	send_json "{\"chime\":$chime,\"sounds\":$sounds,\"bypass\":$bypass}"
 }
 
-# ── POST helpers ──────────────────────────────────────────────────
+# -- POST helpers --------------------------------------------------
 
 read_body() {
 	REQ_FILE=$(mktemp /tmp/doorbell-req.XXXXXX)
@@ -74,7 +74,7 @@ get_field() {
 	jct "$REQ_FILE" get "$1" 2>/dev/null | tr -d '"' | tr -d '\r\n'
 }
 
-# ── Actions ───────────────────────────────────────────────────────
+# -- Actions -------------------------------------------------------
 
 do_pair() {
 	name=$(get_field name)
@@ -216,7 +216,7 @@ do_save_group() {
 	send_json '{"status":"ok","message":"Group configuration saved"}'
 }
 
-# ── Route ─────────────────────────────────────────────────────────
+# -- Route ---------------------------------------------------------
 
 if [ "$REQUEST_METHOD" = "GET" ] || [ -z "$REQUEST_METHOD" ]; then
 	handle_get

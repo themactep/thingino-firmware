@@ -26,11 +26,11 @@ prudynt_disable_auto() {
 # LWT ensures HA sees 'offline' if this connection drops unexpectedly.
 # ---------------------------------------------------------------------------
 MSUB=$(ha_msub_cmd cmd)
-# -v prints "topic payload" on each line — do NOT add -F: it was introduced in
+# -v prints "topic payload" on each line - do NOT add -F: it was introduced in
 # mosquitto 1.5 and its absence causes mosquitto_sub to exit immediately on
 # older embedded builds, triggering the infinite reconnect loop.
 MSUB="$MSUB -v"
-# LWT: broker notifies HA immediately if this connection drops (no retain —
+# LWT: broker notifies HA immediately if this connection drops (no retain -
 # ha-state re-asserts 'online' on reconnect so we don't leave a sticky offline)
 MSUB="$MSUB --will-topic ${HA_AVAIL_TOPIC} --will-payload offline --will-qos 1"
 MSUB="$MSUB -t 'cameras/${HA_CAMERA_ID}/+/set'"
@@ -44,7 +44,7 @@ dispatch() {
 	local topic="$1"
 	local payload="$2"
 
-	# cameras/<id>/entity/set → entity
+	# cameras/<id>/entity/set -> entity
 	local entity
 	entity=$(printf '%s' "$topic" |
 		sed "s|cameras/${HA_CAMERA_ID}/||; s|/set\$||; s|/|_|g")
@@ -52,7 +52,7 @@ dispatch() {
 	case "$entity" in
 
 		motion_guard)
-			# Use prudyntctl directly — calling 'motion enable' goes through the
+			# Use prudyntctl directly - calling 'motion enable' goes through the
 			# motion event script which has a singleton guard and may fail silently
 			# if a motion event is already in progress.
 			case "$payload" in
@@ -84,7 +84,7 @@ dispatch() {
 			;;
 
 		daynight)
-			# Use prudyntctl to set force_mode — this controls both ISP processing
+			# Use prudyntctl to set force_mode - this controls both ISP processing
 			# and hardware (ircut, LEDs, color) through prudynt's day/night engine.
 			case "$payload" in
 				day | night)
@@ -93,7 +93,7 @@ dispatch() {
 					ha_pub_state daynight "$payload"
 					;;
 			esac
-			# Daynight changes ircut/color/ir850 — re-sync all states after settle
+			# Daynight changes ircut/color/ir850 - re-sync all states after settle
 			{
 				sleep 2
 				ha-state
@@ -195,7 +195,7 @@ echo "ha-commands: topics: cameras/${HA_CAMERA_ID}/+/set"
 # Use a named FIFO so we can track the mosquitto_sub PID and kill it explicitly
 # on exit. Without this, mosquitto_sub becomes an orphan when the pipe closes:
 # ha-daemon restarts ha-commands, launching a second mosquitto_sub with the
-# same client_id — the two instances then fight each other endlessly, producing
+# same client_id - the two instances then fight each other endlessly, producing
 # the "already connected, closing old connection" flood in the broker log.
 MSUB_FIFO="/tmp/ha_msub_${HA_CAMERA_ID}.fifo"
 rm -f "$MSUB_FIFO"

@@ -310,7 +310,7 @@ upload_flash_ota() {
 free_overlay_space
 
 if [ "$MODE" = "full" ]; then
-	# Full firmware — use traditional sysupgrade
+	# Full firmware - use traditional sysupgrade
 	echo "Transferring sysupgrade utility to device..."
 	upload_sysupgrade
 
@@ -365,7 +365,7 @@ if [ "$MODE" = "full" ]; then
 	die "Failed to flash firmware"
 fi
 
-# Boot / kernel / rootfs — use minimal flash-ota
+# Boot / kernel / rootfs - use minimal flash-ota
 
 echo "Transferring flash-ota utility to device..."
 upload_flash_ota

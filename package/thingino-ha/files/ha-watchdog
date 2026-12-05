@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# ha-watchdog – Respawning watchdog for the HA daemon
+# ha-watchdog - Respawning watchdog for the HA daemon
 #
 # Monitors ha-daemon and restarts it if it exits unexpectedly.
 # Publishes 'offline' on the availability topic before restarting so
@@ -26,13 +26,13 @@ backoff=0
 
 while true; do
 	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
-		# ha-daemon alive — reset backoff
+		# ha-daemon alive - reset backoff
 		backoff=0
 		sleep 10
 		continue
 	fi
 
-	# ha-daemon not running — check for stop flag, then restart
+	# ha-daemon not running - check for stop flag, then restart
 	if [ -f /run/ha-stop ]; then
 		echo "ha-watchdog: stop flag set, exiting" >&2
 		logger -t ha-watchdog "stop flag set, exiting"
@@ -43,7 +43,7 @@ while true; do
 	logger -t ha-watchdog "ha-daemon died, restarting"
 
 	# Publish offline via LWT-style retained message.
-	# Use timeout — an unreachable broker must not block the watchdog.
+	# Use timeout - an unreachable broker must not block the watchdog.
 	mpub=$(ha_mpub_cmd watchdog)
 	timeout 1 sh -c "$mpub -r -t '$HA_AVAIL_TOPIC' -m 'offline'" 2>/dev/null
 

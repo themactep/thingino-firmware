@@ -1,6 +1,6 @@
 #!/bin/sh
 # SSE bridge: polls prudynt :8080/api/v1/osd-sei and streams as text/event-stream.
-# Client connects once and receives push updates — no HTTP polling overhead.
+# Client connects once and receives push updates - no HTTP polling overhead.
 
 PRUDYNT="http://127.0.0.1:8080/api/v1/osd-sei"
 INTERVAL=1

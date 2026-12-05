@@ -1,6 +1,6 @@
 #!/bin/sh
 # shellcheck shell=bash
-# cfg-backup — read/write config tarball to the raw 64KB backup MTD partition
+# cfg-backup - read/write config tarball to the raw 64KB backup MTD partition
 #
 # Usage:
 #   cfg-backup write [paths...]    (defaults to /etc/cfg-backup.list)
@@ -12,7 +12,7 @@
 #   md5=<32 hex>\n
 #   (padded with \n)
 #
-# Payload: tar (uncompressed — busybox tar lacks gzip)
+# Payload: tar (uncompressed - busybox tar lacks gzip)
 
 set -e
 
@@ -52,7 +52,7 @@ do_write() {
 			[ -n "$line" ] && set -- "$@" "$line"
 		done <"$LIST_FILE"
 	else
-		# CLI paths given — still prepend the list file so backups are
+		# CLI paths given - still prepend the list file so backups are
 		# self-describing.
 		set -- "$LIST_FILE" "$@"
 	fi
@@ -105,7 +105,7 @@ do_restore() {
 	dd if="$tmpd/full" of="$tmpd/payload" bs=1 skip="$HEADER_SIZE" count="$sz" 2>/dev/null
 	computed_md5=$(md5sum "$tmpd/payload" | awk '{print $1}')
 
-	[ "$stored_md5" = "$computed_md5" ] || die "MD5 mismatch — backup is corrupt"
+	[ "$stored_md5" = "$computed_md5" ] || die "MD5 mismatch - backup is corrupt"
 
 	# List the payload first so a legacy full thingino.json can be pulled
 	# out without extracting it over the tmpfs working config.

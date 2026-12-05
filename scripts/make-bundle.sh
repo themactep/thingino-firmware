@@ -1,5 +1,5 @@
 #!/bin/bash
-# make-bundle.sh — Produce a .tgz (Thingino Package Bundle) from a built package.
+# make-bundle.sh - Produce a .tgz (Thingino Package Bundle) from a built package.
 #
 # Usage:
 #   ./scripts/make-bundle.sh <package> <camera> <output-dir>

@@ -1,5 +1,5 @@
 #!/bin/sh
-# thingino-pkg — Thingino Package Manager
+# thingino-pkg - Thingino Package Manager
 # Installs, removes, and lists precompiled bundle packages (.tgz).
 
 set -e
@@ -177,7 +177,7 @@ cmd_install() {
 					install_to="sdcard"
 					extract_root="$SD_PKG_DIR/$name"
 					echo "Bundle needs ${size_kb}KB, overlay has ${free_kb}KB free"
-					echo "→ installing to SD card ($SD_PKG_DIR/$name)"
+					echo "-> installing to SD card ($SD_PKG_DIR/$name)"
 				else
 					echo "Not enough space: needs ${size_kb}KB, overlay has ${free_kb}KB free"
 					echo "No SD card available. Use '-t tmp' for volatile install."
@@ -399,7 +399,7 @@ cmd_files() {
 		[ -z "$file" ] && continue
 		local target="/$file"
 		if [ -L "$target" ]; then
-			printf "  %-40s → %s\n" "$target" "$(readlink "$target")"
+			printf "  %-40s -> %s\n" "$target" "$(readlink "$target")"
 		elif [ -f "$target" ]; then
 			printf "  %-40s   (%s bytes)\n" "$target" "$(stat -c%s "$target" 2>/dev/null || echo '?')"
 		else

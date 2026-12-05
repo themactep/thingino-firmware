@@ -38,7 +38,7 @@ start() {
 		echo "window.thinginoUIConfig = window.thinginoUIConfig || {};"
 		echo "window.thinginoUIConfig.footer = Object.assign({}, window.thinginoUIConfig.footer, {"
 		echo "  host: \"$(escape "$hostname")\","
-		echo "  buildInfo: \"$(escape "$image_id · $build_commit · $build_time")\","
+		echo "  buildInfo: \"$(escape "$image_id - $build_commit - $build_time")\","
 		echo "});"
 		echo "window.thinginoUIConfig.device = Object.assign({}, window.thinginoUIConfig.device, {"
 		echo "  timezone: \"$(escape "$timezone")\","

@@ -111,7 +111,7 @@ while : ; do
 
 			# After switching to night vision,
 			# take the minimum value of 20 gb_gain as the reference value
-			# for switching to day gb_gain_record，the gb_gain is bayer's G/B
+			# for switching to day gb_gain_record,the gb_gain is bayer's G/B
 			for i in $(seq 0 20); do
 				getWBGOLStatis;
 				gr_gain=$wb_rgain;
