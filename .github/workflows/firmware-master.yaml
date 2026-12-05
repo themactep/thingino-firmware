@@ -49,6 +49,7 @@ env:
   # land in the firmware-YYYY-MM-DD series that devices and the docs download
   # links resolve through /releases/latest.
   TAG_NAME: master
+  BUILD_CHANNEL: master
   TERM: linux
   TG_TOKEN: ${{secrets.TELEGRAM_TOKEN_BOT_THINGINO}}
   TG_CHANNEL: ${{secrets.TELEGRAM_CHANNEL_THINGINO_MULTI}}
