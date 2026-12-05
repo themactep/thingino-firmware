@@ -39,6 +39,12 @@ GIT_TIME=$(TZ=UTC0 git show --quiet --date='format-local:%Y-%m-%d %H:%M:%S UTC' 
 BUILD_TIME="$(env -u SOURCE_DATE_EPOCH TZ=UTC date '+%Y-%m-%d %H:%M:%S UTC')"
 BUILD_ID="${GIT_BRANCH}+${GIT_HASH:0:7}, ${BUILD_TIME}"
 COMMIT_ID="${GIT_BRANCH}+${GIT_HASH:0:7}, ${GIT_TIME}"
+# Release channel: CI workflows export BUILD_CHANNEL ("master" nightly
+# prerelease series, "firmware" stable series) so sysupgrade can tell
+# the release series apart even when both are built from the same
+# branch (firmware-stable offers master). Local builds default to the
+# stable series.
+BUILD_CHANNEL="${BUILD_CHANNEL:-firmware}"
 cd -
 
 if grep -q "^BR2_TOOLCHAIN_USES_GLIBC=y" "$BR2_CONFIG"; then
@@ -121,6 +127,7 @@ IMAGE_NAME=\"${IMAGE_NAME}\"
 BUILD_ID=\"${BUILD_ID}\"
 BUILD_TIME=\"${BUILD_TIME}\"
 COMMIT_ID=\"${COMMIT_ID}\"
+BUILD_CHANNEL=${BUILD_CHANNEL}
 BOOTLOADER=${BOOTLOADER}
 HOSTNAME=${HOSTNAME}
 BUILD_TIMESTAMP=$(date +%s)" | tee $FILE
