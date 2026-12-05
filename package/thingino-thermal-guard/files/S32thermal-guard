@@ -5,6 +5,7 @@ PIDFILE=/run/thermal-guard.pid
 case "$1" in
 	start)
 		[ -r /sys/class/thermal/thermal_zone0/temp ] || exit 0
+		[ "$(jct /etc/thingino.json get thermal.guard 2>/dev/null)" = "false" ] && exit 0
 		start-stop-daemon -S -b -m -p $PIDFILE -x /usr/sbin/thermal-guard
 		;;
 	stop)
