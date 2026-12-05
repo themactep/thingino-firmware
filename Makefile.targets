@@ -365,6 +365,13 @@ endif
 	@echo "# $$(basename "$(THINGINO_UBOOT_FRAGMENT_FILE)")" >> $(OUTPUT_DIR)/.config
 	@cat "$(THINGINO_UBOOT_FRAGMENT_FILE)" >> $(OUTPUT_DIR)/.config
 	@echo >> $(OUTPUT_DIR)/.config
+	# a camera on the custom fork may name its own fork, revision and image
+	# (e.g. the fast boot SPL); the version fragment above only sets defaults
+	@if [ "$(THINGINO_UBOOT_VERSION_TAG)" = "custom-fork" ] && \
+		grep -q '^BR2_TARGET_UBOOT_\(CUSTOM_REPO_\|FORMAT_CUSTOM_NAME\)' $(CAMERA_CONFIG_REAL); then \
+		echo "# camera U-Boot fork" >> $(OUTPUT_DIR)/.config; \
+		grep '^BR2_TARGET_UBOOT_\(CUSTOM_REPO_\|FORMAT_CUSTOM_NAME\)' $(CAMERA_CONFIG_REAL) >> $(OUTPUT_DIR)/.config; \
+	fi
 	# add U-Boot board settings after version fragment (must come after build-system choice)
 	@echo "# U-Boot board configuration" >> $(OUTPUT_DIR)/.config
 	@echo 'BR2_TARGET_UBOOT_BOARDNAME="$(UBOOT_BOARDNAME)"' >>$(OUTPUT_DIR)/.config
