@@ -65,8 +65,15 @@ wait_stop() {
 
 case "$1" in
 	start)
-		echo "Starting timpsd..."
 		ensure_tls_certs
+		# fast boot (thingino-fastboot): the initramfs already started it;
+		# adopt it instead of starting a second one
+		if [ ! -f "$PIDFILE" ] && p=$(pidof timpsd); then
+			echo "${p%% *}" >"$PIDFILE"
+			echo "timpsd already running (fast boot)"
+			exit 0
+		fi
+		echo "Starting timpsd..."
 		start-stop-daemon -S -b -m -p "$PIDFILE" \
 			-x "$DAEMON" -- -c "$CONF"
 		;;
