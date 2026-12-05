@@ -64,6 +64,12 @@
 #                   (BR2_THINGINO_AUDIO_DMIC): enables the generic board's
 #                   &dmic, which it leaves disabled because its pins are often
 #                   GPIOs on boards without one.
+#   I2C buses     - the extra SoC I2C buses of the profile's
+#                   BR2_PACKAGE_THINGINO_KOPT_I2C_BUS1/2 and their pin
+#                   choices (read from the Buildroot .config passed in): the
+#                   generic board's &i2c1/&i2c2 get that pin group and are
+#                   enabled, and the three controllers are aliased i2c0..i2c2
+#                   so the bus numbers match the vendor kernels'.
 #   ethernet      - "0" when the profile has no wired Ethernet (no
 #                   BR2_ETHERNET): disables the generic board's &mac, so its
 #                   RMII pins are not muxed on a board that wires them to
@@ -392,6 +398,38 @@ if isinstance(amp, dict):
                    % (bus, addr, "".join("\t\t%s\n" % p for p in props)))
         say("amplifier %s on i2c%d 0x%02x" % (comp, bus, addr))
 
+# ---- the extra I2C buses: BR2_PACKAGE_THINGINO_KOPT_I2C_BUSn ----------------
+cfg = open(br2cfg).read() if os.path.isfile(br2cfg) else ""
+i2c_groups = {
+    1: (("PA16_PA17", "i2c1-data-a"), ("PB25_PB26", "i2c1-data-b")),
+    2: (("PB20_PB21", "i2c2-data-b1"), ("PB27_PB28", "i2c2-data-b2")),
+}
+i2c_nodes, i2c_pins = [], []
+for n in (1, 2):
+    if not re.search(r"^BR2_PACKAGE_THINGINO_KOPT_I2C_BUS%d=y$" % n, cfg, re.M):
+        continue
+    if not re.search(r"^&i2c%d\s*\{|^\s*i2c%d\s*:" % (n, n), tree, re.M):
+        say("no i2c%d node in the SoC, skipped" % n)
+        continue
+    grp = None
+    for pad, gname in i2c_groups[n]:
+        if re.search(r"^BR2_PACKAGE_THINGINO_KOPT_I2C_BUS%d_%s=y$" % (n, pad), cfg, re.M):
+            grp = (pad, gname)
+    if grp is None:
+        say("i2c%d has no pin choice, skipped" % n)
+        continue
+    i2c_pins.append("\tpins_i2c%d: i2c%d {\t/* %s */\n\t\tfunction = \"i2c%d\";\n"
+                    "\t\tgroups = \"%s\";\n\t};\n" % (n, n, grp[0], n, grp[1]))
+    i2c_nodes.append("&i2c%d {\t/* BR2_PACKAGE_THINGINO_KOPT_I2C_BUS%d */\n\tstatus = \"okay\";\n"
+                     "\tclock-frequency = <100000>;\n\n\tpinctrl-names = \"default\";\n"
+                     "\tpinctrl-0 = <&pins_i2c%d>;\n};\n" % (n, n, n))
+    say("i2c%d on %s" % (n, grp[0]))
+if i2c_nodes:
+    if not re.search(r"\bi2c1\s*=", tree):
+        out.append("/ {\n\taliases {\n\t\ti2c0 = &i2c0;\n\t\ti2c1 = &i2c1;\n\t\ti2c2 = &i2c2;\n\t};\n};\n")
+    out.append("&pinctrl {\n" + "\n".join(i2c_pins) + "};\n")
+    out.extend(i2c_nodes)
+
 # ---- the on-chip MAC: off on a profile without wired Ethernet ---------------
 if eth == "0":
     if re.search(r"^&mac\s*\{", tree, re.M):
@@ -399,7 +437,6 @@ if eth == "0":
         say("no Ethernet, MAC disabled")
 
 # ---- the status LEDs of the profile -----------------------------------------
-cfg = open(br2cfg).read() if os.path.isfile(br2cfg) else ""
 leds = []
 for c in "bgrvwy":
     m = re.search(r"^BR2_THINGINO_LED_%s_GPIO=(\d+)$" % c.upper(), cfg, re.M)
