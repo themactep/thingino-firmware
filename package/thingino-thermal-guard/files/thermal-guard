@@ -1,0 +1,48 @@
+#!/bin/sh
+# HDR off while the SoC is hot, back on once cool. The marker survives a
+# power cut, so HDR also comes back after a reboot that happened while hot.
+
+MARK=/etc/thermal-guard.hdr
+TEMP=${THERMAL_GUARD_TEMP:-/sys/class/thermal/thermal_zone0/temp}
+STEP=10
+HOLD=6
+
+cfg() {
+	v=$(jct /etc/thingino.json get "thermal.$1" 2>/dev/null)
+	case "$v" in '' | *[!0-9]*) echo "$2" ;; *) echo "$v" ;; esac
+}
+
+hdr() {
+	raptorctl config get sensor boot 2>/dev/null | tr -d '"\r\n '
+}
+
+set_hdr() {
+	raptorctl config set sensor boot "$1" >/dev/null 2>&1 || return 1
+	raptorctl config save >/dev/null 2>&1
+	/etc/init.d/S31raptor restart >/dev/null 2>&1
+}
+
+hot=0
+cool=0
+while :; do
+	off=$(cfg hdr_off_c 110)
+	on=$(cfg hdr_on_c 95)
+	t=$(($(cat "$TEMP" 2>/dev/null || echo 0) / 1000))
+	if [ "$t" -ge "$off" ]; then hot=$((hot + 1)); else hot=0; fi
+	if [ "$t" -le "$on" ]; then cool=$((cool + 1)); else cool=0; fi
+
+	if [ "$hot" -ge "$HOLD" ] && [ "$(hdr)" = 1 ]; then
+		logger -t thermal-guard -p user.warn "SoC at ${t} C: HDR off until it cools to ${on} C"
+		touch "$MARK"
+		set_hdr 0
+		hot=0
+	elif [ "$cool" -ge "$HOLD" ] && [ -f "$MARK" ]; then
+		rm -f "$MARK"
+		if [ "$(hdr)" = 0 ]; then
+			logger -t thermal-guard "SoC at ${t} C: HDR back on"
+			set_hdr 1
+		fi
+		cool=0
+	fi
+	sleep $STEP
+done
