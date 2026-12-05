@@ -3,7 +3,7 @@
 
 # IRCUT controller that understands every gpio.ircut variant used in Thingino
 # camera profiles (scalar pins, strings with o/O suffix, structured objects,
-# lists of pins, and the /dev/tmi8152_ir_cut device shim).
+# lists of pins, and the /dev/tmi8152_ir_cut or /dev/gc6153_ir_cut device shim).
 
 ensure_command() {
 	if ! command -v "$1" >/dev/null 2>&1; then
@@ -293,12 +293,15 @@ apply_dual_close() {
 }
 
 apply_tmi() {
-	local target="$1"
-	[ -c /dev/tmi8152_ir_cut ] || {
-		echo -c 160 -e "Missing /dev/tmi8152_ir_cut" >&2
+	local target="$1" dev
+	for dev in /dev/tmi8152_ir_cut /dev/gc6153_ir_cut; do
+		[ -c "$dev" ] && break
+	done
+	[ -c "$dev" ] || {
+		echo -c 160 -e "Missing /dev/tmi8152_ir_cut or /dev/gc6153_ir_cut" >&2
 		return 1
 	}
-	echo -n "$target" >/dev/tmi8152_ir_cut
+	echo -n "$target" >"$dev"
 }
 
 apply_state() {
