@@ -696,6 +696,12 @@ ifneq ($(wildcard $(UBOOT_BOARD_FRAGMENT)),)
 	UBOOT_CONFIG_FRAGMENT_FILES += $(UBOOT_BOARD_FRAGMENT)
 endif
 
+# camera-specific U-Boot settings (e.g. flash clock, gpio_default in the SPL)
+UBOOT_CAMERA_FRAGMENT := $(BR2_EXTERNAL)/$(CAMERA_SUBDIR)/$(CAMERA)/uboot.config
+ifneq ($(wildcard $(UBOOT_CAMERA_FRAGMENT)),)
+	UBOOT_CONFIG_FRAGMENT_FILES += $(UBOOT_CAMERA_FRAGMENT)
+endif
+
 ifeq ($(BR2_TARGET_UBOOT_CONFIG_FRAGMENT_FILES),)
 	BR2_TARGET_UBOOT_CONFIG_FRAGMENT_FILES := $(strip $(UBOOT_CONFIG_FRAGMENT_FILES))
 endif
