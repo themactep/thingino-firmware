@@ -793,6 +793,32 @@ if [ "full" = "$upgrade" ]; then
 	echo -e "\n\n"
 fi
 
+# --- helper functions for partial upgrades ---
+# (defined before handle_payload runs: the -r/-k downloads use them)
+# Compute byte offset of a named partition within the full firmware image
+# by walking /proc/mtd in order and accumulating partition sizes.
+# Skips virtual partitions (all, upgrade) that overlap real ones.
+get_image_offset() {
+	local target="$1" offset=0 name sz
+	while read -r _ sz _ name; do
+		name="${name#\"}"
+		name="${name%\"}"
+		[ "$name" = "all" ] && continue
+		[ "$name" = "upgrade" ] && continue
+		[ "$name" = "$target" ] && {
+			echo $offset
+			return 0
+		}
+		offset=$((offset + 0x$sz))
+	done <<PARTLIST
+$(tail -n +2 /proc/mtd)
+PARTLIST
+	die "Unknown partition: $target"
+}
+
+get_mtd_size() { awk "/\"$1\"$/{print \"0x\"\$2}" /proc/mtd; }
+get_mtd_dev() { awk -F: "/\"$1\"$/{print \$1}" /proc/mtd; }
+
 trap cleanup 2 6 15
 
 case "$upgrade" in
@@ -820,30 +846,6 @@ extract_rootfs_data() {
 	fi
 }
 
-# --- helper functions for partial upgrades ---
-# Compute byte offset of a named partition within the full firmware image
-# by walking /proc/mtd in order and accumulating partition sizes.
-# Skips virtual partitions (all, upgrade) that overlap real ones.
-get_image_offset() {
-	local target="$1" offset=0 name sz
-	while read -r _ sz _ name; do
-		name="${name#\"}"
-		name="${name%\"}"
-		[ "$name" = "all" ] && continue
-		[ "$name" = "upgrade" ] && continue
-		[ "$name" = "$target" ] && {
-			echo $offset
-			return 0
-		}
-		offset=$((offset + 0x$sz))
-	done <<PARTLIST
-$(tail -n +2 /proc/mtd)
-PARTLIST
-	die "Unknown partition: $target"
-}
-
-get_mtd_size() { awk "/\"$1\"$/{print \"0x\"\$2}" /proc/mtd; }
-get_mtd_dev() { awk -F: "/\"$1\"$/{print \$1}" /proc/mtd; }
 
 # Locate the backup partition inside a full image.  The early layout is
 # boot, env, backup, kernel: the backup slot is the blank 64K block right
@@ -963,6 +965,12 @@ fi
 # rootfs-only: extract rootfs + data from full image, or flash pre-trimmed / standalone squashfs
 if [ "rootfs" = "$upgrade" ]; then
 	clone_app /bin/busybox
+	# The rootfs gets overwritten below: a new exec from it (flashcp for the
+	# next partition, sync, sleep) then dies with a bus error. Run these
+	# from the busybox copy in RAM.
+	for app in sync flashcp flash_eraseall killall sleep; do
+		eval "$app() { \"\$workdir/busybox\" $app \"\$@\"; }"
+	done
 	if [ -c /dev/watchdog ]; then
 		if pidof watchdog >/dev/null 2>&1; then
 			killall watchdog 2>/dev/null
@@ -1006,6 +1014,8 @@ if [ "rootfs" = "$upgrade" ]; then
 		if [ "$doff" -lt "$image_size" ]; then
 			dd if="$fw_file" of="$workdir/data.bin" bs=65536 skip=$((doff / 65536)) 2>/dev/null
 		fi
+		# /tmp is RAM: the parts are out, drop the download before flashing
+		rm -f "$fw_file"
 	elif [ "$U_BOOT_MAGIC" = "$img_magic" ]; then
 		# Full image: extract rootfs + data using /proc/mtd partition offsets
 		roff=$(get_image_offset rootfs)
