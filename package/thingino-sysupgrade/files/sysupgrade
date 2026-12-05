@@ -268,7 +268,16 @@ handle_payload() {
 			gh_url="$gh_url/download/firmware-$release_date"
 			echo "Requested release from $release_date"
 		else
-			gh_url="$gh_url/latest/download"
+			# Prefer the newest release of the branch this build came
+			# from over GitHub's /latest mark (see find_branch_release).
+			branch_release=$(find_branch_release)
+			if [ -n "$branch_release" ]; then
+				gh_url="$gh_url/download/$branch_release"
+				echo "Latest release of current branch: $branch_release"
+			else
+				echo "No branch-specific release found, falling back to /latest"
+				gh_url="$gh_url/latest/download"
+			fi
 		fi
 
 		bin_url="$gh_url/thingino-$profile.bin"
@@ -390,7 +399,7 @@ Where:
   -r      rootfs-only upgrade
   -b      bootloader-only upgrade
   -p      partial upgrade (rootfs + data + backup)
-  -d      release date (the latest available, if omitted)
+  -d      release date (the newest release of the current branch, if omitted)
   <file>  full or partial upgrade from a local file
   <URL>   full or partial upgrade from a URL
   --backup|-B  create config backup before flashing
@@ -437,6 +446,34 @@ download_dir_ready="false"
 do_backup="false"
 
 flush_memory
+
+# Resolve the newest release tag of the branch the running firmware was
+# built from. scripts/rootfs_script.sh stamps BUILD_ID in os-release as
+# "<branch>+<hash>, <time>", and CI release tags are branch-prefixed
+# ("<branch>-YYYY-MM-DD"). GitHub's /latest only returns the release
+# marked "latest": it silently skips prereleases and can point at any
+# most-recently-created release (e.g. qemu image dumps) that has no
+# firmware assets. Prints the tag on stdout; prints nothing when the
+# branch cannot be determined, GitHub is unreachable, or no
+# branch-prefixed release exists (caller falls back to /latest/download).
+# OS_RELEASE_FILE overrides the os-release path (used by tests).
+find_branch_release() {
+	local branch pattern tag
+	branch=$(sed -n 's/^BUILD_ID="\(.*\)+[0-9a-f]\{7\},.*/\1/p' "${OS_RELEASE_FILE:-/etc/os-release}" | head -n 1)
+	case "$branch" in
+		"" | *[!A-Za-z0-9._/-]*)
+			return 0
+			;;
+	esac
+	pattern="^${branch}-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$"
+	tag=$(curl -s --tls-max 1.2 --max-time 30 "https://api.github.com/repos/themactep/thingino-firmware/releases?per_page=100" |
+		grep -o '"tag_name": *"[^"]*"' |
+		sed 's/^"tag_name": *"//;s/"$//' |
+		grep -E "$pattern" |
+		head -n 1)
+	[ -n "$tag" ] && printf '%s\n' "$tag"
+	return 0
+}
 
 # Parse long options before getopts
 for arg in "$@"; do
