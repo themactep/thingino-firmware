@@ -1,0 +1,8 @@
+config BR2_PACKAGE_THINGINO_THERMAL_GUARD
+	bool "thingino-thermal-guard"
+	help
+	  Drops the sensor from two-exposure HDR to linear capture while the
+	  SoC runs hot, and brings HDR back once it has cooled. thingino.json
+	  thermal.hdr_off_c (default 110) and thermal.hdr_on_c (default 95)
+	  set the two points; the SoC must stay past one for a minute before
+	  the mode changes. Only a camera whose HDR is on is touched.
