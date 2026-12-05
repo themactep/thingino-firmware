@@ -339,33 +339,49 @@ handle_payload() {
 		profile="${profile%-3.10}"
 		profile="${profile%-4.4}"
 
-		gh_url="$GITHUB_URL/themactep/thingino-firmware/releases"
-		if [ -n "$release_date" ]; then
-			gh_url="$gh_url/download/$RELEASE_PREFIX-$release_date"
-			echo "Requested release from $release_date"
-		elif [ "$RELEASE_PREFIX" = firmware ]; then
-			gh_url="$gh_url/latest/download"
+		if [ "$url" != "$GITHUB_URL" ]; then
+			# a URL given with -r or -k: that image, not the release
+			echo "Image: $url"
+			gh_url="${url%/*}"
+			bin_url="$url"
 		else
-			release_tag=$(latest_release_tag "$RELEASE_PREFIX" "$profile")
-			if [ -n "$release_tag" ]; then
-				gh_url="$gh_url/download/$release_tag"
-				echo "Latest release of current channel: $release_tag"
-			else
+			gh_url="$GITHUB_URL/themactep/thingino-firmware/releases"
+			if [ -n "$release_date" ]; then
+				gh_url="$gh_url/download/$RELEASE_PREFIX-$release_date"
+				echo "Requested release from $release_date"
+			elif [ "$RELEASE_PREFIX" = firmware ]; then
 				gh_url="$gh_url/latest/download"
-				echo "No $RELEASE_PREFIX release with firmware assets, falling back to /latest"
+			else
+				release_tag=$(latest_release_tag "$RELEASE_PREFIX" "$profile")
+				if [ -n "$release_tag" ]; then
+					gh_url="$gh_url/download/$release_tag"
+					echo "Latest release of current channel: $release_tag"
+				else
+					gh_url="$gh_url/latest/download"
+					echo "No $RELEASE_PREFIX release with firmware assets, falling back to /latest"
+				fi
 			fi
-		fi
 
-		bin_url="$gh_url/thingino-$profile.bin"
+			bin_url="$gh_url/thingino-$profile.bin"
+		fi
 
 		# Compute byte range to download (0 = full file)
 		if [ "rootfs" = "$upgrade" ]; then
-			# Download only rootfs+data tail (uses HTTP Range)
 			offset=$(get_image_offset rootfs)
-			# Get total size for the Range end byte
-			dl_size=$(curl -sIL --tls-max 1.2 "$bin_url" | grep -i '^content-length:' | tail -1 | cut -d: -f2 | tr -d '\r[:space:]')
-			[ -z "$dl_size" ] && die "Cannot determine remote file size for range request"
-			range_end=$((dl_size - 1))
+			if fast_layout; then
+				# Fast boot layout (thingino-fastboot): rootfs and the
+				# fast partition up to its config snapshot block, ~6 MB
+				# on a 16 MB flash. The data partition with the settings
+				# is neither downloaded nor written.
+				range_end=$((offset + $(get_mtd_size rootfs) + $(get_mtd_size fast) - 65536 - 1))
+				fast_dl=$((range_end - offset + 1))
+			else
+				# Download only rootfs+data tail (uses HTTP Range)
+				# Get total size for the Range end byte
+				dl_size=$(curl -sIL --tls-max 1.2 "$bin_url" | grep -i '^content-length:' | tail -1 | cut -d: -f2 | tr -d '\r[:space:]')
+				[ -z "$dl_size" ] && die "Cannot determine remote file size for range request"
+				range_end=$((dl_size - 1))
+			fi
 			curl_range="-r $offset-$range_end"
 			skip_sha256=1
 		elif [ "kernel" = "$upgrade" ]; then
@@ -411,6 +427,8 @@ handle_payload() {
 		if [ -n "$curl_range" ] && [ $offset -eq 0 ]; then
 			# Boot: offset 0 but range is limited
 			check_free_space "$bin_url" "$offset" "$((range_end + 1))"
+		elif [ -n "$fast_dl" ]; then
+			check_free_space "$bin_url" "$offset" "$fast_dl"
 		else
 			check_free_space "$bin_url" "$offset"
 		fi
@@ -423,11 +441,22 @@ handle_payload() {
 			grep -v '^#' "tempsha256sum" >"$sha_file"
 		fi
 
+		if [ -n "$fast_dl" ]; then
+			# /tmp is RAM: free what the streamer holds, then check what
+			# is really free (df only shows the tmpfs size limit)
+			stop_streamer
+			if [ "$(ram_free)" -lt $((fast_dl + 2097152)) ]; then
+				start_streamer
+				die "Not enough free RAM for $fast_dl bytes. Please use an SD card."
+			fi
+		fi
+
 		echo_c 112 "\nDownload firmware"
 		if [ -n "$curl_range" ]; then
 			# curl range request - use -o to write directly
 			echo "Range: $curl_range"
 			if ! curl -fL# --url "$bin_url" -o "$fw_file" $curl_range; then
+				[ -n "$fast_dl" ] && start_streamer
 				die "Cannot download firmware from specified URL."
 			fi
 		else
@@ -457,6 +486,42 @@ handle_payload() {
 	fi
 
 	cd -
+}
+
+# Fast boot layout (thingino-fastboot, a "fast" partition): a battery camera
+# with ~30 MB of RAM and maybe no SD card. A rootfs upgrade downloads only
+# rootfs + fast and frees the streamer's memory first.
+fast_layout() {
+	[ -n "$(get_mtd_dev fast)" ]
+}
+
+streamer_scripts() {
+	ls /etc/init.d/S??timps /etc/init.d/S??prudynt /etc/init.d/S??raptor 2>/dev/null
+}
+
+stop_streamer() {
+	local s
+
+	echo_c 112 "\nStop the streamer (RAM for the download)"
+	for s in $(streamer_scripts); do
+		"$s" stop >/dev/null 2>&1
+	done
+	sync
+	echo 3 >/proc/sys/vm/drop_caches
+}
+
+start_streamer() {
+	local s
+
+	for s in $(streamer_scripts); do
+		"$s" start >/dev/null 2>&1
+	done
+}
+
+# bytes a tmpfs file can still take: free memory and the page cache
+ram_free() {
+	awk '/^MemFree:/ { f = $2 } /^Cached:/ { c = $2 } /^Shmem:/ { m = $2 }
+		END { print (f + c - m) * 1024 }' /proc/meminfo
 }
 
 flush_memory() {
@@ -519,6 +584,7 @@ update_self() {
 
 dl_dir="/tmp"
 fw_file="$workdir/fw.bin"
+fast_dl=""
 download_dir_ready="false"
 do_backup="false"
 target_branch=""
