@@ -13,7 +13,10 @@ case "$1" in
 		if [ $? -eq 3 ] && [ -f /run/timpsd.fast.pid ] &&
 			pidof timpsd >/dev/null; then
 			echo "timpsd (fast path): config snapshot was out of date, restarting"
-			/etc/init.d/S95timps restart
+			# S95timps, or S13timps where xr871-bridge starts it early
+			for s in /etc/init.d/S??timps; do
+				[ -x "$s" ] && "$s" restart && break
+			done
 		fi
 		;;
 	stop | restart | reload)

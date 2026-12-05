@@ -8,10 +8,19 @@
 #   /lib, and /etc are bound over its own: hook scripts (daynight, motion),
 #   /tmp files, library loads and config writes see the real system;
 # - /mnt is made a shared mount first, so that an SD card mounted later
-#   also appears in its /mnt.
+#   also appears in its /mnt;
+# - the initramfs files are deleted first: their RAM comes back once the
+#   fast timpsd exits (what it has mapped stays until then).
 
 fast_root_bind() {
 	local r="$1" f d
+	# The initramfs is a ramfs that is never freed: drop its files (~3 MB).
+	# What the running timpsd has open or mapped stays until it exits;
+	# the real system is bound over these directories below anyway.
+	for d in usr bin sbin lib etc; do
+		rm -rf "${r:?}/$d"/* 2>/dev/null
+	done
+	rm -f "$r/init"
 	for f in "$r"/run/*; do
 		[ -f "$f" ] || continue
 		d="/run/${f##*/}"

@@ -313,7 +313,7 @@ static pid_t spawn(char *const argv[])
 	return pid;
 }
 
-static pid_t fast_path(void)
+static pid_t __attribute__((unused)) fast_path(void)
 {
 	static char *timps[] = { "/usr/bin/timpsd", "-c", "/etc/timps.conf", NULL };
 	char buf[64];
@@ -380,6 +380,10 @@ int main(void)
 
 	setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin", 1);
 	setenv("LD_LIBRARY_PATH", "/usr/lib:/lib", 1);
+#ifdef FASTINIT_TIMPS_ENV
+	/* extra environment for the streamer, "NAME=value" (package option) */
+	putenv((char *)FASTINIT_TIMPS_ENV);
+#endif
 	mount("proc", "/proc", "proc", 0, NULL);
 	mount("sys", "/sys", "sysfs", 0, NULL);
 	mount("dev", "/dev", "devtmpfs", 0, NULL);
@@ -387,7 +391,31 @@ int main(void)
 	mkdir("/tmp", 01777);
 	mark("start");
 
+#ifdef FASTINIT_NORMAL_PATH
+	/*
+	 * Measurement build: no fast path, the normal boot starts the streamer
+	 * from the root file system. A child that keeps the initramfs logs when
+	 * the first JPEG is served (kernel log, kernel time).
+	 */
+	pid = 0;
+	if (fork() == 0) {
+		char b[64];
+		long t0 = now_ms();
+
+		lo_up();
+		while (now_ms() - t0 < 60000) {
+			if (snapshot_ready()) {
+				snprintf(b, sizeof(b), "fastinit: normal path, first JPEG\n");
+				msg(b);
+				_exit(0);
+			}
+			usleep(5000);
+		}
+		_exit(1);
+	}
+#else
 	pid = fast_path();
+#endif
 
 	mkdir("/newroot", 0755);
 	if (mount("/dev/mtdblock4", "/newroot", "squashfs", MS_RDONLY, NULL)) {

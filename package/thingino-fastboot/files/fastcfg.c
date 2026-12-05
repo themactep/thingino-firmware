@@ -44,8 +44,10 @@ static int fast_is_mtd5(void)
 
 	if (!f)
 		return 0;
+	/* mtd5 must be "fast" and hold the snapshot block */
 	while (fgets(line, sizeof(line), f))
-		if (!strncmp(line, "mtd5:", 5) && strstr(line, "\"fast\""))
+		if (!strncmp(line, "mtd5:", 5) && strstr(line, "\"fast\"") &&
+		    strtoul(line + 5, NULL, 16) >= FASTCFG_OFFS + FASTCFG_SIZE)
 			ok = 1;
 	fclose(f);
 	return ok;

@@ -1,0 +1,33 @@
+audio: oss2: list the device before /dev/dsp appears
+
+xb_snd_probe() created the device node (register_sound_special) and only
+then added the device to ddata_head, which every file operation searches.
+An open() in between failed with "no device has minor 3". A streamer that
+opens /dev/dsp as soon as it exists (fast boot, the audio module loading
+next to it) hit this window: on an ABUS PPIC90520 (T30) audio stayed off
+in 2 of 24 cold starts. Add the device to the list first and remove it
+again if the registration fails. The oss2 directories of c100, t10, t20,
+t21 and t30 are links to the t31 one, so this covers all of them.
+
+--- a/common/audio/t31/oss2/xb_snd_card.c	2026-12-05 16:57:41.412362388 +0100
++++ b/common/audio/t31/oss2/xb_snd_card.c	2026-12-05 16:57:41.435147703 +0100
+@@ -287,13 +287,17 @@
+ 			snd_error_print("SOUND ERROR:Snd device register error.\n");
+ 			return ret;
+ 		}
+-		/* register device */
++		/*
++		 * register device: the fops look the device up in ddata_head, and
++		 * the node can be opened as soon as it exists, so list it first
++		 */
++		list_add(&ddata->list, &ddata_head);
+ 		ret = register_sound_special(&xb_snd_fops, ddata->minor);
+ 		if (ret != ddata->minor) {
++			list_del(&ddata->list);
+ 			snd_error_print("SOUND ERROR: register sound device error! minor = %d\n", ddata->minor);
+ 			return ret;
+ 		}
+-		list_add(&ddata->list, &ddata_head);
+ 	}
+ 
+ 	return 0;
