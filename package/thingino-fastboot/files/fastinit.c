@@ -29,6 +29,43 @@
 
 #include "fastcfg.h"
 
+#ifdef FASTINIT_DEBUG
+#include <termios.h>
+
+/*
+ * Debug build: a text line on the companion MCU link (UART0, 115200 8N1)
+ * with the kernel uptime. The XR871 logs text outside its frames with its
+ * own clock, which also counts from the T30 power-on.
+ */
+static void mark(const char *what)
+{
+	struct termios t;
+	struct timespec ts;
+	char b[96];
+	int fd = open("/dev/ttyS0", O_WRONLY | O_NOCTTY);
+
+	if (fd < 0)
+		return;
+	if (!tcgetattr(fd, &t)) {
+		cfmakeraw(&t);
+		cfsetispeed(&t, B115200);
+		cfsetospeed(&t, B115200);
+		tcsetattr(fd, TCSANOW, &t);
+	}
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	snprintf(b, sizeof(b), "\nfastinit %s k=%ld.%03ld\n", what,
+		 (long)ts.tv_sec, ts.tv_nsec / 1000000L);
+	(void)write(fd, b, strlen(b));
+	tcdrain(fd);
+	close(fd);
+}
+#else
+static inline void mark(const char *what)
+{
+	(void)what;
+}
+#endif
+
 static void msg(const char *s)
 {
 	int fd = open("/dev/kmsg", O_WRONLY);
@@ -89,7 +126,7 @@ static void load_list(const char *list)
 			*args++ = 0;
 		while (*args == ' ' || *args == '\t')
 			args++;
-		snprintf(path, sizeof(path), "/lib/modules/%s.ko", p);
+		snprintf(path, sizeof(path), "/lib/modules/%.140s.ko", p);
 		if (load_module(path, args)) {
 			msg("fastinit: load failed: ");
 			msg(path);
@@ -234,6 +271,16 @@ static pid_t spawn(char *const argv[])
 			if (fd > 2)
 				close(fd);
 		}
+#ifdef FASTINIT_DEBUG
+		/* debug build: the streamer's log lines get kernel timestamps */
+		fd = open("/dev/kmsg", O_WRONLY);
+		if (fd >= 0) {
+			dup2(fd, 1);
+			dup2(fd, 2);
+			if (fd > 2)
+				close(fd);
+		}
+#endif
 		setsid();
 		execv(argv[0], argv);
 		_exit(127);
@@ -254,12 +301,18 @@ int main(void)
 	mount("dev", "/dev", "devtmpfs", 0, NULL);
 	mkdir("/run", 0755);
 	mkdir("/tmp", 01777);
+	mark("start");
 
 	/* the same lists S11modules loads later (it finds them loaded) */
 	load_list("/etc/modules.d/20-isp");
 	load_list("/etc/modules.d/30-sensor");
+	mark("modules");
 
-	/* audio codec power-up takes ~0.7 s: in a child, timps opens the AI late */
+	/*
+	 * Audio codec power-up takes ~1 s: in a child, after the video
+	 * modules (started first it holds their loading back by that long;
+	 * timps waits for /dev/dsp).
+	 */
 	if (fork() == 0) {
 		load_list("/etc/modules.d/40-audio");
 		_exit(0);
@@ -267,6 +320,7 @@ int main(void)
 
 	fastcfg_load();
 	pid = spawn(timps);
+	mark("timpsd");
 	snprintf(buf, sizeof(buf), "fastinit: timpsd pid %d\n", (int)pid);
 	msg(buf);
 	snprintf(buf, sizeof(buf), "%d\n", (int)pid);
@@ -294,9 +348,10 @@ int main(void)
 				snprintf(buf, sizeof(buf), "fastinit: first JPEG after %ld ms\n",
 					 now_ms() - t0);
 				msg(buf);
+				mark("jpeg");
 				break;
 			}
-			usleep(30000);
+			usleep(5000);
 		}
 	}
 

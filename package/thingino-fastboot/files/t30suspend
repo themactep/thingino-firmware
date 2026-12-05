@@ -1,0 +1,17 @@
+#!/bin/sh
+# t30suspend (thingino-fastboot, experimental): suspend-to-RAM until the wake
+# GPIO (t30wake) fires. For measurements only: the streamer keeps the ISP
+# running, so stop it first ("t30suspend -s").
+[ -w /sys/power/state ] || { echo "no suspend support in this kernel" >&2; exit 1; }
+grep -q mem /sys/power/state || { echo "suspend-to-RAM not offered" >&2; exit 1; }
+if [ "$1" = "-s" ]; then
+	/etc/init.d/S95timps stop
+fi
+grep -q '^t30wake ' /proc/modules || echo "warning: t30wake not loaded, no wake source" >&2
+sync
+echo "suspend at $(cut -d' ' -f1 /proc/uptime)" > /dev/kmsg
+echo mem > /sys/power/state
+rc=$?
+echo "resumed at $(cut -d' ' -f1 /proc/uptime) rc=$rc" > /dev/kmsg
+[ "$1" = "-s" ] && /etc/init.d/S95timps start
+exit $rc
