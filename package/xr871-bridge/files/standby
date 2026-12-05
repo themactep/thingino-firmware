@@ -58,6 +58,8 @@ m=$(cat "$MOTION" 2>/dev/null | tr -dc 0-9)
 if [ $((now - last)) -ge $((idle * 60)) ]; then
 	logger -t xr871-standby "idle for ${idle} min, T30 goes to standby"
 	rm -f "$LAST"
+	# fast boot: the config snapshot the initramfs reads at the next wake
+	[ -x /usr/sbin/fastcfg ] && /usr/sbin/fastcfg save >/dev/null 2>&1
 	xr871d -c sleep
 fi
 exit 0

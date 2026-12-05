@@ -238,12 +238,19 @@ THINGINO_UBOOT_VERSION_RAW := $(if $(THINGINO_UBOOT_VERSION_RAW),$(THINGINO_UBOO
 THINGINO_UBOOT_VERSION_TAG := $(if $(filter 2026_07,$(THINGINO_UBOOT_VERSION_RAW)),2026-07,$(if $(filter 2013_07,$(THINGINO_UBOOT_VERSION_RAW)),2013-07,$(if $(filter CUSTOM_FORK,$(THINGINO_UBOOT_VERSION_RAW)),custom-fork,$(shell echo "$(THINGINO_UBOOT_VERSION_RAW)" | tr 'A-Z' 'a-z' | tr '_' '-'))))
 THINGINO_UBOOT_FRAGMENT_FILE := configs/fragments/uboot/v$(THINGINO_UBOOT_VERSION_TAG).fragment
 
+# Fast boot (package/thingino-fastboot): falcon SPL in a 320K boot partition,
+# fixed kernel/rootfs sizes and a "fast" partition (initramfs + config
+# snapshot) between rootfs and data. Read early, like the U-Boot version.
+THINGINO_FASTBOOT := $(if $(CAMERA_CONFIG_REAL),$(if $(shell grep -h '^BR2_PACKAGE_THINGINO_FASTBOOT=y' $(EARLY_TOOLCHAIN_INPUT_FILES) 2>/dev/null),y))
+fastboot_cfg = $(or $(strip $(shell grep -h '^BR2_PACKAGE_THINGINO_FASTBOOT_$(1)=' $(EARLY_TOOLCHAIN_INPUT_FILES) 2>/dev/null | tail -1 | cut -d= -f2-)),$(2))
+export THINGINO_FASTBOOT
+
 # Default U-Boot binary name per version; xiaomi/t31lc boards don't build the lzo variant
 # Deferred (=) so it evaluates after thingino.mk sets UBOOT_BOARDNAME
 ifeq ($(THINGINO_UBOOT_VERSION_TAG),2013-07)
 UBOOT_BIN_NAME = $(if $(filter isvp_t31_xiaomi% isvp_t31lc%,$(UBOOT_BOARDNAME)),u-boot-with-spl.bin,u-boot-lzo-with-spl.bin)
 else
-UBOOT_BIN_NAME = $(if $(filter custom-fork,$(THINGINO_UBOOT_VERSION_TAG)),u-boot-lzo-with-spl.bin,u-boot-with-spl-lzma.bin)
+UBOOT_BIN_NAME = $(if $(filter custom-fork,$(THINGINO_UBOOT_VERSION_TAG)),$(if $(THINGINO_FASTBOOT),u-boot-with-tpl-lzma.bin,u-boot-lzo-with-spl.bin),u-boot-with-spl-lzma.bin)
 endif
 # loaduenv must run AFTER autoupdate: a full autoupdate erases the whole chip
 # (env partition included) and resets, so an env imported before flashing would
@@ -396,7 +403,8 @@ FLASH_SIZE_HEX := $(shell printf '0x%x' $(FLASH_SIZE))
 # aperto: the 2026.07 U-Boot (xburst2 only) keeps the 320K boot partition
 # (env at 0x50000, configs/uboot/layout/sfcnor-320k.config); everything else
 # uses ciao's 192K layout (env at 0x30000).
-U_BOOT_SIZE_KB := $(if $(filter 2026-07,$(THINGINO_UBOOT_VERSION_TAG)),320,192)
+# Fast boot uses the same 320K layout (its Zeratul tag sits at 0x40000).
+U_BOOT_SIZE_KB := $(if $(filter 2026-07,$(THINGINO_UBOOT_VERSION_TAG))$(THINGINO_FASTBOOT),320,192)
 UB_ENV_SIZE_KB := 64
 BACKUP_SIZE_KB := 64
 
@@ -415,7 +423,11 @@ UB_ENV_SIZE := 0x10000
 endif
 
 UB_ENV_BIN := $(OUTPUT_DIR)/images/u-boot-env.bin
-KERNEL_BIN := $(OUTPUT_DIR)/images/uImage
+KERNEL_BIN := $(OUTPUT_DIR)/images/$(if $(THINGINO_FASTBOOT),uImage.lzo,uImage)
+# fast boot: the SPL's ramdisk and the Zeratul tag
+FAST_BIN := $(OUTPUT_DIR)/images/fast.bin
+ZRT_TAG_BIN := $(OUTPUT_DIR)/images/zrt-tag.bin
+ZRT_TAG_OFFSET := 262144
 ROOTFS_BIN := $(OUTPUT_DIR)/images/rootfs.squashfs
 DATA_BIN := $(OUTPUT_DIR)/images/data.jffs2
 
@@ -443,19 +455,31 @@ DATA_BIN_SIZE_ALIGNED = $(shell echo $$((($(DATA_BIN_SIZE) + $(ALIGN_BLOCK) - 1)
 U_BOOT_PARTITION_SIZE := $(shell echo $$(($(U_BOOT_SIZE_KB) * 1024)))
 UB_ENV_PARTITION_SIZE := $(shell echo $$(($(UB_ENV_SIZE_KB) * 1024)))
 BACKUP_PARTITION_SIZE := $(shell echo $$(($(BACKUP_SIZE_KB) * 1024)))
+ifeq ($(THINGINO_FASTBOOT),y)
+KERNEL_PARTITION_SIZE := $(shell echo $$(($(call fastboot_cfg,KERNEL_KB,2048) * 1024)))
+ROOTFS_PARTITION_SIZE := $(shell echo $$(($(call fastboot_cfg,ROOTFS_KB,4096) * 1024)))
+FAST_PARTITION_SIZE := $(shell echo $$(($(call fastboot_cfg,FAST_KB,2048) * 1024)))
+else
 KERNEL_PARTITION_SIZE := 1638400  # 1600KB universal (aligned max kernel: 1581008B)
 ROOTFS_PARTITION_SIZE = $(ROOTFS_BIN_SIZE_ALIGNED)
+FAST_PARTITION_SIZE := 0
+endif
 
 export U_BOOT_PARTITION_SIZE
 export UB_ENV_PARTITION_SIZE
 export BACKUP_PARTITION_SIZE
 export KERNEL_PARTITION_SIZE
+export FAST_PARTITION_SIZE
 export ALIGN_BLOCK
 
 # Partition sizes in KB for mtdparts
 KERNEL_SIZE_KB  = $(shell echo $$(($(KERNEL_PARTITION_SIZE) / 1024)))
 ROOTFS_SIZE_KB  = $(shell echo $$(($(ROOTFS_PARTITION_SIZE) / 1024)))
-DATA_SIZE_KB  = $(shell echo $$(($(FLASH_SIZE_KB) - $(ROOTFS_OFFSET) / 1024 - $(ROOTFS_SIZE_KB))))
+FAST_SIZE_KB  = $(shell echo $$(($(FAST_PARTITION_SIZE) / 1024)))
+DATA_SIZE_KB  = $(shell echo $$(($(FLASH_SIZE_KB) - $(DATA_OFFSET) / 1024)))
+# mtdparts entry of the fast partition, with its comma (empty without fast boot)
+fastboot_comma := ,
+MTDPARTS_FAST = $(if $(THINGINO_FASTBOOT),$(FAST_SIZE_KB)k(fast)$(fastboot_comma))
 
 # dynamic partitions
 DATA_PARTITION_SIZE = $(shell echo $$(($(FLASH_SIZE) - $(DATA_OFFSET))))
@@ -475,13 +499,15 @@ UB_ENV_OFFSET = $(shell echo $$(($(U_BOOT_OFFSET) + $(U_BOOT_PARTITION_SIZE))))
 BACKUP_OFFSET = $(shell echo $$(($(UB_ENV_OFFSET) + $(UB_ENV_PARTITION_SIZE))))
 KERNEL_OFFSET = $(shell echo $$(($(BACKUP_OFFSET) + $(BACKUP_PARTITION_SIZE))))
 ROOTFS_OFFSET = $(shell echo $$(($(KERNEL_OFFSET) + $(KERNEL_PARTITION_SIZE))))
-DATA_OFFSET = $(shell echo $$(($(ROOTFS_OFFSET) + $(ROOTFS_PARTITION_SIZE))))
+FAST_OFFSET = $(shell echo $$(($(ROOTFS_OFFSET) + $(ROOTFS_PARTITION_SIZE))))
+DATA_OFFSET = $(shell echo $$(($(FAST_OFFSET) + $(FAST_PARTITION_SIZE))))
 else
 U_BOOT_OFFSET :=
 UB_ENV_OFFSET :=
 BACKUP_OFFSET :=
 KERNEL_OFFSET :=
 ROOTFS_OFFSET :=
+FAST_OFFSET :=
 DATA_OFFSET :=
 endif
 export FLASH_SIZE_MB

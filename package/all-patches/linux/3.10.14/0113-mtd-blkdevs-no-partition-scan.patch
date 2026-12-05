@@ -1,0 +1,20 @@
+mtd: blkdevs: no partition scan on mtdblock devices
+
+MTD partitions come from mtdparts or the flash driver, never from a
+partition table on an mtdblock device. The scan reads the first sectors
+of every mtdblock at boot (~8-10 ms on a T30 with 8 partitions). Set
+GENHD_FL_NO_PART_SCAN; other block devices (SD cards) keep their scan.
+
+--- a/drivers/mtd/mtd_blkdevs.c	2026-12-05 12:57:15.144014901 +0100
++++ b/drivers/mtd/mtd_blkdevs.c	2026-12-05 12:57:15.146142176 +0100
+@@ -433,6 +433,10 @@
+ 	if (new->readonly)
+ 		set_disk_ro(gd, 1);
+ 
++	/* MTD partitions come from mtdparts/the driver, never from a table on
++	 * the block device: skip the scan, which reads every mtdblock */
++	gd->flags |= GENHD_FL_NO_PART_SCAN;
++
+ 	add_disk(gd);
+ 
+ 	if (new->disk_attributes) {
