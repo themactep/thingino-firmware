@@ -130,6 +130,8 @@ def load(path, seen):
     seen.add(path)
     s = open(path).read()
     for inc in re.findall(r'^\s*#include\s+"([^"]+)"', s, re.M):
+        if inc.endswith("-thingino-board.dtsi"):  # this script's own output
+            continue
         s += "\n" + load(os.path.join(os.path.dirname(path), inc), seen)
     return s
 
