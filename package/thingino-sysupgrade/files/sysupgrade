@@ -26,6 +26,68 @@ release_prefix_for_branch() {
 	esac
 }
 
+# Print BUILD_CHANNEL from os-release ("master" or "firmware"), or
+# nothing when the image predates the stamp. OS_RELEASE_FILE is for tests.
+build_channel() {
+	local os_release
+	os_release="${OS_RELEASE_FILE:-/etc/os-release}"
+	sed -n 's/^BUILD_CHANNEL=//p' "$os_release" | head -n 1 | tr -d '"'
+}
+
+# Print the release series the running image belongs to. The build-time
+# channel wins; pre-stamp images fall back to the branch in BUILD_ID.
+release_channel() {
+	local channel branch os_release
+	os_release="${OS_RELEASE_FILE:-/etc/os-release}"
+	channel=$(build_channel)
+	case "$channel" in
+		master | firmware)
+			echo "$channel"
+			return 0
+			;;
+		"") ;;
+		*) return 0 ;;
+	esac
+	branch=$(sed -n 's/^BUILD_ID="\(.*\)+[0-9a-f]\{7\},.*/\1/p' "$os_release" | head -n 1)
+	case "$branch" in
+		"" | *[!A-Za-z0-9._/-]*) return 0 ;;
+	esac
+	echo "$branch"
+}
+
+# Only the master nightly series is published as prereleases, so /latest
+# skips it. Every other series resolves through the stable channel.
+release_series() {
+	case "$(release_channel)" in
+		master) echo master ;;
+		*) echo firmware ;;
+	esac
+}
+
+# Print the newest release tag of <prefix> carrying both the image and
+# its checksum for <profile>. One API call; the asset list skips empty,
+# failed, still-building and per-profile-incomplete releases.
+latest_release_tag() {
+	local prefix profile
+	prefix="$1"
+	profile="$2"
+	[ -n "$prefix" ] || return 1
+	case "$prefix" in
+		*[!A-Za-z0-9._/-]*) return 1 ;;
+	esac
+	case "$profile" in
+		"" | *[!A-Za-z0-9._-]*) return 1 ;;
+	esac
+	prefix=$(printf '%s' "$prefix" | sed 's/\./\\./g')
+	profile=$(printf '%s' "$profile" | sed 's/\./\\./g')
+	curl -fsS --tls-max 1.2 --max-time 30 \
+		"$GITHUB_API_URL/repos/themactep/thingino-firmware/releases?per_page=100" |
+		sed -n \
+			-e "s#.*/releases/download/\($prefix-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\)/thingino-$profile\.bin\".*#\1 bin#p" \
+			-e "s#.*/releases/download/\($prefix-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\)/thingino-$profile\.bin\.sha256sum\".*#\1 sha256sum#p" |
+		awk '$2 == "bin" { has_bin[$1] = 1 } $2 == "sha256sum" { has_sum[$1] = 1 } !seen[$1] { seen[$1] = 1; order[++n] = $1 } END { for (i = 1; i <= n; i++) if (has_bin[order[i]] && has_sum[order[i]]) { print order[i]; exit } }'
+}
+
 workdir="/tmp/sysupgrade"
 stage1app="sysupgrade"
 stage2app="sysupgrade-stage2"
@@ -226,25 +288,6 @@ download() {
 	curl -fL# --url "$1" -o "$file" $3 || return 1
 }
 
-# Return the tag of the newest GitHub release named "<prefix>-*" that
-# contains the firmware image for the given profile.  /releases/latest only
-# resolves non-prerelease releases, but the master series is published as
-# prereleases, so its tag has to be looked up through the API.  Skipping
-# releases without the image also skips failed or still-running builds.
-latest_release_tag() {
-	local prefix profile url
-	prefix="$1"
-	profile="$2"
-	url=$(curl -sfL --tls-max 1.2 \
-		"$GITHUB_API_URL/repos/themactep/thingino-firmware/releases?per_page=100" |
-		sed -n 's/.*"browser_download_url": *"\([^"]*\)".*/\1/p' |
-		grep -E "/releases/download/$prefix-[0-9]{4}-[0-9]{2}-[0-9]{2}/thingino-$profile\.bin$" |
-		head -n 1)
-	[ -n "$url" ] || return 1
-	url="${url#*/download/}"
-	echo "${url%%/*}"
-}
-
 expand_bb() {
 	echo "set up $1"
 	ln -s "$workdir/busybox" "$workdir/$1"
@@ -297,23 +340,20 @@ handle_payload() {
 		profile="${profile%-4.4}"
 
 		gh_url="$GITHUB_URL/themactep/thingino-firmware/releases"
-		release_tag=""
 		if [ -n "$release_date" ]; then
-			release_tag="$RELEASE_PREFIX-$release_date"
+			gh_url="$gh_url/download/$RELEASE_PREFIX-$release_date"
 			echo "Requested release from $release_date"
-		elif [ "$RELEASE_PREFIX" = "firmware" ]; then
-			# The firmware series is marked as the latest non-prerelease.
-			:
-		else
-			release_tag=$(latest_release_tag "$RELEASE_PREFIX" "$profile") ||
-				die "Cannot find a $RELEASE_PREFIX release for branch $RELEASE_BRANCH"
-			echo "Using latest $RELEASE_BRANCH release: $release_tag"
-		fi
-
-		if [ -n "$release_tag" ]; then
-			gh_url="$gh_url/download/$release_tag"
-		else
+		elif [ "$RELEASE_PREFIX" = firmware ]; then
 			gh_url="$gh_url/latest/download"
+		else
+			release_tag=$(latest_release_tag "$RELEASE_PREFIX" "$profile")
+			if [ -n "$release_tag" ]; then
+				gh_url="$gh_url/download/$release_tag"
+				echo "Latest release of current channel: $release_tag"
+			else
+				gh_url="$gh_url/latest/download"
+				echo "No $RELEASE_PREFIX release with firmware assets, falling back to /latest"
+			fi
 		fi
 
 		bin_url="$gh_url/thingino-$profile.bin"
@@ -435,7 +475,7 @@ Where:
   -r      rootfs-only upgrade
   -b      bootloader-only upgrade
   -p      partial upgrade (rootfs + data + backup)
-  -d      release date (the latest available, if omitted)
+  -d      release date (latest of the build channel, if omitted)
   -t      target branch to download from (full upgrades only)
   <file>  full or partial upgrade from a local file
   <URL>   full or partial upgrade from a URL
@@ -537,8 +577,10 @@ shift "$((OPTIND - 1))"
 RELEASE_BRANCH="${target_branch:-$BRANCH}"
 if [ -n "$target_branch" ]; then
 	echo_c 112 "\nTarget branch: $RELEASE_BRANCH"
+	RELEASE_PREFIX=$(release_prefix_for_branch "$RELEASE_BRANCH")
+else
+	RELEASE_PREFIX=$(release_series)
 fi
-RELEASE_PREFIX=$(release_prefix_for_branch "$RELEASE_BRANCH")
 
 # When a positional argument is present and is not a URL, it is a local
 # file.  Override any default GitHub URL that a mode flag may have set
