@@ -62,21 +62,6 @@ Everything below keeps the vendor timing unless a camera profile sets it.
 
 The ABUS PPIC90520 profile uses all of them except the debug build.
 
-## Suspend-to-RAM (experimental)
-
-`BR2_PACKAGE_THINGINO_FASTBOOT_SUSPEND` builds the kernel with
-`CONFIG_SUSPEND` and the T30 sleep code (`pm.c`, never enabled by the
-vendor), the `t30wake` module (wake GPIO from
-`BR2_PACKAGE_THINGINO_FASTBOOT_WAKE_GPIO`, armed only around a suspend) and
-`t30suspend` (`-s` stops and restarts the streamer around it).
-
-It is meant for measuring first: whether the T30 suspends and resumes
-reliably (RAM contents intact over many cycles), the current in suspend,
-and the time from the wake edge to a picture. Not done yet: the streamer
-does not stop the ISP across a suspend by itself, and the companion MCU
-firmware must keep the T30 powered and pulse the wake line instead of
-switching the power. Off in every profile.
-
 ## Upgrades
 
 - Moving a camera to this layout needs one full image write (sysupgrade full

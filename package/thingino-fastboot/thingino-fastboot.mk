@@ -35,25 +35,7 @@ define THINGINO_FASTBOOT_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/fastcfg $(TARGET_DIR)/usr/sbin/fastcfg
 	$(INSTALL) -D -m 0755 $(@D)/S96fastcfg $(TARGET_DIR)/etc/init.d/S96fastcfg
 	$(INSTALL) -D -m 0755 $(@D)/S00fastroot $(TARGET_DIR)/etc/init.d/S00fastroot
-	$(THINGINO_FASTBOOT_INSTALL_SUSPEND)
 endef
-
-# Suspend-to-RAM (experimental): kernel sleep code, the t30wake module as
-# wake source and the t30suspend script
-ifeq ($(BR2_PACKAGE_THINGINO_FASTBOOT_SUSPEND),y)
-THINGINO_FASTBOOT_MODULE_SUBDIRS = t30wake
-THINGINO_FASTBOOT_WAKE_GPIO = $(call qstrip,$(BR2_PACKAGE_THINGINO_FASTBOOT_WAKE_GPIO))
-define THINGINO_FASTBOOT_INSTALL_SUSPEND
-	$(INSTALL) -D -m 0755 $(@D)/t30suspend $(TARGET_DIR)/usr/sbin/t30suspend
-	$(INSTALL) -d $(TARGET_DIR)/etc/modules.d
-	echo "t30wake wake_gpio=$(THINGINO_FASTBOOT_WAKE_GPIO)" > \
-		$(TARGET_DIR)/etc/modules.d/60-t30wake
-endef
-define THINGINO_FASTBOOT_LINUX_SUSPEND
-	$(call KCONFIG_ENABLE_OPT,CONFIG_SUSPEND)
-endef
-$(eval $(kernel-module))
-endif
 
 ifneq ($(call qstrip,$(BR2_PACKAGE_THINGINO_FASTBOOT_I2C0_KHZ)),0)
 define THINGINO_FASTBOOT_LINUX_I2C0
@@ -95,7 +77,6 @@ define THINGINO_FASTBOOT_LINUX_CONFIG_FIXUPS
 	$(call KCONFIG_ENABLE_OPT,CONFIG_BLK_DEV_INITRD)
 	$(call KCONFIG_SET_OPT,CONFIG_INITRAMFS_SOURCE,"")
 	$(THINGINO_FASTBOOT_LINUX_I2C0)
-	$(THINGINO_FASTBOOT_LINUX_SUSPEND)
 endef
 endif
 

@@ -63,25 +63,4 @@ config BR2_PACKAGE_THINGINO_FASTBOOT_DEBUG
 	  On cameras where ttyS0 is a companion MCU link, the MCU must ignore
 	  text outside its frames. Not for release images.
 
-config BR2_PACKAGE_THINGINO_FASTBOOT_SUSPEND
-	bool "Suspend-to-RAM (experimental)"
-	depends on BR2_LINUX_KERNEL
-	help
-	  Builds the kernel with CONFIG_SUSPEND and the T30 sleep code
-	  (arch/mips/xburst/soc-t30/common/pm.c, unused by the vendor), the
-	  t30wake module (a GPIO as wake source) and the t30suspend script.
-	  For measuring whether suspend and resume work on the board and
-	  what they cost: the streamer does not stop the ISP across a
-	  suspend yet, and the companion MCU firmware must keep the T30
-	  powered and pulse the wake GPIO instead. See README.md.
-
-config BR2_PACKAGE_THINGINO_FASTBOOT_WAKE_GPIO
-	int "Wake GPIO"
-	default -1
-	depends on BR2_PACKAGE_THINGINO_FASTBOOT_SUSPEND
-	help
-	  GPIO number the t30wake module uses as wake source (rising
-	  edge); -1 loads no wake source. ABUS PPIC90520: 77 (PC13, XR871
-	  ready line).
-
 endif
