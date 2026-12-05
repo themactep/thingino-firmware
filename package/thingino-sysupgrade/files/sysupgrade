@@ -455,9 +455,16 @@ handle_payload() {
 		if [ -n "$curl_range" ]; then
 			# curl range request - use -o to write directly
 			echo "Range: $curl_range"
-			if ! curl -fL# --url "$bin_url" -o "$fw_file" $curl_range; then
+			# fast layout: a server that ignores the range would send the
+			# whole image into RAM; refuse anything larger than the range
+			if ! curl -fL# --url "$bin_url" -o "$fw_file" $curl_range \
+				${fast_dl:+--max-filesize $fast_dl}; then
 				[ -n "$fast_dl" ] && start_streamer
 				die "Cannot download firmware from specified URL."
+			fi
+			if [ -n "$fast_dl" ] && [ "$(stat -c%s "$fw_file")" != "$fast_dl" ]; then
+				start_streamer
+				die "Download is not the requested range (does the server support HTTP ranges?)"
 			fi
 		else
 			if ! download "$bin_url" "$bin_file" ""; then
