@@ -1272,9 +1272,9 @@
 
 	memory {
 		device_type = "memory";
-		/* the top 64 MiB above the HDAL carve-out is free once U-Boot,
-		 * which relocates itself there, has handed over */
-		reg = <0x00 0x1800000 0x2000000 0xe000000 0x1c000000 0x4000000>;
+		/* HDAL's user library wants all of Linux below its carve-out,
+		 * so the carve-out sits at the top of DRAM */
+		reg = <0x00 0x1800000 0x2000000 0x12000000>;
 	};
 
 	reserved-memory {
@@ -1317,7 +1317,7 @@
 		#size-cells = <0x01>;
 
 		media {
-			reg = <0x10000000 0xc000000>;
+			reg = <0x14000000 0xc000000>;
 		};
 	};
 
