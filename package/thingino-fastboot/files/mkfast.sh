@@ -96,7 +96,9 @@ done
 for f in "$T"/usr/share/sensor/*; do
 	[ -f "$f" ] && add_file "/usr/share/sensor/${f##*/}" "$f" 644
 done
-[ -e "$T/etc/sensor" ] && echo "slink /etc/sensor /usr/share/sensor 777 0 0" >>"$L"
+# /etc/sensor is usually an absolute link, which -e cannot follow here
+{ [ -e "$T/etc/sensor" ] || [ -L "$T/etc/sensor" ]; } &&
+	echo "slink /etc/sensor /usr/share/sensor 777 0 0" >>"$L"
 f=$(resolve /usr/share/fonts/default.ttf) && add_file /usr/share/fonts/default.ttf "$f" 644
 for e in timps.conf TZ hostname passwd group; do
 	f=$(resolve "/etc/$e") && add_file "/etc/$e" "$f" 644
