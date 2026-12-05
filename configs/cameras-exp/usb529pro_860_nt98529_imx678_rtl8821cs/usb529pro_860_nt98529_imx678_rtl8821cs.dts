@@ -1284,9 +1284,9 @@
 
 		/* crash log (pstore): the top 1 MiB of the Linux block, just
 		 * under the HDAL carve-out; survives a reset, not a power cut */
-		ramoops@0ff00000 {
+		ramoops@13f00000 {
 			compatible = "ramoops";
-			reg = <0x0ff00000 0x100000>;
+			reg = <0x13f00000 0x100000>;
 			record-size = <0x20000>;
 			console-size = <0x40000>;
 			pmsg-size = <0x20000>;
