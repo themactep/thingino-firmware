@@ -8,7 +8,7 @@ config BR2_PACKAGE_THINGINO_FASTBOOT
 	  overlay are mounted, so the first picture is ready seconds earlier.
 
 	  Needs a U-Boot with the Zeratul loader (gtxaspec/u-boot
-	  ingenic-t-series, T30: the t30-zrt series), selected by the camera
+	  ingenic-t-series, T30: the t30-zrt-v2 series), selected by the camera
 	  profile. Changes the flash layout: boot 320K, kernel and rootfs
 	  with fixed sizes and a "fast" partition between rootfs and data
 	  (lzop initramfs + fastcfg config snapshot in its last 64 KiB).
@@ -40,10 +40,11 @@ config BR2_PACKAGE_THINGINO_FASTBOOT_CMDLINE
 	string "Extra kernel arguments"
 	default "quiet cca=3"
 	help
-	  Appended to the kernel command line in the tag. cca=3: the T30's
-	  Linux 3.10 inherits the KSEG0 cache mode of the boot loader, and
-	  the SPL runs write-through. A fixed lpj= skips the delay loop
-	  calibration (~0.25 s).
+	  Appended to the kernel command line in the tag. cca=3: Linux 3.10
+	  on the T30 keeps the KSEG0 cache mode the boot loader hands over
+	  unless cca= sets it at the end of setup_arch; keep it. A fixed lpj=
+	  skips the delay loop calibration (~0.25 s); pty.legacy_count=0
+	  skips the BSD ptys.
 
 config BR2_PACKAGE_THINGINO_FASTBOOT_I2C0_KHZ
 	int "Sensor I2C bus (I2C0) clock in kHz (0 = kernel default)"

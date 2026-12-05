@@ -1,0 +1,50 @@
+#!/bin/sh
+# Fast boot (thingino-fastboot): the timpsd that /fastinit started from the
+# initramfs keeps the initramfs as its root directory. Give it the real
+# system as early in rcS as possible, before its first hook runs:
+# - its /run files (token, lock) are copied into the real /run (files of the
+#   old initramfs cannot be bind-mounted);
+# - the real /run, /tmp, /var, /opt, /usr and the /usr-based /bin, /sbin,
+#   /lib, and /etc are bound over its own: hook scripts (daynight, motion),
+#   /tmp files, library loads and config writes see the real system;
+# - /mnt is made a shared mount first, so that an SD card mounted later
+#   also appears in its /mnt.
+
+fast_root_bind() {
+	local r="$1" f d
+	for f in "$r"/run/*; do
+		[ -f "$f" ] || continue
+		d="/run/${f##*/}"
+		[ -s "$d" ] || cp -p "$f" "$d"
+	done
+	mount --bind /run "$r/run"
+	for d in tmp var opt usr bin sbin lib; do
+		[ -d "/$d" ] || continue
+		mkdir -p "$r/$d" 2>/dev/null
+		mount --bind "/$d" "$r/$d"
+	done
+	mountpoint -q /mnt || mount --bind /mnt /mnt
+	mount --make-shared /mnt
+	mkdir -p "$r/mnt" 2>/dev/null
+	mount --bind /mnt "$r/mnt"
+	mount --bind /etc "$r/etc"
+}
+
+case "$1" in
+	start)
+		p=$(pidof timpsd)
+		p=${p%% *}
+		if [ -n "$p" ] && [ -d "/proc/$p/root/etc" ] &&
+			! [ "/proc/$p/root/etc" -ef /etc ]; then
+			fast_root_bind "/proc/$p/root" &&
+				echo "timpsd (fast path): bound to the real system"
+		fi
+		;;
+	stop | restart | reload)
+		;;
+	*)
+		echo "Usage: $0 {start}"
+		exit 1
+		;;
+esac
+exit 0

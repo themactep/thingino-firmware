@@ -131,6 +131,27 @@ static void load_list(const char *list)
 			msg("fastinit: load failed: ");
 			msg(path);
 			msg("\n");
+		} else {
+			/* the initramfs stays in RAM: drop what is no longer needed */
+			unlink(path);
+		}
+	}
+	fclose(f);
+}
+
+/* BUILD_ID= line of an os-release file into b, "" when missing */
+static void build_id(const char *path, char *b, size_t n)
+{
+	char line[160];
+	FILE *f = fopen(path, "r");
+
+	b[0] = 0;
+	if (!f)
+		return;
+	while (fgets(line, sizeof(line), f)) {
+		if (!strncmp(line, "BUILD_ID=", 9)) {
+			snprintf(b, n, "%s", line);
+			break;
 		}
 	}
 	fclose(f);
@@ -165,6 +186,7 @@ static void lo_up(void)
 static int snapshot_ready(void)
 {
 	static const char req[] = "GET /snapshot.jpg HTTP/1.0\r\n\r\n";
+	struct timeval tmo = { .tv_sec = 0, .tv_usec = 300000 };
 	struct sockaddr_in a;
 	char b[16];
 	int s, n, ok = 0;
@@ -172,6 +194,9 @@ static int snapshot_ready(void)
 	s = socket(AF_INET, SOCK_STREAM, 0);
 	if (s < 0)
 		return 0;
+	/* a streamer that accepted but does not answer must not hold the boot */
+	setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tmo, sizeof(tmo));
+	setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tmo, sizeof(tmo));
 	memset(&a, 0, sizeof(a));
 	a.sin_family = AF_INET;
 	a.sin_port = htons(8880);
@@ -288,20 +313,11 @@ static pid_t spawn(char *const argv[])
 	return pid;
 }
 
-int main(void)
+static pid_t fast_path(void)
 {
 	static char *timps[] = { "/usr/bin/timpsd", "-c", "/etc/timps.conf", NULL };
 	char buf[64];
 	pid_t pid;
-
-	setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin", 1);
-	setenv("LD_LIBRARY_PATH", "/usr/lib:/lib", 1);
-	mount("proc", "/proc", "proc", 0, NULL);
-	mount("sys", "/sys", "sysfs", 0, NULL);
-	mount("dev", "/dev", "devtmpfs", 0, NULL);
-	mkdir("/run", 0755);
-	mkdir("/tmp", 01777);
-	mark("start");
 
 	/* the same lists S11modules loads later (it finds them loaded) */
 	load_list("/etc/modules.d/20-isp");
@@ -354,6 +370,24 @@ int main(void)
 			usleep(5000);
 		}
 	}
+	return pid;
+}
+
+int main(void)
+{
+	char id_fast[160], id_root[160];
+	pid_t pid;
+
+	setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin", 1);
+	setenv("LD_LIBRARY_PATH", "/usr/lib:/lib", 1);
+	mount("proc", "/proc", "proc", 0, NULL);
+	mount("sys", "/sys", "sysfs", 0, NULL);
+	mount("dev", "/dev", "devtmpfs", 0, NULL);
+	mkdir("/run", 0755);
+	mkdir("/tmp", 01777);
+	mark("start");
+
+	pid = fast_path();
 
 	mkdir("/newroot", 0755);
 	if (mount("/dev/mtdblock4", "/newroot", "squashfs", MS_RDONLY, NULL)) {
@@ -361,6 +395,21 @@ int main(void)
 		for (;;)
 			pause();
 	}
+	/*
+	 * The fast path belongs to the build of the root file system. After an
+	 * upgrade cut between the rootfs and the fast partition they differ:
+	 * stop the streamer started from the initramfs, the normal boot starts
+	 * the one of the root file system. (Checked here, where the root is
+	 * mounted anyway: mounting it first would delay the picture ~50 ms.)
+	 */
+	build_id("/etc/os-release", id_fast, sizeof(id_fast));
+	build_id("/newroot/usr/lib/os-release", id_root, sizeof(id_root));
+	if (pid > 0 && (!id_fast[0] || strcmp(id_fast, id_root))) {
+		msg("fastinit: initramfs and root file system differ, normal boot\n");
+		kill(pid, SIGTERM);
+		unlink("/run/timpsd.fast.pid");
+	}
+
 	/*
 	 * timpsd keeps the initramfs as its root: leave /proc, /sys and /dev
 	 * mounted here, and give the new root its own devtmpfs instance.

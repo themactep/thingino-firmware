@@ -34,6 +34,7 @@ endef
 define THINGINO_FASTBOOT_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/fastcfg $(TARGET_DIR)/usr/sbin/fastcfg
 	$(INSTALL) -D -m 0755 $(@D)/S96fastcfg $(TARGET_DIR)/etc/init.d/S96fastcfg
+	$(INSTALL) -D -m 0755 $(@D)/S00fastroot $(TARGET_DIR)/etc/init.d/S00fastroot
 	$(THINGINO_FASTBOOT_INSTALL_SUSPEND)
 endef
 

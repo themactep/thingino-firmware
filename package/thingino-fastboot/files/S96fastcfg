@@ -1,22 +1,20 @@
 #!/bin/sh
-# Fast boot (thingino-fastboot): the timpsd that /fastinit started from the
-# initramfs keeps the initramfs as its root directory, so its own config
-# writes (/control "persist") would land in RAM, and its config came from a
-# snapshot.
-# - Bind the real /etc over its /etc: writes go to the overlay again.
-# - Refresh the snapshot fastinit reads at the next boot (written only when
-#   it differs; /usr/libexec/xr871/standby also saves before the T30 sleeps).
+# Fast boot (thingino-fastboot): refresh the config snapshot fastinit reads
+# at the next boot (written only when it differs; /usr/libexec/xr871/standby
+# also saves before the T30 sleeps). When it differed, the fast timpsd ran
+# with an old config (first boot, power cut before a save): restart the
+# streamer with the real one. S00fastroot gave that timpsd the real system.
 
 case "$1" in
 	start)
-		p=$(pidof timpsd)
-		p=${p%% *}
-		if [ -n "$p" ] && [ -d "/proc/$p/root/etc" ] &&
-			! [ "/proc/$p/root/etc" -ef /etc ]; then
-			mount --bind /etc "/proc/$p/root/etc" &&
-				echo "timpsd (fast path): /etc bound to the overlay"
+		[ -x /usr/sbin/fastcfg ] || exit 0
+		/usr/sbin/fastcfg save
+		# 3: the snapshot was out of date
+		if [ $? -eq 3 ] && [ -f /run/timpsd.fast.pid ] &&
+			pidof timpsd >/dev/null; then
+			echo "timpsd (fast path): config snapshot was out of date, restarting"
+			/etc/init.d/S95timps restart
 		fi
-		[ -x /usr/sbin/fastcfg ] && /usr/sbin/fastcfg save
 		;;
 	stop | restart | reload)
 		;;

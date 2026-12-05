@@ -8,6 +8,7 @@
  * partition; fastinit reads it back (fastcfg_load, shared via fastcfg.h).
  *
  *   fastcfg save    write the snapshot when it differs from the stored one
+ *                   (exit 0: unchanged, 3: written, 1: error)
  *   fastcfg show    print the stored entries (path, mode, size)
  *
  * Layout (mtd "fast", offset FASTCFG_OFFS, one 64 KiB block):
@@ -224,7 +225,7 @@ static int cmd_save(void)
 		char *d = read_file(paths[i], &len, &mode);
 
 		if (!d)
-			continue;	/* timps creates a missing pair at start */
+			continue;	/* S95timps creates a missing pair (ensure_tls_certs) */
 		if (add(paths[i], d, len, mode)) {
 			free(d);
 			goto big;
@@ -253,7 +254,7 @@ static int cmd_save(void)
 		return 1;
 	}
 	printf("fastcfg: snapshot written (%u bytes)\n", (unsigned)used);
-	return 0;
+	return 3;
 big:
 	fprintf(stderr, "fastcfg: files do not fit into %u bytes\n", FASTCFG_SIZE);
 	return 1;
