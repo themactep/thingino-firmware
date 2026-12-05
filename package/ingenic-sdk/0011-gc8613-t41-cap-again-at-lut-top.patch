@@ -1,0 +1,150 @@
+From 684c8cd94db91ef2b35d2982bdf63459917e95c1 Mon Sep 17 00:00:00 2001
+From: brandonbrewmaster <62257357+brandonbrewmaster@users.noreply.github.com>
+Date: Thu, 3 Dec 2026 18:40:54 -0600
+Subject: [PATCH] ingenic-sdk: gc8613 t41: cap analog gain at the top LUT step
+
+sensor_attr.max_again is 393216 (6.0 log2, 64x) for the 25fps and 30fps
+modes and as the struct default (inherited by the 20fps mode), but the
+GC8613 again LUTs have no row with that value: they step from 382780
+(57.3x) straight to 399272 (68.2x).
+
+sensor_alloc_again() and sensor_alloc_again_20() only stop at the top
+through the "lut->gain == max_again" branch. With no row equal to
+max_again, any ISP request above 382780 walks past the last row the
+loop may visit, falls out of the while loop, and returns 0 without
+setting *sensor_again. The ISP then believes the analog gain is 1x
+while the sensor keeps a stale gain index.
+
+On a Noorio T120 (T41NQ, GC8613, boot mode 0) this shows up as AE
+hunting in dark scenes only: once AE needs near-maximum gain, total
+gain collapses to the same floor value (raptor get-exposure:
+total_gain 1024, ev 7500, ae_luma 1-2) roughly every 1-2 s and ramps
+back up, so the image visibly flickers. Bright and IR-lit scenes need
+far less gain and are unaffected. Swapping the stock IQ for the SDK
+gc8613.bin only changes the flicker rhythm, and 60Hz anti-flicker,
+ric and ISP overflow were ruled out. gc4023 (Noorio T110) does not
+have this problem because its LUT ends exactly at max_again 393216.
+
+Set max_again to 382780 wherever it was 393216 so the equality branch
+can fire, and make both alloc functions clamp to the last valid step
+instead of returning 0 if a request ever falls through again. The
+15fps mode already uses 399272, which matches its LUT top, and is
+left as is.
+---
+ 3.10.14/sensor-src/t41/gc8613.c | 16 +++++++++++-----
+ 4.4.94/sensor-src/t41/gc8613.c  | 16 +++++++++++-----
+ 2 files changed, 22 insertions(+), 10 deletions(-)
+
+diff --git a/3.10.14/sensor-src/t41/gc8613.c b/3.10.14/sensor-src/t41/gc8613.c
+index 4f2122c..7a90250 100644
+--- a/3.10.14/sensor-src/t41/gc8613.c
++++ b/3.10.14/sensor-src/t41/gc8613.c
+@@ -171,7 +171,10 @@ unsigned int sensor_alloc_again(unsigned int isp_gain, unsigned char shift, unsi
+ 		lut++;
+ 	}
+ 
+-	return 0;
++	/* Request above the highest step <= max_again: clamp to that step
++	 * instead of reporting 0 (1x) and leaving the sensor gain unset. */
++	*sensor_again = (lut - 1)->index;
++	return (lut - 1)->gain;
+ }
+ 
+ unsigned int sensor_alloc_again_20(unsigned int isp_gain, unsigned char shift, unsigned int *sensor_again) {
+@@ -193,7 +196,10 @@ unsigned int sensor_alloc_again_20(unsigned int isp_gain, unsigned char shift, u
+ 		lut++;
+ 	}
+ 
+-	return 0;
++	/* Request above the highest step <= max_again: clamp to that step
++	 * instead of reporting 0 (1x) and leaving the sensor gain unset. */
++	*sensor_again = (lut - 1)->index;
++	return (lut - 1)->gain;
+ }
+ 
+ unsigned int sensor_alloc_dgain(unsigned int isp_gain, unsigned char shift, unsigned int *sensor_dgain) {
+@@ -266,7 +272,7 @@ struct tx_isp_sensor_attribute sensor_attr = {
+ 	.dbus_type = TX_SENSOR_DATA_INTERFACE_MIPI,
+ 	.data_type = TX_SENSOR_DATA_TYPE_LINEAR,
+ 	.cbus_device = SENSOR_I2C_ADDRESS,
+-	.max_again = 393216,
++	.max_again = 382780, /* top LUT step (57.3x); 393216 has no LUT row */
+ 	.max_dgain = 0,
+ 	.expo_fs = 1,
+ 	.min_integration_time = 1,
+@@ -1314,7 +1320,7 @@ static int sensor_attr_check(struct tx_isp_subdev *sd) {
+ 			sensor_attr.max_integration_time = 2250 - 8;
+ 			sensor_attr.again = 0;
+ 			sensor_attr.integration_time = 0x10;
+-			sensor_attr.max_again = 393216,
++			sensor_attr.max_again = 382780, /* top LUT step (57.3x); 393216 has no LUT row */
+ 				sensor_attr.sensor_ctrl.alloc_again = sensor_alloc_again;
+ 			break;
+ 		case 1:
+@@ -1330,7 +1336,7 @@ static int sensor_attr_check(struct tx_isp_subdev *sd) {
+ 			sensor_attr.max_integration_time = 2250 - 8;
+ 			sensor_attr.again = 0;
+ 			sensor_attr.integration_time = 0x10;
+-			sensor_attr.max_again = 393216,
++			sensor_attr.max_again = 382780, /* top LUT step (57.3x); 393216 has no LUT row */
+ 				sensor_attr.sensor_ctrl.alloc_again = sensor_alloc_again;
+ 			break;
+ 		case 2:
+diff --git a/4.4.94/sensor-src/t41/gc8613.c b/4.4.94/sensor-src/t41/gc8613.c
+index 32670a2..4f49db5 100644
+--- a/4.4.94/sensor-src/t41/gc8613.c
++++ b/4.4.94/sensor-src/t41/gc8613.c
+@@ -161,7 +161,10 @@ unsigned int sensor_alloc_again(unsigned int isp_gain, unsigned char shift, unsi
+ 		lut++;
+ 	}
+ 
+-	return 0;
++	/* Request above the highest step <= max_again: clamp to that step
++	 * instead of reporting 0 (1x) and leaving the sensor gain unset. */
++	*sensor_again = (lut - 1)->index;
++	return (lut - 1)->gain;
+ }
+ 
+ unsigned int sensor_alloc_again_20(unsigned int isp_gain, unsigned char shift, unsigned int *sensor_again) {
+@@ -183,7 +186,10 @@ unsigned int sensor_alloc_again_20(unsigned int isp_gain, unsigned char shift, u
+ 		lut++;
+ 	}
+ 
+-	return 0;
++	/* Request above the highest step <= max_again: clamp to that step
++	 * instead of reporting 0 (1x) and leaving the sensor gain unset. */
++	*sensor_again = (lut - 1)->index;
++	return (lut - 1)->gain;
+ }
+ 
+ unsigned int sensor_alloc_dgain(unsigned int isp_gain, unsigned char shift, unsigned int *sensor_dgain) {
+@@ -256,7 +262,7 @@ struct tx_isp_sensor_attribute sensor_attr = {
+ 	.dbus_type = TX_SENSOR_DATA_INTERFACE_MIPI,
+ 	.data_type = TX_SENSOR_DATA_TYPE_LINEAR,
+ 	.cbus_device = SENSOR_I2C_ADDRESS,
+-	.max_again = 393216,
++	.max_again = 382780, /* top LUT step (57.3x); 393216 has no LUT row */
+ 	.max_dgain = 0,
+ 	.expo_fs = 1,
+ 	.min_integration_time = 1,
+@@ -1303,7 +1309,7 @@ static int sensor_attr_check(struct tx_isp_subdev *sd) {
+ 			sensor_attr.max_integration_time = 2250 - 8;
+ 			sensor_attr.again = 0;
+ 			sensor_attr.integration_time = 0x10;
+-			sensor_attr.max_again = 393216,
++			sensor_attr.max_again = 382780, /* top LUT step (57.3x); 393216 has no LUT row */
+ 				sensor_attr.sensor_ctrl.alloc_again = sensor_alloc_again;
+ 			break;
+ 		case 1:
+@@ -1319,7 +1325,7 @@ static int sensor_attr_check(struct tx_isp_subdev *sd) {
+ 			sensor_attr.max_integration_time = 2250 - 8;
+ 			sensor_attr.again = 0;
+ 			sensor_attr.integration_time = 0x10;
+-			sensor_attr.max_again = 393216,
++			sensor_attr.max_again = 382780, /* top LUT step (57.3x); 393216 has no LUT row */
+ 				sensor_attr.sensor_ctrl.alloc_again = sensor_alloc_again;
+ 			break;
+ 		case 2:
+-- 
+2.43.0
+
