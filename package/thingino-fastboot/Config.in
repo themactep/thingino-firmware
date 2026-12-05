@@ -1,0 +1,48 @@
+config BR2_PACKAGE_THINGINO_FASTBOOT
+	bool "Fast boot (falcon SPL + initramfs video path)"
+	depends on BR2_THINGINO_UBOOT_VERSION_CUSTOM_FORK
+	help
+	  Boots straight from the SPL into Linux (U-Boot falcon mode with a
+	  Zeratul tag at 0x40000 of the 320K boot partition) and starts the
+	  streamer from an initramfs before the root file system and the
+	  overlay are mounted, so the first picture is ready seconds earlier.
+
+	  Needs a U-Boot with the Zeratul loader (gtxaspec/u-boot
+	  ingenic-t-series, T30: the t30-zrt series), selected by the camera
+	  profile. Changes the flash layout: boot 320K, kernel and rootfs
+	  with fixed sizes and a "fast" partition between rootfs and data
+	  (lzop initramfs + fastcfg config snapshot in its last 64 KiB).
+	  Moving a camera to it needs one full image write.
+
+	  Tested on the ABUS PPIC90520 (T30N, IMX307, timps).
+
+if BR2_PACKAGE_THINGINO_FASTBOOT
+
+config BR2_PACKAGE_THINGINO_FASTBOOT_KERNEL_KB
+	int "Kernel partition (KiB)"
+	default 2048
+	help
+	  Holds the LZO uImage the SPL unpacks (LZO unpacks several times
+	  faster than LZMA, at the cost of size).
+
+config BR2_PACKAGE_THINGINO_FASTBOOT_ROOTFS_KB
+	int "Rootfs partition (KiB)"
+	default 4096
+	help
+	  Fixed so that the "fast" partition and the tag offsets stay put
+	  across upgrades.
+
+config BR2_PACKAGE_THINGINO_FASTBOOT_FAST_KB
+	int "Fast partition (KiB)"
+	default 2048
+
+config BR2_PACKAGE_THINGINO_FASTBOOT_CMDLINE
+	string "Extra kernel arguments"
+	default "quiet cca=3"
+	help
+	  Appended to the kernel command line in the tag. cca=3: the T30's
+	  Linux 3.10 inherits the KSEG0 cache mode of the boot loader, and
+	  the SPL runs write-through. A fixed lpj= skips the delay loop
+	  calibration (~0.25 s).
+
+endif

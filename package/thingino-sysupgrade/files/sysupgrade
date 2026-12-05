@@ -336,9 +336,11 @@ handle_payload() {
 			curl_range="-r $offset-$range_end"
 			skip_sha256=1
 		elif [ "boot" = "$upgrade" ]; then
-			# Download only the first 192 KB (boot partition)
+			# Download only the boot partition (192K, or 320K with the
+			# 2026.07 U-Boot and the fast boot layout)
 			offset=0
-			range_end=$((192 * 1024 - 1))
+			boot_sz=$(get_mtd_size boot)
+			range_end=$((${boot_sz:-196608} - 1))
 			curl_range="-r 0-$range_end"
 			skip_sha256=1
 		elif [ "part" = "$upgrade" ]; then
@@ -877,7 +879,28 @@ if [ "rootfs" = "$upgrade" ]; then
 	ddev=$(get_mtd_dev data)
 	[ -z "$ddev" ] && die "Data partition not found in /proc/mtd"
 
-	if [ "$U_BOOT_MAGIC" = "$img_magic" ]; then
+	fdev=$(get_mtd_dev fast)
+	if [ -n "$fdev" ] && { [ "$U_BOOT_MAGIC" = "$img_magic" ] || [ "$ROOTFS_MAGIC" = "$img_magic" ]; }; then
+		# Fast boot layout (thingino-fastboot): rootfs has a fixed size and
+		# the "fast" partition sits between rootfs and data. Split by the
+		# partition sizes; a downloaded tail starts at the rootfs offset.
+		base=0
+		[ "$U_BOOT_MAGIC" = "$img_magic" ] && base=$(get_image_offset rootfs)
+		fsz=$(get_mtd_size fast)
+		image_size=$(stat -c%s "$fw_file")
+		dd if="$fw_file" of="$workdir/rootfs.bin" bs=65536 skip=$((base / 65536)) \
+			count=$((rsz / 65536)) 2>/dev/null
+		[ "$ROOTFS_MAGIC" != "$(xxd -l 4 -p "$workdir/rootfs.bin")" ] &&
+			die "No squashfs found at rootfs offset"
+		# the streamer in the fast initramfs must match the new rootfs; its
+		# last 64 KiB (fastcfg config snapshot) are kept
+		dd if="$fw_file" of="$workdir/fast.bin" bs=65536 skip=$(((base + rsz) / 65536)) \
+			count=$(((fsz - 65536) / 65536)) 2>/dev/null
+		doff=$((base + rsz + fsz))
+		if [ "$doff" -lt "$image_size" ]; then
+			dd if="$fw_file" of="$workdir/data.bin" bs=65536 skip=$((doff / 65536)) 2>/dev/null
+		fi
+	elif [ "$U_BOOT_MAGIC" = "$img_magic" ]; then
 		# Full image: extract rootfs + data using /proc/mtd partition offsets
 		roff=$(get_image_offset rootfs)
 		image_size=$(stat -c%s "$fw_file")
@@ -897,6 +920,13 @@ if [ "rootfs" = "$upgrade" ]; then
 	echo_c 112 "\nFlashing rootfs to /dev/$rdev"
 	sync
 	flash_partition "/dev/$rdev" "$workdir/rootfs.bin" || die "rootfs flash failed"
+
+	if [ -f "$workdir/fast.bin" ]; then
+		# plain flashcp erases only what it writes: the snapshot block stays
+		echo_c 112 "\nFlashing fast to /dev/$fdev"
+		sync
+		flashcp -v "$workdir/fast.bin" "/dev/$fdev" || die "fast flash failed"
+	fi
 
 	if [ -f "$workdir/data.bin" ]; then
 		echo_c 112 "\nFlashing data to /dev/$ddev"
