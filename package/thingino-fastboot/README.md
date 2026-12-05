@@ -58,6 +58,7 @@ Everything below keeps the vendor timing unless a camera profile sets it.
 |---|---|---|
 | `BR2_PACKAGE_THINGINO_FASTBOOT_I2C0_KHZ` | defconfig | Sensor I2C bus clock (e.g. 400). |
 | `reset_ms=`, `init_delay_ms=` | `BR2_SENSOR_1_PARAMS` | T30 IMX307: reset pulse and init table waits (vendor 50 ms / 24 ms). |
+| `csi_reset_us=` | `BR2_ISP_PARAMS` | T30 ISP: the five MIPI PHY/CSI2 reset waits (vendor 10 ms each). |
 | `BR2_PACKAGE_THINGINO_FASTBOOT_DEBUG` | defconfig | fastinit timing marks on ttyS0, streamer output in the kernel log. |
 
 The ABUS PPIC90520 profile uses all of them except the debug build.
