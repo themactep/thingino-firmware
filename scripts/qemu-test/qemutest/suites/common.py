@@ -89,6 +89,18 @@ def setup_ssh(ctx, addr, port=22):
     pub = open(key + ".pub").read().strip()
     ser.cmd("mkdir -p /root/.ssh && chmod 700 /root/.ssh", 1)
     ser.cmd(f"echo '{pub}' > /root/.ssh/authorized_keys", 1)
+    # A pristine image ships no host keys. dropbear/dropbearkey create them
+    # with O_EXCL, which this kernel's overlayfs rejects with EEXIST for a
+    # directory that only exists in the squashfs lower layer. A tmpfs over
+    # /etc/dropbear lets the key be generated; dropbear reads it per
+    # connection, so mounting after it started is fine.
+    hostkey = "/etc/dropbear/dropbear_ed25519_host_key"
+    guest.run(
+        "mkdir -p /etc/dropbear; "
+        "grep -q ' /etc/dropbear ' /proc/mounts || "
+        "mount -t tmpfs tmpfs /etc/dropbear; "
+        f"dropbearkey -t ed25519 -f {hostkey} >/dev/null 2>&1; "
+        f"test -s {hostkey} && echo KEY_OK", timeout=20)
     ok = guest.enable_ssh(addr, port, key)
     res.check("ssh_channel", ok, f"root@{addr}:{port}")
     return ok

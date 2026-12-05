@@ -83,7 +83,11 @@ def start_qemu(qemu, image, machine, ram_mb, net, report_dir, tap_if="qtap0",
         # gets a pty too, for the IP link.
         "-serial", "pty" if net == "slip" else "null", "-serial", "pty",
         "-qmp", f"unix:{qmp_path},server,nowait",
-        "-drive", f"file={image},format=raw,if=none,id=flash0",
+        # snapshot=on: guest writes go to a temporary overlay, so a run
+        # starts from the pristine image and does not poison the next one.
+        # The overlay lasts as long as this QEMU process, so writes still
+        # survive an in-run guest reboot (the persistence tests need that).
+        "-drive", f"file={image},format=raw,if=none,id=flash0,snapshot=on",
     ]
     if net == "tap":
         args += ["-netdev",
