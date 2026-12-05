@@ -1272,7 +1272,9 @@
 
 	memory {
 		device_type = "memory";
-		reg = <0x00 0x1800000 0x2000000 0xe000000>;
+		/* the top 64 MiB above the HDAL carve-out is free once U-Boot,
+		 * which relocates itself there, has handed over */
+		reg = <0x00 0x1800000 0x2000000 0xe000000 0x1c000000 0x4000000>;
 	};
 
 	reserved-memory {
