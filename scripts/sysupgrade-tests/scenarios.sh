@@ -226,3 +226,54 @@ scenario_branch_boot_reject() {
 	EXPECT=refuse
 	ERR_MSG="only supported for full upgrades"
 }
+
+# --- bootloader-only download range (-b) ---
+#
+# Stage1 asks the release for its U-Boot environment at this camera's boot
+# partition size: only a release with the same layout has one there.  The
+# boot range must cover the whole local boot partition.  NEW_BOOT_K is the
+# release layout the fake curl answers for.
+
+scenario_boot_range_192() {
+	NAME=boot-range-192
+	MODE=branch
+	TARGET_BRANCH=
+	UPGRADE_FLAG=boot
+	OLD_BOOT_K=192
+	NEW_BOOT_K=192
+	EXPECT=download
+	EXPECT_URL="-r 0-196607"
+}
+
+scenario_boot_range_320() {
+	NAME=boot-range-320
+	MODE=branch
+	TARGET_BRANCH=
+	UPGRADE_FLAG=boot
+	OLD_BOOT_K=320
+	NEW_BOOT_K=320
+	EXPECT=download
+	EXPECT_URL="-r 0-327679"
+}
+
+scenario_boot_range_mismatch_grow() {
+	NAME=boot-range-mismatch-grow
+	MODE=branch
+	TARGET_BRANCH=
+	UPGRADE_FLAG=boot
+	OLD_BOOT_K=192
+	NEW_BOOT_K=320
+	EXPECT=refuse
+	ERR_MSG="Use a full upgrade (sysupgrade -f) to change the layout"
+}
+
+scenario_boot_range_mismatch_shrink() {
+	NAME=boot-range-mismatch-shrink
+	MODE=branch
+	TARGET_BRANCH=
+	UPGRADE_FLAG=boot
+	OLD_BOOT_K=320
+	NEW_BOOT_K=192
+	EXPECT=refuse
+	ERR_MSG="Use a full upgrade (sysupgrade -f) to change the layout"
+}

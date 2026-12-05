@@ -195,12 +195,31 @@ case "$t_mode" in
 ]
 EOF
 
-		# Pretend to be curl: answer the releases API from the fixture and
-		# log every other request, then fail so nothing is downloaded.
+		# Pretend to be curl: answer the releases API from the fixture, answer
+		# the -b layout probe with the U-Boot environment of a release whose
+		# boot partition is t_boot_k (it follows the boot partition), and log
+		# every other request, then fail so nothing is downloaded.
+		echo "$t_boot_k" >/tmp/remote_boot_k
 		cat >/tmp/fakebin/curl <<'CURL'
 #!/bin/sh
 case "$*" in
 	*api.github.com*) cat /tmp/releases.json; exit 0 ;;
+	*-sIL*thingino-*.bin*)
+		# size check of the -b path: an 8 MiB release image
+		printf 'HTTP/1.1 200 OK\r\ncontent-length: 8388608\r\n\r\n'
+		exit 0
+		;;
+	*env-probe.bin*)
+		out=$(echo "$*" | sed -n 's/.*-o \([^ ]*\).*/\1/p')
+		start=$(echo "$*" | sed -n 's/.*-r \([0-9]*\)-.*/\1/p')
+		k=$(cat /tmp/remote_boot_k)
+		if [ "$start" = "$((k * 1024))" ]; then
+			printf 'XXXXbootdelay=0\000mtdparts=jz_sfc:%sk(boot),64k(env),64k(backup)\000\000' "$k" >"$out"
+		else
+			dd if=/dev/zero of="$out" bs=4096 count=1 2>/dev/null
+		fi
+		exit 0
+		;;
 esac
 echo "CURL-REQ $*" >&2
 exit 1

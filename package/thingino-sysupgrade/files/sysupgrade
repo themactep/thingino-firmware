@@ -293,6 +293,50 @@ expand_bb() {
 	ln -s "$workdir/busybox" "$workdir/$1"
 }
 
+# Compute byte offset of a named partition within the full firmware image
+# by walking /proc/mtd in order and accumulating partition sizes.
+# Skips virtual partitions (all, upgrade) that overlap real ones.
+get_image_offset() {
+	local target="$1" offset=0 name sz
+	while read -r _ sz _ name; do
+		name="${name#\"}"
+		name="${name%\"}"
+		[ "$name" = "all" ] && continue
+		[ "$name" = "upgrade" ] && continue
+		[ "$name" = "$target" ] && {
+			echo $offset
+			return 0
+		}
+		offset=$((offset + 0x$sz))
+	done <<PARTLIST
+$(tail -n +2 /proc/mtd)
+PARTLIST
+	die "Unknown partition: $target"
+}
+
+# Size of an MTD partition in bytes (decimal: BusyBox truncate and test
+# reject hex), nothing when the partition is not listed.
+get_mtd_size() {
+	local sz
+	sz=$(awk "/\"$1\"$/{print \$2}" /proc/mtd)
+	[ -n "$sz" ] && echo $((0x$sz))
+}
+get_mtd_dev() { awk -F: "/\"$1\"$/{print \$1}" /proc/mtd; }
+
+# Boot partition size (bytes) of the release image at <url>, read from the
+# mtdparts= line of its U-Boot environment, which follows the boot partition.
+# <boot_size> is where this camera's environment starts; a release with
+# another layout has no environment there, and nothing is printed.
+remote_boot_size() {
+	local probe kib
+	probe="$workdir/env-probe.bin"
+	rm -f "$probe"
+	curl -fsSL --tls-max 1.2 -r "$2-$(($2 + 4095))" -o "$probe" "$1" 2>/dev/null || return 0
+	kib=$(tr '\000' '\n' <"$probe" | sed -n 's/^mtdparts=[^:]*:\([0-9][0-9]*\)k(boot).*/\1/p' | head -n 1)
+	rm -f "$probe"
+	[ -n "$kib" ] && echo $((kib * 1024))
+}
+
 handle_payload() {
 	echo_c 208 "\nChanging directory to $dl_dir"
 
@@ -376,9 +420,18 @@ handle_payload() {
 			curl_range="-r $offset-$range_end"
 			skip_sha256=1
 		elif [ "boot" = "$upgrade" ]; then
-			# Download only the first 192 KB (boot partition)
+			# Download only the boot partition (192K, or 320K with the
+			# 2026.07 U-Boot and the fast boot layout). The release must
+			# use the same layout: a bootloader built for another boot
+			# partition size would be cut or padded with env/kernel bytes.
 			offset=0
-			range_end=$((192 * 1024 - 1))
+			boot_sz=$(get_mtd_size boot)
+			[ -n "$boot_sz" ] || die "No boot partition in /proc/mtd"
+			remote_sz=$(remote_boot_size "$bin_url" "$boot_sz")
+			if [ "$remote_sz" != "$boot_sz" ]; then
+				die "The release does not use this camera's $((boot_sz / 1024))K boot partition. Use a full upgrade (sysupgrade -f) to change the layout."
+			fi
+			range_end=$((boot_sz - 1))
 			curl_range="-r 0-$range_end"
 			skip_sha256=1
 		elif [ "part" = "$upgrade" ]; then
@@ -507,11 +560,29 @@ stop_services() {
 	echo
 }
 
-update_self() {
-	local GH_DL_URL
+# Branch the running image was built from, for the self-update: the
+# firmware series (and images without a stamp) come from $BRANCH, master
+# from master, any other branch from itself.
+script_branch() {
+	local channel
+	channel=$(release_channel)
+	case "$channel" in
+		"" | firmware) echo "$BRANCH" ;;
+		*) echo "$channel" ;;
+	esac
+}
 
-	GH_DL_URL="https://raw.githubusercontent.com/themactep/thingino-firmware/refs/heads/${BRANCH}/package/thingino-sysupgrade/files/"
-	download "$GH_DL_URL$stage1app" "$workdir/$stage1app"
+update_self() {
+	local GH_DL_URL branch
+
+	branch=$(script_branch)
+	GH_DL_URL="https://raw.githubusercontent.com/themactep/thingino-firmware/refs/heads/${branch}/package/thingino-sysupgrade/files/"
+	if ! download "$GH_DL_URL$stage1app" "$workdir/$stage1app" && [ "$branch" != "$BRANCH" ]; then
+		echo "No upgrade scripts on branch $branch, using $BRANCH"
+		branch="$BRANCH"
+		GH_DL_URL="https://raw.githubusercontent.com/themactep/thingino-firmware/refs/heads/${branch}/package/thingino-sysupgrade/files/"
+		download "$GH_DL_URL$stage1app" "$workdir/$stage1app"
+	fi
 	chmod +x "$workdir/$stage1app"
 	download "$GH_DL_URL$stage2app" "/sbin/$stage2app"
 	chmod +x "/sbin/$stage2app"
@@ -533,7 +604,7 @@ for arg in "$@"; do
 done
 
 ORIGINAL_ARG="$@"
-while getopts "b:Bd:fhkrpxt:" flag; do
+while getopts "bBd:fhkrpxt:" flag; do
 	case "$flag" in
 		b)
 			upgrade="boot"
@@ -755,29 +826,6 @@ extract_rootfs_data() {
 }
 
 # --- helper functions for partial upgrades ---
-# Compute byte offset of a named partition within the full firmware image
-# by walking /proc/mtd in order and accumulating partition sizes.
-# Skips virtual partitions (all, upgrade) that overlap real ones.
-get_image_offset() {
-	local target="$1" offset=0 name sz
-	while read -r _ sz _ name; do
-		name="${name#\"}"
-		name="${name%\"}"
-		[ "$name" = "all" ] && continue
-		[ "$name" = "upgrade" ] && continue
-		[ "$name" = "$target" ] && {
-			echo $offset
-			return 0
-		}
-		offset=$((offset + 0x$sz))
-	done <<PARTLIST
-$(tail -n +2 /proc/mtd)
-PARTLIST
-	die "Unknown partition: $target"
-}
-
-get_mtd_size() { awk "/\"$1\"$/{print \"0x\"\$2}" /proc/mtd; }
-get_mtd_dev() { awk -F: "/\"$1\"$/{print \$1}" /proc/mtd; }
 
 # Locate the backup partition inside a full image.  The early layout is
 # boot, env, backup, kernel: the backup slot is the blank 64K block right
