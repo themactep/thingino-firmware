@@ -1,0 +1,29 @@
+#!/bin/sh
+# Fast boot (thingino-fastboot): refresh the config snapshot fastinit reads
+# at the next boot (written only when it differs; /usr/libexec/xr871/standby
+# also saves before the T30 sleeps). When it differed, the fast timpsd ran
+# with an old config (first boot, power cut before a save): restart the
+# streamer with the real one. S00fastroot gave that timpsd the real system.
+
+case "$1" in
+	start)
+		[ -x /usr/sbin/fastcfg ] || exit 0
+		/usr/sbin/fastcfg save
+		# 3: the snapshot was out of date
+		if [ $? -eq 3 ] && [ -f /run/timpsd.fast.pid ] &&
+			pidof timpsd >/dev/null; then
+			echo "timpsd (fast path): config snapshot was out of date, restarting"
+			# S95timps, or S13timps where xr871-bridge starts it early
+			for s in /etc/init.d/S??timps; do
+				[ -x "$s" ] && "$s" restart && break
+			done
+		fi
+		;;
+	stop | restart | reload)
+		;;
+	*)
+		echo "Usage: $0 {start}"
+		exit 1
+		;;
+esac
+exit 0
