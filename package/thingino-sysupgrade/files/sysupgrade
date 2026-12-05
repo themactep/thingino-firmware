@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC2034,SC2086,SC2124,SC2154,SC2162,SC2164,SC2181,SC2317,SC2329,SC3037,SC3043,SC3045
 
 echo "Run as $0 $*"
 
@@ -11,6 +12,7 @@ U_BOOT_MAGIC="06050403"
 ROOTFS_MAGIC="68737173"
 SSTAR_IPL_MAGIC="49504c5f" # "IPL_", at offset 4 rather than 0
 GITHUB_URL="https://github.com"
+GITHUB_API_URL="https://api.github.com"
 BRANCH="master"
 
 workdir="/tmp/sysupgrade"
@@ -24,6 +26,68 @@ selfupdate="true"
 bbapplets="date echo flash_eraseall flashcp killall pidof reboot rm sh sleep sync tail watchdog"
 upgrade=""
 gestalt_app="/sbin/gestalt"
+
+# Print BUILD_CHANNEL from os-release ("master" or "firmware"), or
+# nothing when the image predates the stamp. OS_RELEASE_FILE is for tests.
+build_channel() {
+	local os_release
+	os_release="${OS_RELEASE_FILE:-/etc/os-release}"
+	sed -n 's/^BUILD_CHANNEL=//p' "$os_release" | head -n 1 | tr -d '"'
+}
+
+# Print the release series the running image belongs to. The build-time
+# channel wins; pre-stamp images fall back to the branch in BUILD_ID.
+release_channel() {
+	local channel branch os_release
+	os_release="${OS_RELEASE_FILE:-/etc/os-release}"
+	channel=$(build_channel)
+	case "$channel" in
+		master | firmware)
+			echo "$channel"
+			return 0
+			;;
+		"") ;;
+		*) return 0 ;;
+	esac
+	branch=$(sed -n 's/^BUILD_ID="\(.*\)+[0-9a-f]\{7\},.*/\1/p' "$os_release" | head -n 1)
+	case "$branch" in
+		"" | *[!A-Za-z0-9._/-]*) return 0 ;;
+	esac
+	echo "$branch"
+}
+
+# Only the master nightly series is published as prereleases, so /latest
+# skips it. Every other series resolves through the stable channel.
+release_series() {
+	case "$(release_channel)" in
+		master) echo master ;;
+		*) echo firmware ;;
+	esac
+}
+
+# Print the newest release tag of <prefix> carrying both the image and
+# its checksum for <profile>. One API call; the asset list skips empty,
+# failed, still-building and per-profile-incomplete releases.
+latest_release_tag() {
+	local prefix profile
+	prefix="$1"
+	profile="$2"
+	[ -n "$prefix" ] || return 1
+	case "$prefix" in
+		*[!A-Za-z0-9._/-]*) return 1 ;;
+	esac
+	case "$profile" in
+		"" | *[!A-Za-z0-9._-]*) return 1 ;;
+	esac
+	prefix=$(printf '%s' "$prefix" | sed 's/\./\\./g')
+	profile=$(printf '%s' "$profile" | sed 's/\./\\./g')
+	curl -fsS --tls-max 1.2 --max-time 30 \
+		"$GITHUB_API_URL/repos/themactep/thingino-firmware/releases?per_page=100" |
+		sed -n \
+			-e "s#.*/releases/download/\($prefix-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\)/thingino-$profile\.bin\".*#\1 bin#p" \
+			-e "s#.*/releases/download/\($prefix-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\)/thingino-$profile\.bin\.sha256sum\".*#\1 sha256sum#p" |
+		awk '$2 == "bin" { has_bin[$1] = 1 } $2 == "sha256sum" { has_sum[$1] = 1 } !seen[$1] { seen[$1] = 1; order[++n] = $1 } END { for (i = 1; i <= n; i++) if (has_bin[order[i]] && has_sum[order[i]]) { print order[i]; exit } }'
+}
 
 echo_c() {
 	echo -e "\e[38;5;$1m$2\e[0m"
@@ -265,11 +329,21 @@ handle_payload() {
 		profile="${profile%-4.4}"
 
 		gh_url="$GITHUB_URL/themactep/thingino-firmware/releases"
+		series=$(release_series)
 		if [ -n "$release_date" ]; then
-			gh_url="$gh_url/download/firmware-$release_date"
+			gh_url="$gh_url/download/$series-$release_date"
 			echo "Requested release from $release_date"
-		else
+		elif [ "$series" = firmware ]; then
 			gh_url="$gh_url/latest/download"
+		else
+			release_tag=$(latest_release_tag "$series" "$profile")
+			if [ -n "$release_tag" ]; then
+				gh_url="$gh_url/download/$release_tag"
+				echo "Latest release of current channel: $release_tag"
+			else
+				gh_url="$gh_url/latest/download"
+				echo "No $series release with firmware assets, falling back to /latest"
+			fi
 		fi
 
 		bin_url="$gh_url/thingino-$profile.bin"
@@ -391,7 +465,7 @@ Where:
   -r      rootfs-only upgrade
   -b      bootloader-only upgrade
   -p      partial upgrade (rootfs + data + backup)
-  -d      release date (the latest available, if omitted)
+  -d      release date (latest of the build channel, if omitted)
   <file>  full or partial upgrade from a local file
   <URL>   full or partial upgrade from a URL
   --backup|-B  create config backup before flashing
