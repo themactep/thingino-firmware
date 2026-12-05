@@ -65,6 +65,10 @@ are by make), or the path to any image: a release image, or a stock
 firmware dump of 16, 32 or 64 MiB of NOR. The SoC comes from the build's
 `.config`, or else from the SoC in the camera name; `--soc` overrides both,
 and names it for a dump. The QEMU machine and SoC variant follow from it.
+A release image of a real camera takes `--sensor MODEL` for the sensor its
+defconfig names, and `--wifi-chip` for a Wi-Fi chip its name does not give
+(see Video and Wi-Fi); `--sensor` is the way to wire a sensor, and the
+`-- -device image-sensor,...` form is for what it cannot express.
 
 QEMU is always the release `package/qemu-ingenic` pins. If the image's
 build tree was built with that pin, its QEMU is used; otherwise the
@@ -102,6 +106,13 @@ again for a session that is already up replaces it. Other options:
 - `--console` attaches your terminal to the console with all of the
   boot, from the first line the SPL prints; for a stock image, which
   qemu-dev cannot log into, this is how to watch it.
+- `--ram MB`, `--machine NAME`, `--variant NAME` override the RAM, the
+  QEMU machine and the SoC variant that follow from the SoC; `--net none`
+  gives the camera no network at all; `--password` is the root password
+  when the build's is not the default `root`.
+- `--timeout SECONDS` is how long `up` waits for the shell (300 by
+  default). A first boot with `--wifi` takes two minutes or more, as the
+  camera is set up and rebooted once.
 - Anything after `--` goes to QEMU as it is.
 
 A SPI NAND image (its boot header says so) boots with a 128 MiB
@@ -173,7 +184,7 @@ camera up to join it:
 
 ```sh
 scripts/qemu-dev up wyze_cam3_t31x_gc2053_atbm6031 --wifi thingino:thingino123 \
-    -- -device image-sensor,model=gc2053,bus=i2c0
+    --sensor gc2053
 ```
 
 The chip comes from the build's `.config`, or from the camera name for a
@@ -258,13 +269,31 @@ image.
 
 thingino reads its Wi-Fi mode once, at boot, so the first `up` of a
 camera that was not set up for the SSID runs `wlan configure` and reboots
-it onto the access point; with `--keep` it is set up already. The camera
-then scans, associates, completes the WPA2 handshake and takes a DHCP
-address as it would at home. A camera with a wired port too stops its
-Wi-Fi while the port has a link, so `--wifi` and `--portal` start it with
-the cable out. SSH, HTTP and HTTPS are then forwarded over the Wi-Fi,
-and `put` and `get` go over SSH. A wrong passphrase fails the handshake
-as a real access point does.
+it onto the access point; with `--keep` it is set up already. That first
+`up` takes two minutes or more. The camera then scans, associates,
+completes the WPA2 handshake and takes a DHCP address as it would at
+home. SSH, HTTP and HTTPS are then forwarded over the Wi-Fi, and `put`
+and `get` go over SSH. A wrong passphrase fails the handshake as a real
+access point does: `wpa_state` stays at `SCANNING`, dmesg shows
+"deauthenticated ... (Reason: 15)", and logread shows nothing. `wlan
+reset` and a reboot put the camera back in its setup portal, at
+172.16.0.1.
+
+A camera with a wired port too stops its Wi-Fi at boot when the port has a
+link, so `--wifi` and `--portal` start it with the cable out (the
+camera's Ethernet is the QEMU network `n0`, its Wi-Fi `w0`). Plug the
+cable in once it is up:
+
+```sh
+scripts/qemu-dev monitor -- set_link n0 on     # `off` pulls it again
+```
+
+On the image tried, eth0 then took an address and the Wi-Fi stayed
+associated, the wired route preferred. Both up from power-on cannot be
+had: with the cable in at boot the camera never starts its Wi-Fi (`up
+--wifi --no-wait` followed at once by `monitor -- set_link n0 on` left it
+with eth0 only). For Ethernet only on such an image, run `up` without
+`--wifi`: the camera has no Wi-Fi chip and the cable is in.
 
 `--portal` tests the setup portal instead: the camera keeps its
 first-boot Wi-Fi mode, an access point of its own, and an emulated phone
@@ -278,7 +307,7 @@ camera up on it:
 
 ```sh
 scripts/qemu-dev up wyze_cam3_t31x_gc2053_atbm6031 --portal --wifi thingino:thingino123 \
-    -- -device image-sensor,model=gc2053,bus=i2c0
+    --sensor gc2053
 ```
 
 Saving in the portal reboots the camera; the next command logs in again,
@@ -694,7 +723,8 @@ at a fraction of the speed. `up` refuses such a binary outright; pass
   Real camera images boot as well, and stream with their sensor (see
   Video), but only the radios under Wi-Fi are emulated, and board
   details may not match.
-- The emulated phone of `--portal` joins open portals only.
+- The emulated phone of `--portal` joins open portals only, bar the
+  MT7601U cameras' (see Wi-Fi).
 - The guest runs under TCG: its timing is not the hardware's.
 - The emulated NAND never wears by itself, and with qemu-dev its spare
   areas are blank again whenever QEMU starts. Bad blocks and ECC errors
