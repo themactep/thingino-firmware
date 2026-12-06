@@ -138,12 +138,22 @@ $(FIRMWARE_BIN_FULL): $(U_BOOT_BIN) $(KERNEL_BIN) $(ROOTFS_BIN) $(UB_ENV_BIN)
 
 else
 # SFC (SPI flash) firmware image
-$(FIRMWARE_BIN_FULL): $(U_BOOT_BIN) $(UB_ENV_BIN) $(DATA_BIN) $(KERNEL_BIN) $(ROOTFS_BIN)
+$(FIRMWARE_BIN_FULL): $(U_BOOT_BIN) $(UB_ENV_BIN) $(DATA_BIN) $(KERNEL_BIN) $(ROOTFS_BIN) $(if $(THINGINO_FASTBOOT),$(FAST_BIN) $(ZRT_TAG_BIN))
 	@$(TEAL) "$@"
+ifeq ($(THINGINO_FASTBOOT),y)
+	# fast boot: fixed partitions, every piece must fit its slot
+	@test $(U_BOOT_BIN_SIZE) -le $(ZRT_TAG_OFFSET) || { echo "U-Boot ($(U_BOOT_BIN_SIZE) bytes) overlaps the Zeratul tag at $(ZRT_TAG_OFFSET)"; exit 1; }
+	@test $(KERNEL_BIN_SIZE) -le $(KERNEL_PARTITION_SIZE) || { echo "kernel ($(KERNEL_BIN_SIZE) bytes) larger than its partition ($(KERNEL_PARTITION_SIZE))"; exit 1; }
+	@test $(ROOTFS_BIN_SIZE) -le $(ROOTFS_PARTITION_SIZE) || { echo "rootfs ($(ROOTFS_BIN_SIZE) bytes) larger than its partition ($(ROOTFS_PARTITION_SIZE))"; exit 1; }
+endif
 	# create a blank slab
 	dd if=/dev/zero bs=8M skip=0 count=1 status=none | tr '\000' '\377' > $@
 	# add bootloader partition
 	dd if=$(U_BOOT_BIN) bs=$(U_BOOT_BIN_SIZE) seek=$(U_BOOT_OFFSET)B count=1 of=$@ conv=notrunc status=none
+ifeq ($(THINGINO_FASTBOOT),y)
+	# add the Zeratul tag (falcon boot) inside the boot partition
+	dd if=$(ZRT_TAG_BIN) bs=65536 seek=$(ZRT_TAG_OFFSET)B count=1 of=$@ conv=notrunc status=none
+endif
 	# add U-Boot environment partition only if it does not overlap the bootloader payload
 	@if [ $(U_BOOT_BIN_SIZE) -le $(UB_ENV_OFFSET) ]; then \
 		dd if=$(UB_ENV_BIN) bs=$(UB_ENV_BIN_SIZE) seek=$(UB_ENV_OFFSET)B count=1 of=$@ conv=notrunc status=none; \
@@ -154,10 +164,44 @@ $(FIRMWARE_BIN_FULL): $(U_BOOT_BIN) $(UB_ENV_BIN) $(DATA_BIN) $(KERNEL_BIN) $(RO
 	dd if=$(KERNEL_BIN) bs=$(KERNEL_BIN_SIZE) seek=$(KERNEL_OFFSET)B count=1 of=$@ conv=notrunc status=none
 	# add rootfs partition
 	dd if=$(ROOTFS_BIN) bs=$(ROOTFS_BIN_SIZE) seek=$(ROOTFS_OFFSET)B count=1 of=$@ conv=notrunc status=none
+ifeq ($(THINGINO_FASTBOOT),y)
+	# add the fast partition: 0xff up to the data offset (the last 64 KiB are
+	# the fastcfg snapshot, written on the camera), then the ramdisk
+	dd if=/dev/zero bs=65536 count=$$(( $(FAST_PARTITION_SIZE) / 65536 )) status=none | tr '\000' '\377' | \
+		dd of=$@ bs=65536 seek=$$(( $(FAST_OFFSET) / 65536 )) conv=notrunc status=none
+	dd if=$(FAST_BIN) bs=65536 seek=$(FAST_OFFSET)B of=$@ conv=notrunc status=none
+endif
 	# add data partition
 	@if [ $(DATA_BIN_SIZE) -gt 0 ]; then \
 	  dd if=$(DATA_BIN) bs=$(DATA_BIN_SIZE) seek=$(DATA_OFFSET)B count=1 of=$@ conv=notrunc status=none; \
 	fi
+endif
+
+ifeq ($(THINGINO_FASTBOOT),y)
+# Fast boot pieces (package/thingino-fastboot). The ramdisk packs fastinit,
+# the streamer with its libraries and the modules from the finished target.
+FASTBOOT_PKGDIR := $(BR2_EXTERNAL)/package/thingino-fastboot/files
+$(FAST_BIN): $(ROOTFS_BIN)
+	@$(TEAL) "$@"
+	sh $(FASTBOOT_PKGDIR)/mkfast.sh $(OUTPUT_DIR)/target $(OUTPUT_DIR)/images/fastinit \
+		$(firstword $(wildcard $(OUTPUT_DIR)/build/linux-*/usr/gen_init_cpio)) \
+		$(HOST_DIR)/bin/lzop $(firstword $(wildcard $(HOST_DIR)/bin/*-linux-*readelf)) \
+		$$(( $(FAST_PARTITION_SIZE) - 65536 )) $@
+
+# Kernel command line of the falcon boot: the U-Boot env values plus the
+# camera's extra arguments; the ramdisk ("rootfs" in the tag) is the fast
+# partition, the root file system stays mtdblock4.
+# osmem, rmem and init are appended to uenv.txt by the U-Boot pre-build hooks
+$(ZRT_TAG_BIN): $(U_BOOT_ENV_TXT) $(U_BOOT_BIN) $(KERNEL_BIN) $(FAST_BIN)
+	@$(TEAL) "$@"
+	env_val() { sed -n "s/^$$1=//p" $(U_BOOT_ENV_TXT) | tail -n 1; }; \
+	for k in osmem rmem init serialport baudrate; do \
+		[ -n "$$(env_val $$k)" ] || { echo "$(U_BOOT_ENV_TXT): no $$k for the Zeratul tag" >&2; exit 1; }; \
+	done; \
+	python3 $(FASTBOOT_PKGDIR)/mkzrttag.py -o $@ \
+		--cmdline "mem=$$(env_val osmem) rmem=$$(env_val rmem) console=$$(env_val serialport),$$(env_val baudrate)n8 panic=$$(env_val panic_timeout) root=/dev/mtdblock$(ROOTFS_MTD_NUM) rootfstype=squashfs init=$$(env_val init) mtdparts=$(UBOOT_FLASH_CONTROLLER):$(U_BOOT_SIZE_KB)k(boot),$(UB_ENV_SIZE_KB)k(env),$(BACKUP_SIZE_KB)k(backup),$(KERNEL_SIZE_KB)k(kernel),$(ROOTFS_SIZE_KB)k(rootfs),$(MTDPARTS_FAST)$(DATA_SIZE_KB)k(data),$(FLASH_SIZE_KB)k@0(all) $(subst ",,$(call fastboot_cfg,CMDLINE,quiet cca=3))" \
+		--kernel $(KERNEL_PARTITION_SIZE)@$(KERNEL_OFFSET) \
+		--rootfs $(FAST_PARTITION_SIZE)@$(FAST_OFFSET)
 endif
 
 # create data partition image (merged config + extras, single overlay)
@@ -189,6 +233,10 @@ $(DATA_BIN): $(ROOTFS_BIN) $(U_BOOT_BIN)
 $(KERNEL_BIN):
 	@$(TEAL) "$@"
 	$(call thingino_run_build,$(BR2_MAKE) $(BR2_MAKE_JOBS) linux-rebuild)
+ifeq ($(THINGINO_FASTBOOT),y)
+	# the LZO uImage of the fast boot is made by thingino-fastboot
+	$(call thingino_run_build,$(BR2_MAKE) $(BR2_MAKE_JOBS) thingino-fastboot-rebuild)
+endif
 #	mv -vf $(OUTPUT_DIR)/images/uImage $@
 
 # Rootfs inputs that must trigger a rebuild when they change: per-package
@@ -256,7 +304,7 @@ else
 	echo "data_addr=$$(printf '0x%x' $(DATA_OFFSET))" >> $@
 	echo "data_size=$$(printf '0x%x' $(DATA_PARTITION_SIZE))" >> $@
 	echo "flash_len=$(FLASH_SIZE_HEX)" >> $@
-	echo "mtdparts=$(UBOOT_FLASH_CONTROLLER):$(U_BOOT_SIZE_KB)k(boot),$(UB_ENV_SIZE_KB)k(env),$(BACKUP_SIZE_KB)k(backup),$(KERNEL_SIZE_KB)k(kernel),$(ROOTFS_SIZE_KB)k(rootfs),$(DATA_SIZE_KB)k(data),$(FLASH_SIZE_KB)k@0(all)" >> $@
+	echo "mtdparts=$(UBOOT_FLASH_CONTROLLER):$(U_BOOT_SIZE_KB)k(boot),$(UB_ENV_SIZE_KB)k(env),$(BACKUP_SIZE_KB)k(backup),$(KERNEL_SIZE_KB)k(kernel),$(ROOTFS_SIZE_KB)k(rootfs),$(MTDPARTS_FAST)$(DATA_SIZE_KB)k(data),$(FLASH_SIZE_KB)k@0(all)" >> $@
 	echo 'bootcmd=$(AUTOUPDATE_PREFIX)sf probe;setenv bootargs mem=$${osmem} rmem=$${rmem}$$(UBOOT_ISPMEM)$$(UBOOT_NMEM) console=$${serialport},$${baudrate}n8 panic=$${panic_timeout} root=$${root} rootfstype=$${rootfstype} init=$${init} mtdparts=$${mtdparts};sf read $${loadaddr} $${kern_addr} $${kern_size};bootm $${loadaddr}' >> $@
 endif
 	@if ! grep -q '^BR2_THINGINO_SDCARD=y' $(OUTPUT_DIR)/.config 2>/dev/null; then \
