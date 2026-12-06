@@ -265,20 +265,19 @@ handle_payload() {
 		profile="${profile%-4.4}"
 
 		gh_url="$GITHUB_URL/themactep/thingino-firmware/releases"
-		series=$(release_series)
 		if [ -n "$release_date" ]; then
-			gh_url="$gh_url/download/$series-$release_date"
+			gh_url="$gh_url/download/$RELEASE_PREFIX-$release_date"
 			echo "Requested release from $release_date"
-		elif [ "$series" = firmware ]; then
+		elif [ "$RELEASE_PREFIX" = firmware ]; then
 			gh_url="$gh_url/latest/download"
 		else
-			release_tag=$(latest_release_tag "$series" "$profile")
+			release_tag=$(latest_release_tag "$RELEASE_PREFIX" "$profile")
 			if [ -n "$release_tag" ]; then
 				gh_url="$gh_url/download/$release_tag"
 				echo "Latest release of current channel: $release_tag"
 			else
 				gh_url="$gh_url/latest/download"
-				echo "No $series release with firmware assets, falling back to /latest"
+				echo "No $RELEASE_PREFIX release with firmware assets, falling back to /latest"
 			fi
 		fi
 
@@ -394,7 +393,7 @@ flush_memory() {
 }
 
 show_help() {
-	echo -e "Usage: $0 [-x] [-f|-k|-r|-b|-p|<file>|<URL>] [--backup|-B]
+	echo -e "Usage: $0 [-x] [-t BRANCH] [-f|-k|-r|-b|-p|<file>|<URL>] [--backup|-B]
 Where:
   -f      full upgrade with a binary from GitHub
   -k      kernel-only upgrade
@@ -402,6 +401,7 @@ Where:
   -b      bootloader-only upgrade
   -p      partial upgrade (rootfs + data + backup)
   -d      release date (latest of the build channel, if omitted)
+  -t      target branch to download from (full upgrades only)
   <file>  full or partial upgrade from a local file
   <URL>   full or partial upgrade from a URL
   --backup|-B  create config backup before flashing
@@ -446,6 +446,7 @@ dl_dir="/tmp"
 fw_file="$workdir/fw.bin"
 download_dir_ready="false"
 do_backup="false"
+target_branch=""
 
 flush_memory
 
@@ -487,6 +488,18 @@ release_series() {
 	esac
 }
 
+# Release series published by each branch's CI.  Keep this in sync with the
+# TAG_NAME of the branch's firmware workflow so a device updates to an image
+# built from the same branch it is running.  ciao publishes the main
+# firmware-YYYY-MM-DD series; every other branch publishes <branch>-YYYY-MM-DD.
+release_prefix_for_branch() {
+	case "$1" in
+		master) echo "master" ;;
+		ciao) echo "firmware" ;;
+		*) echo "$1" ;;
+	esac
+}
+
 # Print the newest release tag of <prefix> carrying both the image and
 # its checksum for <profile>. One API call; the asset list skips empty,
 # failed, still-building and per-profile-incomplete releases.
@@ -519,7 +532,7 @@ for arg in "$@"; do
 done
 
 ORIGINAL_ARG="$@"
-while getopts "b:Bd:fhkrpx" flag; do
+while getopts "b:Bd:fhkrpxt:" flag; do
 	case "$flag" in
 		b)
 			upgrade="boot"
@@ -545,6 +558,9 @@ while getopts "b:Bd:fhkrpx" flag; do
 			echo "Partial upgrades are not supported anymore."
 			exit 1
 			;;
+		t)
+			target_branch="$OPTARG"
+			;;
 		x)
 			selfupdate="false"
 			;;
@@ -554,6 +570,16 @@ while getopts "b:Bd:fhkrpx" flag; do
 	esac
 done
 shift "$((OPTIND - 1))"
+
+# -t switches which branch's release series is downloaded.  The upgrade
+# scripts themselves still self-update from the running branch.
+RELEASE_BRANCH="${target_branch:-$BRANCH}"
+if [ -n "$target_branch" ]; then
+	echo_c 112 "\nTarget branch: $RELEASE_BRANCH"
+	RELEASE_PREFIX=$(release_prefix_for_branch "$RELEASE_BRANCH")
+else
+	RELEASE_PREFIX=$(release_series)
+fi
 
 # When a positional argument is present and is not a URL, it is a local
 # file.  Override any default GitHub URL that a mode flag may have set
@@ -596,6 +622,12 @@ if [ -z "$upgrade" ]; then
 			url="$1"
 			;;
 	esac
+fi
+
+# Switching branches replaces the whole image; partial upgrades would mix
+# partitions from two different builds.
+if [ -n "$target_branch" ] && [ "full" != "$upgrade" ]; then
+	die "Target branch (-t) is only supported for full upgrades (-f)."
 fi
 
 # For all modes that receive a local file, move it into the workdir.
