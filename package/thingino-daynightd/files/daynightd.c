@@ -665,6 +665,14 @@ static void init_sample(sensor_sample_t *s) {
     s->platform[0] = '\0';
 }
 
+/* Field lines in isp-m0 and isp_info start at column 0, so a key is matched
+ * at the line start. Substring matching let a longer field ("MAX SENSOR digital
+ * gain") fall into a shorter one ("SENSOR digital gain") and made the result
+ * depend on branch order. */
+static bool starts_with(const char *line, const char *key) {
+    return strncmp(line, key, strlen(key)) == 0;
+}
+
 /* Parse /proc/jz/isp/isp-m0 - T31, T23, T21, T30 (legacy field set) and
  * T41 (EVLog2 / Ae* field set) */
 static int parse_isp_m0(sensor_sample_t *s) {
@@ -681,112 +689,109 @@ static int parse_isp_m0(sensor_sample_t *s) {
     strncpy(s->platform, "t31", sizeof(s->platform) - 1);
 
     while (fgets(line, sizeof(line), fp)) {
-        if (strstr(line, "ISP Runing Mode :")) {
+        if (starts_with(line, "ISP Runing Mode :")) {
             if (sscanf(line, "ISP Runing Mode : %31s", s->isp_mode) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "SENSOR Integration Time :")) {
+        else if (starts_with(line, "SENSOR Integration Time :")) {
             if (sscanf(line, "SENSOR Integration Time : %d lines", &s->integration_time) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "SENSOR Max Integration Time :")) {
+        else if (starts_with(line, "SENSOR Max Integration Time :")) {
             if (sscanf(line, "SENSOR Max Integration Time : %d lines", &s->max_integration_time) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "MAX SENSOR analog gain :")) {
+        else if (starts_with(line, "MAX SENSOR analog gain :")) {
             if (sscanf(line, "MAX SENSOR analog gain : %d", &s->max_analog_gain) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "SENSOR analog gain :")) {
+        else if (starts_with(line, "SENSOR analog gain :")) {
             if (sscanf(line, "SENSOR analog gain : %d", &s->analog_gain) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "MAX SENSOR digital gain :")) {
-            /* not used, but must not reach the next match */
-        }
-        else if (strstr(line, "SENSOR digital gain :")) {
+        else if (starts_with(line, "SENSOR digital gain :")) {
             if (sscanf(line, "SENSOR digital gain : %d", &s->digital_gain) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "MAX ISP digital gain :")) {
+        else if (starts_with(line, "MAX ISP digital gain :")) {
             if (sscanf(line, "MAX ISP digital gain : %d", &s->max_isp_digital_gain) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "ISP digital gain :")) {
+        else if (starts_with(line, "ISP digital gain :")) {
             if (sscanf(line, "ISP digital gain : %d", &s->isp_digital_gain) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "ISP EV value log2:")) {
+        else if (starts_with(line, "ISP EV value log2:")) {
             if (sscanf(line, "ISP EV value log2: %d", &s->ev_log2) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "ISP EV value us:")) {
+        else if (starts_with(line, "ISP EV value us:")) {
             if (sscanf(line, "ISP EV value us: %d", &s->ev_us) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "ISP EV value:")) {
+        else if (starts_with(line, "ISP EV value:")) {
             if (sscanf(line, "ISP EV value: %d", &s->ev) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "ISP WB weighted rgain:")) {
+        else if (starts_with(line, "ISP WB weighted rgain:")) {
             if (sscanf(line, "ISP WB weighted rgain: %d", &s->wb_rgain) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "ISP WB weighted bgain:")) {
+        else if (starts_with(line, "ISP WB weighted bgain:")) {
             if (sscanf(line, "ISP WB weighted bgain: %d", &s->wb_bgain) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "ISP WB color temperature:")) {
+        else if (starts_with(line, "ISP WB color temperature:")) {
             if (sscanf(line, "ISP WB color temperature: %d", &s->wb_color_temp) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "EVLog2 :")) {
+        else if (starts_with(line, "EVLog2 :")) {
             if (sscanf(line, "EVLog2 : %d", &s->ev_log2) == 1)
                 is_t41 = true;
             else
                 unparsed++;
         }
-        else if (strstr(line, "AeIntegrationTime :")) {
+        else if (starts_with(line, "AeIntegrationTime :")) {
             if (sscanf(line, "AeIntegrationTime : %d", &s->integration_time) == 1)
                 is_t41 = true;
             else
                 unparsed++;
         }
-        else if (strstr(line, "AeMaxIntegrationTime :")) {
+        else if (starts_with(line, "AeMaxIntegrationTime :")) {
             if (sscanf(line, "AeMaxIntegrationTime : %d", &s->max_integration_time) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "AeAGain :")) {
+        else if (starts_with(line, "AeAGain :")) {
             if (sscanf(line, "AeAGain : %d", &s->analog_gain) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "AeMaxAGain :")) {
+        else if (starts_with(line, "AeMaxAGain :")) {
             if (sscanf(line, "AeMaxAGain : %d", &s->max_analog_gain) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "AeDGain :")) {
+        else if (starts_with(line, "AeDGain :")) {
             if (sscanf(line, "AeDGain : %d", &s->digital_gain) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "AeIspDGain :")) {
+        else if (starts_with(line, "AeIspDGain :")) {
             if (sscanf(line, "AeIspDGain : %d", &s->isp_digital_gain) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "AeMaxIspDGain :")) {
+        else if (starts_with(line, "AeMaxIspDGain :")) {
             if (sscanf(line, "AeMaxIspDGain : %d", &s->max_isp_digital_gain) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "AWBWeighted R/G:")) {
+        else if (starts_with(line, "AWBWeighted R/G:")) {
             /* Colour ratios, not the AWBWeightedRgain/Bgain multipliers;
              * recorded for the sensors, not used by the mode decision. */
             if (sscanf(line, "AWBWeighted R/G: %d", &s->wb_rgain) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "AWBWeighted B/G:")) {
+        else if (starts_with(line, "AWBWeighted B/G:")) {
             if (sscanf(line, "AWBWeighted B/G: %d", &s->wb_bgain) != 1)
                 unparsed++;
         }
-        else if (strstr(line, "AWBColorTemperature:")) {
+        else if (starts_with(line, "AWBColorTemperature:")) {
             if (sscanf(line, "AWBColorTemperature: %d", &s->wb_color_temp) == 1)
                 is_t41 = true;
             else
@@ -820,32 +825,32 @@ static int parse_isp_info(sensor_sample_t *s) {
     strncpy(s->platform, "t20", sizeof(s->platform) - 1);
 
     while (fgets(line, sizeof(line), fp)) {
-        if (strstr(line, "ISP Runing Mode :"))
+        if (starts_with(line, "ISP Runing Mode :"))
             sscanf(line, "ISP Runing Mode : %31s", s->isp_mode);
-        else if (strstr(line, "SENSOR Integration Time :"))
+        else if (starts_with(line, "SENSOR Integration Time :"))
             sscanf(line, "SENSOR Integration Time : %d lines", &s->integration_time);
-        else if (strstr(line, "MAX SENSOR analog gain :"))
+        else if (starts_with(line, "MAX SENSOR analog gain :"))
             sscanf(line, "MAX SENSOR analog gain : %d", &s->max_analog_gain);
-        else if (strstr(line, "SENSOR analog gain :"))
+        else if (starts_with(line, "SENSOR analog gain :"))
             sscanf(line, "SENSOR analog gain : %d", &s->analog_gain);
-        else if (strstr(line, "SENSOR digital gain :"))
+        else if (starts_with(line, "SENSOR digital gain :"))
             sscanf(line, "SENSOR digital gain : %d", &s->digital_gain);
-        else if (strstr(line, "MAX ISP digital gain :"))
+        else if (starts_with(line, "MAX ISP digital gain :"))
             sscanf(line, "MAX ISP digital gain : %d", &s->max_isp_digital_gain);
-        else if (strstr(line, "ISP digital gain :"))
+        else if (starts_with(line, "ISP digital gain :"))
             sscanf(line, "ISP digital gain : %d", &s->isp_digital_gain);
         /* T20-specific fields */
-        else if (strstr(line, "ISP total gain :"))
+        else if (starts_with(line, "ISP total gain :"))
             sscanf(line, "ISP total gain : %d", &s->total_gain);
-        else if (strstr(line, "ISP gain log2 id :"))
+        else if (starts_with(line, "ISP gain log2 id :"))
             sscanf(line, "ISP gain log2 id : %d", &s->gain_log2);
-        else if (strstr(line, "ISP exposure log2 id:"))
+        else if (starts_with(line, "ISP exposure log2 id:"))
             sscanf(line, "ISP exposure log2 id: %d", &s->ev_log2);
-        else if (strstr(line, "ISP WB rg :"))
+        else if (starts_with(line, "ISP WB rg :"))
             sscanf(line, "ISP WB rg : %d", &s->wb_rgain);
-        else if (strstr(line, "ISP WB bg :"))
+        else if (starts_with(line, "ISP WB bg :"))
             sscanf(line, "ISP WB bg : %d", &s->wb_bgain);
-        else if (strstr(line, "ISP WB Temperature :"))
+        else if (starts_with(line, "ISP WB Temperature :"))
             sscanf(line, "ISP WB Temperature : %d", &s->wb_color_temp);
     }
     fclose(fp);
