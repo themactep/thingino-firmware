@@ -10,7 +10,10 @@
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 PKG=$(dirname "$HERE")
-PATCH=$(ls "$PKG"/[0-9]*-sensor-t41-sc5336-deterministic-revision-timing-set.patch 2>/dev/null | head -n 1)
+PATCH=
+for p in "$PKG"/[0-9]*-sensor-t41-sc5336-deterministic-revision-timing-set.patch; do
+	[ -f "$p" ] && PATCH=$p && break
+done
 [ -f "$PATCH" ] || {
 	echo "FAIL: patch not found in $PKG"
 	exit 1
