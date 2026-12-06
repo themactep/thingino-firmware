@@ -1,10 +1,12 @@
 /**
  * Shared preview endpoint links.
  *
- * Renders the combined set of direct-stream endpoints (RTSP, fMP4, MJPEG,
- * snapshot) into the endpoint list/dropdown on every preview page. Both the
- * fMP4 and MJPEG preview pages include this script; a page may refine the
- * RTSP/stream state via thinginoPreviewEndpoints.updateState().
+ * Renders the direct-stream endpoint links (RTSP, fMP4, MJPEG, snapshot)
+ * into the endpoint list/dropdown on preview pages that include this
+ * script. The fMP4 preview page includes it; the MJPEG page does not,
+ * since it intentionally shows only the RTSP/MJPEG/snapshot subset. A
+ * page may refine the RTSP/stream state via
+ * thinginoPreviewEndpoints.updateState().
  */
 (function () {
   "use strict";

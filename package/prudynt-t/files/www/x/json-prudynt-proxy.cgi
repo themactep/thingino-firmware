@@ -71,12 +71,24 @@ case "$TARGET_PATH" in
 	*) send_error '400 Bad Request' 'Missing or invalid upstream path.' ;;
 esac
 
+# curl resolves dot-segments client-side, so a decoded path like
+# /api/v1/../../x would reach /x on the upstream despite the prefix
+# guard above. No legitimate prudynt API path traverses parents, so
+# reject ".." outright instead of trying to normalize.
+case "$TARGET_PATH" in
+	*..*) send_error '400 Bad Request' 'Path traversal is not allowed.' ;;
+esac
+
 TARGET_URL="$UPSTREAM$TARGET_PATH"
 
+MAX_BODY_BYTES=65536
 BODY_FILE=
 if [ -n "$CONTENT_LENGTH" ] && [ "$CONTENT_LENGTH" -gt 0 ] 2>/dev/null; then
+	if [ "$CONTENT_LENGTH" -gt "$MAX_BODY_BYTES" ] 2>/dev/null; then
+		send_error '413 Payload Too Large' 'Request body exceeds the proxy limit.'
+	fi
 	BODY_FILE=$(mktemp /tmp/prudynt-proxy-body.XXXXXX) || send_error '500 Internal Server Error' 'Unable to create temporary body file.'
-	dd bs=1 count="$CONTENT_LENGTH" of="$BODY_FILE" 2>/dev/null || {
+	head -c "$CONTENT_LENGTH" >"$BODY_FILE" || {
 		rm -f "$BODY_FILE"
 		send_error '500 Internal Server Error' 'Unable to read request body.'
 	}
