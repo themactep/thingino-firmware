@@ -16,8 +16,8 @@
  * Both parsers match field keys at the line start, so a longer field name
  * cannot be swallowed by a shorter one ("MAX SENSOR digital gain" vs "SENSOR
  * digital gain"). That class of collision leaves the parsed values intact and
- * shows up only as a per-sample warning, which is why the warning counters are
- * paired with a broken-capture control below.
+ * shows up only as a per-sample warning, which is why each parser's warning
+ * counter is paired with a broken-capture control below.
  *
  * It also checks the EVLog2 scale identity that PR review asked to prove:
  * both ISP generations print 65536*log2(integration_lines x total_gain),
@@ -81,11 +81,13 @@ static void point_fixture(const char *target) {
     }
 }
 
-/* Parse the current fixture with warnings enabled and count the
- * "failed to parse" warnings the parser writes to stderr. Returns -1 when the
- * capture could not be parsed at all, so a missing fixture or a broken symlink
- * fails the check instead of passing on a capture that was never read. */
-static int parse_warnings(void) {
+typedef int (*parser_fn)(sensor_sample_t *);
+
+/* Run one parser over the current fixture with warnings enabled and count the
+ * "failed to parse" warnings it writes to stderr. Returns -1 when the capture
+ * could not be parsed at all, so a missing fixture or a broken symlink fails
+ * the check instead of passing on a capture that was never read. */
+static int parse_warnings(parser_fn parser) {
     sensor_sample_t w;
     char buf[512];
     int count = 0;
@@ -103,7 +105,7 @@ static int parse_warnings(void) {
         exit(2);
     }
     g_config.log_level = 2;
-    rc = parse_isp(&w);
+    rc = parser(&w);
     g_config.log_level = 0;
     fflush(stderr);
     dup2(saved, fileno(stderr));
@@ -118,7 +120,9 @@ static int parse_warnings(void) {
 }
 
 /* Copy a capture with one value made unparseable, so the warning counter is
- * proven to see a real parse failure rather than merely not crash. */
+ * proven to see a real parse failure rather than merely not crash. Call it with
+ * "fixtures/current" right after pointing the fixture, so it always corrupts
+ * whatever capture the checks just ran on. */
 static void write_broken(const char *src, const char *dst) {
     char buf[512];
     bool replaced = false;
@@ -173,7 +177,7 @@ int main(void) {
     CHECK_RANGE("t41 brightness_pct", compute_brightness_pct(&s), 44, 52);
     /* T41 dumps carry no "MAX SENSOR" lines, so this guards against future
      * field drift rather than against an existing failure. */
-    CHECK_INT("t41 parse warnings", parse_warnings(), 0);
+    CHECK_INT("t41 parse warnings", parse_warnings(parse_isp), 0);
 
     /* ---------- T31 gc2053 sample (legacy field set) ---------- */
     point_fixture("t31-proc-jz-isp-m0.txt");
@@ -197,14 +201,14 @@ int main(void) {
     /* This capture carries "MAX SENSOR digital gain" right after the plain
      * line: unanchored key matching logged a warning for it on every sample
      * until it was matched at the line start. */
-    CHECK_INT("t31 parse warnings", parse_warnings(), 0);
+    CHECK_INT("t31 parse warnings", parse_warnings(parse_isp), 0);
 
     /* ---------- warning counter control ----------
      * A matched line with an unparseable value must produce exactly one
      * warning, otherwise a green "parse warnings = 0" proves nothing. */
-    write_broken("fixtures/t31-proc-jz-isp-m0.txt", "fixtures/broken.txt");
+    write_broken("fixtures/current", "fixtures/broken.txt");
     point_fixture("broken.txt");
-    CHECK_INT("broken value -> 1 warning", parse_warnings(), 1);
+    CHECK_INT("broken value -> 1 warning", parse_warnings(parse_isp), 1);
     unlink("fixtures/broken.txt");
 
     /* ---------- T20 isp_info sample (own field set and parser) ----------
@@ -230,6 +234,15 @@ int main(void) {
     CHECK_INT("t20 wb_bgain", s.wb_bgain, 265);
     CHECK_INT("t20 wb_color_temp", s.wb_color_temp, 5400);
     CHECK_INT("t20 primary_signal", s.primary_signal, 794050);
+    CHECK_INT("t20 parse warnings", parse_warnings(parse_isp_info), 0);
+
+    /* isp_info counts its own failures now, so it needs its own control: the
+     * two parsers keep separate counters and one of them being wired up says
+     * nothing about the other. */
+    write_broken("fixtures/current", "fixtures/broken.txt");
+    point_fixture("broken.txt");
+    CHECK_INT("t20 broken value -> 1 warning", parse_warnings(parse_isp_info), 1);
+    unlink("fixtures/broken.txt");
 
     /* ---------- EVLog2 scale identity (review item) ----------
      * value = 65536 * log2(lines * gain) with near-identical line times.

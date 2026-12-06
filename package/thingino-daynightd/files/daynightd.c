@@ -821,39 +821,70 @@ static int parse_isp_info(sensor_sample_t *s) {
     FILE *fp = fopen(ISP_INFO_PATH, "r");
     if (!fp) return -1;
 
+    int unparsed = 0;
     char line[MAX_LINE_LEN];
     strncpy(s->platform, "t20", sizeof(s->platform) - 1);
 
     while (fgets(line, sizeof(line), fp)) {
-        if (starts_with(line, "ISP Runing Mode :"))
-            sscanf(line, "ISP Runing Mode : %31s", s->isp_mode);
-        else if (starts_with(line, "SENSOR Integration Time :"))
-            sscanf(line, "SENSOR Integration Time : %d lines", &s->integration_time);
-        else if (starts_with(line, "MAX SENSOR analog gain :"))
-            sscanf(line, "MAX SENSOR analog gain : %d", &s->max_analog_gain);
-        else if (starts_with(line, "SENSOR analog gain :"))
-            sscanf(line, "SENSOR analog gain : %d", &s->analog_gain);
-        else if (starts_with(line, "SENSOR digital gain :"))
-            sscanf(line, "SENSOR digital gain : %d", &s->digital_gain);
-        else if (starts_with(line, "MAX ISP digital gain :"))
-            sscanf(line, "MAX ISP digital gain : %d", &s->max_isp_digital_gain);
-        else if (starts_with(line, "ISP digital gain :"))
-            sscanf(line, "ISP digital gain : %d", &s->isp_digital_gain);
+        if (starts_with(line, "ISP Runing Mode :")) {
+            if (sscanf(line, "ISP Runing Mode : %31s", s->isp_mode) != 1)
+                unparsed++;
+        }
+        else if (starts_with(line, "SENSOR Integration Time :")) {
+            if (sscanf(line, "SENSOR Integration Time : %d lines", &s->integration_time) != 1)
+                unparsed++;
+        }
+        else if (starts_with(line, "MAX SENSOR analog gain :")) {
+            if (sscanf(line, "MAX SENSOR analog gain : %d", &s->max_analog_gain) != 1)
+                unparsed++;
+        }
+        else if (starts_with(line, "SENSOR analog gain :")) {
+            if (sscanf(line, "SENSOR analog gain : %d", &s->analog_gain) != 1)
+                unparsed++;
+        }
+        else if (starts_with(line, "SENSOR digital gain :")) {
+            if (sscanf(line, "SENSOR digital gain : %d", &s->digital_gain) != 1)
+                unparsed++;
+        }
+        else if (starts_with(line, "MAX ISP digital gain :")) {
+            if (sscanf(line, "MAX ISP digital gain : %d", &s->max_isp_digital_gain) != 1)
+                unparsed++;
+        }
+        else if (starts_with(line, "ISP digital gain :")) {
+            if (sscanf(line, "ISP digital gain : %d", &s->isp_digital_gain) != 1)
+                unparsed++;
+        }
         /* T20-specific fields */
-        else if (starts_with(line, "ISP total gain :"))
-            sscanf(line, "ISP total gain : %d", &s->total_gain);
-        else if (starts_with(line, "ISP gain log2 id :"))
-            sscanf(line, "ISP gain log2 id : %d", &s->gain_log2);
-        else if (starts_with(line, "ISP exposure log2 id:"))
-            sscanf(line, "ISP exposure log2 id: %d", &s->ev_log2);
-        else if (starts_with(line, "ISP WB rg :"))
-            sscanf(line, "ISP WB rg : %d", &s->wb_rgain);
-        else if (starts_with(line, "ISP WB bg :"))
-            sscanf(line, "ISP WB bg : %d", &s->wb_bgain);
-        else if (starts_with(line, "ISP WB Temperature :"))
-            sscanf(line, "ISP WB Temperature : %d", &s->wb_color_temp);
+        else if (starts_with(line, "ISP total gain :")) {
+            if (sscanf(line, "ISP total gain : %d", &s->total_gain) != 1)
+                unparsed++;
+        }
+        else if (starts_with(line, "ISP gain log2 id :")) {
+            if (sscanf(line, "ISP gain log2 id : %d", &s->gain_log2) != 1)
+                unparsed++;
+        }
+        else if (starts_with(line, "ISP exposure log2 id:")) {
+            if (sscanf(line, "ISP exposure log2 id: %d", &s->ev_log2) != 1)
+                unparsed++;
+        }
+        else if (starts_with(line, "ISP WB rg :")) {
+            if (sscanf(line, "ISP WB rg : %d", &s->wb_rgain) != 1)
+                unparsed++;
+        }
+        else if (starts_with(line, "ISP WB bg :")) {
+            if (sscanf(line, "ISP WB bg : %d", &s->wb_bgain) != 1)
+                unparsed++;
+        }
+        else if (starts_with(line, "ISP WB Temperature :")) {
+            if (sscanf(line, "ISP WB Temperature : %d", &s->wb_color_temp) != 1)
+                unparsed++;
+        }
     }
     fclose(fp);
+
+    if (unparsed)
+        log_message(LOG_WARNING,
+                    "isp_info: %d matched line(s) failed to parse a value", unparsed);
 
     /* T20: use exposure_log2_id as primary signal (combines gain+integration,
      * same metric as T31 ev_log2). */
