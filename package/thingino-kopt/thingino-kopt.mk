@@ -753,6 +753,21 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_WIREGUARD_UDP_TUNNEL
 endef
 endif
 
+################ NO ETHERNET #########################
+
+# 7.4 builds the on-chip MAC into every SoC's generic config. A board without
+# an Ethernet port never binds it (its device tree node is left disabled), and
+# stmmac pulls in phylib, devlink, page_pool and the ethtool netlink code:
+# 90 to 94 KB of the compressed uImage, 120 to 125 KB with ethtool netlink.
+ifeq ($(KERNEL_VERSION_7),y)
+ifneq ($(BR2_ETHERNET),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_NO_ETHERNET
+	$(call KCONFIG_DISABLE_OPT,CONFIG_STMMAC_ETH)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_ETHTOOL_NETLINK)
+endef
+endif
+endif
+
 ####################################################
 #This is required for BR to successfully concatenate the kernel options when used with modules
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
@@ -807,6 +822,7 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_JZ_MAC_CLK)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_AUDIO_DMIC)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_WIREGUARD_UDP_TUNNEL)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_NO_ETHERNET)
 endef
 
 define THINGINO_KOPT_INSTALL_TARGET_CMDS
