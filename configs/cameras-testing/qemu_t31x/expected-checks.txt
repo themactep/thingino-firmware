@@ -16,6 +16,11 @@ portal_serves_html
 portal_page_is_portal
 portal_mode_flag
 portal_uhttpd_mode
+late_wlan0_removed
+late_attach_ap
+late_attach_ip
+late_attach_portal_flag
+late_attach_flag_consumed
 dmesg_no_oops
 dmesg_modules_clean
 syslog_no_segfault
