@@ -10,8 +10,30 @@ require_auth
 UPSTREAM="http://127.0.0.1:8080"
 
 url_decode() {
-	value="$(echo "$1" | sed 's/+/ /g')"
-	printf '%b' "$(echo "$value" | sed 's/%/\\x/g')"
+	# Decode %HH sequences portably: busybox printf '%b' escape support
+	# depends on FANCY_PRINTF, so do the hex math in awk instead. '+'
+	# maps to a literal space per form-encoding rules.
+	printf '%s' "$1" | awk '
+	function hexval(pair,   table, hi, lo) {
+		table = "0123456789abcdef"
+		hi = index(table, tolower(substr(pair, 1, 1))) - 1
+		lo = index(table, tolower(substr(pair, 2, 1))) - 1
+		return hi * 16 + lo
+	}
+	{
+		for (i = 1; i <= length($0); i++) {
+			c = substr($0, i, 1)
+			if (c == "%" && i + 2 <= length($0) &&
+			    substr($0, i + 1, 2) ~ /^[0-9a-fA-F][0-9a-fA-F]$/) {
+				printf("%c", hexval(substr($0, i + 1, 2)))
+				i += 2
+			} else if (c == "+") {
+				printf(" ")
+			} else {
+				printf("%s", c)
+			}
+		}
+	}'
 }
 
 extract_query_param() {
@@ -69,7 +91,7 @@ BODY_OUT=$(mktemp /tmp/prudynt-proxy-out.XXXXXX) || {
 	send_error '500 Internal Server Error' 'Unable to create temporary response file.'
 }
 
-set -- -sS -D "$HEADERS_FILE" -o "$BODY_OUT" -X "${REQUEST_METHOD:-GET}"
+set -- -sS --max-time 30 -D "$HEADERS_FILE" -o "$BODY_OUT" -X "${REQUEST_METHOD:-GET}"
 [ -n "$CONTENT_TYPE" ] && set -- "$@" -H "Content-Type:$CONTENT_TYPE"
 [ -n "$HTTP_ACCEPT" ] && set -- "$@" -H "Accept:$HTTP_ACCEPT"
 [ -n "$HTTP_X_API_KEY" ] && set -- "$@" -H "X-API-Key:$HTTP_X_API_KEY"
