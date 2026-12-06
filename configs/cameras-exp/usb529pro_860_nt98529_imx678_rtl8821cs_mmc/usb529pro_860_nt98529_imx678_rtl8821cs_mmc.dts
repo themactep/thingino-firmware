@@ -16,7 +16,7 @@
 			compatible = "arm,cortex-a9";
 			reg = <0x00>;
 			next-level-cache = <0x02>;
-			clock-frequency = "98p";
+			clock-frequency = <0x47868c00>;
 			phandle = <0x04>;
 		};
 
@@ -26,7 +26,7 @@
 			reg = <0x01>;
 			cpu-release-addr = <0xf07f8000>;
 			next-level-cache = <0x02>;
-			clock-frequency = "98p";
+			clock-frequency = <0x47868c00>;
 			phandle = <0x05>;
 		};
 	};
