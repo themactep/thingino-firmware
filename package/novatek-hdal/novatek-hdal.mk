@@ -37,11 +37,13 @@ endef
 # The sensor driver itself comes from novatek-sensors, built from source.
 # Stock's load order (S10_SysInit2). The *_id_list masks are what stock
 # passes on NA51084-class chips such as the NT98529.
+# Stock's 2D graphics and affine modules are left out: only its own
+# on-screen graphics use them.
 define NOVATEK_HDAL_MODULES_D
 	printf '%s\n' \
 		kwrap kdrv_builtin kdrv_comm kdrv_gfx2d kdrv_videocapture \
 		kdrv_videoprocess kflow_common nvt_videosprite kflow_videocapture \
-		kflow_videoprocess kdrv_afn_neon kdrv_afn nvt_gfx \
+		kflow_videoprocess \
 		"nvt_sen_$(NOVATEK_HDAL_SENSOR) sen_cfg_path=/etc/sensor/sen_$(NOVATEK_HDAL_SENSOR).cfg" \
 		kdrv_h26x nvt_vencrc kflow_videoenc \
 		"nvt_isp isp_id_list=0x1B" "nvt_awb awb_id_list=0x1B" \
@@ -63,8 +65,7 @@ define NOVATEK_HDAL_INSTALL_TARGET_CMDS
 		kdrv_videocapture/kdrv_videocapture.ko kdrv_videoprocess/kdrv_videoprocess.ko \
 		kflow_common/kflow_common.ko kflow_gfx/videosprite/nvt_videosprite.ko \
 		kflow_videocapture/kflow_videocapture.ko kflow_videoprocess/kflow_videoprocess.ko \
-		kdrv_gfx2d/kdrv_affine/affine_neon/kdrv_afn_neon.ko kdrv_gfx2d/kdrv_affine/kdrv_afn.ko \
-		kflow_gfx/nvt_gfx.ko kdrv_videocodec/kdrv_h26x.ko nvt_vencrc/nvt_vencrc.ko \
+		kdrv_videocodec/kdrv_h26x.ko nvt_vencrc/nvt_vencrc.ko \
 		kflow_videoenc/unit/kflow_videoenc.ko isp/nvt_isp.ko awb/nvt_awb.ko iq/nvt_iq.ko ae/nvt_ae.ko; do \
 		$(INSTALL) -D -m 0644 $$m $(NOVATEK_HDAL_MODDIR)/hdal/$$m || exit 1; \
 	done
