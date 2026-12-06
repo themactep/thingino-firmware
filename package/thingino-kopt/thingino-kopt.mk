@@ -682,10 +682,12 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_NVT_AUDIO
 endef
 # The vendor driver instantiates its own devices; the machine driver binds
 # the cards, so it loads after the platform and codec parts.
+# The loopback card's parts (plat-l, embd-l) stay unloaded: nothing
+# opens it, and the machine driver only logs that card 2 is missing.
 define THINGINO_KOPT_INSTALL_TARGET_CMDS_NVT_AUDIO
 	mkdir -p $(TARGET_DIR)/etc/modules.d
-	printf '%s\n' snd-soc-nvt-plat-r snd-soc-nvt-plat-p snd-soc-nvt-plat-l \
-		snd-soc-nvt-embd-r snd-soc-nvt-embd-p snd-soc-nvt-embd-l snd-soc-nvt \
+	printf '%s\n' snd-soc-nvt-plat-r snd-soc-nvt-plat-p \
+		snd-soc-nvt-embd-r snd-soc-nvt-embd-p snd-soc-nvt \
 		> $(TARGET_DIR)/etc/modules.d/35-nvt-audio
 endef
 endif

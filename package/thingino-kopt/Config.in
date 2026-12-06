@@ -305,7 +305,7 @@ config BR2_PACKAGE_THINGINO_KOPT_NVT_AUDIO
 	depends on BR2_SOC_VENDOR_NOVATEK
 	help
 	  The NA51055 embedded codec through the vendor ALSA SoC driver:
-	  capture, playback and loopback cards.
+	  capture and playback cards.
 
 config BR2_PACKAGE_THINGINO_KOPT_NVT_WATCHDOG
 	bool "Novatek hardware watchdog"
