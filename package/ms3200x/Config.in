@@ -1,0 +1,10 @@
+config BR2_PACKAGE_MS3200X
+	bool "ms3200x"
+	help
+	  Userspace control for the MS32006/MS32007 I2C PTZ motor and
+	  IR-cut controller (I2C bus 2, address 0x10) used on some T23
+	  camera boards.
+
+	  Provides IR-cut switching and register access. Enable together
+	  with BR2_PACKAGE_THINGINO_KOPT_I2C_BUS2 and the PB20/PB21 pin
+	  selection.

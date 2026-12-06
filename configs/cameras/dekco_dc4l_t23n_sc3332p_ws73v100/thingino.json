@@ -1,7 +1,7 @@
 {
   "gpio": {
     "ir940": 61,
-    "ircut": -1,
+    "ircut": 998,
     "mmc_power": {
       "pin": 50,
       "active_low": true
