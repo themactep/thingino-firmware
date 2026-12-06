@@ -10,5 +10,12 @@
       "pin": 62,
       "active_low": true
     }
+  },
+  "daynight": {
+    "day_threshold": 80,
+    "night_threshold": 20,
+    "day_count_threshold": 10,
+    "night_count_threshold": 10,
+    "transition_delay_s": 60
   }
 }
