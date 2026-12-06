@@ -1,0 +1,356 @@
+(function () {
+  "use strict";
+
+  if (!document.body || document.body.id !== "page-config-audio") return;
+
+  var FIELD_MAP = {
+    audio_mic_vol: { key: "volume", live: true },
+    audio_mic_gain: { key: "gain", live: true },
+    audio_mic_alc_gain: { key: "alc_gain", live: true },
+    audio_mic_high_pass_filter: { key: "high_pass", live: false },
+    audio_mic_agc_enabled: { key: "agc", live: false },
+    audio_mic_agc_target_level_dbfs: { key: "agc_target_dbfs", live: false },
+    audio_mic_agc_compression_gain_db: { key: "agc_compression_db", live: false },
+    audio_mic_noise_suppression: { key: "ns", live: false },
+    audio_mic_format: { key: "codec", live: false },
+    audio_mic_sample_rate: { key: "samplerate", live: false },
+    audio_mic_bitrate: { key: "bitrate", live: false },
+    audio_spk_vol: { key: "spk_volume", live: true },
+    audio_spk_gain: { key: "spk_gain", live: true },
+    audio_backchannel_enabled: { key: "backchannel", live: false },
+    audio_backchannel_codec: { key: "backchannel_codec", live: false },
+    audio_backchannel_rate: { key: "backchannel_rate", live: false },
+  };
+
+  var BC_FIELDS = [
+    "audio_backchannel_enabled",
+    "audio_backchannel_codec",
+    "audio_backchannel_rate",
+  ];
+
+  var UNSUPPORTED = [
+    "audio_spk_sample_rate",
+    "audio_force_stereo",
+  ];
+
+  var CODEC_TO_TIMPS = { AAC: "aac", G711U: "pcmu", G711A: "pcma" };
+  var CODEC_FROM_TIMPS = { aac: "AAC", pcmu: "G711U", pcma: "G711A" };
+
+  var BC_CODEC_TO_TIMPS = { PCMU: 0, PCMA: 1, AAC: 2 };
+  var BC_CODEC_FROM_TIMPS = { 0: "PCMU", 1: "PCMA", 2: "AAC" };
+
+  var REVERSE = {};
+  Object.keys(FIELD_MAP).forEach(function (id) {
+    REVERSE["audio." + FIELD_MAP[id].key] = id;
+  });
+
+  function $id(id) { return document.getElementById(id); }
+
+  function toast(type, message, ms) {
+    if (typeof window.showAlert === "function")
+      window.showAlert(type, message, ms);
+    else console.log("[config-audio]", type + ":", message);
+  }
+
+  function restartVerdict(r, fullKey) {
+    if (!r || !Array.isArray(r.deferred_keys) ||
+        r.deferred_keys.indexOf(fullKey) >= 0) restartHint();
+  }
+
+  function restartHint() {
+    toast(
+      "warning",
+      "Setting saved. Restart the streamer (Restart streamer in the menu) for it to take effect.",
+      8000,
+    );
+  }
+
+  function setEnabled(id, on) {
+    var el = $id(id);
+    if (!el) return;
+    el.disabled = !on;
+    var wrap =
+      el.closest(
+        ".range, .number-range, .number, .select, .boolean, .file, .form-switch",
+      ) || el.parentElement;
+    if (wrap) wrap.classList.toggle("disabled", !on);
+  }
+
+  function populateDynamicSelect(select) {
+    if (!select || select.dataset.dynamicOptionsReady === "1") return;
+    var values = null;
+    if (select.dataset.optionValues) {
+      values = select.dataset.optionValues
+        .split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+    } else if (select.dataset.rangeMin && select.dataset.rangeMax) {
+      var min = Number(select.dataset.rangeMin);
+      var max = Number(select.dataset.rangeMax);
+      var step = Number(select.dataset.rangeStep) || 1;
+      if (isFinite(min) && isFinite(max)) {
+        values = [];
+        for (var v = min; v <= max; v += step) values.push(String(v));
+      }
+    }
+    if (!values || !values.length) return;
+    select.innerHTML = '<option value="">- Select -</option>';
+    values.forEach(function (item) {
+      var option = document.createElement("option");
+      option.value = item;
+      option.textContent = item;
+      select.appendChild(option);
+    });
+    select.dataset.dynamicOptionsReady = "1";
+  }
+
+  function populate(id, value) {
+    var el = $id(id);
+    if (!el || value === undefined || value === null) return;
+    if (el.type === "checkbox") el.checked = !!Number(value);
+    else if (id === "audio_mic_format")
+      el.value = CODEC_FROM_TIMPS[String(value).toLowerCase()] || "";
+    else if (id === "audio_backchannel_codec")
+      el.value = BC_CODEC_FROM_TIMPS[Number(value)] || "";
+    else el.value = value;
+  }
+
+  var REVERSE = {};
+  Object.keys(FIELD_MAP).forEach(function (id) {
+    REVERSE["audio." + FIELD_MAP[id].key] = id;
+  });
+
+  function applyCorrections(r) {
+    var corr = r && r.corrections;
+    if (!corr) return;
+    Object.keys(corr).forEach(function (k) {
+      var id = REVERSE[k];
+      if (id) populate(id, corr[k]);
+    });
+    var t = window.timpsApi.takeCorrections(r);
+    if (t) toast("info", window.timpsApi.correctionsText(t));
+  }
+
+  function send(id) {
+    var el = $id(id);
+    var map = FIELD_MAP[id];
+    if (!el || !map) return;
+    var value;
+    if (el.type === "checkbox") value = el.checked ? 1 : 0;
+    else if (id === "audio_mic_format") {
+      value = CODEC_TO_TIMPS[el.value];
+      if (!value) return;
+    } else if (id === "audio_backchannel_codec") {
+      value = BC_CODEC_TO_TIMPS[el.value];
+      if (value === undefined) return;
+    } else {
+      value = parseInt(el.value, 10);
+      if (isNaN(value)) return;
+    }
+    var audio = {};
+    audio[map.key] = value;
+    el.classList.add("opacity-75");
+    var done = function () { el.classList.remove("opacity-75"); };
+    var fail = function (err) {
+      console.error("timps set failed:", err);
+      toast("danger", "Failed to apply setting: " + (err.message || err));
+    };
+    if (map.live) {
+      window.timpsApi
+        .setDebounced({ audio: audio }, 150)
+        .then(applyCorrections, fail)
+        .then(done);
+    } else {
+      window.timpsApi
+        .set({ audio: audio })
+        .then(function (r) { applyCorrections(r); restartVerdict(r, "audio." + map.key); }, fail)
+        .then(done);
+    }
+  }
+
+  function wireTestSound() {
+    var playBtn = $id("audio_spk_test_play");
+    var stopBtn = $id("audio_spk_test_stop");
+    var sel = $id("audio_spk_test_sound");
+    if (playBtn)
+      playBtn.addEventListener("click", function () {
+        if (!sel || !sel.value || !window.timpsApi) return;
+        playBtn.classList.add("opacity-75");
+        window.timpsApi
+          .set({ speaker: { play: sel.value } })
+          .catch(function (err) {
+            toast("danger", "Play failed: " + (err.message || err));
+          })
+          .then(function () { playBtn.classList.remove("opacity-75"); });
+      });
+    if (stopBtn)
+      stopBtn.addEventListener("click", function () {
+        if (!window.timpsApi) return;
+        window.timpsApi.set({ speaker: { stop: 1 } }).catch(function (err) {
+          toast("danger", "Stop failed: " + (err.message || err));
+        });
+      });
+  }
+
+  function applyPlayCaps(caps) {
+    var wrap = $id("spk-test-wrap");
+    if (!wrap) return;
+    var play = (caps && caps.play) || {};
+    if (!play.available) { wrap.classList.add("d-none"); return; }
+    wrap.classList.remove("d-none");
+    var sel = $id("audio_spk_test_sound");
+    if (sel && sel.dataset.soundsReady !== "1") {
+      sel.innerHTML = '<option value="">- Select sound -</option>';
+      (play.sounds || []).forEach(function (name) {
+        var opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        sel.appendChild(opt);
+      });
+      sel.dataset.soundsReady = "1";
+    }
+  }
+
+  function wireControls() {
+    populateDynamicSelect($id("audio_mic_sample_rate"));
+    populateDynamicSelect($id("audio_mic_bitrate"));
+    populateDynamicSelect($id("audio_spk_sample_rate"));
+    populateDynamicSelect($id("audio_backchannel_rate"));
+
+    var fmt = $id("audio_mic_format");
+    if (fmt) {
+      Array.prototype.forEach.call(fmt.options, function (opt) {
+        if (opt.value && !CODEC_TO_TIMPS[opt.value]) {
+          opt.disabled = true;
+          opt.textContent = opt.textContent + " (not supported)";
+        }
+      });
+    }
+
+    Object.keys(FIELD_MAP).forEach(function (id) {
+      var el = $id(id);
+      if (!el) return;
+      setEnabled(id, false);
+      el.addEventListener("change", function () { send(id); });
+    });
+
+    UNSUPPORTED.forEach(function (id) { setEnabled(id, false); });
+
+    wireTestSound();
+
+    var saveBtn = $id("save-prudynt-config");
+    if (saveBtn) {
+      saveBtn.addEventListener("click", function () {
+        toast(
+          "success",
+          "Nothing to do: audio settings are applied and already saved to the streamer configuration (codec, sampling and bitrate take effect after a streamer restart).",
+          5000,
+        );
+      });
+    }
+
+    var reloadBtn = $id("audio-reload");
+    if (reloadBtn) {
+      reloadBtn.addEventListener("click", function () {
+        reloadBtn.disabled = true;
+        load(true).then(function () { reloadBtn.disabled = false; });
+      });
+    }
+  }
+
+  function offlineNotice() {
+    if ($id("timps-offline-notice")) return;
+    var div = document.createElement("div");
+    div.id = "timps-offline-notice";
+    div.className = "alert alert-warning mt-2";
+    div.innerHTML =
+      '<i class="bi bi-exclamation-triangle me-1"></i>' +
+      "The streamer is not reachable, audio controls are disabled. " +
+      "Check that the timps service is running, then reload this page.";
+    var section = document.querySelector("main section");
+    var container = document.querySelector("main .container");
+    if (section && section.parentNode)
+      section.parentNode.insertBefore(div, section);
+    else if (container) container.appendChild(div);
+  }
+
+  function load(silent) {
+    if (!window.timpsApi) {
+      console.error("timps-api.js not loaded");
+      offlineNotice();
+      return Promise.resolve();
+    }
+    if (!silent && typeof window.showBusy === "function")
+      window.showBusy("Loading audio settings...");
+    return window.timpsApi
+      .get()
+      .then(function (json) {
+        var audio = json.audio || {};
+        var capsAudio = (json.caps && json.caps.audio) || [];
+        Object.keys(FIELD_MAP).forEach(function (id) {
+          var map = FIELD_MAP[id];
+          populate(id, audio[map.key]);
+          var on = map.live
+            ? capsAudio.indexOf(map.key) >= 0
+            : audio[map.key] !== undefined;
+          setEnabled(id, on);
+        });
+
+        var bcAvailable = !!(
+          json.caps &&
+          json.caps.backchannel &&
+          json.caps.backchannel.available
+        );
+        BC_FIELDS.forEach(function (id) { setEnabled(id, bcAvailable); });
+
+        applyPlayCaps(json.caps);
+        var bcNote = $id("timps-no-bc-note");
+        if (!bcAvailable) {
+          if (!bcNote) {
+            var card = $id("backchannel-card");
+            var body = card && card.querySelector(".card-body");
+            if (body) {
+              bcNote = document.createElement("small");
+              bcNote.id = "timps-no-bc-note";
+              bcNote.className = "d-block text-warning mb-2";
+              bcNote.textContent =
+                "Not available: the audio backchannel is not compiled into this " +
+                "build.";
+              body.insertBefore(bcNote, body.firstChild);
+            }
+          }
+        } else if (bcNote) {
+          bcNote.remove();
+        }
+
+        var offline = $id("timps-offline-notice");
+        if (offline) offline.remove();
+        if (silent) toast("info", "Audio settings reloaded.", 3000);
+      })
+      .catch(function (err) {
+        console.warn("timps unreachable, audio controls stay disabled:", err);
+        offlineNotice();
+      })
+      .then(function () {
+        if (!silent && typeof window.hideBusy === "function") window.hideBusy();
+      });
+  }
+
+  function onConfigEvent(type, data) {
+    if (!data) return;
+    if (data.resync) { load(false); return; }
+    var id = REVERSE[data.key];
+    if (!id) return;
+    var el = $id(id);
+    if (!el || document.activeElement === el) return;
+    populate(id, data.value);
+  }
+
+  function init() {
+    wireControls();
+    load(false);
+    if (window.timpsApi) window.timpsApi.events("config", onConfigEvent);
+  }
+
+  if (document.readyState === "loading")
+    document.addEventListener("DOMContentLoaded", init, { once: true });
+  else init();
+})();

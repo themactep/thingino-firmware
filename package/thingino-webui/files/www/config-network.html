@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>thingino · Network</title>
+  <script src="/a/theme-init.js"></script>
+  <link rel="icon" type="image/svg+xml" href="/a/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css"
+    integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/a/main.css">
+</head>
+
+<body id="page-config-network">
+<nav data-app-nav></nav>
+
+<main class="pb-4">
+  <div class="container" style="min-height:80vh">
+    <div data-app-controls></div>
+
+    <section>
+      <form id="networkForm" class="needs-validation" novalidate autocomplete="off">
+        <div class="card mb-3">
+          <div class="card-header">
+            <h2 class="card-title">Network Settings</h2>
+            <small>Configure networking parameters. Requires reboot after changes.</small>
+            <button type="button" class="btn btn-outline-secondary" id="network-reload" title="Reload values from camera">
+              <i class="bi bi-arrow-clockwise"></i> Reload
+            </button>
+          </div>
+          <div class="card-body">
+            <div class="row row-cols-1 row-cols-lg-3 g-4 mb-3">
+              <div class="col">
+                <h4>General</h4>
+                <small>Hostname and DNS servers</small>
+                <p><label for="hostname">Hostname</label>
+                  <input type="text" class="form-control" id="hostname" pattern="[A-Za-z0-9\-\.]+" required data-help="Letters, numbers, period and hyphen only"></p>
+                <p><label for="dns_primary">Primary DNS</label>
+                  <input type="text" class="form-control" id="dns_primary" placeholder="1.1.1.1" required></p>
+                <p><label for="dns_secondary">Secondary DNS</label>
+                  <input type="text" class="form-control" id="dns_secondary" placeholder="8.8.8.8"></p>
+                <p class="small">At least one DNS server is required; the second one is optional and provides redundancy.</p>
+              </div>
+              <div class="col">
+                <h4>Wi-Fi Configuration</h4>
+                <small>Leave blank to keep the saved password. A new SSID needs its password again.</small>
+                <p>
+                  <label for="wifi_ssid">Wireless Network Name (SSID)</label>
+                  <div class="input-group">
+                    <input type="text" class="form-control" id="wifi_ssid" autocomplete="off" autocapitalize="none" placeholder="Enter network name or scan for networks">
+                    <datalist id="wifi-networks-list"></datalist>
+                    <button class="btn btn-outline-secondary" type="button" id="wifi-scan-btn" title="Scan for networks">
+                      <span id="wifi-scan-spinner" class="hidden"><i class="bi bi-arrow-clockwise spinning"></i></span>
+                      <span id="wifi-scan-text"><i class="bi bi-search"></i></span>
+                    </button>
+                  </div>
+                </p>
+                <p><label for="wifi_bssid">Access Point MAC (BSSID)</label>
+                  <input type="text" class="form-control text-uppercase" id="wifi_bssid" placeholder="AA:BB:CC:DD:EE:FF" data-help="Optional when SSID broadcast is enabled"></p>
+                <p><label for="wifi_pass">Wi-Fi Password</label>
+                  <input type="password" class="form-control" id="wifi_pass" autocomplete="new-password" minlength="8" placeholder="Enter Wi-Fi password"></p>
+                <p class="form-switch">
+                  <input class="form-check-input" type="checkbox" role="switch" id="wifi_ap_enabled" data-help="While the AP is enabled, station mode is stopped to avoid conflicts.">
+                  <label class="form-check-label" for="wifi_ap_enabled">Enable Wi-Fi AP mode</label>
+                </p>
+              </div>
+              <div class="col">
+                <h4>Connectivity Watchdog</h4>
+                <small>Reboots the camera if the network is unreachable for too long.</small>
+                <p class="form-switch">
+                  <input class="form-check-input" type="checkbox" role="switch" id="netwatch_enabled">
+                  <label class="form-check-label" for="netwatch_enabled">Enable watchdog</label>
+                </p>
+                <p><label for="netwatch_target">Ping target</label>
+                  <input type="text" class="form-control" id="netwatch_target" data-help="Defaults to the default-route gateway when empty."></p>
+                <p><label for="netwatch_interval">Ping interval (seconds)</label>
+                  <input type="number" min="5" max="3600" class="form-control" id="netwatch_interval" value="30"></p>
+                <p><label for="netwatch_fail">Failures before reboot</label>
+                  <input type="number" min="1" max="60" class="form-control" id="netwatch_fail" value="3"></p>
+              </div>
+            </div>
+          </div>
+          <div class="card-body">
+            <h4>Network Interfaces</h4>
+            <small>Each card controls a physical interface. Disable it to keep the file but stop auto bring-up.</small>
+            <div class="row g-4">
+              <div class="col-12 col-xl-4">
+                <div class="card iface-card h-100" data-iface="eth0">
+                  <div class="card-header d-flex justify-content-between align-items-center">
+                    <h6>Ethernet (eth0)</h6>
+                    <span class="badge text-bg-secondary" data-role="link-status">Unknown link</span>
+                  </div>
+                  <div class="card-body">
+                    <p class="form-switch">
+                      <input class="form-check-input iface-enabled" type="checkbox" id="eth0_enabled">
+                      <label class="form-check-label" for="eth0_enabled">Enabled</label>
+                    </p>
+                    <p><label for="eth0_mac">MAC Address</label>
+                      <a class="generate-mac small" data-iface="eth0" title="Generate locally administered MAC"><i class="bi bi-shuffle"></i> Generate random</a>
+                      <input type="text" class="form-control text-uppercase iface-mac" id="eth0_mac" placeholder="00:11:22:33:44:55" data-help="Leave blank to use factory MAC"></p>
+                    <p class="form-switch"><input class="form-check-input iface-dhcp" type="checkbox" id="eth0_dhcp" checked> <label class="form-check-label" for="eth0_dhcp">Use DHCP</label></p>
+                    <div class="row iface-static" data-static-fields>
+                      <p><label for="eth0_address">IP Address</label>
+                        <input type="text" class="form-control iface-address" id="eth0_address"></p>
+                      <p><label for="eth0_netmask">Netmask</label>
+                        <input type="text" class="form-control iface-netmask" id="eth0_netmask"></p>
+                      <p><label for="eth0_gateway">Gateway</label>
+                        <input type="text" class="form-control iface-gateway" id="eth0_gateway"></p>
+                      <p><label for="eth0_broadcast">Broadcast</label>
+                        <input type="text" class="form-control iface-broadcast" id="eth0_broadcast"></p>
+                    </div>
+                    <p class="form-switch"><input class="form-check-input iface-ipv6" type="checkbox" id="eth0_ipv6">
+                      <label class="form-check-label" for="eth0_ipv6">Request DHCPv6</label></p>
+                  </div>
+                </div>
+              </div>
+              <div class="col-12 col-xl-4">
+                <div class="card iface-card h-100" data-iface="wlan0">
+                  <div class="card-header d-flex justify-content-between align-items-center">
+                    <h6>Wi-Fi (wlan0)</h6>
+                    <span class="badge text-bg-secondary" data-role="link-status">Unknown link</span>
+                  </div>
+                  <div class="card-body">
+                    <p class="form-switch">
+                      <input class="form-check-input iface-enabled" type="checkbox" id="wlan0_enabled">
+                      <label class="form-check-label" for="wlan0_enabled">Enabled</label>
+                    </p>
+                    <p><label for="wlan0_mac">MAC Address</label>
+                      <a class="generate-mac" data-iface="wlan0" title="Generate locally administered MAC"><i class="bi bi-shuffle"></i> Generate random</a>
+                      <input type="text" class="form-control text-uppercase iface-mac" id="wlan0_mac" placeholder="02:11:22:33:44:55" data-help="Leave blank to use factory MAC"></p>
+                    <p class="form-switch">
+                      <input class="form-check-input iface-dhcp" type="checkbox" id="wlan0_dhcp" checked>
+                      <label class="form-check-label" for="wlan0_dhcp">Use DHCP</label>
+                    </p>
+                    <div class="row iface-static" data-static-fields>
+                      <p><label for="wlan0_address">IP Address</label>
+                        <input type="text" class="form-control iface-address" id="wlan0_address"></p>
+                      <p><label for="wlan0_netmask">Netmask</label>
+                        <input type="text" class="form-control iface-netmask" id="wlan0_netmask"></p>
+                      <p><label for="wlan0_gateway">Gateway</label>
+                        <input type="text" class="form-control iface-gateway" id="wlan0_gateway"></p>
+                      <p><label for="wlan0_broadcast">Broadcast</label>
+                        <input type="text" class="form-control iface-broadcast" id="wlan0_broadcast"></p>
+                    </div>
+                    <p class="form-switch"><input class="form-check-input iface-ipv6" type="checkbox" id="wlan0_ipv6">
+                      <label class="form-check-label" for="wlan0_ipv6">Request DHCPv6</label></p>
+                  </div>
+                </div>
+              </div>
+              <div class="col-12 col-xl-4">
+                <div class="card iface-card h-100" data-iface="usb0">
+                  <div class="card-header d-flex justify-content-between align-items-center">
+                    <h6>USB/Ethernet (usb0)</h6>
+                    <span class="badge text-bg-secondary" data-role="link-status">Unknown link</span>
+                  </div>
+                  <div class="card-body">
+                    <p class="form-switch">
+                      <input class="form-check-input iface-enabled" type="checkbox" id="usb0_enabled">
+                      <label class="form-check-label" for="usb0_enabled">Enabled</label>
+                    </p>
+                    <p><label for="usb0_mac">MAC Address</label>
+                      <a class="generate-mac" data-iface="usb0" title="Generate locally administered MAC"><i class="bi bi-shuffle"></i> Generate random</a>
+                      <input type="text" class="form-control text-uppercase iface-mac" id="usb0_mac" placeholder="06:11:22:33:44:55" data-help="Leave blank to use factory MAC"></p>
+                    <p class="form-switch"><input class="form-check-input iface-dhcp" type="checkbox" id="usb0_dhcp" checked>
+                      <label class="form-check-label" for="usb0_dhcp">Use DHCP</label></p>
+                    <div class="row iface-static" data-static-fields>
+                      <p><label for="usb0_address">IP Address</label>
+                        <input type="text" class="form-control iface-address" id="usb0_address"></p>
+                      <p><label for="usb0_netmask">Netmask</label>
+                        <input type="text" class="form-control iface-netmask" id="usb0_netmask"></p>
+                      <p><label for="usb0_gateway">Gateway</label>
+                        <input type="text" class="form-control iface-gateway" id="usb0_gateway"></p>
+                      <p><label for="usb0_broadcast">Broadcast</label>
+                        <input type="text" class="form-control iface-broadcast" id="usb0_broadcast"></p>
+                    </div>
+                    <p class="form-switch"><input class="form-check-input iface-ipv6" type="checkbox" id="usb0_ipv6">
+                      <label class="form-check-label" for="usb0_ipv6">Request DHCPv6</label></p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <button type="submit" id="network_submit" class="btn btn-primary"><i class="bi bi-save me-1"></i> Save changes</button>
+      </form>
+    </section>
+  </div>
+</main>
+
+<footer data-app-footer></footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"
+  integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
+<script src="/a/main.js"></script>
+<script src="/a/runtime-config.js"></script>
+<script src="/a/control-bar.js"></script>
+<script src="/a/navigation.js"></script>
+<script src="/a/footer.js"></script>
+<script src="/a/config-network.js"></script>
+</body>
+</html>

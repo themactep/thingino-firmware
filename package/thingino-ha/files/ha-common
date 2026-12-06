@@ -1,0 +1,459 @@
+# /usr/share/ha-common
+# Sourced by ha-discovery, ha-state, ha-commands, ha-daemon.
+# Provides shared camera identity, MQTT broker config, and helpers.
+# Config: /etc/thingino.json under "ha" key. See /rom/thingino.json for reference.
+
+# Return 0 if the system has at least one wireless interface.
+ha_has_wifi() {
+	for _if in /sys/class/net/*/wireless; do
+		[ -d "$_if" ] && return 0
+	done
+	return 1
+}
+
+HA_CONFIG_FILE="${HA_CONFIG_FILE:-/etc/thingino.json}"
+
+# ---------------------------------------------------------------------------
+# Config helpers
+#
+# jct re-parses the whole JSON config file on every invocation. ha-state and
+# ha-commands query many keys per poll cycle, so at a 15s state interval the
+# uncached lookups used to fork dozens of jct processes per minute — pure
+# scheduler/VM pressure on a small SoC. Resolved values are cached in /tmp
+# and the cache is invalidated whenever the config file changes.
+# ---------------------------------------------------------------------------
+_HA_CFG_CACHE_DIR="/tmp/ha_cfg_cache"
+_HA_CFG_MTIME="$(stat -c %Y "$HA_CONFIG_FILE" 2>/dev/null || echo 0) $HA_CONFIG_FILE"
+if [ ! -d "$_HA_CFG_CACHE_DIR" ] ||
+	[ "$(cat "$_HA_CFG_CACHE_DIR/.mtime" 2>/dev/null)" != "$_HA_CFG_MTIME" ]; then
+	rm -rf "$_HA_CFG_CACHE_DIR"
+	mkdir -p "$_HA_CFG_CACHE_DIR"
+	printf '%s' "$_HA_CFG_MTIME" >"$_HA_CFG_CACHE_DIR/.mtime"
+fi
+
+# Look up a raw config key, forking jct only on a cache miss.
+# Cache hits are served with the shell builtin 'read' — zero exec.
+_ha_cfg_lookup() {
+	local key="$1" cache val=""
+	cache="$_HA_CFG_CACHE_DIR/$key"
+	if [ -f "$cache" ]; then
+		IFS= read -r val <"$cache" || true
+		printf '%s' "$val"
+		return 0
+	fi
+	val=$(jct "$HA_CONFIG_FILE" get "$key" 2>/dev/null | tr -d '"')
+	printf '%s' "$val" >"$cache" 2>/dev/null
+	printf '%s' "$val"
+}
+
+ha_cfg() {
+	_ha_cfg_lookup "ha.$1"
+}
+
+_ha_mqtt_cfg() {
+	local key="$1" val
+	val=$(_ha_cfg_lookup "ha.mqtt.$key")
+	if [ -z "$val" ] && [ "$key" != "tls_skip_verify" ]; then
+		val=$(_ha_cfg_lookup "mqtt_sub.$key")
+	fi
+	printf '%s' "$val"
+}
+
+# Entities the integration knows about. Their enable flags are memoized
+# into exported HA_EN_<entity> variables by the environment block below.
+HA_ENTITIES="motion motion_guard ircut daynight daynight_state privacy color ir850 ir940 white_light floodlight lamp_socket gain brightness rssi doorbell ota firmware_version firmware_timestamp live_view snapshot reboot"
+
+ha_entity_enabled() {
+	local flag
+	eval "flag=\${HA_EN_$1:-}"
+	if [ -z "$flag" ]; then
+		# Not memoized (entity outside HA_ENTITIES) — query config directly.
+		[ "$(ha_cfg "enable_$1")" != "false" ]
+		return
+	fi
+	[ "1" = "$flag" ]
+}
+
+# Wyze Lamp Socket: installed, turned on in its own settings, and enabled here.
+ha_lamp_socket_ok() {
+	command -v lamp_socket_ctl >/dev/null 2>&1 || return 1
+	[ "$(jct "$HA_CONFIG_FILE" get lamp_socket.enabled 2>/dev/null)" = "true" ] || return 1
+	ha_entity_enabled lamp_socket
+}
+
+# ---------------------------------------------------------------------------
+# Wyze Floodlight v1
+#
+# Controlled by floodlight_ctl over the accessory board's internal USB serial
+# link. The controller cannot report physical lamp state, so floodlight_ctl
+# records the last requested on/off state and brightness under /var/run.
+# ---------------------------------------------------------------------------
+HA_FLOODLIGHT_CTL="${HA_FLOODLIGHT_CTL:-/usr/sbin/floodlight_ctl}"
+HA_FLOODLIGHT_STATE_FILE="${HA_FLOODLIGHT_STATE_FILE:-/var/run/floodlight.status}"
+HA_FLOODLIGHT_BRIGHTNESS_FILE="${HA_FLOODLIGHT_BRIGHTNESS_FILE:-/var/run/floodlight.brightness}"
+
+ha_floodlight_available() {
+	[ -x "$HA_FLOODLIGHT_CTL" ]
+}
+
+ha_floodlight_state() {
+	[ -f "$HA_FLOODLIGHT_STATE_FILE" ] || return 1
+	IFS= read -r _state <"$HA_FLOODLIGHT_STATE_FILE" || return 1
+	case "$_state" in
+		ON | OFF) printf '%s' "$_state" ;;
+		*) return 1 ;;
+	esac
+}
+
+ha_floodlight_brightness() {
+	[ -f "$HA_FLOODLIGHT_BRIGHTNESS_FILE" ] || return 1
+	IFS= read -r _brightness <"$HA_FLOODLIGHT_BRIGHTNESS_FILE" || return 1
+	case "$_brightness" in
+		'' | *[!0-9]*) return 1 ;;
+	esac
+	[ "$_brightness" -ge 1 ] && [ "$_brightness" -le 100 ] || return 1
+	printf '%s' "$_brightness"
+}
+
+# ---------------------------------------------------------------------------
+# Camera identity
+# ---------------------------------------------------------------------------
+if [ -z "$HA_CAMERA_ID" ]; then
+	HA_CAMERA_ID=$(hostname 2>/dev/null || echo "thingino")
+	export HA_CAMERA_ID
+fi
+
+# HA allows only [a-zA-Z0-9_-] in a discovery topic's node_id/object_id, so an
+# FQDN hostname is rejected there even though it is valid in the cameras/...
+# state topics. Derive a sanitized id for discovery topics only.
+if [ -z "$HA_DISCOVERY_ID" ]; then
+	HA_DISCOVERY_ID=$(printf '%s' "$HA_CAMERA_ID" | sed 's/[^a-zA-Z0-9_-]/_/g')
+	export HA_DISCOVERY_ID
+fi
+
+if [ -z "$HA_CAMERA_HOSTNAME" ]; then
+	HA_CAMERA_HOSTNAME=$HA_CAMERA_ID
+	export HA_CAMERA_HOSTNAME
+fi
+
+if [ -z "$HA_CAMERA_IP" ]; then
+	HA_CAMERA_IP=$(ip route get 1 2>/dev/null \
+		| awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}' | head -1)
+	export HA_CAMERA_IP
+fi
+
+# Delay between individual MQTT publishes within a batch session (microseconds).
+# Prevents burst-flooding the broker when many entities are published at once.
+HA_PUB_DELAY_US="${HA_PUB_DELAY_US:-80000}"
+
+# Single-quote a value for use in an eval'd command line.
+# Fast path: values without single quotes need no sed fork.
+_sq() {
+	case "$1" in
+		*\'*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+		*) printf "'%s'" "$1" ;;
+	esac
+}
+
+# ---------------------------------------------------------------------------
+# MQTT broker settings + memoized environment
+#
+# Computed once per daemon lifetime and exported, so the scripts ha-daemon
+# spawns every poll cycle (ha-state, ha-discovery) inherit ready-made values
+# instead of re-running dozens of jct/tr/sed processes every state_interval
+# seconds. On a single-core SoC that fork churn dominates the load average.
+# Config changes require 'service restart ha' — the web UI
+# (json-config-ha.cgi) already does that on save.
+# ---------------------------------------------------------------------------
+if [ -z "$HA_ENV_READY" ]; then
+	HA_MQTT_HOST=$(_ha_mqtt_cfg host)
+	HA_MQTT_PORT=$(_ha_mqtt_cfg port)
+	HA_MQTT_USER=$(_ha_mqtt_cfg username)
+	HA_MQTT_PASS=$(_ha_mqtt_cfg password)
+	HA_MQTT_SSL=$(_ha_mqtt_cfg use_ssl)
+	HA_MQTT_TLS_SKIP_VERIFY=$(_ha_mqtt_cfg tls_skip_verify)
+	HA_MQTT_CLIENT_PREFIX=$(_ha_mqtt_cfg client_id_prefix)
+
+	HA_MQTT_PORT="${HA_MQTT_PORT:-1883}"
+	HA_MQTT_CLIENT_PREFIX="${HA_MQTT_CLIENT_PREFIX:-thingino-ha}"
+	export HA_MQTT_HOST HA_MQTT_PORT HA_MQTT_USER HA_MQTT_PASS
+	export HA_MQTT_SSL HA_MQTT_TLS_SKIP_VERIFY HA_MQTT_CLIENT_PREFIX
+
+	# Common broker arguments for mosquitto_pub/mosquitto_sub, quoted for eval
+	_ha_args="-h $(_sq "$HA_MQTT_HOST") -p $(_sq "$HA_MQTT_PORT")"
+	[ -n "$HA_MQTT_USER" ] && _ha_args="$_ha_args -u $(_sq "$HA_MQTT_USER")"
+	[ -n "$HA_MQTT_PASS" ] && _ha_args="$_ha_args -P $(_sq "$HA_MQTT_PASS")"
+	if [ "$HA_MQTT_SSL" = "true" ]; then
+		_ha_args="$_ha_args --tls-use-os-certs"
+		[ "$HA_MQTT_TLS_SKIP_VERIFY" = "true" ] && _ha_args="$_ha_args --insecure"
+	fi
+	HA_MQTT_BASE_ARGS="$_ha_args"
+	export HA_MQTT_BASE_ARGS
+	unset _ha_args
+
+	HA_DISC_PREFIX=$(ha_cfg discovery_prefix)
+	HA_DISC_PREFIX="${HA_DISC_PREFIX:-homeassistant}"
+	export HA_DISC_PREFIX
+
+	# Memoize entity enable flags (1/0) — see ha_entity_enabled above
+	for _e in $HA_ENTITIES; do
+		if [ "$(ha_cfg "enable_${_e}")" = "false" ]; then
+			eval "HA_EN_${_e}=0"
+		else
+			eval "HA_EN_${_e}=1"
+		fi
+		eval "export HA_EN_${_e}"
+	done
+	unset _e
+
+	HA_ENV_READY=1
+	export HA_ENV_READY
+fi
+
+# ---------------------------------------------------------------------------
+# MQTT command builders
+# ---------------------------------------------------------------------------
+ha_mpub_cmd() {
+	printf 'mosquitto_pub %s -i %s' "$HA_MQTT_BASE_ARGS" \
+		"$(_sq "${HA_MQTT_CLIENT_PREFIX}-${1:-pub}-${HA_CAMERA_ID}")"
+}
+
+ha_msub_cmd() {
+	printf 'mosquitto_sub %s -i %s' "$HA_MQTT_BASE_ARGS" \
+		"$(_sq "${HA_MQTT_CLIENT_PREFIX}-${1:-sub}-${HA_CAMERA_ID}")"
+}
+
+# ---------------------------------------------------------------------------
+# State cache
+#
+# Tracks the last published value for each entity so ha-state only publishes
+# on actual change — not on every poll cycle.
+#
+# Why this matters:
+#   Without caching, ha-state publishes ALL entities every state_interval
+#   seconds even when nothing changed. With 15 entities and a 15s interval,
+#   that is 60 unnecessary MQTT connections per minute at idle.
+#   With caching, an idle camera produces zero MQTT traffic between polls.
+#
+# Cache lives in /tmp (auto-cleared on reboot). ha-daemon clears it on
+# startup so the first ha-state call always does a full publish to sync HA.
+#
+# State messages use the MQTT retained flag (-r) so Home Assistant recovers
+# the last known state immediately after its own restart, without waiting
+# for the next poll cycle.
+# ---------------------------------------------------------------------------
+_HA_STATE_CACHE_DIR="/tmp/ha_state_cache_${HA_CAMERA_ID}"
+
+# Clear all cached states. Call from ha-daemon on startup.
+ha_state_cache_clear() {
+	rm -rf "$_HA_STATE_CACHE_DIR"
+}
+
+# Return 0 if entity state changed since last publish; update cache.
+# Return 1 if unchanged — caller should skip publishing.
+_ha_state_changed() {
+	local entity="$1" state="$2"
+	local cache_file="$_HA_STATE_CACHE_DIR/$entity"
+	local last=""
+	# Cached values are single-line; the read builtin avoids a cat fork
+	# per entity on every poll cycle.
+	[ -f "$cache_file" ] && IFS= read -r last <"$cache_file"
+	if [ "$state" = "$last" ]; then
+		return 1  # unchanged
+	fi
+	mkdir -p "$_HA_STATE_CACHE_DIR"
+	printf '%s' "$state" > "$cache_file"
+	return 0  # changed
+}
+
+# ---------------------------------------------------------------------------
+# Publish queue
+#
+# ha_pub_begin / ha_pub_flush wrap publish calls into a controlled,
+# rate-limited sequence to avoid burst-flooding the broker.
+#
+# Outside of a session, all helpers publish immediately (backward compatible).
+# ---------------------------------------------------------------------------
+_HA_PUB_QUEUE_FILE=""
+_HA_PUB_QUEUE_OPEN=0
+
+# FIFO consumed by ha-mqtt-pubd, the persistent MQTT publisher.
+# ha-daemon creates the FIFO and starts the daemon before the first
+# publish; the daemon holds the read end open so writers never block.
+HA_MQTT_PUB_FIFO="/run/ha/mqtt-pub.fifo"
+export HA_MQTT_PUB_FIFO
+
+# Opening a session is free: the queue file is only created when the first
+# publish is actually queued, so idle poll cycles fork no mktemp/rm.
+ha_pub_begin() {
+	_HA_PUB_QUEUE_OPEN=1
+}
+
+_ha_pub_exec() {
+	local retain="$1" suffix="$2" topic="$3" tmpfile="$4"
+	local mpub rc
+	[ -f "$tmpfile" ] || return 1
+
+	# Feed the persistent publisher daemon instead of forking a fresh
+	# mosquitto_pub (and a new TCP connection) per message. The daemon
+	# unlinks tmpfile once the message is sent or the attempt fails.
+	if [ -p "$HA_MQTT_PUB_FIFO" ] &&
+		printf '%s\t%s\t%s\n' "$retain" "$topic" "$tmpfile" \
+			>> "$HA_MQTT_PUB_FIFO" 2>/dev/null; then
+		return 0
+	fi
+
+	# FIFO not available (ha-daemon not running) — publish directly so
+	# standalone callers such as ha-event still work.
+	mpub=$(ha_mpub_cmd "$suffix")
+	if [ "$retain" = "1" ]; then
+		eval "$mpub -r -t $(_sq "$topic") -f $(_sq "$tmpfile")" 2>/dev/null
+	else
+		eval "$mpub -t $(_sq "$topic") -f $(_sq "$tmpfile")" 2>/dev/null
+	fi
+	rc=$?
+	rm -f "$tmpfile"
+	return $rc
+}
+
+_ha_queue_or_pub() {
+	local retain="$1" suffix="$2" topic="$3" tmpfile="$4"
+	if [ "$_HA_PUB_QUEUE_OPEN" = "1" ] && [ -z "$_HA_PUB_QUEUE_FILE" ]; then
+		_HA_PUB_QUEUE_FILE=$(mktemp /tmp/ha_pubq.XXXXXX) || _HA_PUB_QUEUE_FILE=""
+	fi
+	if [ -n "$_HA_PUB_QUEUE_FILE" ]; then
+		printf '%s|%s|%s|%s\n' "$retain" "$suffix" "$topic" "$tmpfile" \
+			>> "$_HA_PUB_QUEUE_FILE"
+	else
+		_ha_pub_exec "$retain" "$suffix" "$topic" "$tmpfile"
+	fi
+}
+
+ha_pub_flush() {
+	_HA_PUB_QUEUE_OPEN=0
+	[ -n "$_HA_PUB_QUEUE_FILE" ] || return 0
+	local retain suffix topic tmpfile
+	while IFS='|' read -r retain suffix topic tmpfile; do
+		_ha_pub_exec "$retain" "$suffix" "$topic" "$tmpfile"
+		usleep "$HA_PUB_DELAY_US" 2>/dev/null || true
+	done < "$_HA_PUB_QUEUE_FILE"
+	rm -f "$_HA_PUB_QUEUE_FILE"
+	_HA_PUB_QUEUE_FILE=""
+}
+
+# ---------------------------------------------------------------------------
+# Public publish helpers
+# ---------------------------------------------------------------------------
+
+# Publish a state value.
+#
+# By default, publishes only if the value changed since last time (change-
+# detection via cache). Pass force=1 to always publish regardless of cache —
+# used on daemon startup for a full sync and by ha-commands for optimistic
+# updates after a command.
+#
+# All state messages use the MQTT retained flag so Home Assistant immediately
+# recovers the last known state after restarting, without waiting for the
+# next poll cycle.
+ha_pub_state() {
+	local entity="$1" state="$2" force="${3:-0}"
+	[ -n "$state" ] || return 0
+
+	if [ "$force" = "1" ]; then
+		# Force: always publish and update cache.
+		mkdir -p "$_HA_STATE_CACHE_DIR"
+		printf '%s' "$state" > "${_HA_STATE_CACHE_DIR}/${entity}"
+	else
+		# Normal: skip if state unchanged since last publish.
+		_ha_state_changed "$entity" "$state" || return 0
+	fi
+
+	local topic="cameras/${HA_CAMERA_ID}/${entity}/state"
+	local tmpfile
+	tmpfile=$(mktemp /tmp/ha_state.XXXXXX) || return 1
+	printf '%s' "$state" > "$tmpfile"
+	_ha_queue_or_pub 1 state "$topic" "$tmpfile"
+}
+
+# Publish a JSON state payload with the same change-detection logic.
+ha_pub_state_json() {
+	local entity="$1" payload="$2" force="${3:-0}"
+
+	if [ "$force" = "1" ]; then
+		mkdir -p "$_HA_STATE_CACHE_DIR"
+		printf '%s' "$payload" > "${_HA_STATE_CACHE_DIR}/${entity}"
+	else
+		_ha_state_changed "$entity" "$payload" || return 0
+	fi
+
+	local topic="cameras/${HA_CAMERA_ID}/${entity}/state"
+	local tmpfile
+	tmpfile=$(mktemp /tmp/ha_state.XXXXXX) || return 1
+	printf '%s' "$payload" > "$tmpfile"
+	_ha_queue_or_pub 1 state "$topic" "$tmpfile"
+}
+
+# Clear a discovery topic (empty retained message removes entity from HA).
+ha_clear_disc() {
+	local component="$1" object_id="$2"
+	local disc_prefix="${HA_DISC_PREFIX:-homeassistant}"
+	local topic="${disc_prefix}/${component}/thingino_${HA_DISCOVERY_ID}/${object_id}/config"
+	local tmpfile
+	# Empty payload file: the daemon publishes a zero-length retained
+	# message, which removes the entity from Home Assistant.
+	tmpfile=$(mktemp /tmp/ha_disc.XXXXXX) || return 1
+	: >"$tmpfile"
+	_ha_queue_or_pub 1 disc "$topic" "$tmpfile"
+}
+
+# Publish a retained discovery payload.
+ha_pub_disc() {
+	local component="$1" object_id="$2" payload="$3"
+	local disc_prefix="${HA_DISC_PREFIX:-homeassistant}"
+	local topic="${disc_prefix}/${component}/thingino_${HA_DISCOVERY_ID}/${object_id}/config"
+	local tmpfile
+	tmpfile=$(mktemp /tmp/ha_disc.XXXXXX) || return 1
+	printf '%s' "$payload" > "$tmpfile"
+	_ha_queue_or_pub 1 disc "$topic" "$tmpfile"
+}
+
+ha_json_escape() {
+	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
+HA_AVAIL_TOPIC="cameras/${HA_CAMERA_ID}/status"
+
+# ---------------------------------------------------------------------------
+# Streamer access
+# Every streamer call goes through agentctl, whose backend adapter is
+# installed by the selected streamer package, so no streamer is named here.
+# ---------------------------------------------------------------------------
+ha_agent() {
+	agentctl "$@" 2>/dev/null
+}
+
+# Print one scalar field of a flat agentctl JSON object, quotes stripped.
+ha_json_get() {
+	printf '%s' "$1" | sed -n "s/.*\"$2\":\"\{0,1\}\([^\",}]*\).*/\1/p"
+}
+
+# Apply a narrow agent setting: ha_agent_set <path> <field> <json value>
+ha_agent_set() {
+	local body rc
+	body=$(mktemp /tmp/ha_agent.XXXXXX) || return 1
+	printf '{"%s":%s}' "$2" "$3" >"$body"
+	ha_agent set-setting "$1" "$body" >/dev/null
+	rc=$?
+	rm -f "$body"
+	return "$rc"
+}
+
+# Last manual color command (ON/OFF). Not every streamer can read the ISP
+# color mode back, so it stands in for it until day/night is set again.
+HA_COLOR_OVERRIDE="/tmp/ha_color_override"
+
+# auto, day or night. The agent goes through daynightd when it is present.
+ha_daynight_set() {
+	rm -f "$HA_COLOR_OVERRIDE"
+	ha_agent daynight "$1" >/dev/null
+}

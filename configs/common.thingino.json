@@ -1,0 +1,31 @@
+{
+  "admin_name": "Thingino Admin",
+  "enable_updates": true,
+  "led": {
+    "startup_indicator": "off"
+  },
+  "netwatch": {
+    "enabled": false,
+    "fail_count": 3,
+    "interval": 30
+  },
+  "rsyslog": {
+    "host": "",
+    "local": false,
+    "port": 514
+  },
+  "usb_console": false,
+  "watchdog": {
+    "device": "/dev/watchdog",
+    "disable": false,
+    "timeout": 60
+  },
+  "webui": {
+    "level": "user",
+    "paranoid": false,
+    "theme": "dark"
+  },
+  "wireguard": {
+    "enabled": false
+  }
+}

@@ -1,0 +1,101 @@
+# SigmaStar counterpart to core.fragment.
+#
+# core.fragment hardcodes the Ingenic kernel config path, selects BR2_TARGET_UBOOT
+# with an Ingenic SFC flash controller and keeps the Ingenic vendor libraries out of
+# stripping, so a SigmaStar profile names this fragment instead of it. What is not
+# vendor specific is the same as in core.fragment.
+
+BR2_CCACHE=y
+BR2_CCACHE_USE_BASEDIR=y
+BR2_USE_CCACHE=1
+BR2_OPTIMIZE_S=y
+BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_THINGINO_PATH)/package/all-patches"
+BR2_PER_PACKAGE_DIRECTORIES=y
+
+# The toolchain fragment is picked from TYPE/GCC/LIBC alone, so the camera
+# defconfig re-points the URL and prefix at the ARM toolchain after the fragments
+# and re-asserts the 4.9 kernel headers that Makefile.targets appends as 3.10.
+# uClibc, as in core.fragment: the MI libraries need libc.so.0.
+BR2_THINGINO_TOOLCHAIN_TYPE_EXTERNAL=y
+BR2_THINGINO_TOOLCHAIN_GCC_16=y
+BR2_THINGINO_TOOLCHAIN_LIBC_UCLIBC=y
+
+BR2_TARGET_GENERIC_HOSTNAME="thingino-$(SOC_MODEL)"
+BR2_TARGET_GENERIC_ISSUE="Welcome to Thingino firmware"
+
+BR2_ROOTFS_MERGED_USR=y
+# BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW is not set
+BR2_TARGET_GENERIC_PASSWD_SHA512=y
+BR2_TARGET_GENERIC_ROOT_PASSWD="root"
+BR2_SYSTEM_DEFAULT_PATH="/bin:/sbin:/usr/bin:/usr/sbin"
+# BR2_TARGET_TZ_INFO is not set
+# The vendor overlay comes after the shared one, and its fw_env.config points fw_setenv
+# at a scratch file instead of a flash offset. scripts/rootfs_script.sh rewrites it to
+# /dev/mtd1 for NOR boards on U-Boot 2026.10, both of which are the defaults, so
+# board/sigmastar/post-build.sh runs after it and copies the vendor file back. The copy is
+# unconditional: a camera overlay's own fw_env.config does not survive it.
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_THINGINO_PATH)/overlay $(BR2_EXTERNAL_THINGINO_PATH)/board/sigmastar/overlay"
+BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_THINGINO_PATH)/scripts/rootfs_script.sh $(BR2_EXTERNAL_THINGINO_PATH)/board/sigmastar/post-build.sh"
+
+# The kernel comes from kernels/sigmastar.mk (KERNEL_SITE and KERNEL_HASH). There is
+# no BR2_LINUX_KERNEL_CUSTOM_REPO_BRANCH: the hash selects the revision.
+BR2_LINUX_KERNEL=y
+BR2_LINUX_KERNEL_CUSTOM_GIT=y
+BR2_LINUX_KERNEL_CUSTOM_REPO_URL="$(KERNEL_SITE)"
+BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION="$(KERNEL_HASH)"
+BR2_LINUX_KERNEL_USE_CUSTOM_CONFIG=y
+BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE="$(BR2_EXTERNAL_THINGINO_PATH)/board/sigmastar/$(SOC_FAMILY)/kernel/$(KERNEL_VERSION)/$(SOC_FAMILY).generic.config"
+# The version dir and the family dir, as in core.fragment; a dir that does not exist
+# is skipped.
+BR2_LINUX_KERNEL_PATCH="$(BR2_EXTERNAL_THINGINO_PATH)/package/all-patches/linux/$(KERNEL_VERSION) $(BR2_EXTERNAL_THINGINO_PATH)/package/all-patches/linux/$(KERNEL_VERSION)/$(SOC_FAMILY)"
+BR2_LINUX_KERNEL_UIMAGE=y
+BR2_LINUX_KERNEL_XZ=y
+# BR2_LINUX_KERNEL_INSTALL_TARGET is not set
+
+# The vendor U-Boot is kept; sigmastar-uboot installs the u-boot-<SOC_MODEL>-nor.bin that
+# `pack` needs.
+BR2_PACKAGE_SIGMASTAR_UBOOT=y
+
+BR2_PACKAGE_HOST_BUILDSCOPE=y
+BR2_PACKAGE_HOST_MTD=y
+BR2_PACKAGE_BUSYBOX_CONFIG="$(BR2_EXTERNAL_THINGINO_PATH)/package/busybox/busybox.config"
+# BR2_PACKAGE_COREUTILS is not set
+BR2_PACKAGE_OVERRIDE_FILE="$(BR2_EXTERNAL_THINGINO_PATH)/package/thingino-overrides.mk"
+BR2_PACKAGE_MDNSD=y
+BR2_PACKAGE_MDNSD_HTTP_SERVICE=y
+BR2_PACKAGE_MDNSD_MQUERY=y
+# BR2_PACKAGE_MDNSD_SSH_SERVICE is not set
+
+# The application layer: the set core.fragment selects, plus thingino-ethernet (eth0's
+# files on every board; a board without the port ships them too) and sigmastar-light.
+BR2_PACKAGE_THINGINO_AGENT=y
+BR2_PACKAGE_THINGINO_DIAG=y
+BR2_PACKAGE_THINGINO_ETHERNET=y
+BR2_PACKAGE_THINGINO_HA=y
+BR2_PACKAGE_THINGINO_SYSTEM=y
+BR2_PACKAGE_THINGINO_SYSUPGRADE=y
+# The PWM light tool; the profile's thingino.json names the channels
+# (gpio.ir850.pwm_channel, gpio.white.pwm_channel).
+BR2_PACKAGE_SIGMASTAR_LIGHT=y
+
+# Omitted on purpose, unlike core.fragment:
+#   BR2_PACKAGE_THINGINO_GPIO  - Ingenic GPIO register access
+#   BR2_PACKAGE_THINGINO_VPN_WIREGUARD  - the family kernel has no WireGuard, and thingino-vpn's
+#                                         out-of-tree module does not build for kernels from 5.6
+#   BR2_PACKAGE_THINGINO_KOPT_IPV6  - the family kernel configs have IPv6 off
+#   BR2_TARGET_UBOOT and BR2_PACKAGE_THINGINO_UBOOT_*  - the vendor U-Boot is kept
+#   BR2_STRIP_EXCLUDE_FILES="libimp.so ..."  - Ingenic vendor libraries
+#   BR2_TARGET_LDFLAGS="-z max-page-size=0x1000"  - MIPS page-size workaround
+
+BR2_PACKAGE_THINGINO_MOSQUITTO_20X=y
+# BR2_PACKAGE_THINGINO_MOSQUITTO_212 is not set
+# BR2_PACKAGE_MOSQUITTO_BROKER is not set
+# BR2_PACKAGE_MOSQUITTO_APPS is not set
+
+# Flashed per partition against the vendor partition table, so no full-chip image is
+# packed and no CPIO initramfs is needed.
+BR2_TARGET_ROOTFS_SQUASHFS=y
+BR2_TARGET_ROOTFS_SQUASHFS_BS_256K=y
+BR2_TARGET_ROOTFS_SQUASHFS4_XZ=y
+BR2_TARGET_ROOTFS_SQUASHFS_EXTREME_COMP=y
+# BR2_TARGET_ROOTFS_TAR is not set

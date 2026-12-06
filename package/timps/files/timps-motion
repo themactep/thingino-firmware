@@ -1,0 +1,105 @@
+#!/bin/sh
+# shellcheck disable=SC2086
+
+THINGINO_JSON="${THINGINO_JSON:-/etc/thingino.json}"
+PRUDYNT_JSON=/etc/prudynt.json
+SEND2_JSON=/etc/send2.json
+CHAN=0
+CLIP_SECS=6
+
+port=$(sed -n 's/^[[:space:]]*http\.port[[:space:]]*=[[:space:]]*\([0-9]*\).*/\1/p' /etc/timps.conf 2>/dev/null | head -n1)
+[ -n "$port" ] || port=8880
+BASE="http://127.0.0.1:$port"
+
+SERVICES="email ftp gphotos gotify mqtt ntfy pushover storage telegram webhook"
+MOTOR_ACTIVE_FLAG="/run/motors-active"
+
+get_motion() {
+	key=$1
+	val=
+	if command -v jct >/dev/null 2>&1; then
+		if [ -f "$THINGINO_JSON" ]; then
+			val=$(jct "$THINGINO_JSON" get "motion.$key" 2>/dev/null)
+		fi
+		if [ -z "$val" ] && [ -f "$PRUDYNT_JSON" ]; then
+			val=$(jct "$PRUDYNT_JSON" get "motion.$key" 2>/dev/null)
+		fi
+	fi
+	printf '%s' "$val"
+}
+
+run() {
+	[ -f "$MOTOR_ACTIVE_FLAG" ] && return 0
+
+	need_photo=false
+	need_video=false
+	any=false
+	for s in $SERVICES; do
+		[ "true" = "$(get_motion send2${s})" ] || continue
+		any=true
+		[ "true" = "$(jct "$SEND2_JSON" get ${s}.send_photo 2>/dev/null)" ] && need_photo=true
+		[ "true" = "$(jct "$SEND2_JSON" get ${s}.send_video 2>/dev/null)" ] && need_video=true
+	done
+	[ "$any" = "true" ] || exit 0
+
+	MOTION_PHOTO_FILE=""
+	MOTION_VIDEO_FILE=""
+	if [ "$need_photo" = "true" ]; then
+		MOTION_PHOTO_FILE="$(mktemp /tmp/motion_XXXXXX 2>/dev/null)"
+		if [ -n "$MOTION_PHOTO_FILE" ]; then
+			curl --silent "$BASE/snapshot.jpg?chn=$CHAN" >"$MOTION_PHOTO_FILE"
+			if [ -s "$MOTION_PHOTO_FILE" ]; then
+				rm -f /tmp/.timps-motion-nophoto
+			else
+				rm -f "$MOTION_PHOTO_FILE"
+				MOTION_PHOTO_FILE=""
+				[ -f /tmp/.timps-motion-nophoto ] || {
+					logger -t timps-motion "snapshot fetch failed - motion notifications go out without photo"
+					touch /tmp/.timps-motion-nophoto
+				}
+			fi
+		fi
+	fi
+	if [ "$need_video" = "true" ]; then
+		# name only: record_clip creates it with O_EXCL|O_NOFOLLOW under /tmp/
+		MOTION_VIDEO_FILE="$(mktemp -u /tmp/motion_XXXXXX 2>/dev/null)"
+		if [ -n "$MOTION_VIDEO_FILE" ]; then
+			curl --silent --max-time 20 -X POST "$BASE/control" \
+				-d "{\"record\":{\"clip\":\"$MOTION_VIDEO_FILE\",\"seconds\":$CLIP_SECS}}" \
+				>/dev/null 2>&1
+			if [ -s "$MOTION_VIDEO_FILE" ]; then
+				rm -f /tmp/.timps-motion-noclip
+			else
+				MOTION_VIDEO_FILE=""
+				[ -f /tmp/.timps-motion-noclip ] || {
+					logger -t timps-motion "clip capture failed - motion notifications go out without video"
+					touch /tmp/.timps-motion-noclip
+				}
+			fi
+		fi
+	fi
+
+	pids=""
+	for s in $SERVICES; do
+		[ "true" = "$(get_motion send2${s})" ] || continue
+		command -v send2${s} >/dev/null 2>&1 || continue
+		MOTION_PHOTO_FILE="$MOTION_PHOTO_FILE" MOTION_VIDEO_FILE="$MOTION_VIDEO_FILE" \
+			send2${s} &
+		pids="$pids $!"
+	done
+
+	# wait, not kill -0 polling: a recycled PID would hang it
+	[ -n "$pids" ] && wait $pids 2>/dev/null
+	[ -n "$MOTION_PHOTO_FILE" ] && rm -f "$MOTION_PHOTO_FILE"
+	[ -n "$MOTION_VIDEO_FILE" ] && rm -f "$MOTION_VIDEO_FILE"
+}
+
+if command -v flock >/dev/null 2>&1; then
+	(
+		flock -n 9 || exit 0
+		run
+	) 9>/run/timps-motion.lock &
+else
+	run &
+fi
+exit 0

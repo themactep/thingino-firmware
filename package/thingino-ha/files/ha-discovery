@@ -1,0 +1,273 @@
+#!/bin/sh
+# shellcheck disable=SC1091,SC2153,SC3043
+# Publishes Home Assistant MQTT auto-discovery payloads for all enabled entities.
+# Disabled or unsupported entities have their retained discovery topics cleared
+# so HA removes them automatically.
+# Config: /etc/thingino.json under "ha" key — see /usr/share/ha-common.
+
+. /usr/share/ha-common
+
+[ -n "$HA_CAMERA_ID" ] || {
+	echo "ha-discovery: cannot determine camera ID" >&2
+	exit 1
+}
+[ -n "$HA_MQTT_HOST" ] || {
+	echo "ha-discovery: ha.mqtt.host (or mqtt_sub.host) not configured" >&2
+	exit 1
+}
+
+# ---------------------------------------------------------------------------
+# Device info
+# ---------------------------------------------------------------------------
+get_os_release_field() {
+	local field="$1" val
+	for f in /etc/os-release /usr/lib/os-release; do
+		[ -f "$f" ] || continue
+		val=$(grep "^${field}=" "$f" 2>/dev/null | cut -d= -f2- | tr -d '"')
+		[ -n "$val" ] && echo "$val" && return
+	done
+}
+
+FW_VERSION=$(get_os_release_field COMMIT_ID)
+FW_VERSION="${FW_VERSION:-unknown}"
+HW_VERSION=$(get_os_release_field IMAGE_ID)
+
+DEVICE_NAME=$(ha_cfg device_name)
+DEVICE_NAME="${DEVICE_NAME:-$HA_CAMERA_HOSTNAME}"
+
+IMAGE_NAME=$(get_os_release_field IMAGE_NAME)
+
+DEVICE_MODEL=$(ha_cfg device_model)
+DEVICE_MODEL="${DEVICE_MODEL:-${IMAGE_NAME:-Thingino Camera}}"
+
+DISC_PREFIX=$(ha_cfg discovery_prefix)
+DISC_PREFIX="${DISC_PREFIX:-homeassistant}"
+
+# ---------------------------------------------------------------------------
+# Shared JSON fragments reused by every entity
+# ---------------------------------------------------------------------------
+DEVICE_JSON="{\"identifiers\":[\"thingino_${HA_CAMERA_ID}\"],\"name\":\"$(ha_json_escape "$DEVICE_NAME")\",\"model\":\"$(ha_json_escape "$DEVICE_MODEL")\",\"manufacturer\":\"Thingino\",\"sw_version\":\"$(ha_json_escape "$FW_VERSION")\",\"hw_version\":\"$(ha_json_escape "$HW_VERSION")\",\"configuration_url\":\"http://${HA_CAMERA_IP}\"}"
+AVAIL_JSON="{\"topic\":\"${HA_AVAIL_TOPIC}\",\"payload_available\":\"online\",\"payload_not_available\":\"offline\"}"
+
+ST="cameras/${HA_CAMERA_ID}"
+
+# ---------------------------------------------------------------------------
+# Helper: check if a light GPIO is actually configured on this board
+# ---------------------------------------------------------------------------
+light_gpio_ok() {
+	command -v light >/dev/null 2>&1 || return 1
+	local v
+	v=$(light "$1" read 2>/dev/null | tr -d '\n\r')
+	[ "$v" = "0" ] || [ "$v" = "1" ]
+}
+
+# Open a publish session: all ha_pub_disc / ha_clear_disc calls below are
+# queued and flushed at the end with rate limiting, preventing the burst of
+# rapid-fire MQTT connections that flooded the broker on startup.
+ha_pub_begin
+
+# ---------------------------------------------------------------------------
+# Entity definitions — each entity either publishes or clears its topic
+# ---------------------------------------------------------------------------
+
+# Binary sensor: Motion detected
+if ha_entity_enabled motion; then
+	ha_pub_disc binary_sensor motion \
+		"{\"name\":\"Motion\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_motion\",\"state_topic\":\"${ST}/motion/state\",\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"device_class\":\"motion\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc binary_sensor motion
+fi
+
+# Binary sensor: Doorbell button pressed
+if ha_entity_enabled doorbell; then
+	ha_pub_disc binary_sensor doorbell \
+		"{\"name\":\"Doorbell\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_doorbell\",\"state_topic\":\"${ST}/doorbell/state\",\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"device_class\":\"sound\",\"icon\":\"mdi:doorbell\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc binary_sensor doorbell
+fi
+
+# Switch: Motion Guard
+if ha_entity_enabled motion_guard; then
+	ha_pub_disc switch motion_guard \
+		"{\"name\":\"Motion Guard\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_motion_guard\",\"state_topic\":\"${ST}/motion_guard/state\",\"command_topic\":\"${ST}/motion_guard/set\",\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"icon\":\"mdi:motion-sensor\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc switch motion_guard
+fi
+
+# Switch: IR Cut Filter
+if ha_entity_enabled ircut; then
+	ha_pub_disc switch ircut \
+		"{\"name\":\"IR Cut Filter\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_ircut\",\"state_topic\":\"${ST}/ircut/state\",\"command_topic\":\"${ST}/ircut/set\",\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"icon\":\"mdi:camera-iris\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc switch ircut
+fi
+
+# Select: Day/Night mode
+if ha_entity_enabled daynight; then
+	ha_pub_disc select daynight \
+		"{\"name\":\"Day\\/Night Mode\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_daynight\",\"state_topic\":\"${ST}/daynight/state\",\"command_topic\":\"${ST}/daynight/set\",\"options\":[\"auto\",\"day\",\"night\"],\"icon\":\"mdi:theme-light-dark\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc select daynight
+fi
+
+# Sensor: the day/night mode actually applied
+if ha_entity_enabled daynight_state; then
+	ha_pub_disc sensor daynight_state \
+		"{\"name\":\"Day\\/Night State\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_daynight_state\",\"state_topic\":\"${ST}/daynight_state/state\",\"device_class\":\"enum\",\"options\":[\"day\",\"night\"],\"icon\":\"mdi:theme-light-dark\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc sensor daynight_state
+fi
+
+# Switch: Privacy screen
+if ha_entity_enabled privacy; then
+	ha_pub_disc switch privacy \
+		"{\"name\":\"Privacy Screen\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_privacy\",\"state_topic\":\"${ST}/privacy/state\",\"command_topic\":\"${ST}/privacy/set\",\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"icon\":\"mdi:eye-off\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc switch privacy
+fi
+
+# Switch: Color mode
+if ha_entity_enabled color; then
+	ha_pub_disc switch color \
+		"{\"name\":\"Color Mode\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_color\",\"state_topic\":\"${ST}/color/state\",\"command_topic\":\"${ST}/color/set\",\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"icon\":\"mdi:palette\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc switch color
+fi
+
+# Switch: IR LED 850 nm
+if ha_entity_enabled ir850 && light_gpio_ok ir850; then
+	ha_pub_disc switch ir850 \
+		"{\"name\":\"IR LED 850nm\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_ir850\",\"state_topic\":\"${ST}/ir850/state\",\"command_topic\":\"${ST}/ir850/set\",\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"icon\":\"mdi:led-on\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc switch ir850
+fi
+
+# Switch: IR LED 940 nm
+if ha_entity_enabled ir940 && light_gpio_ok ir940; then
+	ha_pub_disc switch ir940 \
+		"{\"name\":\"IR LED 940nm\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_ir940\",\"state_topic\":\"${ST}/ir940/state\",\"command_topic\":\"${ST}/ir940/set\",\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"icon\":\"mdi:led-on\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc switch ir940
+fi
+
+# Switch: White light
+if ha_entity_enabled white_light && light_gpio_ok white; then
+	ha_pub_disc switch white \
+		"{\"name\":\"White Light\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_white\",\"state_topic\":\"${ST}/white/state\",\"command_topic\":\"${ST}/white/set\",\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"icon\":\"mdi:lightbulb\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc switch white
+fi
+
+# Light: Wyze Floodlight v1 (dimmable, controlled over internal USB serial)
+if ha_entity_enabled floodlight && ha_floodlight_available; then
+	ha_pub_disc light floodlight \
+		"{\"name\":\"Floodlight\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_floodlight\",\"state_topic\":\"${ST}/floodlight/state\",\"command_topic\":\"${ST}/floodlight/set\",\"brightness_state_topic\":\"${ST}/floodlight_brightness/state\",\"brightness_command_topic\":\"${ST}/floodlight_brightness/set\",\"brightness_scale\":100,\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"icon\":\"mdi:light-flood-down\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc light floodlight
+fi
+
+# Switch: Wyze Lamp Socket (installed and enabled under Settings > Lamp Socket)
+if ha_lamp_socket_ok; then
+	ha_pub_disc switch lamp_socket \
+		"{\"name\":\"Lamp\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_lamp_socket\",\"state_topic\":\"${ST}/lamp_socket/state\",\"command_topic\":\"${ST}/lamp_socket/set\",\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"icon\":\"mdi:lamp\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc switch lamp_socket
+fi
+
+# Sensor: Camera config (IMAGE_ID from os-release, always published)
+ha_pub_disc sensor camera_config \
+	"{\"name\":\"Camera Config\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_camera_config\",\"state_topic\":\"${ST}/camera_config/state\",\"icon\":\"mdi:cog\",\"entity_category\":\"diagnostic\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+
+# Sensor: Firmware version
+if ha_entity_enabled firmware_version; then
+	ha_pub_disc sensor firmware_version \
+		"{\"name\":\"Firmware Version\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_firmware_version\",\"state_topic\":\"${ST}/firmware_version/state\",\"icon\":\"mdi:package-up\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc sensor firmware_version
+fi
+
+# Sensor: Firmware build timestamp
+if ha_entity_enabled firmware_timestamp; then
+	ha_pub_disc sensor firmware_timestamp \
+		"{\"name\":\"Firmware Build\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_firmware_timestamp\",\"state_topic\":\"${ST}/firmware_timestamp/state\",\"icon\":\"mdi:calendar-clock\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc sensor firmware_timestamp
+fi
+
+# Sensor: Gain
+if ha_entity_enabled gain; then
+	ha_pub_disc sensor gain \
+		"{\"name\":\"Gain\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_gain\",\"state_topic\":\"${ST}/gain/state\",\"unit_of_measurement\":\"dB\",\"state_class\":\"measurement\",\"entity_category\":\"diagnostic\",\"icon\":\"mdi:brightness-6\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc sensor gain
+fi
+
+# Sensor: Brightness
+if ha_entity_enabled brightness; then
+	ha_pub_disc sensor brightness \
+		"{\"name\":\"Brightness\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_brightness\",\"state_topic\":\"${ST}/brightness/state\",\"unit_of_measurement\":\"%\",\"state_class\":\"measurement\",\"icon\":\"mdi:brightness-percent\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc sensor brightness
+fi
+
+# Sensor: WiFi RSSI
+if ha_entity_enabled rssi && ha_has_wifi; then
+	ha_pub_disc sensor rssi \
+		"{\"name\":\"WiFi Signal\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_rssi\",\"state_topic\":\"${ST}/rssi/state\",\"unit_of_measurement\":\"dBm\",\"device_class\":\"signal_strength\",\"state_class\":\"measurement\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc sensor rssi
+fi
+
+# Button: Snapshot
+if ha_entity_enabled snapshot; then
+	ha_pub_disc button snapshot \
+		"{\"name\":\"Snapshot\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_snapshot\",\"command_topic\":\"${ST}/snapshot/set\",\"payload_press\":\"1\",\"icon\":\"mdi:camera\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc button snapshot
+fi
+
+# Camera: Live view (periodic base64-encoded JPEG over MQTT)
+if ha_entity_enabled live_view; then
+	ha_pub_disc camera live_view \
+		"{\"name\":\"Preview\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_live_view\",\"topic\":\"${ST}/live_view/image\",\"image_encoding\":\"b64\",\"icon\":\"mdi:camera\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc camera live_view
+fi
+
+# Button: Reboot
+if ha_entity_enabled reboot; then
+	ha_pub_disc button reboot \
+		"{\"name\":\"Reboot\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_reboot\",\"command_topic\":\"${ST}/reboot/set\",\"payload_press\":\"1\",\"device_class\":\"restart\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc button reboot
+fi
+
+# Sensor: Latest firmware version (read-only, feeds the update entity below)
+if ha_entity_enabled ota; then
+	ha_pub_disc sensor firmware_latest \
+		"{\"name\":\"Firmware Latest\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_firmware_latest\",\"state_topic\":\"${ST}/firmware_latest/state\",\"icon\":\"mdi:cloud-download\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+
+	# Native HA update entity: shows in Settings -> Updates with an Install
+	# button. installed = firmware_version state, latest = firmware_latest
+	# state (both published retained by ha-state); install runs a full
+	# upgrade via sysupgrade -f -B, preserving the camera config.
+	ha_pub_disc update firmware \
+		"{\"name\":\"Firmware\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_firmware_update\",\"state_topic\":\"${ST}/firmware_version/state\",\"latest_version_topic\":\"${ST}/firmware_latest/state\",\"command_topic\":\"${ST}/firmware/set\",\"payload_install\":\"UPDATE\",\"title\":\"Thingino Firmware\",\"device_class\":\"firmware\",\"release_url\":\"https://github.com/themactep/thingino-firmware/releases\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc update firmware
+	ha_clear_disc sensor firmware_latest
+fi
+
+# PTZ: always cleared (handled by dedicated ONVIF/RTSP integrations)
+for _dir in up down left right home; do
+	ha_clear_disc button "ptz_${_dir}"
+done
+
+# Flush all queued discovery publishes with rate limiting.
+ha_pub_flush
+
+# Mark device online (published directly, not queued — must happen after flush)
+mpub=$(ha_mpub_cmd disc)
+eval "$mpub -r -t '${HA_AVAIL_TOPIC}' -m 'online'"
+
+echo "ha-discovery: registered ${DEVICE_NAME} (${HA_CAMERA_ID}) on ${HA_MQTT_HOST}:${HA_MQTT_PORT}"

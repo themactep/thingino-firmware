@@ -1,0 +1,46 @@
+#!/bin/sh
+# shellcheck disable=SC2086,SC3043
+
+load_modules() {
+	local file=$1
+	[ -r "$file" ] || return 0
+
+	while read -r module args; do
+		case "$module" in
+			"" | "#"*) continue ;;
+		esac
+		# mpsys_driver needs an nmem= bootarg, which can change on the device.
+		if [ "$module" = "mpsys-driver" ] && ! grep -q "nmem=[^ ]" /proc/cmdline; then
+			continue
+		fi
+		echo -c 240 -e "- Loading $module $args"
+		modprobe $module $args
+	done <$file
+}
+
+start() {
+	echo -c 15 "Loading kernel modules"
+
+	load_modules /etc/modules
+	[ -d /etc/modules.d ] && for conf in /etc/modules.d/*; do
+		load_modules $conf
+	done
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		true
+		;;
+	restart)
+		start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac
+
+exit 0

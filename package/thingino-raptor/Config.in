@@ -1,0 +1,272 @@
+config BR2_PACKAGE_THINGINO_RAPTOR
+	bool "Raptor Streaming System"
+	depends on !BR2_SOC_FAMILY = "a1"
+	depends on BR2_PACKAGE_THINGINO_STREAMER_RAPTOR
+	select BR2_PACKAGE_LIBSCHRIFT
+	select BR2_PACKAGE_THINGINO_FONTS
+	select BR2_PACKAGE_THINGINO_LOGO
+	select BR2_PACKAGE_COMPY
+	select BR2_PACKAGE_THINGINO_RAPTOR_HAL
+	select BR2_PACKAGE_THINGINO_RAPTOR_IPC
+	select BR2_PACKAGE_THINGINO_RAPTOR_COMMON
+	select BR2_PACKAGE_THINGINO_SEND2
+	select BR2_PACKAGE_THINGINO_JCT
+	select BR2_PACKAGE_THINGINO_AGENT
+	help
+	  Raptor Streaming System (RSS) -- modular microservice streamer
+	  for Ingenic SoCs. Replaces prudynt-t with independent daemons:
+	  RVD (video), RAD (audio), RSD (RTSP), ROD (OSD), RHD (HTTP),
+	  RIC (IR-cut), RMR (recording), plus raptorctl management CLI.
+	  Selects thingino-send2 so motion alerts and WebUI Send-to pages
+	  work without the prudynt package.
+
+if BR2_PACKAGE_THINGINO_RAPTOR
+
+comment "Runtime settings (raptor.conf) live in: make raptor-menuconfig"
+
+menu "Daemon selection"
+
+config BR2_PACKAGE_THINGINO_RAPTOR_FULL
+	bool "Full (all daemons)"
+	default n if BR2_THINGINO_DEV_WEBCAM
+	default y
+	help
+	  Build and install all raptor daemons. Disable to select
+	  individual daemons below. Tools (raptorctl, ringdump) are
+	  always included.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_RVD
+	bool "RVD (sensor video capture)"
+	default y if BR2_PACKAGE_THINGINO_RAPTOR_FULL || BR2_THINGINO_DEV_CAMERA
+	help
+	  Live sensor video capture daemon. Produces the video ring
+	  buffers consumed by RSD/RHD/ROD/RWC/RWD/RMR/RMD/RSP/RSR.
+	  Disable for audio-only deployments (e.g. a security hub
+	  running just RAD); RFS can substitute as a file-based source.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_RSD
+	bool "RSD (RTSP server — compy)"
+	default y if BR2_PACKAGE_THINGINO_RAPTOR_FULL
+
+config BR2_PACKAGE_THINGINO_RAPTOR_RSD555
+	bool "rsd-555 (RTSP server — live555)"
+	select BR2_PACKAGE_THINGINO_LIVE555
+	help
+	  Alternative RTSP server using live555 instead of compy.
+	  Statically linked — no shared live555 libs needed on device.
+	  Can run alongside or instead of RSD on a different port.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_RAD
+	bool "RAD (audio capture/speaker)"
+	default y if BR2_THINGINO_DEV_WEBCAM
+	default y if BR2_PACKAGE_THINGINO_RAPTOR_FULL
+
+config BR2_PACKAGE_THINGINO_RAPTOR_RHD
+	bool "RHD (HTTP snapshots/MJPEG)"
+	default y if BR2_PACKAGE_THINGINO_RAPTOR_FULL
+
+config BR2_PACKAGE_THINGINO_RAPTOR_ROD
+	bool "ROD (OSD renderer)"
+	default y if BR2_PACKAGE_THINGINO_RAPTOR_FULL
+
+config BR2_PACKAGE_THINGINO_RAPTOR_RIC
+	bool "RIC (IR-cut controller)"
+	default y if BR2_PACKAGE_THINGINO_RAPTOR_FULL
+	depends on !BR2_PACKAGE_THINGINO_DAYNIGHTD
+	help
+	  Raptor's own day/night controller. Mutually exclusive with
+	  thingino-daynightd: both would drive the same IR-CUT and LED
+	  pins and ship the same wrapper scripts. Select daynightd to
+	  use it as the day/night engine instead; RIC is then disabled.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_RMR
+	bool "RMR (fMP4 recording)"
+	default y if BR2_PACKAGE_THINGINO_RAPTOR_FULL
+
+config BR2_PACKAGE_THINGINO_RAPTOR_RMD
+	bool "RMD (motion detection)"
+	default y if BR2_PACKAGE_THINGINO_RAPTOR_FULL
+
+config BR2_PACKAGE_THINGINO_RAPTOR_WEBRTC
+	bool "RWD (WebRTC/WHIP server)"
+	default y if BR2_THINGINO_DEV_WEBCAM
+	default y if BR2_PACKAGE_THINGINO_RAPTOR_FULL
+	depends on BR2_PACKAGE_THINGINO_RAPTOR_TLS
+	select BR2_PACKAGE_MBEDTLS_DTLS_SRTP
+	help
+	  WebRTC streaming daemon with WHIP signaling, two-way audio
+	  backchannel, and HTTPS. Requires TLS support (mbedTLS).
+
+config BR2_PACKAGE_THINGINO_RAPTOR_RWC
+	bool "RWC (USB webcam)"
+	default y if BR2_THINGINO_DEV_WEBCAM
+	select BR2_PACKAGE_THINGINO_KOPT_GADGET_WEBCAM
+	help
+	  USB webcam daemon. Reads JPEG/H.264 frames from ring buffers
+	  and feeds them to the UVC gadget. Requires USB Gadget Webcam
+	  kernel option.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_WEBTORRENT
+	bool "WebTorrent sharing (external WebRTC)"
+	default n if BR2_THINGINO_DEV_WEBCAM
+	default y if BR2_PACKAGE_THINGINO_RAPTOR_WEBRTC
+	depends on BR2_PACKAGE_THINGINO_RAPTOR_WEBRTC
+	help
+	  Peer-to-peer external sharing via WebTorrent trackers.
+	  View camera without port forwarding.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_RSP
+	bool "RSP (RTMP/RTMPS stream push)"
+	default y if BR2_PACKAGE_THINGINO_RAPTOR_FULL
+	depends on BR2_PACKAGE_THINGINO_RAPTOR_TLS
+	help
+	  Push live video+audio to RTMP/RTMPS servers (YouTube Live,
+	  Twitch, Facebook Live). Requires TLS for RTMPS. Audio is
+	  transcoded to AAC if the ring codec is not AAC.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_RSR
+	bool "RSR (SRT listener)"
+	select BR2_PACKAGE_LIBSRT
+	select BR2_THINGINO_LIBSTDCPP if !BR2_PACKAGE_LIBSRT_STATIC_STDCXX
+	help
+	  SRT streaming listener. Serves live video+audio as MPEG-TS
+	  over SRT protocol. Multi-client, multi-stream via STREAMID,
+	  AES encryption. Compatible with ffplay, VLC, OBS, go2rtc.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_RFS
+	bool "RFS (file source — MP4/Annex B)"
+	help
+	  File-based video+audio source. Replaces RVD+RAD on platforms
+	  without ISP/encoder hardware. Reads MP4 containers or raw
+	  Annex B H.264/H.265 files. No HAL dependency.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_RAC
+	bool "rac (audio record/playback tool)"
+	default y if BR2_PACKAGE_THINGINO_RAPTOR_RAD
+	depends on BR2_PACKAGE_THINGINO_RAPTOR_RAD
+
+endmenu
+
+menu "Codec and feature options"
+
+config BR2_PACKAGE_THINGINO_RAPTOR_AAC
+	bool "AAC audio support"
+	default n if BR2_THINGINO_DEV_WEBCAM
+	default y
+	select BR2_PACKAGE_FAAC
+	select BR2_PACKAGE_FAAC_DECODER
+	help
+	  AAC audio codec for encoding and decoding: libfaac for the
+	  encoder and libfaad3 for the decoder, both from FAAC 3.0.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_OPUS
+	bool "Opus audio support"
+	default y
+	select BR2_PACKAGE_OPUS
+	help
+	  Opus audio codec support.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_MP3
+	bool "MP3 audio decoding"
+	select BR2_PACKAGE_LIBHELIX_MP3
+	help
+	  MP3 decoding for audio client (rac).
+
+config BR2_PACKAGE_THINGINO_RAPTOR_TLS
+	bool "TLS support (RTSPS, HTTPS)"
+	default y
+	select BR2_PACKAGE_MBEDTLS
+	help
+	  Enable mbedTLS for RTSPS, RWD HTTPS signaling, and
+	  optional RHD HTTPS.
+
+menuconfig BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT
+	bool "IVS detection"
+	default n
+	select BR2_THINGINO_LIBSTDCPP
+	help
+	  Enable IVS (Intelligent Video Surveillance) detection in RVD.
+	  Select which detection backends to install below.
+
+if BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT
+
+config BR2_PACKAGE_THINGINO_RAPTOR_IVS_JZDL
+	bool "JZDL inference engine"
+	default y
+	select BR2_PACKAGE_INGENIC_LIB_JZDL
+	help
+	  Ingenic JZDL neural network inference engine (libjzdl.m.so).
+	  Required for YOLO and standalone NNA inference.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_IVS_YOLOV5
+	bool "YOLOv5 model (person/bicycle/car/motorcycle)"
+	default y
+	depends on BR2_PACKAGE_THINGINO_RAPTOR_IVS_JZDL
+	select BR2_PACKAGE_MAGIK_MODELS
+	select BR2_PACKAGE_MAGIK_MODELS_YOLOV5
+	help
+	  4-class object detection model for JZDL (870KB).
+
+config BR2_PACKAGE_THINGINO_RAPTOR_IVS_PERSONDET
+	bool "PersonDet algorithm (libpersonDet_inf.so + MXU libs)"
+	default n
+	select BR2_PACKAGE_INGENIC_LIB_PERSONDET
+	select BR2_THINGINO_LIBSTDCPP
+	help
+	  Built-in person detection via IVS pipeline.
+	  Installs libpersonDet_inf.so + 4 MXU libs (~3.2MB total).
+	  No separate model file needed.
+
+endif
+
+config BR2_PACKAGE_THINGINO_RAPTOR_AUDIO_EFFECTS
+	bool "Audio effects (NS/HPF/AGC)"
+	default y
+	help
+	  Noise suppression, high-pass filter, and automatic
+	  gain control. Requires libaudioProcess.so (stock or neo).
+
+config BR2_PACKAGE_THINGINO_RAPTOR_DEBUG
+	bool "Debug build"
+	help
+	  Build with -O0 -g instead of -Os. Debug binaries are
+	  significantly larger.
+
+endmenu
+
+
+menu "WebUI stream choices"
+
+comment "Space-separated lists; an empty list leaves the text box as it is"
+comment "Written at build to /var/www/a/stream-choices.js"
+
+config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS
+	string "Main stream resolutions (WIDTHxHEIGHT)"
+	help
+	  Sizes the Main stream page offers, e.g. "2560x1440 1920x1080".
+	  The Width and Height boxes become pulldowns of the widths and
+	  heights in the list. A size the camera already has is kept and
+	  shown even when it is not listed.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_RESOLUTIONS
+	string "Substream resolutions (WIDTHxHEIGHT)"
+	help
+	  Sizes the Substream page offers, e.g. "1280x720 640x360".
+
+config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES
+	string "Main stream bitrates (bit/s)"
+	help
+	  Bitrates the Main stream page offers, in the unit the Bitrate
+	  box holds (bit/s), e.g. "2000000 4000000 8000000".
+
+config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_BITRATES
+	string "Substream bitrates (bit/s)"
+
+config BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES
+	string "H.264 profiles (baseline main high)"
+	help
+	  Profiles the Profile box offers, on both stream pages.
+
+endmenu
+
+endif # BR2_PACKAGE_THINGINO_RAPTOR

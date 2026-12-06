@@ -1,0 +1,213 @@
+#!/bin/sh
+# shellcheck disable=SC2018,SC2019,SC2034,SC2046,SC2068,SC2086,SC2231,SC3043
+
+DAEMON="/usr/sbin/wsd_simple_server"
+DAEMON_SHORT="wsd_simple_server"
+ONVIF_CONFIG=/etc/onvif.json
+PORTAL_MODE_FLAG="/run/portal_mode"
+
+RAPTOR_CONFIG=/etc/raptor.conf
+
+iface_default() {
+	local iface
+
+	[ -z "$iface" ] && iface=$(ip -4 r | awk '/default/{print $5; exit}')
+	[ -z "$iface" ] && iface=$(ip -4 r | awk '{print $3; exit}')
+	[ -z "$iface" ] && iface=$(ip -6 r | awk '/default/{print $5; exit}')
+	[ -z "$iface" ] && iface=$(ip -6 r | awk '{print $3; exit}')
+
+	echo "$iface"
+}
+
+is_gateway_reachable() {
+	[ -z "$iface" ] && return 1
+	ping -c 1 -W 1 -I $iface $(ip -4 route | grep $iface | grep default | awk '{print $3}') >/dev/null 2>&1 ||
+		ping -6 -c 1 -W 1 -I $iface $(ip -6 route | grep $iface | grep default | awk '{print $3}') >/dev/null 2>&1
+}
+
+raptor_conf_get() {
+	section="$1"
+	key="$2"
+
+	raptorctl config get "$section" "$key" 2>/dev/null
+}
+
+raptor_bool_default() {
+	section="$1"
+	key="$2"
+	default="$3"
+
+	val=$(raptor_conf_get "$section" "$key" | tr 'A-Z' 'a-z')
+	[ -n "$val" ] || val="$default"
+
+	case "$val" in
+		true | yes | 1 | on) echo "true" ;;
+		false | no | 0 | off) echo "false" ;;
+		*) echo "$default" ;;
+	esac
+}
+
+raptor_rtsp_scheme() {
+	if [ "$(raptor_bool_default rtsp tls false)" = "true" ]; then
+		echo "rtsps"
+	else
+		echo "rtsp"
+	fi
+}
+
+raptor_rtsp_port() {
+	port=$(raptor_conf_get rtsp port)
+	if [ -n "$port" ]; then
+		echo "$port"
+	elif [ "$(raptor_rtsp_scheme)" = "rtsps" ]; then
+		echo "322"
+	else
+		echo "554"
+	fi
+}
+
+raptor_rtsp_endpoint() {
+	case "$1" in
+		0)
+			key="endpoint_main"
+			def="ch0"
+			;;
+		1)
+			key="endpoint_sub"
+			def="ch1"
+			;;
+		*)
+			echo ""
+			return
+			;;
+	esac
+
+	ep=$(raptor_conf_get rtsp "$key")
+	[ -n "$ep" ] || ep="$def"
+	echo "${ep#/}"
+}
+
+raptor_webrtc_enabled() {
+	raptor_bool_default webrtc enabled true
+}
+
+raptor_webrtc_scheme() {
+	if [ "$(raptor_bool_default webrtc https true)" = "true" ]; then
+		echo "https"
+	else
+		echo "http"
+	fi
+}
+
+raptor_webrtc_port() {
+	port=$(raptor_conf_get webrtc http_port)
+	[ -n "$port" ] || port="8554"
+	echo "$port"
+}
+
+configure_raptor_onvif_profiles() {
+	rtsp_scheme=$(raptor_rtsp_scheme)
+	rtsp_port=$(raptor_rtsp_port)
+	endpoint_main=$(raptor_rtsp_endpoint 0)
+	endpoint_sub=$(raptor_rtsp_endpoint 1)
+
+	jct "$tmpfile" set profiles.stream0.url "${rtsp_scheme}://%s:${rtsp_port}/${endpoint_main}"
+	jct "$tmpfile" set profiles.stream1.url "${rtsp_scheme}://%s:${rtsp_port}/${endpoint_sub}"
+	jct "$tmpfile" set audio.backchannel.uri "${rtsp_scheme}://%s:${rtsp_port}/${endpoint_main}"
+
+	# The profiles' sizes are what ONVIF clients are told the streams are.
+	for s in 0 1; do
+		width=$(raptor_conf_get "stream$s" width)
+		height=$(raptor_conf_get "stream$s" height)
+		[ -n "$width" ] && jct "$tmpfile" set "profiles.stream$s.width" "$width"
+		[ -n "$height" ] && jct "$tmpfile" set "profiles.stream$s.height" "$height"
+	done
+
+	if [ "$(raptor_webrtc_enabled)" = "true" ]; then
+		webrtc_scheme=$(raptor_webrtc_scheme)
+		webrtc_port=$(raptor_webrtc_port)
+		stream0_width=$(jct "$tmpfile" get profiles.stream0.width 2>/dev/null | tr -d '\n')
+		stream0_height=$(jct "$tmpfile" get profiles.stream0.height 2>/dev/null | tr -d '\n')
+
+		jct "$tmpfile" set profiles.webrtc.name "WebRTC"
+		[ -n "$stream0_width" ] && jct "$tmpfile" set profiles.webrtc.width "$stream0_width"
+		[ -n "$stream0_height" ] && jct "$tmpfile" set profiles.webrtc.height "$stream0_height"
+		jct "$tmpfile" set profiles.webrtc.type "H264"
+		jct "$tmpfile" set profiles.webrtc.url "${webrtc_scheme}://%s:${webrtc_port}/webrtc.html"
+	fi
+}
+
+start_daemon() {
+	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- $@
+}
+
+stop_daemon() {
+	if [ -f "$PIDFILE" ]; then
+		start-stop-daemon -K -p "$PIDFILE" -x "$DAEMON"
+		status=$?
+		rm -f "$PIDFILE"
+		return $status
+	fi
+
+	start-stop-daemon -K -x "$DAEMON"
+}
+
+iface="$(iface_default)"
+
+start() {
+	echo -c 15 "Starting ONVIF discovery"
+
+	if [ -f "$PORTAL_MODE_FLAG" ]; then
+		echo -c 160 -e "Disabled" >&2
+		exit 1
+	fi
+
+	if ! is_gateway_reachable; then
+		echo -c 160 -e "Disabled" >&2
+		exit 1
+	fi
+
+	# Start one instance per active non-loopback interface
+	for active_iface in $(ip -4 -o addr show | awk '$2 != "lo" {print $2}' | sort -u); do
+		PIDFILE="/run/${DAEMON_SHORT}_${active_iface}.pid"
+		DAEMON_ARGS="-i $active_iface -x http://%s/onvif/device_service -n thingino -p $PIDFILE"
+		# shellcheck disable=SC2086
+		start_daemon $DAEMON_ARGS
+	done
+
+	tmpfile="$(mktemp -u).json"
+	echo '{}' >$tmpfile
+	configure_raptor_onvif_profiles
+	[ -n "$iface" ] && jct $tmpfile set server.ifs "$iface"
+	jct $ONVIF_CONFIG import $tmpfile
+	rm -f $tmpfile
+}
+
+stop() {
+	echo -c 15 "Stopping ONVIF discovery"
+
+	for pidfile in /run/${DAEMON_SHORT}_*.pid; do
+		[ -f "$pidfile" ] || continue
+		PIDFILE="$pidfile"
+		stop_daemon
+	done
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart)
+		stop
+		start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac
+
+exit 0

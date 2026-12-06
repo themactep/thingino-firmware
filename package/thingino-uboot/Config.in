@@ -1,0 +1,157 @@
+menu "Thingino U-Boot integration"
+
+choice
+	prompt "U-Boot version"
+	default BR2_THINGINO_UBOOT_VERSION_2026_10
+	help
+	  Select the U-Boot version to build.
+
+config BR2_THINGINO_UBOOT_VERSION_2026_10
+	bool "2026.10 (buildroot)"
+
+config BR2_THINGINO_UBOOT_VERSION_2013_07
+	bool "2013.07 (ingenic)"
+
+config BR2_THINGINO_UBOOT_VERSION_CUSTOM_FORK
+	bool "gtxaspec/u-boot-ingenic (custom fork)"
+endchoice
+
+comment "Configure the base U-Boot package under Bootloaders"
+
+config BR2_PACKAGE_THINGINO_UBOOT_SD_ENABLE
+	bool
+
+config BR2_PACKAGE_THINGINO_UBOOT_ETH_ENABLE
+	bool
+
+config BR2_PACKAGE_THINGINO_UBOOT_NETCONSOLE
+	bool "Enable NetConsole (U-Boot console over UDP)"
+	depends on BR2_PACKAGE_THINGINO_UBOOT_ETH_ENABLE || BR2_PACKAGE_THINGINO_KOPT_DWC2_OTG
+	depends on !BR2_THINGINO_UBOOT_VERSION_2013_07
+	help
+	  Build the bootloader with NetConsole and redirect the console to
+	  it (stdout/stderr/stdin = serial,nc) so U-Boot can be driven over
+	  UDP on a camera whose serial port is not exposed. Also raises
+	  bootdelay to 5s so the autoboot window can be interrupted over the
+	  network.
+
+	  Needs a wired network: U-Boot has no Wi-Fi driver. That is either
+	  the on-chip MAC, or -- on a board with no wired Ethernet but a USB
+	  OTG data port -- a USB-Ethernet dongle, for which the injected
+	  preboot runs `usb start` before redirecting the console. The ASIX
+	  host drivers are already in the isvp defconfigs, so nothing extra
+	  is compiled.
+
+	  The 2013.07 tree configures NetConsole through a patch instead and
+	  is handled on the ciao branch, hence the version dependency here.
+
+	  SECURITY: with ncip unset the board accepts console input from any
+	  host on the L2 segment, so anyone on the subnet can interrupt boot
+	  and reach an unauthenticated U-Boot prompt during the boot window.
+	  Enable only on trusted networks, or pin a single client with
+	  `fw_setenv ncip <host>`. Off by default; opt in per camera.
+
+config BR2_PACKAGE_THINGINO_UBOOT_ENABLE_BAR
+	bool "Enable SPI Flash BAR"
+	help
+	  Define this option to use the Bank addr/Extended addr
+	  support on SPI NOR flash chips which have sizes > 16Mbytes.
+
+config BR2_PACKAGE_THINGINO_UBOOT_PHY_RESET_AFTER_CONFIG
+	bool "Reset PHY after being Configured"
+	depends on BR2_THINGINO_UBOOT_VERSION_2013_07
+	help
+	  2013.07 only. On newer U-Boot the reset line is the PHY node's
+	  reset-gpios; a camera overrides it in its u-boot.dtsi.
+
+config BR2_PACKAGE_THINGINO_UBOOT_GPIO_PHY_RESET
+	int "GPIO to toggle for PHY Reset"
+	default -1
+	depends on BR2_PACKAGE_THINGINO_UBOOT_PHY_RESET_AFTER_CONFIG
+
+config BR2_PACKAGE_THINGINO_UBOOT_GPIO_PHY_RESET_ENLEVEL
+	int "0 for active low reset signal or 1 for active high"
+	default 0
+	depends on BR2_PACKAGE_THINGINO_UBOOT_PHY_RESET_AFTER_CONFIG
+
+config BR2_PACKAGE_THINGINO_UBOOT_EXTERNAL_ENV_ENABLE
+	bool "Enable ENV config from Buildroot"
+	help
+	  Enable this option to have Buildroot inject environment variables
+	  into U-Boot based on the Buildroot configuration files for the
+	  selected device. This allows device-specific boot parameters to
+	  be managed through the Buildroot configuration system rather
+	  than hardcoded in U-Boot.
+
+menu "Boot Configuration"
+
+config BR2_PACKAGE_THINGINO_UBOOT_ROOT
+	string "Root device"
+	help
+	  Define the root device to be used during boot.
+
+config BR2_PACKAGE_THINGINO_UBOOT_ROOTFSTYPE
+	string "Root filesystem type"
+	help
+	  Specify the filesystem type for the root partition (e.g., ext4, squashfs).
+
+config BR2_PACKAGE_THINGINO_UBOOT_INIT
+	string "Init program"
+	help
+	  Define the init program to be executed (e.g., /sbin/init).
+
+menu "Flash Controller Prefix"
+
+choice
+	prompt "Select Flash Controller Prefix"
+	default BR2_PACKAGE_THINGINO_UBOOT_FLASH_CONTROLLER_JZ_SFC
+
+config BR2_PACKAGE_THINGINO_UBOOT_FLASH_CONTROLLER_JZ_SFC
+	bool "jz_sfc"
+
+config BR2_PACKAGE_THINGINO_UBOOT_FLASH_CONTROLLER_SFC_NAND
+	bool "sfc_nand"
+
+config BR2_PACKAGE_THINGINO_UBOOT_FLASH_CONTROLLER_SFC0_NOR
+	bool "sfc0_nor"
+
+config BR2_PACKAGE_THINGINO_UBOOT_FLASH_CONTROLLER_SFC1_NOR
+	bool "sfc1_nor"
+
+config BR2_PACKAGE_THINGINO_UBOOT_FLASH_CONTROLLER_SFC0_NAND
+	bool "sfc0_nand"
+
+config BR2_PACKAGE_THINGINO_UBOOT_FLASH_CONTROLLER_SFC1_NAND
+	bool "sfc1_nand"
+
+config BR2_PACKAGE_THINGINO_UBOOT_FLASH_CONTROLLER_CUSTOM
+	bool "Custom"
+endchoice
+
+config BR2_PACKAGE_THINGINO_UBOOT_FLASH_CONTROLLER_CUSTOM_STRING
+	string "Custom Flash Controller Prefix"
+	depends on BR2_PACKAGE_THINGINO_UBOOT_FLASH_CONTROLLER_CUSTOM
+	help
+	  Enter a custom string for the flash controller prefix.
+
+endmenu
+
+
+config BR2_PACKAGE_THINGINO_UBOOT_MTDPARTS
+	string "MTD partition layout"
+	help
+	  Define the partition layout for MTD devices.
+
+config BR2_PACKAGE_THINGINO_UBOOT_BOOTARGS
+	string "Boot arguments"
+	help
+	  Define additional kernel command-line arguments.
+
+config BR2_PACKAGE_THINGINO_UBOOT_BOOTCMD
+	string "Boot command"
+	help
+	  Define the default boot command executed by U-Boot.
+
+endmenu
+
+endmenu

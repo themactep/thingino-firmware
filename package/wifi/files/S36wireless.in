@@ -1,0 +1,447 @@
+#!/bin/sh
+# shellcheck disable=SC2018,SC2019,SC2034,SC2086,SC2154,SC2295,SC2317,SC3026,SC3043
+
+IFACE=wlan0
+EXPECTED_WLAN_MODULE="@WLAN_MODULE@"
+WLAN_MODULE_NAME="@WLAN_MODULE_NAME@"
+WLAN_MODULE_OPTS="@WLAN_MODULE_OPTS@"
+WLAN_CONFIG_JSON="/etc/thingino.json"
+WLAN_WAIT_FLAG="/run/wlan_wait"
+wlan_pins_used=""
+wlan_pins_off=""
+
+wlan_mac=$(jct /etc/thingino.json get wlan.mac 2>/dev/null || fw_printenv -n wlan_mac)
+
+bool_is_true() {
+	local value
+	value=$(printf '%s' "$1" | tr -d '\r')
+	set -- $value
+	value="$1"
+	value=$(printf '%s' "$value" | tr 'A-Z' 'a-z')
+	case "$value" in
+		1 | true | yes | on | enable | enabled)
+			return 0
+			;;
+	esac
+	return 1
+}
+
+normalize_state_value() {
+	local raw value lower
+	raw=$(printf '%s' "$1" | tr -d '\r')
+	set -- $raw
+	value="$1"
+	[ -n "$value" ] || return 1
+	case "$value" in
+		0 | 1)
+			printf '%s\n' "$value"
+			return 0
+			;;
+	esac
+	lower=$(printf '%s' "$value" | tr 'A-Z' 'a-z')
+	case "$lower" in
+		true | high | on | enable | enabled)
+			printf '1\n'
+			return 0
+			;;
+		false | low | off | disable | disabled)
+			printf '0\n'
+			return 0
+			;;
+	esac
+	return 1
+}
+
+emit_pin_command() {
+	local pin="$1" action="${2:-set}" state="$3"
+	case "$pin" in
+		'' | *[^0-9]*)
+			return 1
+			;;
+	esac
+	case "$action" in
+		toggle)
+			printf '%s toggle\n' "$pin"
+			return 0
+			;;
+		set | '')
+			case "$state" in
+				0 | 1)
+					printf '%s set %s\n' "$pin" "$state"
+					return 0
+					;;
+			esac
+			;;
+	esac
+	return 1
+}
+
+parse_legacy_token() {
+	local token pin suffix action state
+	token=$(printf '%s' "$1" | tr -d '\r')
+	set -- $token
+	token="$1"
+	[ -n "$token" ] || return 1
+	if [ "${token%[oOtT~]}" != "$token" ]; then
+		pin=${token%[oOtT~]}
+		suffix=${token#$pin}
+	else
+		pin="$token"
+		suffix=""
+	fi
+	case "$suffix" in
+		o)
+			action="set"
+			state=0
+			;;
+		O)
+			action="set"
+			state=1
+			;;
+		t | T | ~)
+			action="toggle"
+			;;
+		'')
+			action="set"
+			state=1
+			;;
+		*)
+			return 1
+			;;
+	esac
+	emit_pin_command "$pin" "$action" "$state"
+}
+
+emit_wlan_object_path() {
+	local base="$1" pin active_low action state raw_state toggle_flag pre_state
+	if pin=$(jct "$WLAN_CONFIG_JSON" get "$base.pin.pin" 2>/dev/null); then
+		if ! active_low=$(jct "$WLAN_CONFIG_JSON" get "$base.pin.active_low" 2>/dev/null); then
+			active_low=$(jct "$WLAN_CONFIG_JSON" get "$base.active_low" 2>/dev/null)
+		fi
+	elif pin=$(jct "$WLAN_CONFIG_JSON" get "$base.pin" 2>/dev/null); then
+		active_low=$(jct "$WLAN_CONFIG_JSON" get "$base.active_low" 2>/dev/null)
+	else
+		return 1
+	fi
+	action=$(jct "$WLAN_CONFIG_JSON" get "$base.action" 2>/dev/null)
+	[ -n "$action" ] || action=$(jct "$WLAN_CONFIG_JSON" get "$base.mode" 2>/dev/null)
+	raw_state=$(jct "$WLAN_CONFIG_JSON" get "$base.state" 2>/dev/null)
+	[ -n "$raw_state" ] || raw_state=$(jct "$WLAN_CONFIG_JSON" get "$base.value" 2>/dev/null)
+	if [ -z "$action" ] && [ -n "$raw_state" ]; then
+		case "$(printf '%s' "$raw_state" | tr 'A-Z' 'a-z')" in
+			toggle | ~)
+				action="toggle"
+				raw_state=""
+				;;
+		esac
+	fi
+	[ -n "$action" ] || action="set"
+	toggle_flag=$(jct "$WLAN_CONFIG_JSON" get "$base.toggle" 2>/dev/null)
+	if [ "toggle" = "$action" ]; then
+		if bool_is_true "$toggle_flag"; then
+			echo "Ignoring toggle flag at $base because action is already 'toggle'"
+		fi
+		emit_pin_command "$pin" "toggle"
+		return $?
+	fi
+	if [ -z "$raw_state" ]; then
+		if bool_is_true "$active_low"; then
+			raw_state=0
+		else
+			raw_state=1
+		fi
+	fi
+	if ! state=$(normalize_state_value "$raw_state"); then
+		echo "Invalid GPIO state '$raw_state' at $base"
+		return 1
+	fi
+	if bool_is_true "$toggle_flag"; then
+		case "$state" in
+			0)
+				pre_state=1
+				;;
+			1)
+				pre_state=0
+				;;
+			*)
+				pre_state=""
+				;;
+		esac
+		if [ -n "$pre_state" ]; then
+			emit_pin_command "$pin" "set" "$pre_state"
+		fi
+	fi
+	emit_pin_command "$pin" "set" "$state"
+}
+
+get_wlan_sequence() {
+	local idx=0 emitted=0 entry
+	while true; do
+		if emit_wlan_object_path "gpio.wlan.$idx"; then
+			emitted=$((emitted + 1))
+			idx=$((idx + 1))
+			continue
+		fi
+		if entry=$(jct "$WLAN_CONFIG_JSON" get "gpio.wlan.$idx" 2>/dev/null); then
+			if parse_legacy_token "$entry"; then
+				emitted=$((emitted + 1))
+			else
+				echo "Invalid gpio.wlan entry '$entry' at index $idx"
+			fi
+			idx=$((idx + 1))
+			continue
+		fi
+		break
+	done
+	if [ "$emitted" -gt 0 ]; then
+		return 0
+	fi
+	if emit_wlan_object_path "gpio.wlan"; then
+		return 0
+	fi
+	if entry=$(jct "$WLAN_CONFIG_JSON" get "gpio.wlan" 2>/dev/null); then
+		for token in $entry; do
+			if parse_legacy_token "$token"; then
+				emitted=$((emitted + 1))
+			else
+				echo "Invalid gpio.wlan token '$token'"
+			fi
+		done
+		[ "$emitted" -gt 0 ] && return 0
+	fi
+	return 1
+}
+
+apply_wlan_sequence() {
+	local sequence="$1" pin action state off
+	wlan_pins_used=""
+	wlan_pins_off=""
+	while IFS=' ' read -r pin action state; do
+		[ -n "$pin" ] || continue
+		case "$action" in
+			toggle)
+				echo "Toggle GPIO $pin"
+				gpio toggle "$pin"
+				;;
+			set | '')
+				[ -n "$state" ] || state=1
+				echo "Set GPIO $pin to $state"
+				gpio set "$pin" "$state"
+				case "$state" in
+					0) off=1 ;;
+					1) off=0 ;;
+					*) off="" ;;
+				esac
+				if [ -n "$off" ]; then
+					case " $wlan_pins_off " in
+						*" $pin:"*) ;;
+						*) wlan_pins_off="${wlan_pins_off:+$wlan_pins_off }$pin:$off" ;;
+					esac
+				fi
+				;;
+			*)
+				echo "Unknown GPIO action '$action' for pin $pin"
+				continue
+				;;
+		esac
+		case " $wlan_pins_used " in
+			*" $pin "*) ;;
+			*)
+				wlan_pins_used="${wlan_pins_used:+$wlan_pins_used }$pin"
+				;;
+		esac
+	done <<-EOF
+		$sequence
+	EOF
+}
+
+# A USB radio comes up in its ROM loader and only starts firmware after
+# the loader driver talks to it. Pulse its supply once the driver is
+# loaded so the radio boots from a clean state.
+wlan_reset() {
+	local pair pin off
+	[ -n "$wlan_pins_off" ] || return 0
+	for pair in $wlan_pins_off; do
+		pin=${pair%%:*}
+		off=${pair##*:}
+		echo "Reset GPIO $pin to $off"
+		gpio set "$pin" "$off"
+	done
+	sleep 1
+	apply_wlan_sequence "$wlan_sequence"
+	return 0
+}
+
+set_mac_if_needed() {
+	@if !WIFI_IS_HI3881@
+	@if !WIFI_ATBM6461@
+	@if !WIFI_ATBM6441@
+	if [ -n "$wlan_mac" ] && ip link show dev "$IFACE" >/dev/null 2>&1; then
+		echo "Bring interface $IFACE down"
+		ip link set dev "$IFACE" down
+		echo "Set MAC address to $wlan_mac"
+		ip link set dev "$IFACE" address "$wlan_mac"
+	fi
+	@endif@
+	@endif@
+	@endif@
+	return 0
+}
+
+start() {
+	echo -c 15 "Starting wireless interface"
+
+	if [ "true" = "$disable_wlan" ]; then
+		echo "WLAN disabled" >&2
+		exit 1
+	fi
+
+	if [ -z "$WLAN_MODULE_NAME" ]; then
+		echo "Wireless module name is not set" >&2
+		exit 1
+	fi
+
+	# The interface can appear after boot (mdev calls this again when it
+	# does); only the MAC has to be set at that point.
+	if ip link show dev "$IFACE" >/dev/null 2>&1; then
+		echo "$IFACE is already present"
+		set_mac_if_needed
+		exit 0
+	fi
+
+	kernel_version=$(uname -r | cut -d. -f1-2)
+
+	case "$kernel_version" in
+		3.10 | 4.4)
+			if ! wlan_sequence=$(get_wlan_sequence); then
+				wlan_sequence=""
+			fi
+
+			if [ -z "$wlan_sequence" ]; then
+				echo "Wireless module GPIO is not set"
+			else
+				apply_wlan_sequence "$wlan_sequence"
+
+				if [ "bcmdhd" = "$WLAN_MODULE_NAME" ] && [ -n "$wlan_pins_used" ]; then
+					for pin in $wlan_pins_used; do
+						echo "Unexport GPIO pin $pin"
+						gpio unexport "$pin"
+					done
+				fi
+			fi
+			;;
+		*)
+			echo "Skipping WLAN GPIO toggling for kernel $kernel_version"
+			;;
+	esac
+
+	@if !WIFI_ATBM6441@
+	@if WIFI_MODULE_IS_SDIO@
+	echo "$WLAN_MODULE_NAME is an SDIO module"
+
+	@if WIFI_SDIO_SHARED_GMAC@
+	sdio_gmac_ok=1
+	@else@
+	sdio_gmac_ok=0
+	@endif@
+	if [ ! -d /proc/jz/mdio ] || [ "$sdio_gmac_ok" = "1" ]; then
+		@if WIFI_SDIO_UNSUPPORTED@
+		echo "Unsupported SOC type for SDIO Wi-Fi: @SOC_FAMILY@" >&2
+		exit 1
+		@else@
+		@if WIFI_SDIO_RETURN_EARLY@
+		echo "Skip GPIO setup for @SOC_MODEL@"
+		return 1
+		@else@
+		@if WIFI_SDIO_SET_GPIO@
+		echo "Set GPIO pins with /sbin/mmc_gpio"
+		/sbin/mmc_gpio
+		@else@
+		echo "Skip GPIO setup for @SOC_MODEL@"
+		@endif@
+		echo "Send INSERT to MMC1"
+		mmc 1
+		@endif@
+		@endif@
+	else
+		echo "GMAC is enabled, disabling MSC1..."
+	fi
+	@endif@
+	@endif@
+
+	@if WIFI_IS_HI3881@
+	if [ -n "$wlan_mac" ]; then
+		if [ -f /usr/share/wifi/wifi_cfg ]; then
+			echo "Preset MAC address to $wlan_mac in /usr/share/wifi/wifi_cfg"
+			sed -i "s/CFG_MAC=[^;]*;/CFG_MAC=$wlan_mac;/" /usr/share/wifi/wifi_cfg
+		else
+			echo "Cannot preset MAC: /usr/share/wifi/wifi_cfg missing"
+		fi
+	fi
+	@endif@
+
+	@if WIFI_ATBM6441@
+	if grep -q "^$WLAN_MODULE_NAME " /proc/modules; then
+		echo "Module $WLAN_MODULE_NAME is already loaded"
+	else
+		echo "ATBM6441: waiting for S09mmc to load $WLAN_MODULE_NAME"
+	fi
+
+	m=300 # limit to 30 seconds
+	while [ "$m" -gt 0 ]; do
+		ip link show dev "$IFACE" >/dev/null 2>&1 && break
+		m=$((m - 1))
+		sleep 0.1
+	done
+	@else@
+	WIFI_BUS=@WIFI_MODULE_IS_HOST_ENUMERATED@ # 1 = usb/pcie: the script loads the module that creates the netdev
+
+	if grep -q "^$WLAN_MODULE_NAME\b" /proc/modules; then
+		echo "Module $WLAN_MODULE_NAME is already loaded"
+	else
+		echo "Loading $WLAN_MODULE_NAME module with parameters $WLAN_MODULE_OPTS"
+		if ! modprobe $WLAN_MODULE_NAME $WLAN_MODULE_OPTS; then
+			if [ "$WIFI_BUS" = "1" ]; then
+				echo "Failed to load $WLAN_MODULE_NAME module" >&2
+				exit 1
+			fi
+		fi
+	fi
+
+	# The module is loaded. Pulse a host-enumerated radio so it leaves its
+	# ROM loader and fetches firmware. Nothing waits for wlan0 here: the
+	# mdev rule starts the supplicant when the interface appears.
+	if [ "$WIFI_BUS" = "1" ]; then
+		wlan_reset
+	fi
+	@endif@
+
+	set_mac_if_needed
+	# play /usr/share/sounds/wificonnected.opus
+}
+
+stop() {
+	echo -c 15 "Stopping wireless interface"
+
+	ifdown $IFACE
+	# play /usr/share/sounds/wifidisconnected.opus
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart)
+		stop
+		start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac
+
+exit 0

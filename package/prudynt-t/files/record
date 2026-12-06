@@ -1,0 +1,191 @@
+#!/bin/sh
+# shellcheck disable=SC1091,SC3043
+
+. /usr/share/prudynt-helpers
+
+PRUDYNT_APP="prudynt"
+PRUDYNT_CONFIG="/etc/prudynt.json"
+FIFO_PATH="/run/prudynt/mp4ctl"
+
+usage() {
+	echo "Usage: $0 [stop|start] [-c chan] [-t seconds] [-m mount] [-s dir] [-n template] [-x]" >&2
+}
+
+json_get() {
+	local file="$1"
+	local key="$2"
+	[ -f "$file" ] || return
+	jct "$file" get "$key" 2>/dev/null | tr -d '"' || true
+}
+
+expand_template() {
+	local value="$1"
+	local host_short host_short_escaped
+	host_short=$(hostname -s 2>/dev/null || hostname 2>/dev/null || echo "thingino")
+	host_short_escaped=$(printf '%s' "$host_short" | sed 's/[\\/&]/\\&/g')
+	value=$(printf '%s' "$value" | sed "s/%hostname/$host_short_escaped/g")
+	printf '%s' "$value"
+}
+
+read_config() {
+	device_path=$(json_get "$PRUDYNT_CONFIG" recorder.device_path)
+	duration=$(json_get "$PRUDYNT_CONFIG" recorder.duration)
+	filename=$(json_get "$PRUDYNT_CONFIG" recorder.filename)
+	mount=$(json_get "$PRUDYNT_CONFIG" recorder.mount)
+	stream_number=$(json_get "$PRUDYNT_CONFIG" recorder.channel)
+}
+
+wait_for_active_creation() {
+	local file="$1"
+	local timeout="${2:-10}"
+	while [ "$timeout" -gt 0 ]; do
+		[ -f "$file" ] && return 0
+		sleep 1
+		timeout=$((timeout - 1))
+	done
+	return 1
+}
+
+# Waits for the recorder to drop its .active file and returns 1 once the
+# limit expires with the file still there (a recorder that died mid-segment
+# can leave it behind).
+wait_for_active_completion() {
+	local file="$1"
+	local limit="$2"
+	local deadline
+
+	deadline=$(($(date +%s) + limit))
+	while [ -f "$file" ]; do
+		[ "$(date +%s)" -ge "$deadline" ] && return 1
+		sleep 1
+	done
+	return 0
+}
+
+read_config
+
+while getopts "c:m:n:s:t:x" flag; do
+	case "$flag" in
+		c) stream_number=$OPTARG ;;
+		m) mount=$OPTARG ;;
+		n) filename=$OPTARG ;;
+		s) device_path=$OPTARG ;;
+		t) duration=$OPTARG ;;
+		x) one_time="true" ;;
+		*)
+			usage
+			exit 1
+			;;
+	esac
+done
+shift "$((OPTIND - 1))"
+
+action="start"
+if [ -n "$1" ]; then
+	case "$1" in
+		start | stop)
+			action="$1"
+			shift
+			;;
+		*)
+			usage
+			exit 1
+			;;
+	esac
+fi
+
+[ -n "$1" ] && {
+	usage
+	exit 1
+}
+
+if [ "$action" = "stop" ]; then
+	if [ ! -p "$FIFO_PATH" ]; then
+		echo_warning "Recorder control is not available"
+		exit 0
+	fi
+
+	if ! printf 'STOP\n' >"$FIFO_PATH"; then
+		echo_error "Failed to send STOP command"
+		exit 1
+	fi
+	exit 0
+fi
+
+device_path=$(expand_template "$device_path")
+
+if ! pidof "$PRUDYNT_APP" >/dev/null 2>&1; then
+	echo_error "Streamer is not running"
+	exit 1
+fi
+
+[ -z "$duration" ] && duration=60
+[ -z "$filename" ] && filename="%Y/%m/%d/%H-%M-%S"
+[ -z "$mount" ] && mount="$DEFAULT_RECORD_MOUNT"
+[ -z "$stream_number" ] && stream_number=0
+
+if ! echo "$duration" | grep -Eq '^[0-9]+$' || [ "$duration" -le 0 ]; then
+	echo_error "Duration must be a positive integer"
+	exit 1
+fi
+
+case "$stream_number" in
+	0 | 1) ;;
+	*)
+		echo_error "Invalid stream number: $stream_number"
+		exit 1
+		;;
+esac
+
+mount=${mount%/}
+device_path=${device_path#/}
+device_path=${device_path%/}
+
+[ -z "$mount" ] && {
+	echo_error "Mountpoint is not set"
+	exit 1
+}
+
+if [ ! -d "$mount" ] || ! mountpoint -q "$mount" 2>/dev/null; then
+	echo_error "Mountpoint $mount is not available"
+	exit 1
+fi
+
+ACTIVE_FILE="/run/prudynt/mp4ctl-ch${stream_number}.active"
+
+if [ "$one_time" = "true" ]; then
+	base_path="$mount"
+	[ -n "$device_path" ] && base_path="$base_path/$device_path"
+	file_path="$base_path/$(date +"$filename")"
+	case "$file_path" in
+		*.mp4) : ;;
+		*) file_path="$file_path.mp4" ;;
+	esac
+	ensure_dir "$(dirname "$file_path")"
+	start_ts=$(date +%s)
+	printf 'START path=%s dur=%s ch=%s\n' "$file_path" "$duration" "$stream_number" >"$FIFO_PATH"
+	if wait_for_active_creation "$ACTIVE_FILE" 10; then
+		# A recorder that died mid-segment can leave the marker behind (seen
+		# on a full card: prudynt stopped on ENOSPC). Cap the wait at the
+		# clip length plus a minute of grace, measured from START.
+		completion_limit=$((duration + 60))
+		elapsed=$(($(date +%s) - start_ts))
+		remaining=$((completion_limit - elapsed))
+		if [ "$remaining" -le 0 ] || ! wait_for_active_completion "$ACTIVE_FILE" "$remaining"; then
+			echo_error "Recorder still marked active $completion_limit s after START ($ACTIVE_FILE); giving up on $file_path"
+			# The streamer-side fix will clear the stale marker; until then
+			# the next one-shot attempt will time out the same way.
+			[ -n "$LEDD_FLAG" ] && [ -f "$LEDD_FLAG" ] && rm -f "$LEDD_FLAG"
+			exit 1
+		fi
+	else
+		echo_warning "Recorder did not create $ACTIVE_FILE; clip may have failed"
+	fi
+else
+	printf 'START mount=%s dir=%s name=%s dur=%s ch=%s loop=1\n' \
+		"$mount" "${device_path}" "$filename" "$duration" "$stream_number" >"$FIFO_PATH"
+fi
+
+[ -n "$LEDD_FLAG" ] && [ -f "$LEDD_FLAG" ] && rm -f "$LEDD_FLAG"
+
+exit 0

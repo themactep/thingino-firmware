@@ -1,0 +1,83 @@
+#!/bin/sh
+# Route writes to /etc/thingino.json into /etc/thingino.user.json. The image
+# config in /rom is the base; the user file keeps only the differences and
+# thingino-config regenerates the tmpfs working view that is bind-mounted over
+# /etc/thingino.json. The overlay's config file is never written or removed.
+
+real=${THINGINO_JCT_REAL:-/usr/bin/jct.real}
+cfg=${THINGINO_CONFIG:-/etc/thingino.json}
+user=${THINGINO_USER_CONFIG:-/etc/thingino.user.json}
+rom=${THINGINO_ROM_CONFIG:-/rom/etc/thingino.json}
+working=${THINGINO_CONFIG_WORKING:-/run/thingino.json}
+helper=${THINGINO_CONFIG_HELPER:-/usr/sbin/thingino-config}
+
+trace=
+if [ "${1:-}" = "--trace-resolve" ]; then
+	trace=1
+	shift
+fi
+
+if [ "${1:-}" != "$cfg" ] || [ ! -f "$rom" ]; then
+	[ -n "$trace" ] && set -- --trace-resolve "$@"
+	exec "$real" "$@"
+fi
+
+cmd=${2:-}
+if [ -x "$helper" ]; then
+	"$helper" migrate >/dev/null 2>&1
+fi
+
+case "$cmd" in
+	set | del | import | create)
+		shift 2
+		work=$(mktemp /tmp/thingino.XXXXXX) || exit 1
+		delta=$(mktemp "$(dirname "$user")/.thingino.XXXXXX") || {
+			rm -f "$work"
+			exit 1
+		}
+		trap 'rm -f "$work" "$delta"' EXIT HUP INT TERM
+		if [ -f "$working" ]; then
+			cp "$working" "$work" || exit 1
+		else
+			cp "$rom" "$work" || exit 1
+		fi
+		if [ -s "$user" ]; then
+			"$real" "$work" import "$user" >/dev/null 2>&1 || exit 1
+		fi
+
+		if [ "$cmd" = "create" ]; then
+			# Keep an empty delta as the tombstone so a pre-split
+			# overlay copy is not re-imported on the next boot.
+			printf '{}\n' >"$user" || exit 1
+		else
+			if [ -n "$trace" ]; then
+				"$real" --trace-resolve "$work" "$cmd" "$@" || exit $?
+			else
+				"$real" "$work" "$cmd" "$@" || exit $?
+			fi
+			"$real" "$work" export "$rom" >"$delta" 2>/dev/null || exit 1
+			if [ -s "$delta" ] && [ "$(cat "$delta")" != "{}" ]; then
+				mv "$delta" "$user" || exit 1
+			else
+				printf '{}\n' >"$user" || exit 1
+			fi
+		fi
+
+		if [ -x "$helper" ]; then
+			"$helper" merge >/dev/null 2>&1 || echo "jct: config merge failed" >&2
+		else
+			echo "jct: $helper not found" >&2
+		fi
+		exit 0
+		;;
+	restore)
+		# Dropping the delta is the reset; the working view is rebuilt in
+		# tmpfs and the overlay config stays untouched.
+		printf '{}\n' >"$user" || exit 1
+		[ -x "$helper" ] && "$helper" merge >/dev/null 2>&1
+		exit 0
+		;;
+esac
+
+[ -n "$trace" ] && set -- --trace-resolve "$@"
+exec "$real" "$@"

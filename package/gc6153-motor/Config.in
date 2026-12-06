@@ -1,0 +1,16 @@
+config BR2_PACKAGE_GC6153_MOTOR
+	bool "gc6153-motor"
+	depends on BR2_LINUX_KERNEL
+	help
+	  Pan/tilt stepper and IR-cut driver for boards with the GC6153
+	  I2C motor driver IC (Veepai/okam T23N PTZ cameras). Builds
+	  motor.ko, which exposes the same /dev/motor ioctl ABI as the SDK
+	  motor module so thingino-motors works unchanged, and
+	  /dev/gc6153_ir_cut for the ircut script (gpio.ircut = 999).
+
+	  Replaces the SDK motor module: leave BR2_INGENIC_SDK_MOTOR off.
+	  Chip on I2C2 at 0x10 by default; travel comes from
+	  motors.steps_pan / steps_tilt in thingino.json.
+
+comment "gc6153-motor needs a Linux kernel to be built"
+	depends on !BR2_LINUX_KERNEL

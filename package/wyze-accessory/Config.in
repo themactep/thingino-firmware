@@ -1,0 +1,39 @@
+config BR2_PACKAGE_WYZE_ACCESSORY
+	bool "Wyze Accessories"
+	help
+	  Kernel modules, programs, and scripts for controlling Wyze accessories, such as the Spotlight or Wyze Car.
+
+config BR2_PACKAGE_WYZE_ACCESSORY_FLOODLIGHT
+	bool "Wyze Floodlight"
+	depends on BR2_PACKAGE_WYZE_ACCESSORY
+	help
+	  Kernel modules and scripts for controlling the Wyze Floodlight accessory
+
+config BR2_PACKAGE_WYZE_ACCESSORY_SPOTLIGHT
+	bool "Wyze Spotlight"
+	depends on BR2_PACKAGE_WYZE_ACCESSORY
+	help
+	  Kernel modules and scripts for controlling the Wyze Spotlight accessory
+
+config BR2_PACKAGE_WYZE_ACCESSORY_LAMP_SOCKET
+	bool "Wyze Lamp Socket"
+	depends on BR2_PACKAGE_WYZE_ACCESSORY
+	help
+	  Kernel modules, lamp_socket_ctl and a web UI page for switching the
+	  Wyze Lamp Socket (v1) that powers a Wyze Cam v3 over its USB cable.
+	  Adds a Lamp button to the control bar and, with thingino-ha, a
+	  Home Assistant switch. Off until enabled under Settings > Lamp Socket.
+
+config BR2_PACKAGE_WYZE_ACCESSORY_CAR
+	bool "Wyze Car"
+	depends on BR2_PACKAGE_WYZE_ACCESSORY
+	help
+	  Kernel modules and scripts for controlling the Wyze Car accessory
+
+config BR2_PACKAGE_WYZE_ACCESSORY_DOORBELL_CTRL
+	bool "Wyze Doorbell Chime"
+	depends on BR2_PACKAGE_WYZE_ACCESSORY
+	help
+	  Userspace program for pairing and controlling the wireless chime on the Wyze Doorbell V1.
+	  Supports multiple chimes stored in /etc/thingino.json with day/night-aware
+	  event routing via doorbell_event.

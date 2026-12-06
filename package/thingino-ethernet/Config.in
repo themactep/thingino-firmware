@@ -1,0 +1,6 @@
+config BR2_PACKAGE_THINGINO_ETHERNET
+	bool "thingino-ethernet"
+	select BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Enables support of Ethernet networking.
+

@@ -1,0 +1,415 @@
+config BR2_PACKAGE_TIMPS
+	bool "timps"
+	depends on !BR2_SOC_FAMILY = "a1"
+	depends on BR2_PACKAGE_THINGINO_STREAMER_TIMPS
+	select BR2_PACKAGE_INGENIC_LIB
+	select BR2_PACKAGE_INGENIC_LIB_LIBIMP if !BR2_PACKAGE_OPENIMP
+	select BR2_PACKAGE_INGENIC_LIB_LIBSYSUTILS if !BR2_PACKAGE_INGENIC_SYSTEM_LIBS_NEO_LIBSYSUTILS && !BR2_PACKAGE_OPENIMP
+	select BR2_PACKAGE_THINGINO_FONTS
+	select BR2_PACKAGE_THINGINO_LOGO
+	select BR2_PACKAGE_THINGINO_SEND2
+	select BR2_PACKAGE_THINGINO_AGENT
+	select BR2_PACKAGE_INGENIC_MUSL if BR2_TOOLCHAIN_USES_MUSL
+	select BR2_PACKAGE_INGENIC_UCLIBC if BR2_TOOLCHAIN_USES_UCLIBC
+	select BR2_PACKAGE_INGENIC_SYSTEM_LIBS_NEO if !BR2_PACKAGE_OPENIMP
+	select BR2_PACKAGE_INGENIC_SYSTEM_LIBS_NEO_LIBALOG if !BR2_PACKAGE_OPENIMP
+	select BR2_PACKAGE_INGENIC_SYSTEM_LIBS_NEO_LIBSYSUTILS if !BR2_PACKAGE_OPENIMP
+	select BR2_PACKAGE_LIBAUDIOPROCESS_NEO
+	help
+	  Tiny IMP Streamer — a minimal, dependency-light RTSP /
+	  fragmented-MP4 / MJPEG streamer for Ingenic SoC IP cameras.
+
+	  Built against the selected libimp provider (vendor or
+	  OpenIMP), with no live555, libconfig, libwebsockets, or
+	  libschrift. A lightweight alternative to prudynt-t and raptor
+	  for the Thingino ecosystem.
+
+	  https://github.com/Lu-Fi/timps
+
+if BR2_PACKAGE_TIMPS
+
+config BR2_PACKAGE_TIMPS_FAAC
+	bool "AAC audio support (libfaac)"
+	default y
+	select BR2_PACKAGE_FAAC
+	help
+	  Enable software AAC audio encoding via libfaac. This enables
+	  browser-compatible audio in the fMP4 preview and RTSP streams.
+	  Without this, only G.711 audio is available.
+
+config BR2_PACKAGE_TIMPS_STREAM_OPUS
+	bool "Opus streaming audio codec (libopus)"
+	default n
+	select BR2_PACKAGE_OPUS
+	help
+	  Offer Opus as a selectable audio.codec for the live RTSP/RTP audio
+	  track (RFC 7587), alongside the existing "aac" and "g711" (pcmu/pcma)
+	  options. When enabled, set audio.codec=opus in timps.conf (or via the
+	  /control API) to stream the microphone as Opus; leave it at aac/g711
+	  and nothing changes. The mic is encoded at its capture rate (16 kHz by
+	  default) in VOIP mode and RTP-signaled as opus/48000/2 per the RFC.
+
+	  This is the STREAMING encoder only and links the bare libopus
+	  (~337KB), NOT opusfile: RTP carries raw Opus frames with no Ogg
+	  container, so libogg and opusfile are not pulled in.
+
+	  Independent of BR2_PACKAGE_TIMPS_PLAY_OPUS below, which is the
+	  unrelated DECODE-side feature (playing local .opus sound files through
+	  the speaker via opusfile). The two do not need to agree; a board may
+	  enable either, both, or neither. Default off; when off, no Opus stream
+	  code is compiled in and "opus" is not an accepted audio.codec value.
+
+config BR2_PACKAGE_TIMPS_CONTROL
+	bool "Live control endpoint (/control)"
+	default y
+	help
+	  Enable the live JSON control API at /control. Provides runtime
+	  configuration, status, and camera control without restarting.
+	  Disable to save ~15KB of binary size and reduce attack surface.
+
+config BR2_PACKAGE_TIMPS_DAYNIGHT
+	bool "Automatic day/night detection"
+	default y
+	help
+	  Enable the native automatic day/night detection thread. Monitors
+	  sensor brightness and switches ISP day/night mode and IR-cut
+	  filter automatically. Disable if using an external photosensing
+	  solution.
+
+config BR2_PACKAGE_TIMPS_RECORD
+	bool "Local SD recording"
+	default y
+	help
+	  Enable local recording to SD as fragmented-MP4 segments
+	  (continuous or motion-triggered, pre/post-roll), including the
+	  on-demand clip capture used by the send2/Telegram motion videos.
+	  Disable on cameras without an SD slot to save ~11KB of binary
+	  size; /control then reports record.available=0 and the WebUI
+	  hides the record controls.
+
+config BR2_PACKAGE_TIMPS_TIMELAPSE
+	bool "Native timelapse"
+	default y
+	help
+	  Enable the native timelapse: periodic JPEG snapshots to SD,
+	  pruned after timelapse.keep_days. Disable on cameras without an
+	  SD slot to save ~4KB of binary size; /control then reports
+	  timelapse.available=0 and the WebUI hides the timelapse page
+	  controls.
+
+config BR2_PACKAGE_TIMPS_TLS
+	bool "TLS support (HTTPS + RTSPS via mbedTLS)"
+	default y
+	select BR2_PACKAGE_MBEDTLS
+	help
+	  Enable mbedTLS for HTTPS (HTTP preview port) and RTSPS (RTSP
+	  over TLS on port 322). Certificates come from the paths in
+	  timps.conf (http.tls_cert / http.tls_key, default
+	  /etc/ssl/certs/timps.crt and /etc/ssl/private/timps.key).
+	  S95timps sets them up before timpsd starts: on an image with
+	  the web UI it symlinks them to uhttpd's own certificate, so
+	  :443 and the preview port present the same cert to the browser
+	  (self-signed trust is per host+PORT); otherwise it generates a
+	  self-signed pair.
+
+config BR2_PACKAGE_TIMPS_WEBRTC
+	bool "WebRTC/WHEP endpoint (ICE-lite + DTLS-SRTP, H264 + G.711)"
+	depends on BR2_PACKAGE_TIMPS_TLS
+	depends on BR2_PACKAGE_TIMPS_CONTROL
+	select BR2_PACKAGE_MBEDTLS_DTLS_SRTP
+	default y
+	help
+	  Serve a WHEP-shaped signalling endpoint at POST /webrtc/whep on the
+	  http port: the browser posts its SDP offer, the camera answers as an
+	  ICE-lite peer with a single host candidate and completes the DTLS
+	  handshake as the passive side.
+
+	  timps's own runtime default for webrtc.enabled is 2 (on, plaintext
+	  signalling accepted) whenever this is compiled in: most cameras have
+	  no http->https redirect configured, so defaulting to 1 (TLS
+	  required) would silently 426 the very feature this turns on - see
+	  the Configuration Reference wiki page.
+
+	  Media is H264 video over SRTP (SRTP_AES128_CM_HMAC_SHA1_80), plus
+	  G.711 audio via a second encode of the captured PCM (audio.codec2,
+	  defaults to pcmu on these builds) independent of the primary
+	  audio.codec used for recording/RTSP/fMP4 - an audio m-section is
+	  answered with port 0 only when codec2 is none. No Opus, no H265, no
+	  NACK/retransmission, no FEC, no congestion control, no IPv6 and no
+	  NAT traversal beyond the single host candidate - LAN or VPN only.
+	  DELETE /webrtc/whep/<id> frees a session immediately; one left open
+	  is reclaimed after 30 s of silence. At most 4 concurrent sessions.
+
+	  No new library: the ICE side is an ICE-lite RESPONDER (no STUN/TURN
+	  client, no candidate gathering, no connectivity checks of our own -
+	  the browser does all of that and we only answer its checks), and DTLS
+	  is the same mbedTLS that BR2_PACKAGE_TIMPS_TLS already links.
+
+	  BR2_PACKAGE_MBEDTLS_DTLS_SRTP is selected because a browser's
+	  ClientHello always carries the use_srtp extension and its DTLS stack
+	  aborts when the server answers without one - an mbedTLS built without
+	  it cannot complete this handshake at all. Note this changes the
+	  mbedTLS build, so mbedtls needs a dirclean/rebuild when turning this
+	  on in an existing output directory.
+
+	  mbedTLS itself is NOT selected here: BR2_PACKAGE_TIMPS_TLS already
+	  carries that select, and a second one for the same package is what
+	  produced the "recursive dependency detected" breakage documented in
+	  BR2_PACKAGE_TIMPS_BC_WS above.
+
+	  Gated at runtime by webrtc.enabled in timps.conf (default 2,
+	  restart-required), so enabling this is not a one-way door.
+
+config BR2_PACKAGE_TIMPS_SRT
+	bool "SRT output (libsrt)"
+	select BR2_PACKAGE_LIBSRT
+	help
+	  Enable MPEG-TS over SRT output in listener mode. The camera
+	  acts as an SRT listener, serving live video+audio.
+	  Playback: ffplay srt://<ip>:9000
+
+config BR2_PACKAGE_TIMPS_OSD_HINTING
+	bool "OSD text autohinting (geometric stem snapping)"
+	default n
+	help
+	  Enable the opt-in geometric autohinting pass in the TTF rasterizer
+	  (msttf.c), which snaps long, near-vertical/near-horizontal glyph
+	  outline edges (typical letter stems/serifs) to the pixel grid
+	  before rasterizing. This is NOT a TrueType hint-bytecode
+	  interpreter; it is a coarse heuristic that measurably reduces
+	  uneven stroke widths between glyphs in the OSD text at small sizes
+	  (e.g. the substream OSD's default 12px).
+
+	  Controlled at runtime by the osd.hinting config key (timps.conf /
+	  /control), default 0 (off) either way. This option gates whether
+	  the autohinting code is compiled in at all; disabled by default to
+	  save binary size on boards that don't need it (measured ~2.1KB of
+	  .text on T31/GCC 16.1.0/-Os). With this off, setting osd.hinting=1
+	  in timps.conf is accepted but has no effect.
+
+config BR2_PACKAGE_TIMPS_BACKCHANNEL
+	bool "ONVIF audio backchannel (client -> speaker)"
+	default n
+	help
+	  Enable the ONVIF audio backchannel: an RTSP client can send audio
+	  to the camera to play through its speaker (talk-back). timps decodes
+	  the incoming RTP to PCM and drives the speaker (IMP_AO) NATIVELY -
+	  it owns the audio-output device directly, no external /bin/iac
+	  (ingenic-audiodaemon) helper is needed anymore. G.711 (PCMU/PCMA)
+	  decode is pure C, no extra library. Restart-required. Disabled by
+	  default; when off, no backchannel code is compiled in.
+
+config BR2_PACKAGE_TIMPS_BC_AAC
+	bool "AAC backchannel decode (libhelix-aac)"
+	depends on BR2_PACKAGE_TIMPS_BACKCHANNEL
+	default n
+	select BR2_PACKAGE_LIBHELIX_AAC
+	help
+	  Also accept AAC (mpeg4-generic) on the backchannel, decoded via
+	  libhelix-aac (the same decoder prudynt uses). Better audio quality
+	  than G.711 but higher latency and an extra dependency. Leave off
+	  for a G.711-only, dependency-light backchannel.
+
+config BR2_PACKAGE_TIMPS_BC_WS
+	bool "Browser-microphone backchannel (WebSocket talk endpoint)"
+	depends on BR2_PACKAGE_TIMPS_BACKCHANNEL
+	depends on BR2_PACKAGE_TIMPS_CONTROL
+	default y if BR2_PACKAGE_TIMPS_TLS
+	help
+	  On by default on TLS builds, where it works out of the box - a
+	  browser is the only client most people actually have for talk-back
+	  (few run an ONVIF client or NVR that speaks the RTSP backchannel),
+	  and this only compiles the endpoint in. It stays dormant at runtime
+	  until audio.talk_ws is set in timps.conf, so enabling this is not a
+	  one-way door. Without TLS it is buildable but off by default, since
+	  it then needs both a manual audio.talk_ws=2 and a browser-side
+	  secure-context override to be of any use (see below).
+
+	  Serve the audio backchannel to a browser over a WebSocket at
+	  wss://<camera>:<http_port>/talk, in addition to the ONVIF/RTSP
+	  path the backchannel already offers. The page captures the
+	  visitor's microphone with getUserMedia(), encodes G.711 mu-law
+	  in an AudioWorklet and sends 20 ms binary frames; timps decodes
+	  them with the G.711 decoder it already has and hands the PCM to
+	  the same IMP_AO speaker path the RTSP backchannel uses.
+
+	  A browser cannot speak RTSP/RTP, so without this the backchannel
+	  is reachable only from an ONVIF client or an NVR.
+
+	  Enabling this compiles three extra source files into timpsd (the
+	  RFC 6455 framing, SHA-1, and the talk endpoint itself) and costs
+	  roughly 8KB of text. No new library: the framing rides on the
+	  connection httpd.c hands it (already TLS-terminated, or a plain
+	  socket), and mu-law decode is the pure-C g711.c that the
+	  backchannel already builds.
+
+	  TLS is strongly recommended but no longer a build dependency.
+	  Which transports are served is a runtime decision, audio.talk_ws
+	  in timps.conf:
+
+	    0  off (the default until something sets it)
+	    1  on, TLS REQUIRED - /talk answers 426 on a plaintext port.
+	       This is what BR2_PACKAGE_TIMPS_TLS builds get preset to, and
+	       what "on" has always meant. In a build without TLS it can
+	       never be satisfied, so timpsd logs a warning at startup and
+	       behaves as if it were 0.
+	    2  on, TLS preferred but not required - wss:// when the port is
+	       TLS, and a plain ws:// upgrade accepted when it is not.
+
+	  Value 2 exists because the real constraint is the BROWSER, not the
+	  camera: getUserMedia() is refused outside a secure context, so a
+	  plain-http:// preview page normally cannot obtain a microphone at
+	  all. An operator can lift that themselves for a camera they own
+	  (Chrome's unsafely-treat-insecure-origin-as-secure, a trusted
+	  tunnel, localhost), and 2 is how they tell timpsd so. Understand
+	  the tradeoff before setting it: the microphone audio and the
+	  per-boot token that authorizes it then cross the network in the
+	  clear. Prefer TLS wherever it is an option; 2 is never enabled
+	  automatically, only by hand.
+
+	  The control endpoint is an equally hard requirement, for the
+	  auth story: a browser's WebSocket constructor cannot set request
+	  headers, so the ONLY credential it can present is the per-boot
+	  ?token= that /events already relies on - and the whole token
+	  machinery (http_header, http_check_token, http_cors, and the
+	  tok_ok that unlocks the global auth gate) is compiled only under
+	  the control endpoint. Without it this endpoint still builds, but
+	  every browser reaching it on a camera that HAS credentials
+	  configured gets a 401 demanding Digest or Basic, which a
+	  WebSocket cannot answer. Hence "depends on
+	  BR2_PACKAGE_TIMPS_CONTROL" rather than a silently unreachable
+	  endpoint.
+
+	  mbedTLS is NOT selected here. BR2_PACKAGE_TIMPS_TLS already
+	  carries "select BR2_PACKAGE_MBEDTLS", so depending on that symbol
+	  transitively guarantees the library; adding a second select for
+	  the same package is what produced the "recursive dependency
+	  detected" breakage documented in thingino-motors' WS_TLS option,
+	  where kconfig responded by silently ignoring defaults.
+
+	  Gated at runtime by audio.talk_ws in timps.conf (default 0,
+	  restart-required), so turning this on is not a one-way door.
+
+config BR2_PACKAGE_TIMPS_PLAY
+	bool "System-sound play queue (/usr/sbin/play)"
+	default n
+	help
+	  Install /usr/sbin/play and have timps serve a play FIFO at
+	  /run/timps/audio_out. This lets other parts of thingino play system
+	  sounds through the camera speaker (native IMP_AO): the WiFi
+	  captive-portal prompts, the post-upgrade chime, and the Home
+	  Assistant ESPHome media_player/TTS integration all shell out to
+	  `play`. Decodes WAV and raw PCM16 out of the box. Restart-required.
+	  Disabled by default; when off, no play-queue code is compiled in and
+	  those integrations are silent no-ops on a timps image.
+
+config BR2_PACKAGE_TIMPS_PLAY_OPUS
+	bool "Opus playback in the play queue (opusfile)"
+	depends on BR2_PACKAGE_TIMPS_PLAY
+	default n
+	select BR2_PACKAGE_OPUSFILE
+	help
+	  Also decode Ogg-Opus files in the play queue, via opusfile (pulls in
+	  libopus + libogg). thingino's shipped system sounds
+	  (/usr/share/sounds/*.opus, the thingino-sounds package) are Ogg-Opus,
+	  so enable this if you want those to play. Leave off for a
+	  WAV/PCM-only, dependency-light play queue.
+
+choice
+	prompt "Audio backchannel preset"
+	default BR2_PACKAGE_TIMPS_AUDIO_PRESET_MANUAL
+	help
+	  Backchannel + play queue + the matching thingino-sounds format are
+	  five separate knobs (BACKCHANNEL/BC_AAC/PLAY/PLAY_OPUS here, plus
+	  thingino-sounds' own format choice) that need to agree with each
+	  other and with how much flash headroom the board actually has -
+	  easy to get wrong one knob at a time. These two presets bundle the
+	  combinations that are known to work; pick Manual to keep setting
+	  the individual options above yourself.
+
+config BR2_PACKAGE_TIMPS_AUDIO_PRESET_MANUAL
+	bool "Manual (use the individual options above)"
+
+config BR2_PACKAGE_TIMPS_AUDIO_PRESET_FULL
+	bool "Full (backchannel + AAC + Opus play queue)"
+	select BR2_PACKAGE_TIMPS_BACKCHANNEL
+	select BR2_PACKAGE_TIMPS_BC_AAC
+	select BR2_PACKAGE_TIMPS_PLAY
+	select BR2_PACKAGE_TIMPS_PLAY_OPUS
+	select BR2_PACKAGE_THINGINO_SOUNDS
+	select BR2_PACKAGE_THINGINO_SOUNDS_FORMAT_OPUS
+	help
+	  Two-way audio with AAC backchannel quality, plus a system-sound
+	  play queue that plays the stock Opus sound files. ~395KB of
+	  codec/library footprint (opusfile+opus+libogg+libhelix-aac) -
+	  needs a board with flash headroom. Confirmed fitting on T31-family
+	  boards; too big for a ~5MB T20 rootfs partition this session.
+
+config BR2_PACKAGE_TIMPS_AUDIO_PRESET_MINIMAL
+	bool "Minimal (backchannel + G.711 play queue, no extra codecs)"
+	select BR2_PACKAGE_TIMPS_BACKCHANNEL
+	select BR2_PACKAGE_TIMPS_PLAY
+	select BR2_PACKAGE_THINGINO_SOUNDS
+	# The sound-file format is a Kconfig `choice`, which cannot be forced with
+	# `select`; thingino-sounds instead defaults to G.711 whenever TIMPS_PLAY is
+	# on without TIMPS_PLAY_OPUS (exactly this preset), so no select is needed.
+	help
+	  Two-way audio (G.711 only, no AAC) plus a system-sound play queue
+	  using the G.711 mu-law sound files - zero extra codec libraries,
+	  since timps' G.711 decoder is always built in. The
+	  smallest-footprint way to get backchannel + play working on a
+	  flash-constrained board; confirmed on a T20 board with a ~5MB
+	  rootfs partition this session.
+
+endchoice
+
+endif # BR2_PACKAGE_TIMPS
+
+config BR2_PACKAGE_TIMPS_DIAG_TOOLS
+	bool "Diagnostic scripts (self-test, log shipping, exposure log)"
+	default n
+	help
+	  Install the shell helpers used to investigate a camera rather than
+	  to run it: timps-selftest, timps-logcat-ship (forwards the vendor
+	  alog into syslog) and timps-dn-isp-log (samples the ISP exposure
+	  state once a minute for day/night analysis).
+
+	  Nothing on the camera calls any of them - they are driven by cron
+	  or by hand, and the last two only make sense when something is
+	  collecting what they emit. Off by default: together they are about
+	  9 KB of shell on a device whose writable partition is under a
+	  megabyte, and a normal installation has no use for them.
+
+	  This is separate from TIMPS_TRACE, which instruments the daemon
+	  itself and is deliberately not reachable from menuconfig.
+
+config BR2_PACKAGE_TIMPS_DROP_LIBSTDCPP
+	bool "Drop libstdc++.so from the image when nothing links it"
+	# Only timps.mk implements this, and this symbol sits outside the
+	# "if BR2_PACKAGE_TIMPS" block above - so without this it is offered
+	# on prudynt/raptor/strero images too, where it does nothing.
+	depends on BR2_PACKAGE_TIMPS
+	help
+	  libstdc++.so.6 is 2130 KB - on a 5 MB rootfs the largest single
+	  file, bigger than libimp.so or the ISP driver. Two things put it
+	  there. With SRT, libsrt is C++; timps links that runtime
+	  statically (-static-libstdc++), so the shared copy is not needed
+	  for it. And Ingenic's proprietary libaudioProcess.so is C++ too.
+	  Replace that one with libaudioprocess-neo (pure C, same ABI,
+	  75056 bytes against 671472) and nothing links libstdc++ at all -
+	  with or without SRT. Without SRT it is the clearer case: timpsd
+	  is then pure C and never touches the runtime.
+
+	  Note this removes the C++ runtime, not the audio filters.
+	  aec/ns/agc/high_pass need libaudioProcess.so itself, which neo
+	  provides - measured: with it stubbed out IMP_AI_EnableAec fails
+	  and timps logs one WARN and runs unfiltered.
+
+	  This removes it in a target-finalize hook, but only after
+	  checking that no ELF in the image has a NEEDED entry for it - if
+	  anything still does, the file stays and the build prints why.
+	  The check cannot see dlopen, which is why this is opt-in.
+
+	  Do NOT extend this to libgcc_s.so.1: uClibc dlopens that one for
+	  pthread_cancel with no NEEDED entry, and removing it aborts the
+	  daemon right after audio init.

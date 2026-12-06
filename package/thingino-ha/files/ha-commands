@@ -1,0 +1,295 @@
+#!/bin/sh
+# shellcheck disable=SC1091,SC2153,SC3043
+# Subscribes to Home Assistant command topics and dispatches to camera scripts.
+# Runs as a background process inside ha-daemon.
+# Publishes state immediately after each command (optimistic update) so HA
+# reflects changes instantly without waiting for ha-state's next poll cycle.
+
+. /usr/share/ha-common
+
+[ -n "$HA_CAMERA_ID" ] || {
+	echo "ha-commands: cannot determine camera ID" >&2
+	exit 1
+}
+[ -n "$HA_MQTT_HOST" ] || {
+	echo "ha-commands: ha.mqtt.host (or mqtt_sub.host) not configured" >&2
+	exit 1
+}
+
+# Disable the streamer's automatic day/night switching before manual hardware
+# control, otherwise it may immediately undo the change.
+daynight_disable_auto() {
+	ha_agent_set daynight/enabled enabled false
+}
+
+# ---------------------------------------------------------------------------
+# Subscriber command
+# LWT ensures HA sees 'offline' if this connection drops unexpectedly.
+# ---------------------------------------------------------------------------
+MSUB=$(ha_msub_cmd cmd)
+# -v prints "topic payload" on each line — do NOT add -F: it was introduced in
+# mosquitto 1.5 and its absence causes mosquitto_sub to exit immediately on
+# older embedded builds, triggering the infinite reconnect loop.
+MSUB="$MSUB -v"
+# LWT: broker notifies HA immediately if this connection drops (no retain —
+# ha-state re-asserts 'online' on reconnect so we don't leave a sticky offline)
+MSUB="$MSUB --will-topic ${HA_AVAIL_TOPIC} --will-payload offline --will-qos 1"
+MSUB="$MSUB -t 'cameras/${HA_CAMERA_ID}/+/set'"
+
+# ---------------------------------------------------------------------------
+# Command dispatcher
+# After each command we publish the new state directly so HA gets instant
+# feedback instead of waiting for the next ha-state poll cycle.
+# ---------------------------------------------------------------------------
+dispatch() {
+	local topic="$1"
+	local payload="$2"
+
+	# cameras/<id>/entity/set → entity
+	local entity
+	entity=$(printf '%s' "$topic" |
+		sed "s|cameras/${HA_CAMERA_ID}/||; s|/set\$||; s|/|_|g")
+
+	case "$entity" in
+
+		motion_guard)
+			# Not the 'motion enable' wrapper: it goes through the motion event
+			# script, whose singleton guard fails silently during an event.
+			case "$payload" in
+				on | ON | 1 | true)
+					ha_agent_set motion/enabled enabled true
+					ha_pub_state motion_guard ON
+					;;
+				off | OFF | 0 | false)
+					ha_agent_set motion/enabled enabled false
+					ha_pub_state motion_guard OFF
+					;;
+			esac
+			;;
+
+		ircut)
+			daynight_disable_auto
+			case "$payload" in
+				on | ON | day | 1)
+					ircut on
+					ha_pub_state ircut ON
+					;;
+				off | OFF | night | 0)
+					ircut off
+					ha_pub_state ircut OFF
+					;;
+			esac
+			;;
+
+		daynight)
+			case "$payload" in
+				auto | day | night) ha_daynight_set "$payload" ;;
+			esac
+			# Daynight changes ircut/color/ir850 — re-sync all states after settle
+			{
+				sleep 2
+				ha-state
+			} &
+			;;
+
+		privacy)
+			case "$payload" in
+				on | ON | 1 | true)
+					privacy on
+					ha_pub_state privacy ON
+					;;
+				off | OFF | 0 | false)
+					privacy off
+					ha_pub_state privacy OFF
+					;;
+			esac
+			;;
+
+		color)
+			daynight_disable_auto
+			case "$payload" in
+				on | ON | 1)
+					color on
+					echo ON >"$HA_COLOR_OVERRIDE"
+					ha_pub_state color ON
+					;;
+				off | OFF | 0)
+					color off
+					echo OFF >"$HA_COLOR_OVERRIDE"
+					ha_pub_state color OFF
+					;;
+			esac
+			;;
+
+		ir850)
+			daynight_disable_auto
+			case "$payload" in
+				on | ON | 1)
+					light ir850 on
+					ha_pub_state ir850 ON
+					;;
+				off | OFF | 0)
+					light ir850 off
+					ha_pub_state ir850 OFF
+					;;
+			esac
+			;;
+
+		ir940)
+			daynight_disable_auto
+			case "$payload" in
+				on | ON | 1)
+					light ir940 on
+					ha_pub_state ir940 ON
+					;;
+				off | OFF | 0)
+					light ir940 off
+					ha_pub_state ir940 OFF
+					;;
+			esac
+			;;
+
+		white)
+			daynight_disable_auto
+			case "$payload" in
+				on | ON | 1)
+					light white on
+					ha_pub_state white ON
+					;;
+				off | OFF | 0)
+					light white off
+					ha_pub_state white OFF
+					;;
+			esac
+			;;
+
+		floodlight)
+			case "$payload" in
+				on | ON | 1 | true)
+					if "$HA_FLOODLIGHT_CTL" on >/dev/null 2>&1; then
+						ha_pub_state floodlight ON
+						brightness=$(ha_floodlight_brightness 2>/dev/null)
+						[ -n "$brightness" ] && ha_pub_state floodlight_brightness "$brightness"
+					else
+						echo "ha-commands: floodlight controller unavailable" >&2
+					fi
+					;;
+				off | OFF | 0 | false)
+					if "$HA_FLOODLIGHT_CTL" off >/dev/null 2>&1; then
+						ha_pub_state floodlight OFF
+					else
+						echo "ha-commands: floodlight controller unavailable" >&2
+					fi
+					;;
+			esac
+			;;
+
+		floodlight_brightness)
+			case "$payload" in
+				'' | *[!0-9]*)
+					echo "ha-commands: invalid floodlight brightness '$payload'" >&2
+					;;
+				*)
+					if "$HA_FLOODLIGHT_CTL" on "$payload" >/dev/null 2>&1; then
+						ha_pub_state floodlight ON
+						ha_pub_state floodlight_brightness "$payload"
+					else
+						echo "ha-commands: floodlight brightness '$payload' rejected" >&2
+					fi
+					;;
+			esac
+			;;
+
+		lamp_socket)
+			ha_lamp_socket_ok || return
+			case "$payload" in
+				on | ON | 1)
+					lamp_socket_ctl on >/dev/null && ha_pub_state lamp_socket ON
+					;;
+				off | OFF | 0)
+					lamp_socket_ctl off >/dev/null && ha_pub_state lamp_socket OFF
+					;;
+			esac
+			;;
+
+		snapshot)
+			ha_agent snapshot 0 >"/tmp/snap_$(date +%Y%m%d_%H%M%S).jpg" &
+			;;
+
+		reboot)
+			[ "$payload" = "1" ] && reboot
+			;;
+
+		firmware)
+			# Full upgrade with a config backup: sysupgrade -f -B fetches the
+			# latest release from GitHub, flashes the whole image while keeping
+			# the backup partition, and reboots; S37cfg-autorestore restores the
+			# config. Run in background: it takes minutes and the camera will
+			# drop off MQTT.
+			case "$payload" in
+				UPDATE | update | 1 | true)
+					echo "ha-commands: starting full firmware upgrade" >&2
+					logger -t ha-commands "starting full firmware upgrade"
+					if command -v sysupgrade >/dev/null 2>&1; then
+						sysupgrade -f -B >/dev/null 2>&1 &
+					else
+						echo "ha-commands: sysupgrade not installed" >&2
+					fi
+					;;
+			esac
+			;;
+
+		*)
+			echo "ha-commands: unknown entity '$entity' (topic: $topic)" >&2
+			return
+			;;
+	esac
+}
+
+# ---------------------------------------------------------------------------
+# Subscriber loop
+# ---------------------------------------------------------------------------
+echo "ha-commands: subscribing on ${HA_MQTT_HOST}:${HA_MQTT_PORT} for ${HA_CAMERA_ID}"
+echo "ha-commands: topics: cameras/${HA_CAMERA_ID}/+/set"
+
+# Use a named FIFO so we can track the mosquitto_sub PID and kill it explicitly
+# on exit. Without this, mosquitto_sub becomes an orphan when the pipe closes:
+# ha-daemon restarts ha-commands, launching a second mosquitto_sub with the
+# same client_id — the two instances then fight each other endlessly, producing
+# the "already connected, closing old connection" flood in the broker log.
+MSUB_FIFO="/tmp/ha_msub_${HA_CAMERA_ID}.fifo"
+rm -f "$MSUB_FIFO"
+mkfifo "$MSUB_FIFO" || {
+	echo "ha-commands: cannot create fifo" >&2
+	exit 1
+}
+
+# In BusyBox ash, 'sh -c "simple_command"' execs the command directly, so
+# MSUB_PID is the mosquitto_sub PID itself.
+sh -c "$MSUB" >"$MSUB_FIFO" 2>&1 &
+MSUB_PID=$!
+
+cleanup_sub() {
+	kill "$MSUB_PID" 2>/dev/null
+	wait "$MSUB_PID" 2>/dev/null
+	rm -f "$MSUB_FIFO"
+}
+trap cleanup_sub EXIT INT TERM
+
+while IFS= read -r line; do
+	# mosquitto_sub error lines start with "Error" or contain "Connection"
+	case "$line" in
+		Error* | *"Connection refused"* | *"authentication"* | *"not authorised"*)
+			echo "ha-commands: broker error: $line" >&2
+			;;
+		*)
+			mqtt_topic="${line%% *}"
+			mqtt_payload="${line#* }"
+			[ -z "$mqtt_topic" ] && continue
+			echo "ha-commands: ${mqtt_topic} = ${mqtt_payload}"
+			dispatch "$mqtt_topic" "$mqtt_payload"
+			;;
+	esac
+done <"$MSUB_FIFO"
+
+echo "ha-commands: mosquitto_sub exited" >&2

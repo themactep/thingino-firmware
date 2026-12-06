@@ -1,0 +1,34 @@
+{
+  "daynight": {
+    "enabled": true,
+
+    "night_threshold": 25,
+    "day_threshold": 50,
+    "night_count_threshold": 6,
+    "day_count_threshold": 4,
+
+    "sample_interval_ms": 1000,
+    "transition_delay_s": 5,
+
+    "script_path": "/sbin/daynight",
+    "loglevel": "INFO",
+
+    "controls": {
+      "color": true,
+      "ircut": true,
+      "ir850": true,
+      "ir940": true,
+      "white": false
+    },
+
+    "schedule": {
+      "enabled": false,
+      "start_at": "06:00",
+      "stop_at": "22:00",
+      "outside": "keep"
+    },
+
+    "force_mode": "",
+    "initial_mode": ""
+  }
+}

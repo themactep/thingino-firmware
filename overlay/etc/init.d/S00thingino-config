@@ -1,0 +1,28 @@
+#!/bin/sh
+# Build the tmpfs working view of thingino.json from the image and user delta.
+
+HELPER=/usr/sbin/thingino-config
+
+start() {
+	[ -x "$HELPER" ] || return 0
+	echo -c 15 "Applying the Thingino config layer"
+	"$HELPER" migrate || {
+		echo -c 160 "Failed to apply the Thingino config layer" >&2
+		return 1
+	}
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop | restart)
+		true
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac
+
+exit 0

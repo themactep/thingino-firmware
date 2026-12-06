@@ -1,0 +1,499 @@
+menu "Kernel Options"
+
+config BR2_PACKAGE_THINGINO_KOPT
+	bool "thingino-kopt"
+	help
+	  Per device kernel customization support.
+	  Items selected here will override the default kernel configuration.
+
+config BR2_PACKAGE_THINGINO_KOPT_ADC
+	bool "ADC"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Enable ADC (Analog to Digital) support
+
+config BR2_PACKAGE_THINGINO_KOPT_CIFS
+	bool "CIFS"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	select BR2_PACKAGE_CIFS_UTILS
+	help
+	  Enable CIFS (SMB) networking support
+
+config BR2_PACKAGE_THINGINO_KOPT_COMPACTION
+	bool "Memory compaction"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	default y
+	help
+	  Let the kernel move pages to rebuild physically contiguous blocks
+	  when a large allocation would otherwise fail. Without it, a few
+	  pipeline restarts leave the ISP's start-up allocation (256 KB on
+	  T32) unsatisfiable on 40-64 MB boards, and the vendor driver
+	  ignores the failure and crashes the kernel.
+
+config BR2_PACKAGE_THINGINO_KOPT_LEDS
+	bool "GPIO LEDs"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	default y
+	help
+	  Enable the kernel LED subsystem and gpio-leds platform driver.
+
+if BR2_PACKAGE_THINGINO_KOPT_LEDS
+
+menu "GPIO LED Configuration"
+
+config BR2_THINGINO_LED_B_GPIO
+	int "Blue LED GPIO"
+	default -1
+	help
+	  GPIO number for the blue status LED. Set to -1 to disable.
+
+config BR2_THINGINO_LED_B_ACTIVE_LOW
+	bool "Blue LED active low"
+	help
+	  Invert the blue LED output logic.
+
+config BR2_THINGINO_LED_G_GPIO
+	int "Green LED GPIO"
+	default -1
+	help
+	  GPIO number for the green status LED. Set to -1 to disable.
+
+config BR2_THINGINO_LED_G_ACTIVE_LOW
+	bool "Green LED active low"
+	help
+	  Invert the green LED output logic.
+
+config BR2_THINGINO_LED_R_GPIO
+	int "Red LED GPIO"
+	default -1
+	help
+	  GPIO number for the red status LED. Set to -1 to disable.
+
+config BR2_THINGINO_LED_R_ACTIVE_LOW
+	bool "Red LED active low"
+	help
+	  Invert the red LED output logic.
+
+config BR2_THINGINO_LED_W_GPIO
+	int "White LED GPIO"
+	default -1
+	help
+	  GPIO number for the white status LED. Set to -1 to disable.
+
+config BR2_THINGINO_LED_W_ACTIVE_LOW
+	bool "White LED active low"
+	help
+	  Invert the white LED output logic.
+
+config BR2_THINGINO_LED_Y_GPIO
+	int "Yellow LED GPIO"
+	default -1
+	help
+	  GPIO number for the yellow status LED. Set to -1 to disable.
+
+config BR2_THINGINO_LED_Y_ACTIVE_LOW
+	bool "Yellow LED active low"
+	help
+	  Invert the yellow LED output logic.
+
+config BR2_THINGINO_LED_V_GPIO
+	int "Violet LED GPIO"
+	default -1
+	help
+	  GPIO number for the violet status LED. Set to -1 to disable.
+
+config BR2_THINGINO_LED_V_ACTIVE_LOW
+	bool "Violet LED active low"
+	help
+	  Invert the violet LED output logic.
+
+endmenu
+
+endif
+
+config BR2_PACKAGE_THINGINO_KOPT_DEVELOP
+	bool "Kernel Development Options"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Enables Kernel Options for Development/Debugging (Valgrind, GDB, ltrace, etc)
+
+config BR2_PACKAGE_THINGINO_KOPT_GADGET_SERIAL
+	bool "USB Gadget Serial"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Enable USB Gadget serial support
+
+config BR2_PACKAGE_THINGINO_KOPT_GADGET_WEBCAM
+	bool "USB Gadget Webcam (UVC)"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Enable USB UVC webcam gadget (g_webcam module).
+
+config BR2_PACKAGE_THINGINO_KOPT_JZ_MAC
+	bool "Ethernet Support"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	depends on BR2_SOC_VENDOR_INGENIC
+	help
+	  Enable native wired Ethernet support on the SoC.
+
+if BR2_PACKAGE_THINGINO_KOPT_JZ_MAC
+
+choice
+	prompt "MAC Version"
+	default BR2_PACKAGE_THINGINO_KOPT_JZ_MAC_V12
+
+config BR2_PACKAGE_THINGINO_KOPT_JZ_MAC_V12
+	bool "JZ_MAC V12"
+	help
+	  Enable the Ingenic ethernet V12 driver
+
+config BR2_PACKAGE_THINGINO_KOPT_JZ_MAC_V13
+	bool "JZ_MAC V13"
+	help
+	  Enable the Ingenic ethernet V13 driver
+endchoice
+
+choice
+	prompt "MAC Clock Rate"
+	depends on BR2_PACKAGE_THINGINO_KOPT_JZ_MAC_V13
+	default BR2_PACKAGE_THINGINO_KOPT_JZ_MAC_CLK_50MHZ
+
+config BR2_PACKAGE_THINGINO_KOPT_JZ_MAC_CLK_25MHZ
+	bool "25 MHz"
+	help
+	  Select 25 MHz clock for internal PHY
+
+config BR2_PACKAGE_THINGINO_KOPT_JZ_MAC_CLK_50MHZ
+	bool "50 MHz"
+	help
+	  Select 50 MHz clock for external PHY
+endchoice
+
+config BR2_PACKAGE_THINGINO_KOPT_JZ_MAC_CLK_VALUE
+	int
+	default 25000000 if BR2_PACKAGE_THINGINO_KOPT_JZ_MAC_CLK_25MHZ
+	default 50000000
+
+endif
+
+config BR2_PACKAGE_THINGINO_KOPT_JZ_MAC_INTERNAL_PHY
+	bool "JZ_MAC Internal PHY"
+	depends on BR2_PACKAGE_THINGINO_KOPT_JZ_MAC
+	depends on BR2_PACKAGE_THINGINO_KOPT_JZ_MAC_V13 && BR2_SOC_FAMILY = "t21"
+	help
+	  Enable support for the Internal MAC PHY on the T21 SoC
+
+config BR2_PACKAGE_THINGINO_KOPT_MMC
+	bool "MMC Support"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	select BR2_PACKAGE_THINGINO_MMC
+	help
+	  Enable MMC support for SD/MMC and SDIO devices
+
+config BR2_PACKAGE_THINGINO_KOPT_MMC_BUILTIN
+	bool "Build the MMC host driver into the kernel"
+	depends on BR2_PACKAGE_THINGINO_KOPT_MMC
+	help
+	  Build the jzmmc host driver into the kernel instead of as a module.
+	  Some XBurst1 boards crash when jzmmc is loaded as a module because
+	  the platform data is not available at probe time.
+
+config BR2_PACKAGE_THINGINO_KOPT_MMC0
+	bool "Enable MMC0"
+	depends on BR2_PACKAGE_THINGINO_KOPT_MMC
+	help
+	  Enables the MMC0 on the SoC, typically used for SD/MMC cards.
+
+config BR2_PACKAGE_THINGINO_KOPT_MMC0_1BIT
+	bool "MMC0 1-Bit"
+	depends on BR2_PACKAGE_THINGINO_KOPT_MMC0 && (BR2_SOC_FAMILY = "t23" || BR2_SOC_FAMILY = "t31")
+	help
+	  Force 1 bit mode for MMC0 on T23 based SoCs
+
+config BR2_PACKAGE_THINGINO_KOPT_MMC0_BOOT
+	bool "Boot from MMC"
+	depends on BR2_PACKAGE_THINGINO_KOPT_MMC0
+	help
+	  Enables booting the rootfs from an MMC card
+
+if BR2_PACKAGE_THINGINO_KOPT_MMC0
+
+choice
+	prompt "MMC0 PB Mode"
+	default BR2_PACKAGE_THINGINO_KOPT_MMC0_PB_4BIT
+
+config BR2_PACKAGE_THINGINO_KOPT_MMC0_PB_4BIT
+	bool "MMC0 PB 4-Bit"
+	help
+	  Enables 4-bit support for MMC0 on GPIO PB.
+
+config BR2_PACKAGE_THINGINO_KOPT_MMC0_PB_8BIT
+	bool "MMC0 PB 8-Bit"
+	help
+	  Enables 8-bit support for MMC0 on GPIO PB.
+
+endchoice
+
+endif
+
+config BR2_PACKAGE_THINGINO_KOPT_MMC1
+	bool "Enable MMC1"
+	depends on BR2_PACKAGE_THINGINO_KOPT_MMC
+	help
+	  Enables the MMC1 on the SoC, typically used for SDIO WiFi modules.
+
+if BR2_PACKAGE_THINGINO_KOPT_MMC1
+
+choice
+	prompt "MMC1 Mode Selection"
+	default BR2_PACKAGE_THINGINO_KOPT_MMC1_PA_4BIT
+
+config BR2_PACKAGE_THINGINO_KOPT_MMC1_PA_4BIT
+	bool "MMC1 PA 4-Bit"
+	help
+	  Enables 4-bit support for MMC1 on GPIO PA.
+
+config BR2_PACKAGE_THINGINO_KOPT_MMC1_PB_4BIT
+	bool "MMC1 PB 4-Bit"
+	help
+	  Enables 4-bit support for MMC1 on GPIO PB.
+
+config BR2_PACKAGE_THINGINO_KOPT_MMC1_PB_8BIT
+	bool "MMC1 PB 8-Bit"
+	help
+	  Enables 8-bit support for MMC1 on GPIO PB.
+
+config BR2_PACKAGE_THINGINO_KOPT_MMC1_PC_4BIT
+	bool "MMC1 PC 4-Bit"
+	depends on BR2_SOC_FAMILY = "t10" || BR2_SOC_FAMILY = "t20" || BR2_SOC_FAMILY = "t21" || BR2_SOC_FAMILY = "t32"
+	help
+	  Enables 4-bit support for MMC1 on GPIO PC.
+
+config BR2_PACKAGE_THINGINO_KOPT_MMC1_PD_4BIT
+	bool "MMC1 PD 4-Bit"
+	depends on BR2_SOC_FAMILY = "t10" || BR2_SOC_FAMILY = "t20"
+	help
+	  Enables 4-bit support for MMC1 on GPIO PD.
+
+endchoice
+
+endif
+
+config BR2_PACKAGE_THINGINO_KOPT_NETFILTER
+	bool "Netfilter"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Build necessary kernel modules and dependencies to enable netfilter/iptables support.
+
+config BR2_PACKAGE_THINGINO_KOPT_IPV6
+	bool "IPv6"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	select BR2_PACKAGE_THINGINO_ODHCP6C
+	help
+	  Enable IPv6 networking support.
+
+config BR2_PACKAGE_THINGINO_KOPT_PWM
+	bool "PWM"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Enable PWM (Pulse Width Modulation) support
+
+config BR2_PACKAGE_THINGINO_KOPT_RTC
+	bool "RTC"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Enables the RTC class, /dev/rtc0 and the SoC's own RTC driver.
+
+config BR2_PACKAGE_THINGINO_KOPT_RTC_I2C
+	bool "I2C RTC chips"
+	depends on BR2_PACKAGE_THINGINO_KOPT_RTC
+	help
+	  Enables the PCF8563 driver, plus HYM8563 where the kernel has
+	  one. The chip binds only once something instantiates it on an
+	  I2C bus, e.g. echo pcf8563 0x51 > /sys/bus/i2c/devices/i2c-0/new_device
+	  on a 3.10 kernel.
+
+config BR2_PACKAGE_THINGINO_KOPT_SPI
+	bool "SPI master"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Enables the SPI core, the SoC's SSI master controllers and spidev.
+	  Not for T10 and T20, whose 3.10 trees register no SSI controller.
+
+config BR2_PACKAGE_THINGINO_KOPT_SPI1_PB2
+	bool "SPI1 PB2"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Enable SPI1 on PB_2
+
+config BR2_PACKAGE_THINGINO_KOPT_UART
+	bool "UART Support"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Enables additional UART ports
+
+config BR2_PACKAGE_THINGINO_KOPT_UART_UART0
+	bool "UART0"
+	depends on BR2_PACKAGE_THINGINO_KOPT_UART
+	help
+	  Enables UART0 on the SoC
+
+config BR2_PACKAGE_THINGINO_KOPT_UART_UART2
+	bool "UART2"
+	depends on BR2_PACKAGE_THINGINO_KOPT_UART
+	help
+	  Enables UART2 on the SoC
+
+config BR2_PACKAGE_THINGINO_KOPT_SLIP
+	bool "SLIP over a serial port"
+	depends on BR2_PACKAGE_THINGINO_KOPT_UART
+	help
+	  IP over a UART (kernel SLIP line discipline plus busybox slattach).
+	  Lets a host reach the camera over a serial line with no wired MAC,
+	  which is how the QEMU test profiles get host access while booting
+	  exactly like a WiFi-only camera.
+
+config BR2_PACKAGE_THINGINO_KOPT_DWC2
+	bool "USB Support"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Enable the DWC2 USB driver
+
+if BR2_PACKAGE_THINGINO_KOPT_DWC2
+
+choice
+	prompt "DWC2 USB Mode Selection"
+	default BR2_PACKAGE_THINGINO_KOPT_DWC2_WIFI_ONLY
+
+config BR2_PACKAGE_THINGINO_KOPT_DWC2_OTG
+	bool "USB host + networking (plug devices into the camera)"
+	select BR2_PACKAGE_USBNET
+	select BR2_PACKAGE_USBNET_CDC_ETHER
+	select BR2_PACKAGE_USBNET_CDC_NCM
+	select BR2_PACKAGE_USBNET_ASIX
+	help
+	  Host mode: attach a USB device to the camera (e.g. via an OTG
+	  adapter) - USB-Ethernet, storage, etc. Enables the usbnet drivers.
+	  No gadget/dual-role stack. The common "USB data port" case.
+
+config BR2_PACKAGE_THINGINO_KOPT_DWC2_DUAL_ROLE
+	bool "USB dual-role / device (webcam, usb-direct)"
+	select BR2_PACKAGE_USBNET
+	select BR2_PACKAGE_USBNET_CDC_ETHER
+	select BR2_PACKAGE_USBNET_CDC_NCM
+	select BR2_PACKAGE_USBNET_ASIX
+	help
+	  Dual-role + USB gadget stack, for cameras that themselves act as a
+	  USB device - UVC webcam or usb-direct network (NCM). Only needed
+	  when the camera plugs INTO a host.
+
+config BR2_PACKAGE_THINGINO_KOPT_DWC2_WIFI_ONLY
+	bool "USB Wi-Fi Module Only"
+	help
+	  Enable the DWC2 USB driver with WiFi-only support.
+	  Recommended for devices that use WiFi chipsets internally connected via USB.
+
+endchoice
+
+endif
+
+config BR2_PACKAGE_THINGINO_KOPT_INPUT
+	bool "Input device support (GPIO buttons)"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Enable evdev, the keyboard input core and the gpio-keys driver.
+	  Boards with a gpio-keys node in their device tree need this to
+	  expose /dev/input/event0 for thingino-button.
+
+config BR2_PACKAGE_THINGINO_KOPT_SFC_ERASE_64K
+	bool "SFC: 64 KiB flash erase blocks"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Use 64 KiB erase blocks for the SFC SPI NOR driver instead of the
+	  default 32 KiB. The image tools take the erase size from the kernel
+	  config when they build data.jffs2, so the two stay in step.
+
+config BR2_PACKAGE_THINGINO_KOPT_I2C
+	bool "I2C Support"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Enables additional I2C ports
+
+config BR2_PACKAGE_THINGINO_KOPT_I2C_BUS1
+	bool "I2C1"
+	depends on BR2_PACKAGE_THINGINO_KOPT_I2C
+	help
+	  Enables I2C1 on the SoC
+
+if BR2_PACKAGE_THINGINO_KOPT_I2C_BUS1
+
+choice
+	prompt "I2C1 Pin Selection"
+	default BR2_PACKAGE_THINGINO_KOPT_I2C_BUS1_PA16_PA17 if BR2_SOC_FAMILY = "t23"
+	default BR2_PACKAGE_THINGINO_KOPT_I2C_BUS1_PB25_PB26
+
+config BR2_PACKAGE_THINGINO_KOPT_I2C_BUS1_PB25_PB26
+	bool "I2C1 on PB25/PB26"
+	help
+	  Routes I2C1 to GPIO PB25 and PB26.
+
+config BR2_PACKAGE_THINGINO_KOPT_I2C_BUS1_PA16_PA17
+	bool "I2C1 on PA16/PA17"
+	depends on BR2_SOC_FAMILY = "t23"
+	help
+	  Routes I2C1 to GPIO PA16 and PA17. T23 only.
+
+	  PA16/PA17 are shared with MMC1 on port A and with the DVP
+	  sensor bus, so this cannot be combined with either.
+
+endchoice
+
+endif
+
+config BR2_PACKAGE_THINGINO_KOPT_I2C_BUS2
+	bool "I2C2"
+	depends on BR2_PACKAGE_THINGINO_KOPT_I2C
+	help
+	  Enables I2C2 on the SoC
+
+if BR2_PACKAGE_THINGINO_KOPT_I2C_BUS2 && BR2_SOC_FAMILY = "t23"
+
+choice
+	prompt "I2C2 Pin Selection"
+	default BR2_PACKAGE_THINGINO_KOPT_I2C_BUS2_PB20_PB21
+
+config BR2_PACKAGE_THINGINO_KOPT_I2C_BUS2_PB20_PB21
+	bool "I2C2 on PB20/PB21"
+	help
+	  Routes I2C2 to GPIO PB20 and PB21.
+
+config BR2_PACKAGE_THINGINO_KOPT_I2C_BUS2_PB27_PB28
+	bool "I2C2 on PB27/PB28"
+	help
+	  Routes I2C2 to GPIO PB27 and PB28.
+
+	  PB27 is shared with the OTG DRVVBUS pin.
+
+endchoice
+
+endif
+
+config BR2_PACKAGE_THINGINO_KOPT_USB_MASS_STORAGE
+	bool "USB Storage"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Enables USB Mass Storage device class support.
+
+config BR2_PACKAGE_THINGINO_KOPT_EXTFS
+	bool "EXT2/EXT4 Filesystem Support"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Enables EXT2 and EXT4 filesystem support with all dependencies.
+
+config BR2_PACKAGE_THINGINO_KOPT_DMIC
+	bool "I2S DMIC Support"
+	depends on BR2_PACKAGE_THINGINO_KOPT && KERNEL_VERSION_3
+	help
+	  Enables I2S DMIC (Digital Microphone) support.
+
+endmenu

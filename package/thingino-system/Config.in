@@ -1,0 +1,93 @@
+config BR2_PACKAGE_THINGINO_SYSTEM
+	bool "thingino-system"
+	help
+	  Various utilities related to thingino system operations
+
+config BR2_PACKAGE_THINGINO_SYSTEM_INGENIC
+	default y
+	bool "Ingenic platform utilities"
+	depends on BR2_PACKAGE_THINGINO_SYSTEM && BR2_SOC_VENDOR_INGENIC
+	help
+	  soc, sensor, usb-role and S03mac (with lib-serial-mac, which it
+	  sources), from files/ingenic/.
+
+	  All four are tied to the silicon: soc and usb-role read Ingenic
+	  registers through devmem, S03mac reads the serial-number registers
+	  to derive a MAC, and sensor reads the /proc/jz tree the Ingenic
+	  kernel modules create. On other silicon they report nothing useful,
+	  and usb-role, which writes, would be actively wrong.
+
+	  Another vendor supplies its own block rather than teaching these
+	  to branch.
+
+config BR2_PACKAGE_THINGINO_SYSTEM_SIGMASTAR
+	default y
+	bool "SigmaStar platform utilities"
+	depends on BR2_PACKAGE_THINGINO_SYSTEM && BR2_SOC_VENDOR_SIGMASTAR
+	help
+	  soc, sensor, usb-role and S03mac, from files/sigmastar/.
+
+	  None of them touches the Ingenic registers, which fault here. soc
+	  reports the build-stamped model and family and, on an Infinity6E,
+	  the OTP die ID. S03mac derives the MAC from that die ID where soc
+	  reports one and otherwise writes nothing, so the board keeps its
+	  ethaddr. sensor reports the configured sensor and the streamer's
+	  geometry, and usb-role is a no-op: these SoCs have no software USB
+	  role switch.
+
+config BR2_PACKAGE_THINGINO_SYSTEM_USB_ROLE
+	default y
+	depends on BR2_PACKAGE_THINGINO_SYSTEM
+	depends on BR2_PACKAGE_THINGINO_KOPT_DWC2_OTG || \
+		BR2_PACKAGE_THINGINO_KOPT_DWC2_DUAL_ROLE
+	bool "usb-role switcher"
+	help
+	  Enables on the fly USB role switching when using the ingenic DWC2 USB controller.
+
+config BR2_PACKAGE_THINGINO_SYSTEM_ENTROPY_GENERATOR
+	default y
+	bool "entropy generator"
+	depends on BR2_PACKAGE_THINGINO_SYSTEM && SOC_FAMILY = "t40"
+	help
+	  Enables the entropy service for the T40 SoC.
+
+config BR2_PACKAGE_THINGINO_SYSTEM_AUTOMOUNT
+	bool "block device automount"
+	depends on BR2_PACKAGE_THINGINO_SYSTEM
+	default y if BR2_THINGINO_SDCARD
+	help
+	  Install the mdev handler and boot-time scan that mount partitions below
+	  /mnt. SD-card boards select this by default; SATA and USB-storage
+	  appliances can enable it without pulling in the MMC kernel stack.
+
+config BR2_PACKAGE_THINGINO_SYSTEM_SWAP
+	bool "swap"
+	depends on BR2_PACKAGE_THINGINO_SYSTEM
+	help
+	  Enables swap support.
+
+config BR2_PACKAGE_THINGINO_SYSTEM_ZRAM
+	bool "zram swap"
+	default y if KERNEL_VERSION_7
+	depends on BR2_PACKAGE_THINGINO_SYSTEM
+	help
+	  A compressed swap in RAM, half of MemTotal by default. When memory
+	  runs out the camera compresses idle pages instead of evicting the
+	  code of running programs and re-reading it from flash over and over.
+	  Needs a kernel with CONFIG_ZRAM; the init script does nothing
+	  without it. Turn it off with "zram": {"enabled": false} in
+	  /etc/thingino.json, or size it with "size_mb".
+
+config BR2_PACKAGE_THINGINO_SYSTEM_SENSOR_UTILS
+	default y
+	bool "sensor utilities"
+	depends on BR2_PACKAGE_THINGINO_SYSTEM && BR2_THINGINO_DEV_CAMERA
+	select BR2_PACKAGE_THINGINO_SENSOR_INFO if BR2_SOC_VENDOR_INGENIC
+	help
+	  Enables sensor utilities: /usr/sbin/sensor, which every vendor
+	  supplies.
+
+	  On Ingenic it also pulls in the sensor-info package, whose sinfo
+	  probes the sensor I2C bus. That detector is Ingenic-only, so it
+	  is not selected for other vendors, which supply their own
+	  detection.

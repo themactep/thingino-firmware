@@ -1,0 +1,19 @@
+WIFI_ATBM_WIFI_SITE_METHOD = git
+WIFI_ATBM_WIFI_SITE = https://github.com/gtxaspec/atbm-wifi
+WIFI_ATBM_WIFI_SITE_BRANCH = master
+WIFI_ATBM_WIFI_VERSION = f9af3cdab1e9034c4df275d9aad4fd1cf84a782b
+
+WIFI_ATBM_WIFI_LICENSE = GPL-2.0
+
+LINUX_CONFIG_LOCALVERSION = $(shell awk -F "=" '/^CONFIG_LOCALVERSION=/ {print $$2}' $(BR2_LINUX_KERNEL_CUSTOM_CONFIG_FILE))
+
+define WIFI_ATBM_WIFI_INSTALL_TARGET_CMDS
+	$(INSTALL) -m 0755 -d $(TARGET_DIR)/usr/lib/modules/$(KERNEL_VERSION)$(LINUX_CONFIG_LOCALVERSION)
+	touch $(TARGET_DIR)/usr/lib/modules/$(KERNEL_VERSION)$(LINUX_CONFIG_LOCALVERSION)/modules.builtin.modinfo
+
+	$(INSTALL) -m 0755 -d $(TARGET_DIR)/usr/share/wifi
+	$(INSTALL) -m 0644 -t $(TARGET_DIR)/usr/share/wifi \
+		$(WIFI_ATBM_WIFI_PKGDIR)/files/*.txt
+endef
+
+$(eval $(generic-package))

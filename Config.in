@@ -1,0 +1,348 @@
+menu "Thingino Firmware"
+
+source "$BR2_EXTERNAL_THINGINO_PATH/Config.soc.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-kopt/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/usbnet/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/wifi/Config.in"
+
+config BR2_THINGINO_TOOLCHAIN
+	bool
+	default y if BR2_THINGINO_TOOLCHAIN_BUILD
+
+menu "Toolchain"
+
+	choice
+		prompt "Thingino toolchain type"
+		default BR2_THINGINO_TOOLCHAIN_TYPE_EXTERNAL
+		help
+		  Select toolchain source used to build fragment name.
+
+	config BR2_THINGINO_TOOLCHAIN_TYPE_BUILDROOT
+		bool "Buildroot"
+
+	config BR2_THINGINO_TOOLCHAIN_TYPE_EXTERNAL
+		bool "External"
+
+	config BR2_THINGINO_TOOLCHAIN_TYPE_LOCAL
+		bool "Local"
+
+	endchoice
+
+	choice
+		prompt "Thingino GCC version"
+		default BR2_THINGINO_TOOLCHAIN_GCC_16
+		help
+		  Select GCC major version used to build fragment name.
+
+	config BR2_THINGINO_TOOLCHAIN_GCC_14
+		bool "GCC 14"
+
+	config BR2_THINGINO_TOOLCHAIN_GCC_15
+		bool "GCC 15"
+
+	config BR2_THINGINO_TOOLCHAIN_GCC_16
+		bool "GCC 16"
+
+	endchoice
+
+	choice
+		prompt "Thingino toolchain libc"
+		default BR2_THINGINO_TOOLCHAIN_LIBC_MUSL
+		help
+		  Select C library used to build fragment name.
+
+	config BR2_THINGINO_TOOLCHAIN_LIBC_GLIBC
+		bool "glibc"
+
+	config BR2_THINGINO_TOOLCHAIN_LIBC_MUSL
+		bool "musl"
+
+	config BR2_THINGINO_TOOLCHAIN_LIBC_UCLIBC
+		bool "uClibc"
+
+	endchoice
+
+endmenu
+
+menuconfig BR2_THINGINO_SYSTEM_PACKAGES
+	bool "System Packages"
+	default y if !BR2_THINGINO_TOOLCHAIN
+	select BR2_PACKAGE_DROPBEAR
+	# Vendor-specific system packages live in one block per vendor; see
+	# package/thingino-system/Config.<vendor>.in.
+	select BR2_THINGINO_SYSTEM_PACKAGES_INGENIC if BR2_SOC_VENDOR_INGENIC
+	select BR2_THINGINO_SYSTEM_PACKAGES_SIGMASTAR if BR2_SOC_VENDOR_SIGMASTAR
+	select BR2_PACKAGE_THINGINO_CORE
+	select BR2_PACKAGE_THINGINO_JCT
+	select BR2_PACKAGE_THINGINO_KOPT
+	select BR2_PACKAGE_THINGINO_LIBCURL
+	select BR2_PACKAGE_THINGINO_ONVIF if BR2_THINGINO_DEV_IPCAM
+	select BR2_PACKAGE_THINGINO_WEBUI
+	select BR2_PACKAGE_UBOOT_TOOLS
+	# Ingenic only: a SigmaStar board keeps its vendor bootloader, or builds
+	# one through sigmastar-uboot, never through BR2_TARGET_UBOOT.
+	select BR2_TARGET_UBOOT if BR2_SOC_VENDOR_INGENIC
+	select BR2_THINGINO_PACKAGES
+	# buildroot package configuration
+	select BR2_PACKAGE_DROPBEAR_SMALL if BR2_PACKAGE_DROPBEAR
+	select BR2_PACKAGE_DROPBEAR_DISABLE_REVERSEDNS if BR2_PACKAGE_DROPBEAR
+	select BR2_PACKAGE_WPA_SUPPLICANT_DEBUG_SYSLOG if BR2_PACKAGE_WPA_SUPPLICANT
+	# abstractions
+	select BR2_PACKAGE_THINGINO_ETHERNET if BR2_ETHERNET
+	select BR2_PACKAGE_THINGINO_MOTORS if BR2_THINGINO_MOTORS
+	select BR2_PACKAGE_THINGINO_SOUNDS if BR2_THINGINO_AUDIO
+	select BR2_PACKAGE_EXFAT_NOFUSE if BR2_THINGINO_SDCARD && !KERNEL_VERSION_7
+	select BR2_PACKAGE_THINGINO_MMC if BR2_THINGINO_SDCARD && KERNEL_VERSION_7
+	# virtual packages
+	select BR2_PACKAGE_THINGINO_SSL
+	select BR2_PACKAGE_THINGINO_VPN
+	select BR2_PACKAGE_THINGINO_WEBSERVER
+	help
+	  Thingino System Packages
+	  include essential system setup.
+	  https://github.com/thingino/firmware
+
+if BR2_THINGINO_SYSTEM_PACKAGES
+
+config BR2_THINGINO_LIBSTDCPP
+	bool "Install libstdc++ on target"
+	default n
+	help
+	  Install libstdc++.so on the device. Required by packages
+	  that use C++ shared libraries (e.g. libsrt).
+	  Most devices do not need this.
+
+source "$BR2_EXTERNAL_THINGINO_PATH/package/ingenic-diag-tools/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/ingenic-lib/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/ingenic-musl/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/ingenic-pwm/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/ingenic-sdk/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/ingenic-system-libs-neo/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/ingenic-uclibc/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/libaudioprocess-neo/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/esp-microspeech-features/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/logcat/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/logcat-mini/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/magik-models/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/mbedtls-certgen/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/open-tx-isp/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/openimp/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-isp/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/sigmastar-lib/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/sigmastar-light/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/sigmastar-sdk/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/sigmastar-sensor-headers/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/sigmastar-uboot/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/spi-tmi8152/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/gc6153-motor/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/subzeroclaw/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/telegrambot/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-bluetooth/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-bluez/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-button/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-core/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-daynightd/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-diag/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-ethernet/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-floodlightd/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-gpio/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-httpd-ssl/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-isp-inspector/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-jct/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-libble/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-libcurl/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-libubox/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-mmc/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-motors/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-sensor-info/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-mxml/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-nimble/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-odhcp6c/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-onvif/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-provision/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-prusa-connect/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-rhkd/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-sounds/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-ssl/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-secureboop/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-system/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-system/Config.ingenic.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-system/Config.sigmastar.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-sysupgrade/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-uboot/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-ubus/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-uhttpd/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-ustream-ssl/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-webserver/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-webui/Config.in"
+endif
+
+menuconfig BR2_THINGINO_STREAMER_PACKAGES
+	bool "Streamer Packages"
+	default y if !BR2_THINGINO_TOOLCHAIN
+	select BR2_PACKAGE_THINGINO_STREAMER
+	help
+	  Thingino Streamer Packages
+	  Audio/Video Streaming related packages
+	  https://github.com/thingino/firmware
+
+if BR2_THINGINO_STREAMER_PACKAGES
+source "$BR2_EXTERNAL_THINGINO_PATH/package/compy/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/faac/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/go2rtc/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/go2rtc-mini/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/ingenic-audiodaemon/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/ingenic-libimp-control/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/libdatachannel/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/libflac/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/libhelix-aac/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/libhelix-mp3/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/libimp-debug/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/libjuice/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/libpeer/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/plog/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-ffmpeg/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-fonts/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-live555/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-logo/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-privacy-lite/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-streamer/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-v4l2loopback/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/usrsctp/Config.in"
+endif
+
+menu "Extra Packages"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/aw87xxx/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/exfat-nofuse/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/jsonpath/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/libschrift/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/libsrt/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/lightnvr/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/llhttp/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/nino/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/send2xmpp/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-agent/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-send2/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-esphome/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-freetype/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-ha/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-libwebsockets/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-mosquitto-20x/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-mosquitto-212/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-snmpd/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-vpn/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-wpa_supplicant/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/wyze-accessory/Config.in"
+
+menuconfig BR2_THINGINO_PACKAGES
+	bool "Package Bundle System"
+	select BR2_PACKAGE_THINGINO_JCT
+	select BR2_PACKAGE_THINGINO_PKG
+	help
+	  On-device package manager for installing precompiled
+	  software bundles on Thingino cameras.
+
+	  Includes thingino-pkg, which can download and install
+	  bundle packages (.tpb files) without reflashing firmware.
+
+	  https://github.com/themactep/thingino-firmware
+
+if BR2_THINGINO_PACKAGES
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-pkg/Config.in"
+endif
+
+config BR2_PACKAGE_IFUPDOWN_SCRIPTS
+	bool "ifupdown-scripts"
+
+config BR2_PACKAGE_SSHPASS
+	bool "sshpass"
+endmenu
+
+menuconfig BR2_THINGINO_DEV_PACKAGES
+	bool "Development Options / Packages"
+	select BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Thingino Development Packages
+	  include tools for firmware development.
+	  https://github.com/thingino/firmware
+
+if BR2_THINGINO_DEV_PACKAGES
+
+config BR2_THINGINO_NFS
+	string "NFS Mount Point"
+	default "/nfs"
+	help
+	  NFS mount point for debug builds and development tools
+
+config BR2_THINGINO_DEV_EXPERIMENTAL
+	bool "Enable experimental items in menuconfig"
+	help
+	  Enables experimental options hidden in menuconfig.
+	  These features may be unstable, have unexpected behavior, or be non-functional.
+	  For developers only.
+
+source "$BR2_EXTERNAL_THINGINO_PATH/package/gadget-serial/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-developer/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-devscripts/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-imp-test/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-rt-tests/Config.in"
+
+config BR2_THINGINO_TOOLCHAIN_BUILD
+	bool "Enable Toolchain Build"
+
+config BR2_PACKAGE_GDB
+	bool "gdb Server and Client"
+	select BR2_PACKAGE_HOST_GDB
+
+config BR2_PACKAGE_SELECT_LTRACE
+	bool "ltrace"
+	select BR2_PACKAGE_LTRACE
+	depends on BR2_USE_WCHAR
+	depends on !BR2_STATIC_LIBS
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	depends on BR2_TOOLCHAIN_USES_UCLIBC || BR2_TOOLCHAIN_USES_GLIBC
+	depends on BR2_PACKAGE_LTRACE_ARCH_SUPPORTS
+	help
+	  Debugging program which runs a specified command until it
+	  exits. While the command is executing, ltrace intercepts and
+	  records the dynamic library calls which are called by the
+	  executed process and the signals received by that process.
+
+comment "WARNING: ltrace is unsupported on musl; selection will not build ltrace"
+	depends on BR2_TOOLCHAIN_USES_MUSL && BR2_PACKAGE_SELECT_LTRACE
+
+config BR2_THINGINO_SINFO
+	bool "sinfo"
+	help
+	  A useful diagnostic kernel module for detecting I2C based sensors
+
+config BR2_PACKAGE_SELECT_STRACE
+	bool "strace"
+	select BR2_PACKAGE_STRACE
+	help
+	  A useful diagnostic, instructional, and debugging tool.
+	  Allows you to track what system calls a program makes
+	  while it is running.
+
+config BR2_PACKAGE_SELECT_TCPDUMP
+	bool "tcpdump"
+	select BR2_PACKAGE_TCPDUMP
+	help
+	  Select tcpdump package from Buildroot.
+
+config BR2_PACKAGE_SELECT_VALGRIND
+	bool "valgrind"
+	select BR2_PACKAGE_VALGRIND
+	select BR2_PACKAGE_VALGRIND_MEMCHECK
+	select BR2_PACKAGE_VALGRIND_HELGRIND
+	select BR2_PACKAGE_VALGRIND_DRD
+	select BR2_PACKAGE_VALGRIND_MASSIF
+	select BR2_PACKAGE_VALGRIND_DHAT
+	help
+	  Tool for debugging and profiling Linux programs.
+
+endif
+
+endmenu
+
+source "$BR2_EXTERNAL_THINGINO_PATH/Config.in.host"

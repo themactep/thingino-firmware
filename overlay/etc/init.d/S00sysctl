@@ -1,0 +1,36 @@
+#!/bin/sh
+
+start() {
+	echo -c 15 "Applying sysctl settings"
+
+	ret=0
+	for file in /etc/sysctl.conf /etc/sysctl.d/*.conf; do
+		[ -f "$file" ] || continue
+		sysctl -q -p "$file" || ret=1
+	done
+
+	if [ "$ret" -eq 0 ]; then
+		echo -c 240 -e "- Sysctl settings applied"
+	else
+		echo -c 160 -e "Failed to apply sysctl settings" >&2
+		exit 1
+	fi
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		true
+		;;
+	restart)
+		start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac
+
+exit 0
