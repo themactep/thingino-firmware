@@ -40,6 +40,21 @@ endef
 
 XR871_BRIDGE_WIFI_FILES = $(XR871_BRIDGE_PKGDIR)/../wifi/files
 
+# Fast boot: the initramfs starts xr871d right after the streamer (the XR871
+# hands over the clock, so the first picture's OSD has the right time) and
+# xr871net after the first JPEG (~1.5 s after power-on instead of ~4 s, after
+# the jffs2 overlay): wake reason and wlan0 are there for a wake notification.
+# Both stay in the foreground there (fastinit detaches them); the later
+# inittab/F00 starts see them running and exit.
+ifeq ($(BR2_PACKAGE_THINGINO_FASTBOOT),y)
+define XR871_BRIDGE_INSTALL_FASTBOOT_LIST
+	$(INSTALL) -d $(TARGET_DIR)/usr/share/thingino-fastboot/fast.d
+	printf 'early /usr/sbin/xr871d\nrun /usr/sbin/xr871net\n' \
+		>$(TARGET_DIR)/usr/share/thingino-fastboot/fast.d/xr871-bridge.list
+endef
+XR871_BRIDGE_POST_INSTALL_TARGET_HOOKS += XR871_BRIDGE_INSTALL_FASTBOOT_LIST
+endif
+
 # The thingino overlay ships its own /etc/inittab and is copied after the
 # target-finalize hooks, so the earliest point to edit it is the rootfs
 # fakeroot stage. Start xr871d right after /proc is mounted (~0.8 s after

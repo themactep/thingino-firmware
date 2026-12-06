@@ -23,6 +23,7 @@
  *       /etc/network/interfaces.d/wlan0)
  * State for "wlan info|rssi" and the WebUI: /run/xr871net.status
  */
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/socket.h>
@@ -279,6 +280,41 @@ static void on_sig(int s)
 	stop = 1;
 }
 
+/*
+ * 1 when another process with this name runs already: the fast boot
+ * initramfs, inittab and F00xr871d can each start us; only one may use the
+ * link.
+ */
+static int already_running(const char *name)
+{
+	char p[64], comm[32];
+	struct dirent *de;
+	DIR *d = opendir("/proc");
+	pid_t self = getpid();
+	int found = 0;
+
+	if (!d)
+		return 0;
+	while (!found && (de = readdir(d))) {
+		FILE *f;
+		pid_t pid = (pid_t)atoi(de->d_name);
+
+		if (pid <= 0 || pid == self)
+			continue;
+		snprintf(p, sizeof(p), "/proc/%d/comm", (int)pid);
+		f = fopen(p, "r");
+		if (!f)
+			continue;
+		if (fgets(comm, sizeof(comm), f)) {
+			comm[strcspn(comm, "\n")] = 0;
+			found = !strcmp(comm, name);
+		}
+		fclose(f);
+	}
+	closedir(d);
+	return found;
+}
+
 int main(int argc, char **argv)
 {
 	static uint8_t tx[SPIF_SIZE], rx[SPIF_SIZE], pkt[SPIF_MAX_PAYLOAD];
@@ -299,6 +335,10 @@ int main(int argc, char **argv)
 			fprintf(stderr, "usage: xr871net [-b] [-v] [-U] [-d dev] [-g gpio] [-i if] [-s hz]\n");
 			return 1;
 		}
+	}
+	if (already_running("xr871net")) {
+		fprintf(stderr, "xr871net: already running\n");
+		return 0;
 	}
 	if (bg) {
 		pid_t p = fork();
