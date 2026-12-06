@@ -34,6 +34,11 @@ list_pins() {
 	cat /sys/kernel/debug/gpio
 }
 
+warn_reboot() {
+	printf '\033[1;31m%s\033[0m\n' "WARNING: gpio scan forces pins to GPIO input and can break peripherals;"
+	printf '\033[1;31m%s\033[0m\n' "         REBOOT the camera after using gpio scan."
+}
+
 claim_pin() {
 	export_pin
 	echo "$pin" >/proc/gpio_claim/gpio
@@ -126,6 +131,7 @@ scan_pins() {
 		}' | sort -g | uniq | xargs)"
 	[ "$#" -gt 0 ] && exclude="$exclude $*"
 
+	warn_reboot
 	echo "Excluded pins: $exclude"
 	echo -n "Set pins to input:"
 	for i in $(seq 0 $GPIO_MAX); do
@@ -142,6 +148,7 @@ scan_pins() {
 	echo "Waiting for actions..."
 	while :; do
 		clear
+		warn_reboot
 		list_pins >/tmp/gpio.new
 		diff /tmp/gpio.old /tmp/gpio.new
 		sleep 1
