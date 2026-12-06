@@ -28,6 +28,11 @@
       background: #000;
       object-fit: contain;
     }
+    .raptor-video-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
     .raptor-hint {
       font-size: 0.875rem;
       color: var(--bs-secondary-color);
@@ -69,6 +74,7 @@
         <div class="card-body">
           <div class="raptor-video-wrap">
             <video id="raptor-webrtc-video" autoplay muted playsinline></video>
+            <img id="raptor-mjpeg-fallback" alt="MJPEG fallback stream" style="display:none;">
             <div class="position-absolute top-50 start-50 translate-middle text-center" id="webrtc-connecting-overlay" style="display:none;">
               <div class="spinner-border text-light mb-2" role="status" style="width:3rem;height:3rem;">
                 <span class="visually-hidden">Connecting...</span>
@@ -111,7 +117,9 @@
     const streamSelect = document.getElementById("webrtc-stream");
     const status = document.getElementById("webrtc-status");
 
-    if (!video || !connectButton || !muteButton || !talkButton || !streamSelect || !status) {
+    const mjpegImage = document.getElementById("raptor-mjpeg-fallback");
+
+    if (!video || !connectButton || !muteButton || !talkButton || !streamSelect || !status || !mjpegImage) {
       return;
     }
 
@@ -129,6 +137,77 @@
     function setStatus(message) {
       status.textContent = message;
     }
+
+    let mjpegActive = false;
+    let mjpegRetries = 0;
+    let noFramesTimer = null;
+
+    function cancelNoFramesWatch() {
+      if (noFramesTimer) {
+        clearTimeout(noFramesTimer);
+        noFramesTimer = null;
+      }
+    }
+
+    function armNoFramesWatch() {
+      cancelNoFramesWatch();
+      noFramesTimer = setTimeout(() => {
+        noFramesTimer = null;
+        if (!mjpegActive) {
+          startMjpeg("WebRTC video not decodable (H265 stream)");
+        }
+      }, 8000);
+    }
+
+    function mjpegUrl() {
+      return `/x/ch${streamSelect.value === "1" ? "1" : "0"}.mjpg`;
+    }
+
+    function hideMjpeg() {
+      mjpegActive = false;
+      mjpegImage.style.display = "none";
+      mjpegImage.removeAttribute("src");
+      video.style.display = "";
+    }
+
+    function startMjpeg(reason) {
+      const teardown = pc ? stopWebrtc(reason) : Promise.resolve();
+      teardown.finally(() => {
+        mjpegActive = true;
+        mjpegRetries = 0;
+        video.style.display = "none";
+        mjpegImage.style.display = "";
+        mjpegImage.src = mjpegUrl();
+        setStatus(`${reason} - playing MJPEG fallback (Connect retries WebRTC).`);
+      });
+    }
+
+    video.addEventListener("loadeddata", () => {
+      cancelNoFramesWatch();
+      hideMjpeg();
+    });
+
+    mjpegImage.addEventListener("error", () => {
+      if (!mjpegActive) {
+        return;
+      }
+      if (mjpegRetries < 3) {
+        mjpegRetries += 1;
+        setTimeout(() => {
+          if (mjpegActive) {
+            mjpegImage.src = mjpegUrl();
+          }
+        }, 2000);
+      } else {
+        setStatus("MJPEG fallback failed. Click Connect to retry WebRTC.");
+      }
+    });
+
+    streamSelect.addEventListener("change", () => {
+      if (mjpegActive) {
+        mjpegImage.src = mjpegUrl();
+      }
+    });
 
     function normalizeSdp(rawSdp) {
       let sdp = rawSdp || "";
@@ -226,6 +305,8 @@
         pc = null;
       }
       video.srcObject = null;
+      cancelNoFramesWatch();
+      hideMjpeg();
       video.muted = true;
       setSoundButton(false);
       setConnectingUi(false);
@@ -241,6 +322,8 @@
       isConnecting = true;
       setStatus("Connecting...");
       setConnectingUi(true);
+      hideMjpeg();
+      armNoFramesWatch();
 
       try {
         const staleSession = sessionStorage.getItem(sessionStorageKey);
