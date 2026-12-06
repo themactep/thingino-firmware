@@ -1,0 +1,17 @@
+#!/bin/sh
+
+PSTORE=/sys/fs/pstore
+
+case "$1" in
+	start)
+		[ -d "$PSTORE" ] || exit 0
+		mountpoint -q "$PSTORE" || mount -t pstore pstore "$PSTORE" || exit 0
+		set -- "$PSTORE"/*
+		[ -e "$1" ] || exit 0
+		dest="/tmp/pstore-$(date +%Y%m%d-%H%M%S)"
+		mkdir -p "$dest" && cp "$PSTORE"/* "$dest"/
+		logger -t pstore "$# record(s) from the previous boot copied to $dest"
+		;;
+esac
+
+exit 0
