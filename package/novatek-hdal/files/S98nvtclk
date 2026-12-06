@@ -1,0 +1,22 @@
+#!/bin/sh
+# Stop the PLLs no clock uses once the video pipeline is up, as stock does
+# in S99_Sysctl; engines started later re-enable their parents.
+
+case "$1" in
+	start)
+		[ -w /proc/nvt_info/nvt_clk/clk_childless ] || exit 0
+		(
+			i=0
+			while [ $i -lt 60 ] && ! raptorctl rvd status >/dev/null 2>&1; do
+				sleep 2
+				i=$((i + 1))
+			done
+			echo d > /proc/nvt_info/nvt_clk/clk_childless
+		) &
+		;;
+	stop | restart) ;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac
