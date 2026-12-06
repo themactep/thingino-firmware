@@ -8,7 +8,7 @@ start() {
 	if [ -w /proc/sys/kernel/hotplug ]; then
 		echo "$MDEV" >/proc/sys/kernel/hotplug
 	fi
-	$MDEV -s
+	MDEV_COLDPLUG=1 $MDEV -s
 }
 
 case "$1" in

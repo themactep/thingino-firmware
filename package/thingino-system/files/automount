@@ -172,8 +172,18 @@ do_run_once() {
 
 case "$ACTION" in
 	add | "")
-		do_umount
-		do_mount
+		# S30mdev's boot scan waits for every mount, and checking a large card
+		# can take tens of seconds. Only the first partition (updates, config)
+		# holds up the boot; later ones are checked and mounted meanwhile.
+		if [ -n "$MDEV_COLDPLUG" ] && case "$MDEV" in *p1 | sd?1) false ;; esac; then
+			{
+				do_umount
+				do_mount
+			} </dev/null >/dev/null 2>&1 &
+		else
+			do_umount
+			do_mount
+		fi
 		;;
 	remove)
 		do_umount
