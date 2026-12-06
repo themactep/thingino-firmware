@@ -72,6 +72,36 @@ static void point_fixture(const char *target) {
     }
 }
 
+/* Parse the current fixture with warnings enabled and count the
+ * "failed to parse" warnings the parser writes to stderr. */
+static int parse_warnings(void) {
+    sensor_sample_t w;
+    char buf[512];
+    int count = 0;
+    FILE *cap = tmpfile();
+    int saved = dup(fileno(stderr));
+
+    if (!cap || saved < 0) {
+        perror("capture stderr");
+        exit(2);
+    }
+    fflush(stderr);
+    dup2(fileno(cap), fileno(stderr));
+    g_config.log_level = 2;
+    parse_isp(&w);
+    g_config.log_level = 0;
+    fflush(stderr);
+    dup2(saved, fileno(stderr));
+    close(saved);
+
+    rewind(cap);
+    while (fgets(buf, sizeof(buf), cap))
+        if (strstr(buf, "failed to parse"))
+            count++;
+    fclose(cap);
+    return count;
+}
+
 int main(void) {
     sensor_sample_t s;
     int rc;
@@ -98,6 +128,7 @@ int main(void) {
      * on the transferred defaults — expected for this capture, and exactly
      * what the same exposure would produce on T31 (scale identity below). */
     CHECK_RANGE("t41 brightness_pct", compute_brightness_pct(&s), 44, 52);
+    CHECK_INT("t41 parse warnings", parse_warnings(), 0);
 
     /* ---------- T31 gc2053 sample (legacy field set) ---------- */
     point_fixture("t31-proc-jz-isp-m0.txt");
@@ -117,6 +148,7 @@ int main(void) {
     CHECK_INT("t31 wb_color_temp", s.wb_color_temp, 5283);
     CHECK_INT("t31 primary_signal", s.primary_signal, 439854);
     CHECK_RANGE("t31 brightness_pct", compute_brightness_pct(&s), 62, 70);
+    CHECK_INT("t31 parse warnings", parse_warnings(), 0);
 
     /* ---------- EVLog2 scale identity (review item) ----------
      * value = 65536 * log2(lines * gain) with near-identical line times.

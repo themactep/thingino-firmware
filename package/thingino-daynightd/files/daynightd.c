@@ -701,6 +701,9 @@ static int parse_isp_m0(sensor_sample_t *s) {
             if (sscanf(line, "SENSOR analog gain : %d", &s->analog_gain) != 1)
                 unparsed++;
         }
+        else if (strstr(line, "MAX SENSOR digital gain :")) {
+            /* not used, but must not reach the next match */
+        }
         else if (strstr(line, "SENSOR digital gain :")) {
             if (sscanf(line, "SENSOR digital gain : %d", &s->digital_gain) != 1)
                 unparsed++;
