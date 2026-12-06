@@ -1,4 +1,4 @@
-// DEKCO DC5L (t23N, SC3332P, WS73V100) per-board GPIO definitions.
+// DEKCO DC4L (T23N, SC3332P, WS73V100) per-board GPIO definitions.
 // Injected into the kernel 4.4+ device tree; ignored on 3.10.
 
 #include <dt-bindings/gpio/gpio.h>

@@ -1,0 +1,23 @@
+From: Paul Philippov <paul@themactep.com>
+Subject: [PATCH] i2c: jz: expose T23 I2C2 PB20/PB21 pin option
+
+platform.c gates the T23 I2C2 pin group on CONFIG_I2C2_PB20_PB21,
+but drivers/i2c/busses/Kconfig only defined the T30 PC27/PC28 pins.
+The symbol was therefore dropped by olddefconfig, so enabling I2C2 on
+a T23 left SDA/SCL unmuxed and every transfer NAKed.  Add the T23 pin
+option to the choice.
+
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+--- a/drivers/i2c/busses/Kconfig
++++ b/drivers/i2c/busses/Kconfig
+@@ -866,6 +866,9 @@
+ config I2C2_PC27_PC28
+ 	depends on SOC_T30
+ 	bool "GPIO_PC27 & GPIO_PC28"
++config I2C2_PB20_PB21
++	depends on SOC_T23
++	bool "GPIO_PB20 & GPIO_PB21"
+ endchoice
+ 
+ config I2C2_SPEED
