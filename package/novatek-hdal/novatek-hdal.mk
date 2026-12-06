@@ -81,6 +81,7 @@ define NOVATEK_HDAL_INSTALL_TARGET_CMDS
 	$(NOVATEK_HDAL_MODULES_D)
 	$(NOVATEK_HDAL_BOARD_CONF)
 	$(INSTALL) -D -m 0755 $(NOVATEK_HDAL_PKGDIR)/files/S10debugfs $(TARGET_DIR)/etc/init.d/S10debugfs
+	$(INSTALL) -D -m 0755 $(NOVATEK_HDAL_PKGDIR)/files/S98nvtclk $(TARGET_DIR)/etc/init.d/S98nvtclk
 endef
 
 $(eval $(generic-package))
