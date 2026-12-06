@@ -301,23 +301,11 @@ apply_tmi() {
 	echo -n "$target" >/dev/tmi8152_ir_cut
 }
 
-apply_ms3200x() {
-	local target="$1"
-	command -v ms3200x >/dev/null 2>&1 || {
-		echo -c 160 -e "Missing ms3200x" >&2
-		return 1
-	}
-	ms3200x ircut "$target" || return 1
-}
-
 apply_state() {
 	local target="$1"
 	case "$control_mode" in
 		tmi)
 			apply_tmi "$target" || return 1
-			;;
-		ms3200x)
-			apply_ms3200x "$target" || return 1
 			;;
 		single)
 			apply_single "$target" || return 1
@@ -368,8 +356,6 @@ case "$pin_count" in
 	1)
 		if [ "$pin1" = "999" ]; then
 			control_mode="tmi"
-		elif [ "$pin1" = "998" ]; then
-			control_mode="ms3200x"
 		else
 			control_mode="single"
 		fi
@@ -382,16 +368,10 @@ case "$pin_count" in
 		;;
 esac
 
-case "$control_mode" in
-	tmi) ;;
-	ms3200x)
-		ensure_command ms3200x
-		;;
-	*)
-		ensure_command gpio
-		ensure_command usleep
-		;;
-esac
+if [ "$control_mode" != "tmi" ]; then
+	ensure_command gpio
+	ensure_command usleep
+fi
 
 calc_levels
 
