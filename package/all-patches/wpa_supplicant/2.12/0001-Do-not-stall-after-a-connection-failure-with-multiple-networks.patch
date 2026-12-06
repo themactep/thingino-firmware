@@ -1,0 +1,38 @@
+From e7ded383e082f9e8743bd3b66de88010f6259428 Mon Sep 17 00:00:00 2001
+From: Gustavo Bertoli <gubertoli@gmail.com>
+Date: Wed, 11 Nov 2026 20:07:06 +0100
+Subject: [PATCH] Do not stall after a connection failure with multiple networks
+
+Most callers of wpas_connection_failed() set WPA_DISCONNECTED only after
+it returns. With more than one enabled network, the fast associate after
+the first failure can select the same BSS again, and
+wpa_supplicant_connect() skips it as an ongoing attempt. No retry or scan
+is scheduled, so the other enabled networks are not tried and the
+station stays disconnected. Set WPA_DISCONNECTED before the fast
+associate.
+
+Fixes: bbcc1adbc0de ("Try the next AP from scan results if connection attempt fails")
+Signed-off-by: Gustavo Bertoli <gubertoli@gmail.com>
+Upstream: https://git.w1.fi/cgit/hostap/commit/?id=e7ded383e082f9e8743bd3b66de88010f6259428
+[Lu-Fi: backported to 2.12 (context offset only, no code change)]
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/wpa_supplicant/wpa_supplicant.c
++++ b/wpa_supplicant/wpa_supplicant.c
+@@ -9148,8 +9148,14 @@
+ 	 * next. Otherwise, we may as well try this one once more
+ 	 * before allowing other, likely worse, ESSes to be considered.
+ 	 */
+-	if (count == 1 && wpa_supplicant_fast_associate(wpa_s) == 1)
+-		return;
++	if (count == 1) {
++		/* Do not let the retry be skipped as an ongoing attempt */
++		if (wpa_s->wpa_state == WPA_AUTHENTICATING ||
++		    wpa_s->wpa_state == WPA_ASSOCIATING)
++			wpa_supplicant_set_state(wpa_s, WPA_DISCONNECTED);
++		if (wpa_supplicant_fast_associate(wpa_s) == 1)
++			return;
++	}
+ 
+ 	wpa_s->consecutive_conn_failures++;
+ 
