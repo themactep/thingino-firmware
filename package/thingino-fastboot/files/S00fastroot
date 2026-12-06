@@ -2,6 +2,7 @@
 # Processes fastinit started from the initramfs (timpsd, early packages)
 # get the real system: their /run files are copied, the real directories
 # are bound over the initramfs ones (/run last), /mnt is shared.
+# shellcheck disable=SC2015,SC3043  # busybox ash supports local; the &&/|| guard is intentional
 
 fast_root_bind() {
 	local r="$1" f d

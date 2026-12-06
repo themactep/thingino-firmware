@@ -7,6 +7,7 @@
 # Zeratul ramdisk format (the lzop magic replaced by the payload length) that
 # the falcon SPL loads. Fails when the result is larger than MAX bytes (the
 # last 64 KiB of the partition hold the fastcfg config snapshot).
+# shellcheck disable=SC3043  # busybox ash supports local; POSIX does not define it
 set -e
 
 T=$1

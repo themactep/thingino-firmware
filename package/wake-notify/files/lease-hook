@@ -1,5 +1,6 @@
 #!/bin/sh
 # udhcpc hook: save the WiFi lease for wakenotify (only on change)
+# shellcheck disable=SC2154  # interface/ip/subnet/router/dns are supplied by udhcpc
 [ "$interface" = "@IFACE@" ] || exit 0
 case "$1" in
 	bound | renew) ;;
