@@ -352,9 +352,12 @@ KERNEL_CONFIG_FILE := $(BR2_EXTERNAL)/board/sigmastar/$(SOC_FAMILY)/kernel/$(KER
 JFFS2_ERASE_BLOCK := 65536
 else
 KERNEL_CONFIG_FILE := $(BR2_EXTERNAL)/board/ingenic/$(SOC_ARCH)/kernel/$(KERNEL_VERSION)/$(SOC_FAMILY).generic.config
-# Mainline's spi-nor erases 64 KiB blocks: the 7.4 configs turn its 4 KiB
-# sectors off, which JFFS2 cannot pack into.
-JFFS2_ERASE_BLOCK := $(shell if [ "$(KERNEL_VERSION)" = "7.4" ] || grep -q '^CONFIG_ERASE_SIZE_64K=y' "$(KERNEL_CONFIG_FILE)" 2>/dev/null; then echo 65536; else echo 32768; fi)
+# Mainline's spi-nor erases 64 KiB blocks unless the kernel config turns its
+# 4 KiB sectors on: the 7.4 generic configs leave CONFIG_MTD_SPI_NOR_USE_4K_SECTORS
+# off, and a profile can set it in a kernel config fragment of its own
+# (BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES), which mkfs.jffs2 has to follow.
+KERNEL_CONFIG_FRAGMENTS := $(if $(CAMERA_CONFIG_REAL),$(shell sed -n 's/^BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="\(.*\)"$$/\1/p' $(CAMERA_CONFIG_REAL) | sed 's|\$$(BR2_EXTERNAL_THINGINO_PATH)|$(BR2_EXTERNAL)|g'))
+JFFS2_ERASE_BLOCK := $(shell if [ "$(KERNEL_VERSION)" = "7.4" ]; then if grep -qh '^CONFIG_MTD_SPI_NOR_USE_4K_SECTORS=y' "$(KERNEL_CONFIG_FILE)" $(KERNEL_CONFIG_FRAGMENTS) 2>/dev/null; then echo 4096; else echo 65536; fi; elif grep -q '^CONFIG_ERASE_SIZE_64K=y' "$(KERNEL_CONFIG_FILE)" 2>/dev/null; then echo 65536; else echo 32768; fi)
 endif
 export JFFS2_ERASE_BLOCK
 
@@ -362,7 +365,7 @@ export JFFS2_ERASE_BLOCK
 # above: on the 3.10 jz_sfc the chip tables use 64 KiB for T10/T20/T21/T23/
 # T30/T31 while mkfs packs 32 KiB nodes; T32's 3.10 config is the 32 KiB one.
 ifeq ($(KERNEL_VERSION),7.4)
-JFFS2_NOR_ERASE_BLOCK := 65536
+JFFS2_NOR_ERASE_BLOCK := $(JFFS2_ERASE_BLOCK)
 else ifeq ($(KERNEL_VERSION),3.10.14)
 ifneq ($(filter t10 t20 t21 t23 t30 t31,$(SOC_FAMILY)),)
 JFFS2_NOR_ERASE_BLOCK := 65536
