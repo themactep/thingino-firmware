@@ -187,6 +187,10 @@ $(FIRMWARE_BIN_FULL): $(U_BOOT_BIN) $(UB_ENV_BIN) $(DATA_BIN) $(KERNEL_BIN) $(RO
 		echo "Skipping U-Boot environment partition: bootloader overlaps env slot"; \
 	fi
 	# add kernel partition
+	@if [ $(KERNEL_BIN_SIZE) -gt $(KERNEL_PARTITION_SIZE) ]; then \
+		$(RED) "KERNEL TOO LARGE FOR ITS PARTITION: $(KERNEL_BIN_SIZE) > $(KERNEL_PARTITION_SIZE) bytes"; \
+		exit 1; \
+	fi
 	dd if=$(KERNEL_BIN) bs=$(KERNEL_BIN_SIZE) seek=$(KERNEL_OFFSET)B count=1 of=$@ conv=notrunc status=none
 	# add rootfs partition
 	dd if=$(ROOTFS_BIN) bs=$(ROOTFS_BIN_SIZE) seek=$(ROOTFS_OFFSET)B count=1 of=$@ conv=notrunc status=none

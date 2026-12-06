@@ -434,7 +434,11 @@ DATA_BIN_SIZE_ALIGNED = $(shell echo $$((($(DATA_BIN_SIZE) + $(ALIGN_BLOCK) - 1)
 U_BOOT_PARTITION_SIZE := $(shell echo $$(($(U_BOOT_SIZE_KB) * 1024)))
 UB_ENV_PARTITION_SIZE := $(shell echo $$(($(UB_ENV_SIZE_KB) * 1024)))
 BACKUP_PARTITION_SIZE := $(shell echo $$(($(BACKUP_SIZE_KB) * 1024)))
-ifeq ($(KERNEL_VERSION),7.4)
+ifneq ($(KERNEL_PARTITION_KB),)
+# A profile may size the kernel partition itself (set beside FLASH_SIZE_MB),
+# to give a small flash back to the data partition.
+KERNEL_PARTITION_SIZE := $(shell echo $$(( $(KERNEL_PARTITION_KB) * 1024 )))
+else ifeq ($(KERNEL_VERSION),7.4)
 # Mainline with thingino's options is ~2 MB of LZMA uImage: no 1600 KiB fit.
 KERNEL_PARTITION_SIZE := 2359296  # 2304KB
 else
@@ -465,6 +469,12 @@ ROOTFS_PARTITION_SIZE = $(shell \
 
 # The rootfs partition starts at a 64 KiB-aligned offset, so a fixed size has
 # to be 64 KiB-aligned too or the data partition starts mid-erase-block.
+ifneq ($(KERNEL_PARTITION_KB),)
+ifneq ($(shell echo $$(( $(KERNEL_PARTITION_KB) % ( $(ALIGN_BLOCK) / 1024 ) ))),0)
+$(error KERNEL_PARTITION_KB=$(KERNEL_PARTITION_KB) must be a multiple of $(shell echo $$(( $(ALIGN_BLOCK) / 1024 ))) KiB)
+endif
+endif
+
 ifneq ($(ROOTFS_PARTITION_KB),)
 ifneq ($(shell echo $$(( $(ROOTFS_PARTITION_KB) % ( $(ALIGN_BLOCK) / 1024 ) ))),0)
 $(error ROOTFS_PARTITION_KB=$(ROOTFS_PARTITION_KB) must be a multiple of $(shell echo $$(( $(ALIGN_BLOCK) / 1024 ))) KiB)
@@ -511,6 +521,7 @@ DATA_OFFSET :=
 endif
 export FLASH_SIZE_MB
 export ROOTFS_PARTITION_KB
+export KERNEL_PARTITION_KB
 export U_BOOT_SIZE_KB
 export UB_ENV_SIZE_KB
 export BACKUP_SIZE_KB
