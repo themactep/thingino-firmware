@@ -293,6 +293,47 @@ expand_bb() {
 	ln -s "$workdir/busybox" "$workdir/$1"
 }
 
+# Compute byte offset of a named partition within the full firmware image
+# by walking /proc/mtd in order and accumulating partition sizes.
+# Skips virtual partitions (all, upgrade) that overlap real ones.
+get_image_offset() {
+	local target="$1" offset=0 name sz
+	while read -r _ sz _ name; do
+		name="${name#\"}"
+		name="${name%\"}"
+		[ "$name" = "all" ] && continue
+		[ "$name" = "upgrade" ] && continue
+		[ "$name" = "$target" ] && {
+			echo $offset
+			return 0
+		}
+		offset=$((offset + 0x$sz))
+	done <<PARTLIST
+$(tail -n +2 /proc/mtd)
+PARTLIST
+	die "Unknown partition: $target"
+}
+
+# MTD partition size in decimal bytes, empty when not listed
+get_mtd_size() {
+	local sz
+	sz=$(awk "/\"$1\"$/{print \$2}" /proc/mtd)
+	[ -n "$sz" ] && echo $((0x$sz))
+}
+get_mtd_dev() { awk -F: "/\"$1\"$/{print \$1}" /proc/mtd; }
+
+# Boot partition size of the release at <url> from the mtdparts= of the
+# env at <boot_size>; empty for a release with another layout
+remote_boot_size() {
+	local probe kib
+	probe="$workdir/env-probe.bin"
+	rm -f "$probe"
+	curl -fsSL --tls-max 1.2 -r "$2-$(($2 + 4095))" -o "$probe" "$1" 2>/dev/null || return 0
+	kib=$(tr '\000' '\n' <"$probe" | sed -n 's/^mtdparts=[^:]*:\([0-9][0-9]*\)k(boot).*/\1/p' | head -n 1)
+	rm -f "$probe"
+	[ -n "$kib" ] && echo $((kib * 1024))
+}
+
 handle_payload() {
 	echo_c 208 "\nChanging directory to $dl_dir"
 
@@ -339,33 +380,46 @@ handle_payload() {
 		profile="${profile%-3.10}"
 		profile="${profile%-4.4}"
 
-		gh_url="$GITHUB_URL/themactep/thingino-firmware/releases"
-		if [ -n "$release_date" ]; then
-			gh_url="$gh_url/download/$RELEASE_PREFIX-$release_date"
-			echo "Requested release from $release_date"
-		elif [ "$RELEASE_PREFIX" = firmware ]; then
-			gh_url="$gh_url/latest/download"
+		if [ "$url" != "$GITHUB_URL" ]; then
+			# a URL given with -r or -k: that image, not the release
+			echo "Image: $url"
+			gh_url="${url%/*}"
+			bin_url="$url"
 		else
-			release_tag=$(latest_release_tag "$RELEASE_PREFIX" "$profile")
-			if [ -n "$release_tag" ]; then
-				gh_url="$gh_url/download/$release_tag"
-				echo "Latest release of current channel: $release_tag"
-			else
+			gh_url="$GITHUB_URL/themactep/thingino-firmware/releases"
+			if [ -n "$release_date" ]; then
+				gh_url="$gh_url/download/$RELEASE_PREFIX-$release_date"
+				echo "Requested release from $release_date"
+			elif [ "$RELEASE_PREFIX" = firmware ]; then
 				gh_url="$gh_url/latest/download"
-				echo "No $RELEASE_PREFIX release with firmware assets, falling back to /latest"
+			else
+				release_tag=$(latest_release_tag "$RELEASE_PREFIX" "$profile")
+				if [ -n "$release_tag" ]; then
+					gh_url="$gh_url/download/$release_tag"
+					echo "Latest release of current channel: $release_tag"
+				else
+					gh_url="$gh_url/latest/download"
+					echo "No $RELEASE_PREFIX release with firmware assets, falling back to /latest"
+				fi
 			fi
-		fi
 
-		bin_url="$gh_url/thingino-$profile.bin"
+			bin_url="$gh_url/thingino-$profile.bin"
+		fi
 
 		# Compute byte range to download (0 = full file)
 		if [ "rootfs" = "$upgrade" ]; then
-			# Download only rootfs+data tail (uses HTTP Range)
 			offset=$(get_image_offset rootfs)
-			# Get total size for the Range end byte
-			dl_size=$(curl -sIL --tls-max 1.2 "$bin_url" | grep -i '^content-length:' | tail -1 | cut -d: -f2 | tr -d '\r[:space:]')
-			[ -z "$dl_size" ] && die "Cannot determine remote file size for range request"
-			range_end=$((dl_size - 1))
+			if fast_layout; then
+				# fast boot layout: rootfs + fast without the snapshot block
+				range_end=$((offset + $(get_mtd_size rootfs) + $(get_mtd_size fast) - 65536 - 1))
+				fast_dl=$((range_end - offset + 1))
+			else
+				# Download only rootfs+data tail (uses HTTP Range)
+				# Get total size for the Range end byte
+				dl_size=$(curl -sIL --tls-max 1.2 "$bin_url" | grep -i '^content-length:' | tail -1 | cut -d: -f2 | tr -d '\r[:space:]')
+				[ -z "$dl_size" ] && die "Cannot determine remote file size for range request"
+				range_end=$((dl_size - 1))
+			fi
 			curl_range="-r $offset-$range_end"
 			skip_sha256=1
 		elif [ "kernel" = "$upgrade" ]; then
@@ -376,9 +430,15 @@ handle_payload() {
 			curl_range="-r $offset-$range_end"
 			skip_sha256=1
 		elif [ "boot" = "$upgrade" ]; then
-			# Download only the first 192 KB (boot partition)
+			# whole boot partition; the release must use the same layout
 			offset=0
-			range_end=$((192 * 1024 - 1))
+			boot_sz=$(get_mtd_size boot)
+			[ -n "$boot_sz" ] || die "No boot partition in /proc/mtd"
+			remote_sz=$(remote_boot_size "$bin_url" "$boot_sz")
+			if [ "$remote_sz" != "$boot_sz" ]; then
+				die "The release does not use this camera's $((boot_sz / 1024))K boot partition. Use a full upgrade (sysupgrade -f) to change the layout."
+			fi
+			range_end=$((boot_sz - 1))
 			curl_range="-r 0-$range_end"
 			skip_sha256=1
 		elif [ "part" = "$upgrade" ]; then
@@ -411,6 +471,8 @@ handle_payload() {
 		if [ -n "$curl_range" ] && [ $offset -eq 0 ]; then
 			# Boot: offset 0 but range is limited
 			check_free_space "$bin_url" "$offset" "$((range_end + 1))"
+		elif [ -n "$fast_dl" ]; then
+			check_free_space "$bin_url" "$offset" "$fast_dl"
 		else
 			check_free_space "$bin_url" "$offset"
 		fi
@@ -423,12 +485,29 @@ handle_payload() {
 			grep -v '^#' "tempsha256sum" >"$sha_file"
 		fi
 
+		if [ -n "$fast_dl" ] && [ "$dl_dir" != "$SD_CARD_ROOT" ]; then
+			# /tmp is RAM: peak is the download plus the fast part
+			stop_streamer
+			streamer_stopped=1
+			if [ "$(ram_free)" -lt $((fast_dl + $(get_mtd_size fast) + 1048576)) ]; then
+				start_streamer
+				die "Not enough free RAM for $fast_dl bytes. Please use an SD card."
+			fi
+		fi
+
 		echo_c 112 "\nDownload firmware"
 		if [ -n "$curl_range" ]; then
 			# curl range request - use -o to write directly
 			echo "Range: $curl_range"
-			if ! curl -fL# --url "$bin_url" -o "$fw_file" $curl_range; then
+			# refuse a server that ignores the range
+			if ! curl -fL# --url "$bin_url" -o "$fw_file" $curl_range \
+				${fast_dl:+--max-filesize $fast_dl}; then
+				[ -n "$streamer_stopped" ] && start_streamer
 				die "Cannot download firmware from specified URL."
+			fi
+			if [ -n "$fast_dl" ] && [ "$(stat -c%s "$fw_file")" != "$fast_dl" ]; then
+				[ -n "$streamer_stopped" ] && start_streamer
+				die "Download is not the requested range (does the server support HTTP ranges?)"
 			fi
 		else
 			if ! download "$bin_url" "$bin_file" ""; then
@@ -457,6 +536,40 @@ handle_payload() {
 	fi
 
 	cd -
+}
+
+# fast boot layout (thingino-fastboot): a "fast" partition after rootfs
+fast_layout() {
+	[ -n "$(get_mtd_dev fast)" ]
+}
+
+streamer_scripts() {
+	ls /etc/init.d/S??timps /etc/init.d/S??prudynt /etc/init.d/S??raptor 2>/dev/null
+}
+
+stop_streamer() {
+	local s
+
+	echo_c 112 "\nStop the streamer (RAM for the download)"
+	for s in $(streamer_scripts); do
+		"$s" stop >/dev/null 2>&1
+	done
+	sync
+	echo 3 >/proc/sys/vm/drop_caches
+}
+
+start_streamer() {
+	local s
+
+	for s in $(streamer_scripts); do
+		"$s" start >/dev/null 2>&1
+	done
+}
+
+# bytes a tmpfs file can still take: free memory and the page cache
+ram_free() {
+	awk '/^MemFree:/ { f = $2 } /^Cached:/ { c = $2 } /^Shmem:/ { m = $2 }
+		END { print (f + c - m) * 1024 }' /proc/meminfo
 }
 
 flush_memory() {
@@ -507,11 +620,27 @@ stop_services() {
 	echo
 }
 
-update_self() {
-	local GH_DL_URL
+# branch of the running image for the self-update ($BRANCH if unstamped)
+script_branch() {
+	local channel
+	channel=$(release_channel)
+	case "$channel" in
+		"" | firmware) echo "$BRANCH" ;;
+		*) echo "$channel" ;;
+	esac
+}
 
-	GH_DL_URL="https://raw.githubusercontent.com/themactep/thingino-firmware/refs/heads/${BRANCH}/package/thingino-sysupgrade/files/"
-	download "$GH_DL_URL$stage1app" "$workdir/$stage1app"
+update_self() {
+	local GH_DL_URL branch
+
+	branch=$(script_branch)
+	GH_DL_URL="https://raw.githubusercontent.com/themactep/thingino-firmware/refs/heads/${branch}/package/thingino-sysupgrade/files/"
+	if ! download "$GH_DL_URL$stage1app" "$workdir/$stage1app" && [ "$branch" != "$BRANCH" ]; then
+		echo "No upgrade scripts on branch $branch, using $BRANCH"
+		branch="$BRANCH"
+		GH_DL_URL="https://raw.githubusercontent.com/themactep/thingino-firmware/refs/heads/${branch}/package/thingino-sysupgrade/files/"
+		download "$GH_DL_URL$stage1app" "$workdir/$stage1app"
+	fi
 	chmod +x "$workdir/$stage1app"
 	download "$GH_DL_URL$stage2app" "/sbin/$stage2app"
 	chmod +x "/sbin/$stage2app"
@@ -519,6 +648,8 @@ update_self() {
 
 dl_dir="/tmp"
 fw_file="$workdir/fw.bin"
+fast_dl=""
+streamer_stopped=""
 download_dir_ready="false"
 do_backup="false"
 target_branch=""
@@ -533,7 +664,7 @@ for arg in "$@"; do
 done
 
 ORIGINAL_ARG="$@"
-while getopts "b:Bd:fhkrpxt:" flag; do
+while getopts "bBd:fhkrpxt:" flag; do
 	case "$flag" in
 		b)
 			upgrade="boot"
@@ -754,31 +885,6 @@ extract_rootfs_data() {
 	fi
 }
 
-# --- helper functions for partial upgrades ---
-# Compute byte offset of a named partition within the full firmware image
-# by walking /proc/mtd in order and accumulating partition sizes.
-# Skips virtual partitions (all, upgrade) that overlap real ones.
-get_image_offset() {
-	local target="$1" offset=0 name sz
-	while read -r _ sz _ name; do
-		name="${name#\"}"
-		name="${name%\"}"
-		[ "$name" = "all" ] && continue
-		[ "$name" = "upgrade" ] && continue
-		[ "$name" = "$target" ] && {
-			echo $offset
-			return 0
-		}
-		offset=$((offset + 0x$sz))
-	done <<PARTLIST
-$(tail -n +2 /proc/mtd)
-PARTLIST
-	die "Unknown partition: $target"
-}
-
-get_mtd_size() { awk "/\"$1\"$/{print \"0x\"\$2}" /proc/mtd; }
-get_mtd_dev() { awk -F: "/\"$1\"$/{print \$1}" /proc/mtd; }
-
 # Locate the backup partition inside a full image.  The early layout is
 # boot, env, backup, kernel: the backup slot is the blank 64K block right
 # before the kernel, and the kernel starts with the uImage magic at a 64K
@@ -897,6 +1003,10 @@ fi
 # rootfs-only: extract rootfs + data from full image, or flash pre-trimmed / standalone squashfs
 if [ "rootfs" = "$upgrade" ]; then
 	clone_app /bin/busybox
+	# no exec from the rootfs once it is overwritten: use the RAM busybox
+	for app in sync flashcp flash_eraseall killall sleep; do
+		eval "$app() { \"\$workdir/busybox\" $app \"\$@\"; }"
+	done
 	if [ -c /dev/watchdog ]; then
 		if pidof watchdog >/dev/null 2>&1; then
 			killall watchdog 2>/dev/null
@@ -919,7 +1029,44 @@ if [ "rootfs" = "$upgrade" ]; then
 	ddev=$(get_mtd_dev data)
 	[ -z "$ddev" ] && die "Data partition not found in /proc/mtd"
 
-	if [ "$U_BOOT_MAGIC" = "$img_magic" ]; then
+	fdev=$(get_mtd_dev fast)
+	if [ -n "$fdev" ] && { [ "$U_BOOT_MAGIC" = "$img_magic" ] || [ "$ROOTFS_MAGIC" = "$img_magic" ]; }; then
+		# fast boot layout: split by partition sizes (a download is the tail)
+		base=0
+		[ "$U_BOOT_MAGIC" = "$img_magic" ] && base=$(get_image_offset rootfs)
+		fsz=$(get_mtd_size fast)
+		fast_len=$((fsz - 65536))
+		image_size=$(stat -c%s "$fw_file")
+		[ "$image_size" -ge $((base + rsz + fast_len)) ] ||
+			die "Image too short for rootfs + fast ($image_size bytes): not a build for this layout"
+		# fast part without the snapshot block; a Zeratul ramdisk has its
+		# length in place of the first 4 bytes of the lzop magic
+		dd if="$fw_file" of="$workdir/fast.bin" bs=65536 skip=$(((base + rsz) / 65536)) \
+			count=$((fast_len / 65536)) 2>/dev/null
+		[ "$(stat -c%s "$workdir/fast.bin")" = "$fast_len" ] ||
+			die "Cannot extract the fast partition"
+		[ "000d0a1a0a" = "$(xxd -s 4 -l 5 -p "$workdir/fast.bin")" ] ||
+			die "No fast boot ramdisk after the rootfs: not a build for this layout"
+		rd_len=$((0x$(xxd -l 4 -p "$workdir/fast.bin" | sed 's/\(..\)\(..\)\(..\)\(..\)/\4\3\2\1/')))
+		[ "$rd_len" -gt 9 ] && [ "$rd_len" -le "$fast_len" ] ||
+			die "Fast boot ramdisk length $rd_len does not fit the fast partition"
+		doff=$((base + rsz + fsz))
+		if [ "$doff" -lt "$image_size" ]; then
+			dd if="$fw_file" of="$workdir/data.bin" bs=65536 skip=$((doff / 65536)) 2>/dev/null
+		fi
+		if [ "$base" -eq 0 ] && [ "$fw_file" != "${fw_file#/tmp/}" ]; then
+			# cut the tail to the rootfs instead of a second copy in RAM
+			truncate -s "$rsz" "$fw_file" && mv "$fw_file" "$workdir/rootfs.bin" ||
+				die "Cannot extract the rootfs"
+		else
+			dd if="$fw_file" of="$workdir/rootfs.bin" bs=65536 skip=$((base / 65536)) \
+				count=$((rsz / 65536)) 2>/dev/null
+			# drop the download before flashing (RAM)
+			rm -f "$fw_file"
+		fi
+		[ "$ROOTFS_MAGIC" != "$(xxd -l 4 -p "$workdir/rootfs.bin")" ] &&
+			die "No squashfs found at rootfs offset"
+	elif [ "$U_BOOT_MAGIC" = "$img_magic" ]; then
 		# Full image: extract rootfs + data using /proc/mtd partition offsets
 		roff=$(get_image_offset rootfs)
 		image_size=$(stat -c%s "$fw_file")
@@ -939,6 +1086,13 @@ if [ "rootfs" = "$upgrade" ]; then
 	echo_c 112 "\nFlashing rootfs to /dev/$rdev"
 	sync
 	flash_partition "/dev/$rdev" "$workdir/rootfs.bin" || die "rootfs flash failed"
+
+	if [ -f "$workdir/fast.bin" ]; then
+		# plain flashcp erases only what it writes: the snapshot block stays
+		echo_c 112 "\nFlashing fast to /dev/$fdev"
+		sync
+		flashcp -v "$workdir/fast.bin" "/dev/$fdev" || die "fast flash failed"
+	fi
 
 	if [ -f "$workdir/data.bin" ]; then
 		echo_c 112 "\nFlashing data to /dev/$ddev"
