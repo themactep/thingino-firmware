@@ -1,0 +1,23 @@
+#!/bin/sh
+# Refresh the fast boot config snapshot; restart the fast streamer when its
+# own files were out of date (fastcfg exit 3).
+
+case "$1" in
+	start)
+		[ -x /usr/sbin/fastcfg ] || exit 0
+		/usr/sbin/fastcfg save
+		if [ $? -eq 3 ] && [ -f /run/timpsd.fast.pid ] &&
+			pidof timpsd >/dev/null; then
+			echo "timpsd (fast path): config snapshot was out of date, restarting"
+			for s in /etc/init.d/S??timps; do
+				[ -x "$s" ] && "$s" restart && break
+			done
+		fi
+		;;
+	stop | restart | reload) ;;
+	*)
+		echo "Usage: $0 {start}"
+		exit 1
+		;;
+esac
+exit 0
