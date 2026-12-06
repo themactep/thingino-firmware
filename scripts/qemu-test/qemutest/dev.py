@@ -90,6 +90,7 @@ WIFI_CHIPS = {
     "aic8800_usb_8800d80": "aic8800d80", "aic8800u": "aic8800d80",
     "aic8800_sdio_8800d80": "aic8800d80-sdio",
     "aic8800d40": "aic8800d80-sdio",
+    "aic8800d40l": "aic8800d40l",
     "aic8800_usb_8800dc": "aic8800dc", "aic8800dc": "aic8800dc",
     "aic8800dw": "aic8800dw",
     "atbm6031": "atbm6031", "atbm6031x": "atbm6031",
@@ -123,8 +124,9 @@ WIFI_CHIPS = {
 # What a camera has that its image cannot tell, by camera-name prefix: the
 # Wi-Fi model and -device arguments, wired as the board is (the okam QC5's
 # GC6153 motor and IR-cut chip is on I2C2, its OS02N10s at 0x3c on I2C0 and
-# I2C1; the Jooan W8U's SC2336Ps at 0x30 and 0x32 on I2C0). The
-# D40L presents the D80's USB model until the fork has its a69c:8d40.
+# I2C1; the Jooan W8U's SC2336Ps at 0x30 and 0x32 on I2C0). Its
+# D40L takes the D80's USB model: the D80 package it is built with wants
+# the D80's chip id, which the fork's own aic8800d40l does not answer.
 CAMERA_PERIPHERALS = {
     ("okam_qc5", "okcam-qc5"): {
         "wifi": "aic8800d80",
