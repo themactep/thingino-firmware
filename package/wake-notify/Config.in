@@ -1,0 +1,44 @@
+config BR2_PACKAGE_WAKE_NOTIFY
+	bool "Wake notification over MQTT (fast boot)"
+	depends on BR2_PACKAGE_THINGINO_FASTBOOT
+	depends on BR2_PACKAGE_XR871_BRIDGE
+	select BR2_PACKAGE_THINGINO_JCT
+	help
+	  For battery cameras with the fast boot path: right after the first
+	  JPEG, wakenotify waits for the wake reason, brings the WiFi up
+	  seconds before the normal network setup (with the last lease, which
+	  the XR871 bridge renews while the camera sleeps; DHCP otherwise)
+	  and publishes an event and that first JPEG to the MQTT broker of
+	  the WebUI's MQTT settings (/etc/send2.json: host, port, username,
+	  password, topic, topic_photo, send_photo). Plain TCP only (no TLS).
+	  Only the MQTT part goes into the fast boot config snapshot.
+
+	  Event (topic): {"event":"wake","reason":"pir","host":...,
+	  "uptime_ms":...,"photo":true}. Photo (topic_photo): the JPEG.
+
+if BR2_PACKAGE_WAKE_NOTIFY
+
+config BR2_PACKAGE_WAKE_NOTIFY_REASONS
+	string "Wake reasons that notify"
+	default "pir key"
+	help
+	  Space separated names as the wake reason file holds them (xr871d:
+	  cold pir key wlan timer). Other wakes, e.g. a network wake for
+	  maintenance, send nothing.
+
+config BR2_PACKAGE_WAKE_NOTIFY_WEB_HOLD
+	bool "Hold the first web connections after a wake"
+	default y
+	depends on BR2_PACKAGE_THINGINO_UHTTPD
+	help
+	  A browser wakes the camera, but the web server listens only
+	  ~18 s later; until then the browser's retries back off (up to
+	  31 s between them). webhold listens on ports 80 and 443 right
+	  after the first JPEG, keeps the connections (the browser waits
+	  for its answer) and hands them to uhttpd once it listens (both
+	  share the ports with SO_REUSEPORT, thingino-uhttpd patch 0010).
+	  The relayed connections reach uhttpd from 127.0.0.1. When
+	  webui.auth_bypass_ips covers 127.0.0.1, webhold closes them
+	  instead of relaying, so they cannot skip the login.
+
+endif
