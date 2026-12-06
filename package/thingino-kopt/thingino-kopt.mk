@@ -524,6 +524,10 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_USB_MASS_STORAGE
 	$(call KCONFIG_ENABLE_OPT,CONFIG_BLK_DEV_SD)
 	$(call KCONFIG_SET_OPT,CONFIG_USB_STORAGE,m)
 endef
+else ifeq ($(BR2_PACKAGE_THINGINO_SYSTEM_NOVATEK),y)
+# The NA51055 vendor config already builds EHCI and usb-storage as modules;
+# changing kernel options there breaks the prebuilt HDAL modules' ABI.
+# thingino-system lists the modules to load.
 else
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_USB_MASS_STORAGE
 	$(call KCONFIG_ENABLE_OPT,CONFIG_SCSI)
