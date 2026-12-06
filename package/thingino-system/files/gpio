@@ -143,13 +143,13 @@ scan_pins() {
 		set_direction "in" 2>/dev/null
 	done
 	echo
-	list_pins | grep -E '\(sysfs[[:space:]]*\) in' >/tmp/gpio.old
+	list_pins | grep -E '\)[[:space:]]+in[[:space:]]' >/tmp/gpio.old
 
 	echo "Waiting for actions..."
 	while :; do
 		clear
 		warn_reboot
-		list_pins | grep -E '\(sysfs[[:space:]]*\) in' >/tmp/gpio.new
+		list_pins | grep -E '\)[[:space:]]+in[[:space:]]' >/tmp/gpio.new
 		diff /tmp/gpio.old /tmp/gpio.new
 		sleep 1
 	done
