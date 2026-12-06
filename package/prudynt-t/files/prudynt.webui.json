@@ -146,7 +146,6 @@
     "/x/tool-timelapse.cgi"
   ],
   "pages": [
-    "/preview.html",
     "/preview-fmp4.html",
     "/preview-mjpeg.html",
     "/streamer-main.html",

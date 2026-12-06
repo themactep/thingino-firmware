@@ -24,7 +24,9 @@ if [ -r "$API_KEY_FILE" ]; then
 	[ -n "$TOKEN" ] && URL="$URL?token=$TOKEN"
 fi
 
+# Cap the stream at 30 min so a dead browser tab cannot leave an orphaned
+# CGI/curl pair piping forever; the player reconnects when the stream ends.
 printf 'Content-Type: video/mp4\r\n'
 printf 'Cache-Control: no-store\r\n'
 printf '\r\n'
-exec curl -sS -N "$URL"
+exec curl -sS -N --max-time 1800 "$URL"
