@@ -1,0 +1,48 @@
+#!/bin/sh
+# Processes fastinit started from the initramfs (timpsd, early packages)
+# get the real system: their /run files are copied, the real directories
+# are bound over the initramfs ones (/run last), /mnt is shared.
+
+fast_root_bind() {
+	local r="$1" f d
+	# the initramfs is a ramfs that is never freed: drop its files
+	for d in usr bin sbin lib etc; do
+		rm -rf "${r:?}/$d"/* 2>/dev/null
+	done
+	rm -f "$r/init"
+	for f in "$r"/run/*; do
+		[ -f "$f" ] || continue
+		d="/run/${f##*/}"
+		[ -s "$d" ] || cp -p "$f" "$d"
+	done
+	mount --bind /etc "$r/etc"
+	for d in tmp var opt usr bin sbin lib overlay; do
+		[ -d "/$d" ] || continue
+		mkdir -p "$r/$d" 2>/dev/null
+		mount --bind "/$d" "$r/$d"
+	done
+	mountpoint -q /mnt || mount --bind /mnt /mnt
+	mount --make-shared /mnt
+	mkdir -p "$r/mnt" 2>/dev/null
+	mount --bind /mnt "$r/mnt"
+	mount --bind /run "$r/run"
+}
+
+case "$1" in
+	start)
+		for p in $(pidof timpsd xr871d xr871net wakenotify); do
+			# only the initramfs has /newroot
+			[ -d "/proc/$p/root/newroot" ] && ! [ -d /newroot ] &&
+				! [ "/proc/$p/root/etc" -ef /etc ] || continue
+			fast_root_bind "/proc/$p/root" &&
+				echo "fast path: initramfs processes bound to the real system"
+			break
+		done
+		;;
+	stop | restart | reload) ;;
+	*)
+		echo "Usage: $0 {start}"
+		exit 1
+		;;
+esac
+exit 0
