@@ -13,7 +13,19 @@ start() {
 		exit 1
 	fi
 
-	if date -u -s "@$(awk -F'=' '/^BUILD_TIMESTAMP/{print $2}' "$OS_RELEASE_FILE")" >/dev/null; then
+	build=$(awk -F'=' '/^BUILD_TIMESTAMP/{print $2}' "$OS_RELEASE_FILE")
+	# keep a clock that is already past the build time (RTC, coprocessor)
+	case "$build" in
+		'' | *[!0-9]*) ;;
+		*)
+			if [ "$(date +%s)" -ge "$build" ]; then
+				log -c 240 -e "- $(date) (kept)"
+				return 0
+			fi
+			;;
+	esac
+
+	if date -u -s "@$build" >/dev/null; then
 		log -c 240 -e "- $(date) (fail-safe)"
 	else
 		log -c 160 -e "Failed to set time" >&2
