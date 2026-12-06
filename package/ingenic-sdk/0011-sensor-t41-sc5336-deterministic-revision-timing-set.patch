@@ -1,0 +1,225 @@
+sensor: t41 sc5336: deterministic chip-revision timing set at stream on
+
+sensor_s_stream reads the chip revision (0x3040) right after the init table,
+which ends with stream on (0x0100), with no delay and no return check, and
+writes a revision-dependent timing set (0x3258/0x3249/0x3934/0x3935/0x3937)
+without checking. For about a millisecond after stream on the sensor does not
+answer reliably: 0x3040 reads 0x00 instead of the revision (0x03) and the first
+write of the set can be lost. 0x3258 then ends up 0x0c or 0x08, which moves the
+first output row by 4 sensor rows between streamer restarts. The vendor driver
+(T41 SDK 1.2.5 sensors-t41/sc5336/sc5336.c) has the same sequence.
+
+Poll 0x3040 on every start for at most rev_poll_ms milliseconds of real time
+(jiffies, default 20, clamped to 0..100; 0 = one vendor read). A revision is
+confirmed by two equal consecutive valid reads (as the vendor T40 sc500ai
+driver does for 0x3040); 0x00, which a not yet ready chip also returns, only
+at the end of the window. The confirmed value is kept per sensor instance as
+the fallback, and a chip confirmed as 0x00 takes 0x00 after two equal reads
+on later starts (no wait, no log). Failed polls log the last i2c error.
+The set is written with read-back and one retry. An i2c error that persists
+fails s_stream (the sensor is unreachable, stream on would fail too); a value
+that is written but reads back different is only logged, because the vendor
+streams in that case and failing would turn a geometry offset into a dead
+stream. Same registers, values and order as the vendor.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+
+--- a/4.4.94/sensor-src/t41/sc5336.c
++++ b/4.4.94/sensor-src/t41/sc5336.c
+@@ -676,9 +676,151 @@
+ 	return 0;
+ }
+ 
++/*
++ * The chip revision (0x3040) selects one of two timing sets in sensor_s_stream
++ * (0x3258/0x3249/0x3934/0x3935/0x3937). The vendor driver reads it right after
++ * the init table, which ends with stream on (0x0100), with no delay and no
++ * return check, and writes the set without checking either. For about a
++ * millisecond after stream on the sensor does not answer reliably: 0x3040
++ * reads 0x00 (or the read fails) and the first write of the set (0x3258) can
++ * be lost. Depending on that race 0x3258 ends up 0x0c or 0x08, which moves
++ * the first output row by 4 sensor rows between streamer restarts
++ * (Lu-Fi/openimp#1195).
++ *
++ * On every start, 0x3040 is polled for at most rev_poll_ms milliseconds of
++ * real time. A revision counts as confirmed when two consecutive reads succeed
++ * with the same value (as the vendor T40 sc500ai driver does for 0x3040). A
++ * non-zero value is taken at once; 0x00 is also what a not yet ready chip
++ * returns, so 0x00 is only confirmed when it is still read at the end of the
++ * window and no other revision is known. The confirmed revision is kept per sensor instance: a later start
++ * that does not confirm a value in time uses it, and a chip confirmed as 0x00
++ * takes 0x00 after two equal reads without waiting for the window again.
++ * rev_poll_ms=0 gives the vendor behaviour (one unchecked read).
++ */
++static int rev_poll_ms = 20;
++module_param(rev_poll_ms, int, S_IRUGO);
++MODULE_PARM_DESC(rev_poll_ms, "Max time in ms (0..100) to wait for a stable chip revision (0x3040) at stream on; 0 = one read like the vendor");
++
++struct sc5336_state {
++	struct tx_isp_sensor sensor;	/* first member: probe/remove allocate and free the whole state */
++	int revision;			/* confirmed 0x3040 value, -1 = not known yet */
++};
++
++#define sd_to_state(sd) container_of(sd_to_sensor_device(sd), struct sc5336_state, sensor)
++
++static unsigned char sensor_get_revision(struct tx_isp_subdev *sd) {
++	struct sc5336_state *st = sd_to_state(sd);
++	int window = rev_poll_ms < 0 ? 0 : (rev_poll_ms > 100 ? 100 : rev_poll_ms);
++	unsigned long deadline;
++	unsigned char val = 0, prev = 0;
++	int have_prev = 0, reads = 0, last_err = 0, expired;
++	int ret;
++
++	if (window == 0) {
++		sensor_read(sd, 0x3040, &val);
++		return val;
++	}
++
++	/* +1: a partial first jiffy must not shorten the window */
++	deadline = jiffies + msecs_to_jiffies(window) + 1;
++	for (;;) {
++		val = 0;
++		ret = sensor_read(sd, 0x3040, &val);
++		reads++;
++		expired = !time_before(jiffies, deadline);
++		if (ret) {
++			last_err = ret;
++			have_prev = 0;
++		} else {
++			if (have_prev && val == prev &&
++			    (val != 0x00 || st->revision == 0x00 ||
++			     (expired && st->revision < 0)))
++				break;
++			prev = val;
++			have_prev = 1;
++		}
++		if (expired) {
++			ret = -ETIMEDOUT;
++			break;
++		}
++		usleep_range(1000, 1500);
++	}
++
++	if (ret == 0) {
++		if (st->revision != val)
++			printk(KERN_INFO "%s: chip revision 0x%02x (%d reads, last i2c error %d)%s\n",
++				SENSOR_NAME, val, reads, last_err,
++				(val == 0x00 || val == 0x03) ? "" : ", unknown: no timing set");
++		st->revision = val;
++		return val;
++	}
++
++	if (st->revision < 0) {
++		/* Nothing confirmed yet: take the vendor 0x00 path, retry next start. */
++		printk(KERN_ERR "%s: chip revision not confirmed (%d reads, last 0x%02x, last i2c error %d), using the 0x00 set\n",
++			SENSOR_NAME, reads, val, last_err);
++		return 0x00;
++	}
++
++	printk(KERN_WARNING "%s: chip revision not confirmed (%d reads, last 0x%02x, last i2c error %d), keeping 0x%02x\n",
++		SENSOR_NAME, reads, val, last_err, st->revision);
++	return st->revision;
++}
++
++/*
++ * Write one register of the timing set and read it back; one retry.
++ * Returns the i2c error when the bus still fails after the retry (the sensor
++ * is not reachable, stream on would fail the same way). A value that is
++ * written without error but reads back different is only logged: the vendor
++ * driver never checks it and streams anyway, so failing the start here would
++ * turn a 4-row geometry offset into a dead stream (the light-box runner guard
++ * reads the set back and flags it).
++ */
++static int sensor_write_checked(struct tx_isp_subdev *sd, uint16_t reg, unsigned char value) {
++	unsigned char rb = 0;
++	int tries, ret = 0;
++
++	for (tries = 0; tries < 2; tries++) {
++		if (tries)
++			usleep_range(1000, 1500);
++		rb = 0;
++		ret = sensor_write(sd, reg, value);
++		if (ret == 0)
++			ret = sensor_read(sd, reg, &rb);
++		if (ret == 0 && rb == value)
++			return 0;
++	}
++	if (ret)
++		printk(KERN_ERR "%s: reg 0x%04x = 0x%02x failed (i2c error %d)\n",
++			SENSOR_NAME, reg, value, ret);
++	else
++		printk(KERN_ERR "%s: reg 0x%04x = 0x%02x not taken (reads 0x%02x)\n",
++			SENSOR_NAME, reg, value, rb);
++	return ret;
++}
++
++static int sensor_write_timing_set(struct tx_isp_subdev *sd, unsigned char rev) {
++	static const struct { uint16_t reg; unsigned char v00, v03; } set[] = {
++		{ 0x3258, 0x0c, 0x08 },
++		{ 0x3249, 0x0b, 0x07 },
++		{ 0x3934, 0x0a, 0x05 },
++		{ 0x3935, 0x00, 0x07 },
++		{ 0x3937, 0x75, 0x74 },
++	};
++	int i, ret;
++
++	if (rev != 0x00 && rev != 0x03)
++		return 0;	/* vendor: no set for other revisions */
++	for (i = 0; i < ARRAY_SIZE(set); i++) {
++		ret = sensor_write_checked(sd, set[i].reg, rev == 0x00 ? set[i].v00 : set[i].v03);
++		if (ret)
++			return ret;
++	}
++	return 0;
++}
++
+ static int sensor_s_stream(struct tx_isp_subdev *sd, struct tx_isp_initarg *init) {
+ 	struct tx_isp_sensor *sensor = sd_to_sensor_device(sd);
+-	unsigned char val = 0;
+ 	int ret = 0;
+ 	if (init->enable) {
+ 		if (sensor->video.state == TX_ISP_MODULE_INIT) {
+@@ -688,20 +830,9 @@
+ 			sensor->video.state = TX_ISP_MODULE_RUNNING;
+ 		}
+ 
+-		sensor_read(sd, 0x3040, &val);
+-		if (0x00 == val) {
+-			sensor_write(sd, 0x3258, 0x0c);
+-			sensor_write(sd, 0x3249, 0x0b);
+-			sensor_write(sd, 0x3934, 0x0a);
+-			sensor_write(sd, 0x3935, 0x00);
+-			sensor_write(sd, 0x3937, 0x75);
+-		} else if (0x03 == val) {
+-			sensor_write(sd, 0x3258, 0x08);
+-			sensor_write(sd, 0x3249, 0x07);
+-			sensor_write(sd, 0x3934, 0x05);
+-			sensor_write(sd, 0x3935, 0x07);
+-			sensor_write(sd, 0x3937, 0x74);
+-		}
++		ret = sensor_write_timing_set(sd, sensor_get_revision(sd));
++		if (ret)
++			return ret;
+ 
+ 		if (sensor->video.state == TX_ISP_MODULE_RUNNING) {
+ 
+@@ -1067,13 +1198,16 @@
+ 	struct tx_isp_subdev *sd;
+ 	struct tx_isp_video_in *video;
+ 	struct tx_isp_sensor *sensor;
++	struct sc5336_state *st;
+ 
+-	sensor = (struct tx_isp_sensor *) kzalloc(sizeof(*sensor), GFP_KERNEL);
+-	if (!sensor) {
++	st = (struct sc5336_state *)kzalloc(sizeof(*st), GFP_KERNEL);
++	if (!st) {
+ 		ISP_ERROR("Failed to allocate sensor subdev.\n");
+ 		return -ENOMEM;
+ 	}
+-	memset(sensor, 0, sizeof(*sensor));
++	memset(st, 0, sizeof(*st));
++	st->revision = -1;
++	sensor = &st->sensor;
+ 
+ 	sd = &sensor->sd;
+ 	video = &sensor->video;
