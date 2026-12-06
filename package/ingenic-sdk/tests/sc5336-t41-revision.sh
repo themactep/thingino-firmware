@@ -11,9 +11,15 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 PKG=$(dirname "$HERE")
 PATCH=$(ls "$PKG"/[0-9]*-sensor-t41-sc5336-deterministic-revision-timing-set.patch 2>/dev/null | head -n 1)
-[ -f "$PATCH" ] || { echo "FAIL: patch not found in $PKG"; exit 1; }
+[ -f "$PATCH" ] || {
+	echo "FAIL: patch not found in $PKG"
+	exit 1
+}
 REL=$(sed -n 's|^--- a/\([^[:space:]]*sc5336\.c\).*|\1|p' "$PATCH" | head -n 1)
-[ -n "$REL" ] || { echo "FAIL: no sc5336.c path in $PATCH"; exit 1; }
+[ -n "$REL" ] || {
+	echo "FAIL: no sc5336.c path in $PATCH"
+	exit 1
+}
 CC=${HOSTCC:-cc}
 D=$(mktemp -d -p "${TMPDIR:-/tmp}")
 trap 'rm -rf "$D"' EXIT
@@ -25,15 +31,24 @@ else
 	VER=$(sed -n 's/^INGENIC_SDK_VERSION *= *//p' "$PKG/ingenic-sdk.mk")
 	REPO=$(sed -n 's|^INGENIC_SDK_SITE *= *https://github.com/||p' "$PKG/ingenic-sdk.mk")
 	URL=https://raw.githubusercontent.com/$REPO/$VER/$REL
-	curl -fsSL -o "$D/src/$REL" "$URL" || { echo "download failed: $URL"; exit 2; }
+	curl -fsSL -o "$D/src/$REL" "$URL" || {
+		echo "download failed: $URL"
+		exit 2
+	}
 fi
-(cd "$D/src" && patch -s -p1 < "$PATCH") || { echo "FAIL: patch does not apply"; exit 1; }
+(cd "$D/src" && patch -s -p1 <"$PATCH") || {
+	echo "FAIL: patch does not apply"
+	exit 1
+}
 
 SRC=$D/src/$REL
-sed -n '/^static int rev_poll_ms/,/^static int sensor_set_fps/p' "$SRC" | sed '$d' > "$D/fn.c"
-[ -s "$D/fn.c" ] || { echo "FAIL: code block not found"; exit 1; }
+sed -n '/^static int rev_poll_ms/,/^static int sensor_set_fps/p' "$SRC" | sed '$d' >"$D/fn.c"
+[ -s "$D/fn.c" ] || {
+	echo "FAIL: code block not found"
+	exit 1
+}
 
-cat > "$D/t.c" <<'C'
+cat >"$D/t.c" <<'C'
 #include <stdio.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -227,7 +242,9 @@ int main(void) {
 }
 C
 
-if ! $CC -Wall -Wno-unused-function -o "$D/t" "$D/t.c" 2> "$D/cc.log"; then
-	cat "$D/cc.log"; echo "FAIL: host compile"; exit 1
+if ! $CC -Wall -Wno-unused-function -o "$D/t" "$D/t.c" 2>"$D/cc.log"; then
+	cat "$D/cc.log"
+	echo "FAIL: host compile"
+	exit 1
 fi
 "$D/t"
