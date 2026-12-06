@@ -1,6 +1,6 @@
 /*
  * xr871d service extensions (included at the end of xr871d.c, one
- * translation unit): status, MCU passthrough, GPIO test, XR871 log /
+ * translation unit): status, wake history, power log, MCU passthrough, GPIO test, XR871 log /
  * MCU event forwarding, XR871 application update. Protocol: see
  * xr871fw/core/bridge_core.h and fw_update.h; everything here is only
  * sent to the bridge firmware (it answered our 0xf1 marker).
@@ -802,6 +802,91 @@ fail:
 	return 1;
 }
 
+/* ---- wake history ----------------------------------------------------- */
+
+static int cmd_wakes(void)
+{
+	const uint8_t *q = rep.p + 4;
+	unsigned n, k;
+	time_t now = time(NULL);
+
+	if (need_bridge())
+		return 1;
+	if (request(0xd6, 0, NULL, 0, EXT_TIMEOUT_MS) || rep.plen < 4) {
+		out("no wake history reply from the XR871 (firmware older than ap31?)");
+		return 1;
+	}
+	n = rep.param;
+	if (4 + 12 * n > rep.plen)
+		n = (rep.plen - 4) / 12;
+	out("wakes since XR871 boot: %lu (newest first, last %u)",
+	    (unsigned long)rd32(rep.p), n);
+	for (k = 0; k < n; k++, q += 12) {
+		uint32_t age = rd32(q) / 1000;
+		unsigned r = q[4] | q[5] << 8, port = q[6] | q[7] << 8;
+		const char *wn = wake_name(r);
+		time_t t = now - age;
+		struct tm tm;
+		char ts[24] = "?";
+
+		if (localtime_r(&t, &tm))
+			strftime(ts, sizeof(ts), "%m-%d %H:%M:%S", &tm);
+		if (port)
+			out("#%-3lu %s  -%6lus  %-6s (0x%03x)  port %u from %u.%u.%u.%u",
+			    (unsigned long)rd32(rep.p) - k, ts, (unsigned long)age,
+			    wn ? wn : "?", r, port, q[8], q[9], q[10], q[11]);
+		else
+			out("#%-3lu %s  -%6lus  %-6s (0x%03x)",
+			    (unsigned long)rd32(rep.p) - k, ts, (unsigned long)age,
+			    wn ? wn : "?", r);
+	}
+	return 0;
+}
+
+/* ---- power log --------------------------------------------------------- */
+
+static int cmd_powerlog(void)
+{
+	static const char *const tn[] = { "?", "boot", "low", "SHUTDOWN", "usb" };
+	/* boot record byte 16 (ap33): why the XR871 booted */
+	static const char *const rn[] = { "?", "power on", "reset (watchdog/pin)",
+					  "reset during boot", "reboot" };
+	const uint8_t *r = rep.p;
+	unsigned n, k;
+
+	if (need_bridge())
+		return 1;
+	if (request(0xd7, 0, NULL, 0, EXT_TIMEOUT_MS)) {
+		out("no power log reply from the XR871 (firmware older than ap32?)");
+		return 1;
+	}
+	n = rep.param;
+	if (32 * n > rep.plen)
+		n = rep.plen / 32;
+	out("power log in XR871 flash, survives power cuts (newest first, %u):", n);
+	for (k = 0; k < n; k++, r += 32) {
+		unsigned t = r[8], soc = r[9], mv = r[10] | r[11] << 8;
+		char b[24], x[64];
+
+		if (soc == 0xff)
+			snprintf(b, sizeof(b), "?");
+		else
+			snprintf(b, sizeof(b), "%u %%, %u mV", soc, mv);
+		if (t == 1)	/* boot: wakes/sleeps are 0, bytes 16..19 = reset cause */
+			snprintf(x, sizeof(x), "cause %s%s%.0u%s boot %u",
+				 r[16] < 5 ? rn[r[16]] : "?", r[17] ? ", fault exc " : "",
+				 r[17], r[17] ? "," : "", r[18] | r[19] << 8);
+		else
+			snprintf(x, sizeof(x), "wakes %lu sleeps %lu",
+				 (unsigned long)rd32(r + 16), (unsigned long)rd32(r + 20));
+		out("#%-5lu %-8s up %7lu s  battery %-15s usb %-3s low %u  %s  last wake 0x%03x",
+		    (unsigned long)rd32(r + 4), t < 5 ? tn[t] : "?", (unsigned long)rd32(r + 12), b,
+		    r[24] == 0xff ? "?" : r[24] ? "yes" : "no", r[25] == 0xff ? 99 : r[25],
+		    x, r[28] | r[29] << 8);
+	}
+	return 0;
+}
+
 /* returns -1 if c is not an extension command, else the exit code (after
  * answering the caller) */
 static int ext_command(char *c)
@@ -810,6 +895,10 @@ static int ext_command(char *c)
 
 	if (!strcmp(c, "status"))
 		rc = cmd_status();
+	else if (!strcmp(c, "wakes"))
+		rc = cmd_wakes();
+	else if (!strcmp(c, "powerlog"))
+		rc = cmd_powerlog();
 	else if (!strncmp(c, "mcu ", 4))
 		rc = cmd_mcu(c + 4);
 	else if (!strncmp(c, "gpio ", 5))
@@ -821,4 +910,216 @@ static int ext_command(char *c)
 	out_end(rc);
 	cli_len = 0;
 	return rc;
+}
+
+/* ---- debug channel over the UART link (XR871 service console) ----------
+ *
+ * Opt-in: requests are refused unless DBG_ENABLE exists (a root shell for
+ * whoever reaches the XR871 debug pads otherwise), e.g.
+ *   touch /etc/xr871d.debug        (persists in the overlay)
+ * Idle unless the XR871 asks: no cost at boot. The XR871
+ * service console (debug pads TX/RX) sends 0xdd requests; output comes back
+ * as 0xde frames, which the XR871 prints on its console. Works without the
+ * SPI/WiFi link (only the UART that also carries the heartbeat).
+ *   0xdd param 1: run payload with /bin/sh -c (one at a time, 30 s, 32 KiB)
+ *   0xdd param 2: kernel log forwarding off
+ *   0xdd param 3: forward new kernel messages of level <= 4 (warning)
+ *   0xdd param 4: forward the whole kernel log from boot, then all new lines
+ *   0xdd param 5: abort the running command
+ *   0xde param: bits 0-13 sequence, 0x4000 = kernel log line,
+ *               0x8000 = last chunk of a command (payload "exit N")
+ */
+#define DBG_CHUNK	200
+#define DBG_MAX_OUT	32768
+#define DBG_MAX_MS	30000
+#define DBG_ENABLE	"/etc/xr871d.debug"
+
+static int dbg_fd = -1, kmsg_fd = -1, kmsg_level = 4;
+static pid_t dbg_pid = -1;
+static unsigned dbg_seq, dbg_out_bytes;
+static long long dbg_deadline;
+
+static void dbg_send(uint16_t flags, const void *p, size_t n)
+{
+	send_frame(0xde, (dbg_seq++ & 0x3fff) | flags, p, n);
+}
+
+static void dbg_finish(int killed)
+{
+	char b[48];
+	int st = 0, n;
+
+	if (dbg_fd >= 0) {
+		close(dbg_fd);
+		dbg_fd = -1;
+	}
+	if (dbg_pid > 0) {
+		/*
+		 * The output pipe closed: a shell exits right after, but a
+		 * command can keep running with its output elsewhere ("sleep
+		 * 100 >/dev/null"). Never block the heartbeat for it: give it
+		 * 200 ms, then end its process group.
+		 */
+		if (!killed) {
+			int i;
+
+			for (i = 0; i < 20 && waitpid(dbg_pid, &st, WNOHANG) == 0; i++)
+				usleep(10000);
+			if (i == 20)
+				killed = 1;
+			else
+				dbg_pid = -dbg_pid;	/* reaped */
+		}
+		if (dbg_pid > 0) {
+			kill(-dbg_pid, SIGKILL);
+			waitpid(dbg_pid, &st, 0);
+		}
+		dbg_pid = -1;
+	}
+	n = snprintf(b, sizeof(b), killed ? "exit killed" : "exit %d",
+		     WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st));
+	dbg_send(0x8000, b, n);
+}
+
+static void dbg_exec(const char *cmd, size_t len)
+{
+	char c[MAX_RX_PAYLOAD + 1];
+	int pfd[2];
+
+	if (dbg_pid > 0) {
+		dbg_send(0x8000, "exit busy", 9);
+		return;
+	}
+	if (len > MAX_RX_PAYLOAD)
+		len = MAX_RX_PAYLOAD;
+	memcpy(c, cmd, len);
+	c[len] = 0;
+	if (pipe(pfd) < 0) {
+		dbg_send(0x8000, "exit pipe", 9);
+		return;
+	}
+	logk("debug channel: running a console command");
+	dbg_pid = fork();
+	if (dbg_pid == 0) {
+		int nul = open("/dev/null", O_RDONLY);
+
+		setsid();
+		if (nul >= 0)
+			dup2(nul, 0);
+		dup2(pfd[1], 1);
+		dup2(pfd[1], 2);
+		close(pfd[0]);
+		close(pfd[1]);
+		execl("/bin/sh", "sh", "-c", c, (char *)NULL);
+		_exit(127);
+	}
+	close(pfd[1]);
+	if (dbg_pid < 0) {
+		close(pfd[0]);
+		dbg_send(0x8000, "exit fork", 9);
+		return;
+	}
+	dbg_fd = pfd[0];
+	fcntl(dbg_fd, F_SETFL, O_NONBLOCK);
+	dbg_out_bytes = 0;
+	dbg_deadline = now_ms() + DBG_MAX_MS;
+}
+
+static void dbg_kmsg(int mode)
+{
+	if (kmsg_fd >= 0) {
+		close(kmsg_fd);
+		kmsg_fd = -1;
+	}
+	if (mode == 2)
+		return;
+	kmsg_fd = open("/dev/kmsg", O_RDONLY | O_NONBLOCK);
+	if (kmsg_fd < 0)
+		return;
+	kmsg_level = mode == 4 ? 7 : 4;
+	if (mode == 3)
+		lseek(kmsg_fd, 0, SEEK_END);	/* only what comes from now on */
+}
+
+static void dbg_request(uint16_t param, const uint8_t *p, uint16_t plen)
+{
+	if (access(DBG_ENABLE, F_OK) != 0) {
+		static const char off[] = "exit disabled (no " DBG_ENABLE ")";
+
+		logk("debug channel: request refused (no " DBG_ENABLE ")");
+		if (param == 1)
+			dbg_send(0x8000, off, sizeof(off) - 1);
+		return;
+	}
+	switch (param) {
+	case 1: dbg_exec((const char *)p, plen); break;
+	case 2: case 3: case 4: dbg_kmsg(param); break;
+	case 5: if (dbg_pid > 0) dbg_finish(1); break;
+	}
+}
+
+static void dbg_fds(fd_set *rf, int *maxfd)
+{
+	if (dbg_fd >= 0) {
+		FD_SET(dbg_fd, rf);
+		if (dbg_fd > *maxfd)
+			*maxfd = dbg_fd;
+	}
+	if (kmsg_fd >= 0) {
+		FD_SET(kmsg_fd, rf);
+		if (kmsg_fd > *maxfd)
+			*maxfd = kmsg_fd;
+	}
+}
+
+static void dbg_poll(fd_set *rf)
+{
+	char b[1024];
+	ssize_t n;
+	int i;
+
+	if (dbg_fd >= 0 && FD_ISSET(dbg_fd, rf)) {
+		/* a few chunks per round: the heartbeat must not starve */
+		for (i = 0; i < 4; i++) {
+			n = read(dbg_fd, b, DBG_CHUNK);
+			if (n > 0) {
+				dbg_out_bytes += n;
+				dbg_send(0, b, n);
+				if (dbg_out_bytes > DBG_MAX_OUT) {
+					dbg_finish(1);
+					break;
+				}
+			} else {
+				if (n == 0 || errno != EAGAIN)
+					dbg_finish(0);
+				break;
+			}
+		}
+	}
+	if (dbg_pid > 0 && now_ms() > dbg_deadline)
+		dbg_finish(1);
+	if (kmsg_fd >= 0 && FD_ISSET(kmsg_fd, rf)) {
+		for (i = 0; i < 8; i++) {
+			char *msg;
+			int lvl;
+
+			n = read(kmsg_fd, b, sizeof(b) - 1);
+			if (n <= 0) {
+				if (n < 0 && errno == EPIPE)
+					continue;	/* overwritten records */
+				break;
+			}
+			b[n] = 0;
+			lvl = atoi(b) & 7;
+			msg = strchr(b, ';');
+			if (!msg || lvl > kmsg_level)
+				continue;
+			msg++;
+			n = strcspn(msg, "\n");
+			if (n > DBG_CHUNK)
+				n = DBG_CHUNK;
+			if (n > 0 && !has_secret_word(msg))
+				dbg_send(0x4000, msg, n);
+		}
+	}
 }

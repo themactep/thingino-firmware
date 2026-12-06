@@ -80,6 +80,7 @@
  * verified from a flash dump without a serial console.
  */
 
+#include <dirent.h>
 #include <errno.h>
 #include <stddef.h>
 #include <fcntl.h>
@@ -100,7 +101,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define VERSION "0.7"
+#define VERSION "0.9"
 #define WIFI_OP_FILE "/run/xr871d.wifiop"
 #define WIFI_MODE_FILE "/run/xr871d.wifimode"
 #define SCAN_FILE "/run/xr871d.scan"
@@ -129,6 +130,8 @@ static volatile sig_atomic_t stop;
 static unsigned long n_tx_hb, n_rx, n_rx_bad;
 static long first_reply_ms = -1;
 static int clock_set;
+static long next_time_sync;	/* next T30_TIME to the XR871 */
+
 static int boot_logged;
 static int ctl = -1;
 static int bridge_fw;		/* XR871 runs the ABUS bridge firmware */
@@ -186,6 +189,7 @@ static void write_str(const char *path, const char *s);
 static void probe_ready(void);
 static uint32_t wake_reason;
 static int wake_pending_write;
+static int pir_wake_pending;
 static long next_hb;		/* next heartbeat due (also kept during long commands) */
 static const char *xlog_file;	/* -l: XR871 log lines to a file instead of syslog */
 static void handle_ext(uint8_t cmd, uint16_t param, const uint8_t *p, uint16_t plen);
@@ -341,6 +345,37 @@ static void set_clock_ms(const uint8_t *p)
 	}
 }
 
+#define T30_TIME 0xdf
+
+/*
+ * After an NTP sync (/run/sync_success, from Thingino's ntpd callback) the
+ * XR871 gets our time: it counts on while we sleep and hands it back at the
+ * next power-on (XR_TIME), so the first picture has the right time. Every
+ * 10 minutes, and before a sleep. A bridge firmware before ap36 ignores it.
+ */
+static void send_time(long now)
+{
+	struct timeval tv;
+	struct stat st;
+	uint64_t ms;
+	uint8_t p[8];
+	int i;
+
+	if (!bridge_fw || stat("/run/sync_success", &st) != 0 || gettimeofday(&tv, NULL))
+		return;
+	ms = (uint64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+	if (ms < 1609459200000ULL)	/* before 2021: not a real time */
+		return;
+	for (i = 0; i < 8; i++)
+		p[i] = (uint8_t)(ms >> (8 * i));
+	send_frame(T30_TIME, 0, p, 8);
+	next_time_sync = now + 600000;
+}
+
+static void dbg_request(uint16_t param, const uint8_t *p, uint16_t plen);
+static void dbg_fds(fd_set *rf, int *maxfd);
+static void dbg_poll(fd_set *rf);
+
 static void handle_frame(const uint8_t *b, int len)
 {
 	uint8_t cmd = b[6];
@@ -372,8 +407,10 @@ static void handle_frame(const uint8_t *b, int len)
 			wake_reason = b[12] | b[13] << 8 | b[14] << 16 | (uint32_t)b[15] << 24;
 			wake_pending_write = 1;
 			logk("wake source 0x%08x", (unsigned)wake_reason);
+			/* started from the fast boot initramfs the hook is not
+			 * there yet (S00fastroot binds /usr later): run it then */
 			if (wake_reason == 0x101)
-				run_pir_hook("wake");
+				pir_wake_pending = 1;
 		}
 		send_version();
 		break;
@@ -394,7 +431,7 @@ static void handle_frame(const uint8_t *b, int len)
 			ext_enable();
 		}
 		break;
-	case 0xd0: case 0xd1: case 0xd2: case 0xd3: case 0xd4:
+	case 0xd0: case 0xd1: case 0xd2: case 0xd3: case 0xd4: case 0xd6: case 0xd7:
 	case 0xd8: case 0xd9: case 0xda: case 0xdb: case 0xdc:
 		/* extension replies / events: never echoed back */
 		handle_ext(cmd, param, len > HDR_LEN ? b + HDR_LEN : b, len > HDR_LEN ? plen : 0);
@@ -446,6 +483,9 @@ static void handle_frame(const uint8_t *b, int len)
 		logk("XR871: power off in %u ms", param);
 		break;
 	case 0xd5:	/* LED request accepted (param = LED bits): nothing to do */
+		break;
+	case 0xdd:	/* debug channel request from the XR871 console */
+		dbg_request(param, len > HDR_LEN ? b + HDR_LEN : b, len > HDR_LEN ? plen : 0);
 		break;
 	case 0xa4:	/* firmware push to the T30: never accepted here */
 		logk("ignoring XR871 firmware update request");
@@ -547,14 +587,19 @@ static const char *wake_name(uint32_t r)
 	}
 }
 
-/* /run is a tmpfs mounted by "mount -a" after we start: wait for it */
+/*
+ * /run is a tmpfs mounted by "mount -a" after we start: wait for it. Started
+ * from the fast boot initramfs (/run/fastboot) its /run is usable at once and
+ * S00fastroot copies the file to the real /run later.
+ */
 static void write_wake(void)
 {
 	struct stat st;
 	const char *n;
 	FILE *f;
 
-	if (!wake_pending_write || stat("/run/lock", &st) != 0)
+	if (!wake_pending_write ||
+	    (stat("/run/lock", &st) != 0 && stat("/run/fastboot", &st) != 0))
 		return;
 	f = fopen("/run/xr871d.wake", "w");
 	if (!f)
@@ -717,6 +762,7 @@ static void ctl_input(void)
 	if (!strncmp(c, "sleep", 5)) {
 		secs = strtoul(c + 5, NULL, 0);
 		logk("sleep requested (wake timer %lu s)", secs);
+		send_time(now_ms());
 		sync();
 		p[0] = secs; p[1] = secs >> 8; p[2] = secs >> 16; p[3] = secs >> 24;
 		send_frame(0x83, 0, p, 4);
@@ -740,7 +786,7 @@ static void ctl_input(void)
 		send_frame(0x83, 1, NULL, 0);
 	} else {
 		logk("unknown control command '%s'", c);
-		out("unknown command '%s' (status, mcu, gpio, fwupdate, sleep, stay, wifi, probe, ap, sta, scan, led)", c);
+		out("unknown command '%s' (status, mcu, gpio, fwupdate, sleep, stay, wifi, probe, ap, sta, scan, led, wakes, powerlog)", c);
 		rc = 2;
 	}
 	if (!rc)
@@ -1078,10 +1124,45 @@ static void usage(void)
 		"  -b  run in background\n  -v  verbose\n"
 		"  -l  write XR871 log lines to <file> instead of syslog\n"
 		"  -c  send a command to the running daemon:\n"
-		"      status | mcu <cmd> <val> [force] | gpio <PAn> <0|1|in|blink|off> [s]\n"
+		"      status | wakes | powerlog | mcu <cmd> <val> [force] | gpio <PAn> <0|1|in|blink|off> [s]\n"
 		"      gpio scan [s] PAn [PAn ...] | fwupdate <file> [--commit] [--reboot]\n"
 		"      [--force-stage] | fwupdate --info|--abort|--commit\n"
 		"      sleep [s] | stay | wifi | probe | ap <ssid> [psk] | sta | scan\n");
+}
+
+/*
+ * 1 when another process with this name runs already: the fast boot
+ * initramfs, inittab and F00xr871d can each start us; only one may use the
+ * link.
+ */
+static int already_running(const char *name)
+{
+	char p[64], comm[32];
+	struct dirent *de;
+	DIR *d = opendir("/proc");
+	pid_t self = getpid();
+	int found = 0;
+
+	if (!d)
+		return 0;
+	while (!found && (de = readdir(d))) {
+		FILE *f;
+		pid_t pid = (pid_t)atoi(de->d_name);
+
+		if (pid <= 0 || pid == self)
+			continue;
+		snprintf(p, sizeof(p), "/proc/%d/comm", (int)pid);
+		f = fopen(p, "r");
+		if (!f)
+			continue;
+		if (fgets(comm, sizeof(comm), f)) {
+			comm[strcspn(comm, "\n")] = 0;
+			found = !strcmp(comm, name);
+		}
+		fclose(f);
+	}
+	closedir(d);
+	return found;
 }
 
 int main(int argc, char **argv)
@@ -1093,7 +1174,20 @@ int main(int argc, char **argv)
 
 	while ((c = getopt(argc, argv, "bvd:c:l:h")) != -1) {
 		switch (c) {
-		case 'c': return ctl_client(optarg);
+		case 'c': {
+			/* "-c sleep 20" as well as "-c 'sleep 20'": the words
+			 * after the command belong to it */
+			static char cmd[256];
+			int i;
+
+			snprintf(cmd, sizeof(cmd), "%s", optarg);
+			for (i = optind; i < argc; i++) {
+				size_t l = strlen(cmd);
+
+				snprintf(cmd + l, sizeof(cmd) - l, " %s", argv[i]);
+			}
+			return ctl_client(cmd);
+		}
 		case 'b': bg = 1; break;
 		case 'v': verbose = 1; break;
 		case 'd': dev = optarg; break;
@@ -1102,6 +1196,10 @@ int main(int argc, char **argv)
 		}
 	}
 
+	if (already_running("xr871d")) {
+		fprintf(stderr, "xr871d: already running\n");
+		return 0;
+	}
 	if (bg) {
 		pid_t p = fork();
 		if (p < 0)
@@ -1143,7 +1241,7 @@ int main(int argc, char **argv)
 		long now = now_ms();
 		long wait = next_hb - now;
 		uint8_t in[256];
-		int r;
+		int r, maxfd;
 
 		if (first_reply_ms < 0 && next_hello - now < wait)
 			wait = next_hello - now;
@@ -1156,11 +1254,16 @@ int main(int argc, char **argv)
 
 		FD_ZERO(&rf);
 		FD_SET(fd, &rf);
-		if (ctl >= 0)
+		maxfd = fd;
+		if (ctl >= 0) {
 			FD_SET(ctl, &rf);
+			if (ctl > maxfd)
+				maxfd = ctl;
+		}
+		dbg_fds(&rf, &maxfd);
 		tv.tv_sec = wait / 1000;
 		tv.tv_usec = (wait % 1000) * 1000;
-		r = select((ctl > fd ? ctl : fd) + 1, &rf, NULL, NULL, &tv);
+		r = select(maxfd + 1, &rf, NULL, NULL, &tv);
 		if (r > 0 && FD_ISSET(fd, &rf)) {
 			ssize_t n = read(fd, in, sizeof(in));
 			if (n > 0) {
@@ -1172,6 +1275,8 @@ int main(int argc, char **argv)
 		}
 		if (r > 0 && ctl >= 0 && FD_ISSET(ctl, &rf))
 			ctl_input();
+		if (r > 0)
+			dbg_poll(&rf);
 
 		if (want_power >= 0) {
 			logk("requesting power state %d", (int)want_power);
@@ -1187,6 +1292,14 @@ int main(int argc, char **argv)
 		}
 		boot_record();
 		write_wake();
+		if (now >= next_time_sync)
+			send_time(now);
+		/* /run/lock: S00fastroot binds /run last, after /usr, /bin, /lib */
+		if (pir_wake_pending && stat("/run/lock", &st_dummy) == 0 &&
+		    access(PIR_HOOK, X_OK) == 0) {
+			pir_wake_pending = 0;
+			run_pir_hook("wake");
+		}
 		{
 			static long long next_standby;
 
