@@ -69,6 +69,7 @@
 		interrupts = <0x00 0x60 0x04>;
 		cache-unified;
 		arm,shared-override;
+		arm,prefetch-offset = <0x04>;
 		cache-level = <0x02>;
 		arm,data-latency = <0x02 0x02 0x02>;
 		arm,tag-latency = <0x02 0x02 0x02>;
