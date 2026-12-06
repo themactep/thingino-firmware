@@ -1,0 +1,14 @@
+#!/bin/sh
+# udhcpc hook: save the WiFi lease for wakenotify (only on change)
+[ "$interface" = "@IFACE@" ] || exit 0
+case "$1" in
+	bound | renew) ;;
+	*) exit 0 ;;
+esac
+F=/etc/wakenotify.lease
+new="ip=$ip
+mask=$subnet
+router=${router%% *}
+dns=${dns%% *}"
+[ "$(cat "$F" 2>/dev/null)" = "$new" ] && exit 0
+printf '%s\n' "$new" >"$F.tmp" && mv "$F.tmp" "$F"

@@ -1,0 +1,33 @@
+From: Lu-Fi <1177251+Lu-Fi@users.noreply.github.com>
+Subject: [PATCH] listen: SO_REUSEPORT on the listening sockets
+
+Lets the wake-notify webhold listener hold the first connections after a
+fast boot wake and hand them over once uhttpd listens, without a window in
+which the port is closed. Only built with -DUHTTPD_REUSEPORT (Thingino sets
+it with BR2_PACKAGE_WAKE_NOTIFY_WEB_HOLD); other builds keep the exclusive
+bind.
+
+Signed-off-by: Lu-Fi <1177251+Lu-Fi@users.noreply.github.com>
+---
+--- a/listen.c
++++ b/listen.c
+@@ -162,6 +162,19 @@
+ 			goto error;
+ 		}
+ 
++		/*
++		 * Share the port with a listener that holds the first
++		 * connections of a fast boot wake (wake-notify webhold): it
++		 * sees this socket listen, hands its queue over and closes.
++		 * Best effort: without SO_REUSEPORT the bind stays exclusive.
++		 * Only with UHTTPD_REUSEPORT: other builds keep the bind
++		 * exclusive, so a second instance fails instead of sharing.
++		 */
++#if defined(SO_REUSEPORT) && defined(UHTTPD_REUSEPORT)
++		if (setsockopt(sock, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof(yes)))
++			perror("setsockopt(SO_REUSEPORT)");
++#endif
++
+ 		/* required to get parallel v4 + v6 working */
+ 		if (p->ai_family == AF_INET6 &&
+ 		    setsockopt(sock, IPPROTO_IPV6, IPV6_V6ONLY, &yes, sizeof(yes)) < 0) {

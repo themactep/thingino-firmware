@@ -1,0 +1,37 @@
+#!/bin/sh
+# Files wakenotify reads from the fast boot snapshot: the MQTT part of
+# send2.json and, for a static address, the lease. Written only on change.
+
+IFACE=@IFACE@
+
+put() {
+	[ "$(cat "$1" 2>/dev/null)" = "$2" ] && return 0
+	if [ -n "$2" ]; then
+		printf '%s\n' "$2" >"$1.tmp" && mv "$1.tmp" "$1"
+	else
+		rm -f "$1"
+	fi
+}
+
+case "$1" in
+	start)
+		m=$(jct /etc/send2.json get mqtt 2>/dev/null)
+		case "$m" in
+			"{"*) put /etc/wakenotify.json "{\"mqtt\": $m}" ;;
+			*) put /etc/wakenotify.json "" ;;
+		esac
+		f=/etc/network/interfaces.d/$IFACE
+		if grep -qs "inet static" "$f"; then
+			put /etc/wakenotify.lease "$(awk '$1 == "address" { print "ip=" $2 }
+				$1 == "netmask" { print "mask=" $2 }
+				$1 == "gateway" { print "router=" $2 }' "$f")
+static=1"
+		fi
+		;;
+	stop | restart | reload) ;;
+	*)
+		echo "Usage: $0 {start}"
+		exit 1
+		;;
+esac
+exit 0
