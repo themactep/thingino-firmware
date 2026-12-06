@@ -115,6 +115,15 @@ scan_pins() {
 	if [ -f "$config_file" ]; then
 		exclude="$exclude $(awk -F= '/^gpio_/ { gsub("[diouDIOU]","") ; print $2 }' "$config_file" | tr -d '"' | sort -g | uniq | xargs)"
 	fi
+	# Never drive a pin that is already an output (would disable the IR-cut,
+	# LEDs, power enables) or that the kernel owns (export fails with EBUSY).
+	exclude="$exclude $(list_pins | awk '
+		/^[[:space:]]*gpio-[0-9]+/ {
+			n = $1
+			sub(/^gpio-/, "", n)
+			if ($0 ~ /[[:space:]]out[[:space:]]/ || $0 !~ /\(sysfs[[:space:]]*\)/)
+				print n
+		}' | sort -g | uniq | xargs)"
 	[ "$#" -gt 0 ] && exclude="$exclude $*"
 
 	echo "Excluded pins: $exclude"
@@ -125,7 +134,7 @@ scan_pins() {
 		esac
 		echo -n " $i"
 		pin=$i
-		set_direction "in"
+		set_direction "in" 2>/dev/null
 	done
 	echo
 	list_pins >/tmp/gpio.old
