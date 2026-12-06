@@ -47,9 +47,18 @@ sleep_interval() {
 	sleep 1
 }
 
+# rmd keeps /var/run/rss/rmd.pid while it runs. With motion disabled rmd exits
+# at start, so this check runs every 2 s for as long as the camera is up:
+# reading the pid file is cheap, pidof walks every /proc entry.
+rmd_running() {
+	pid=
+	{ read -r pid </var/run/rss/rmd.pid; } 2>/dev/null
+	[ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
 last=idle
 while true; do
-	if ! pidof rmd >/dev/null 2>&1; then
+	if ! rmd_running; then
 		if [ "$last" = "active" ]; then
 			[ -x "$HOOK" ] && "$HOOK" stop
 			last=idle
