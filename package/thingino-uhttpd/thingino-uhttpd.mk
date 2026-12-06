@@ -57,6 +57,11 @@ else
 THINGINO_UHTTPD_CONF_OPTS += -DLUA_SUPPORT=OFF
 endif
 
+# wake-notify webhold shares ports 80/443 with uhttpd (patch 0010)
+ifeq ($(BR2_PACKAGE_WAKE_NOTIFY_WEB_HOLD),y)
+THINGINO_UHTTPD_CONF_OPTS += -DCMAKE_C_FLAGS="$(TARGET_CFLAGS) -DUHTTPD_REUSEPORT"
+endif
+
 # Thingino-specific configuration
 THINGINO_UHTTPD_CONF_OPTS += \
 	-DCMAKE_BUILD_TYPE=Release \
