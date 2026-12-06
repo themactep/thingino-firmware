@@ -29,6 +29,26 @@
     },
     {
       "section": "ddStreamer",
+      "position": "prepend",
+      "items": [
+        {
+          "label": "Live View (MJPEG)",
+          "href": "/preview-mjpeg.html"
+        }
+      ]
+    },
+    {
+      "section": "ddStreamer",
+      "position": "after:Live View (MJPEG)",
+      "items": [
+        {
+          "label": "Live View (fMP4)",
+          "href": "/preview-fmp4.html"
+        }
+      ]
+    },
+    {
+      "section": "ddStreamer",
       "position": "append",
       "items": [
         {
@@ -111,6 +131,7 @@
     "/x/json-imaging.cgi",
     "/x/json-osd-sei.cgi",
     "/x/json-config-rtsp.cgi",
+    "/x/json-prudynt-proxy.cgi",
     "/x/tool-record.cgi",
     "/x/ch0.jpg",
     "/x/ch1.jpg",
@@ -118,12 +139,15 @@
     "/x/dl1.jpg",
     "/x/ch0.mjpg",
     "/x/ch1.mjpg",
+    "/x/fmp4.cgi",
     "/x/video.mjpg",
     "/x/events.cgi",
     "/x/preview.cgi",
     "/x/tool-timelapse.cgi"
   ],
   "pages": [
+    "/preview-fmp4.html",
+    "/preview-mjpeg.html",
     "/streamer-main.html",
     "/streamer-substream.html",
     "/streamer-image.html",
