@@ -30,7 +30,9 @@ is_alive() {
 }
 
 start_daemon() {
-	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON"
+	# Run from /tmp so libimp debug dumps (e.g. Encoder0_0000.*.hex)
+	# do not fill the small JFFS2 /overlay partition.
+	(cd /tmp && start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON")
 }
 
 stop_daemon() {
