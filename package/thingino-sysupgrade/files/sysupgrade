@@ -912,9 +912,13 @@ find_backup_offset() {
 # cfg-backup is installed by this package (scripts/cfg-backup.sh).
 create_config_backup() {
 	[ "$do_backup" = "true" ] || return 0
+	if [ -z "${CFG_BACKUP_MTD:-}" ] && [ -z "$(get_mtd_dev backup)" ]; then
+		echo_c 160 "Warning: no backup partition on this board, config is not saved (non-fatal)"
+		return 0
+	fi
 	echo_c 112 "\nCreating config backup before upgrade"
 	if cfg-backup write 2>/dev/null; then
-		echo "Config backup written to /dev/$(get_mtd_dev backup)"
+		echo "Config backup written to ${CFG_BACKUP_MTD:-/dev/$(get_mtd_dev backup)}"
 	else
 		echo_c 160 "Warning: cfg-backup failed (non-fatal)"
 	fi
