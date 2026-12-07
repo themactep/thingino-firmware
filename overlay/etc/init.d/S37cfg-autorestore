@@ -12,9 +12,10 @@ if output=$(cfg-backup restore 2>&1); then
 	exit 0
 fi
 
-# Erased backup partition on a fresh install: remove quietly.
-# Any other failure is reported and retried on the next boot.
+# Erased backup partition on a fresh install, or a board without one:
+# remove quietly. Any other failure is reported and retried on the next
+# boot.
 case "$output" in
-	*"no valid backup"*) rm -- "$0" ;;
+	*"no valid backup"* | *"no backup MTD partition"*) rm -- "$0" ;;
 	*) echo "cfg-autorestore: $output" >&2 ;;
 esac
