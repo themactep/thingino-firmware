@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: runixer <runixer@yandex.ru>
+Date: Sun, 6 Dec 2026 13:30:00 +0300
+Subject: [PATCH] mtd: jz_sfc_nand: markbad erases the bad block, not block 0
+
+jz_sfcnand_block_markbad() erases the block before marking it, but
+passed the byte offset to jz_sfc_nand_erase_blk(), which takes a page
+address. With 2 KiB pages and 128 KiB blocks a block-aligned byte
+offset has its low 17 bits clear; the chip uses the low 16 bits of the
+row address (W25N01GV: 65536 pages), so every markbad erased block 0,
+which holds the bootloader on NAND boards. UBI calls markbad when a
+PEB fails, so a single worn block could brick the camera. On the
+two-die W25M02GV (device id 0xAB) any offset above 65535 also made
+winbond_write_enable() select die 1, and winbond_block_erase()
+subtracted 65536 from the "page address": block 0 of die 1 was erased
+instead.
+
+Convert the offset to a page address and take flash->lock as the other
+erase path (jz_sfcnand_erase) does. Reject an offset that is not
+block-aligned with -EINVAL, as jz_sfcnand_erase() does, instead of
+erasing the block that contains it. The mtd layer and UBI pass aligned
+offsets, so this does not fire today.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: runixer <runixer@yandex.ru>
+---
+--- a/drivers/mtd/devices/jz_sfc_nand.c
++++ b/drivers/mtd/devices/jz_sfc_nand.c
+@@ -392,8 +392,15 @@ static int jz_sfcnand_block_markbad(struct mtd_info *mtd, loff_t ofs)
+ 	struct sfc_flash *flash;
+ 	flash=to_jz_spi_nand(mtd);
+ 
++	if((uint32_t)ofs % mtd->erasesize) {
++		dev_err(flash->dev, "ERROR:%s line %d markbad addr no align\n", __func__, __LINE__);
++		return -EINVAL;
++	}
+ 
+-	ret = jz_sfc_nand_erase_blk(flash,ofs);
++	/* jz_sfc_nand_erase_blk() takes a page address */
++	mutex_lock(&flash->lock);
++	ret = jz_sfc_nand_erase_blk(flash, (uint32_t)ofs / mtd->writesize);
++	mutex_unlock(&flash->lock);
+ 	if(ret < 0){
+ 		pr_err("ERROR: mark bad block error !!!!!!!!!!!!!!!!!!!!!!!!!!!!! \n");
+ 		return -EIO;
