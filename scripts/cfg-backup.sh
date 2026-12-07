@@ -16,7 +16,7 @@
 
 set -e
 
-MTD=${CFG_BACKUP_MTD:-/dev/mtd2}
+MTD=${CFG_BACKUP_MTD:-}
 HEADER_SIZE=64
 MAX_PAYLOAD=$((65536 - HEADER_SIZE))
 LIST_FILE=/etc/cfg-backup.list
@@ -25,6 +25,15 @@ die() {
 	echo "cfg-backup: $*" >&2
 	exit 1
 }
+
+# Resolve the backup MTD partition by name - partition numbers are not
+# stable across flash layouts (NOR vs NAND). $CFG_BACKUP_MTD overrides.
+if [ -z "$MTD" ]; then
+	_name=$(awk -F: '/"backup"$/{print $1}' /proc/mtd)
+	[ -n "$_name" ] || die "no backup MTD partition on this board"
+	MTD="/dev/$_name"
+fi
+[ -e "$MTD" ] || die "backup MTD partition not found ($MTD)"
 
 # Try to erase the MTD partition. Uses flash_eraseall (whole partition)
 # or flash_erase (count blocks to cover the partition size).
@@ -167,7 +176,7 @@ do_restore() {
 	fi
 
 	if [ -n "$user_member" ]; then
-		tar xOf "$payload" "$user_member" >"$tmpd/thingino.user.backup.json" ||
+		tar xOf "$tmpd/payload" "$user_member" >"$tmpd/thingino.user.backup.json" ||
 			die "cannot extract thingino.user.json"
 		merge_user_delta "$tmpd/thingino.user.backup.json" ||
 			die "cannot merge thingino.user.json"

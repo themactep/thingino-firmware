@@ -967,11 +967,15 @@ fi # end of [ -z "$mtd_dev" ] guard
 
 # --- config backup ---
 if [ "$do_backup" = "true" ]; then
-	echo_c 112 "\nCreating config backup before upgrade"
-	if cfg-backup write 2>/dev/null; then
-		echo "Config backup written to /dev/mtd2"
+	if [ -z "${CFG_BACKUP_MTD:-}" ] && [ -z "$(get_mtd_dev backup)" ]; then
+		echo_c 160 "Warning: no backup partition on this board, config is not saved (non-fatal)"
 	else
-		echo_c 160 "Warning: cfg-backup failed (non-fatal)"
+		echo_c 112 "\nCreating config backup before upgrade"
+		if cfg-backup write 2>/dev/null; then
+			echo "Config backup written to ${CFG_BACKUP_MTD:-/dev/$(get_mtd_dev backup)}"
+		else
+			echo_c 160 "Warning: cfg-backup failed (non-fatal)"
+		fi
 	fi
 fi
 # --- end backup ---
