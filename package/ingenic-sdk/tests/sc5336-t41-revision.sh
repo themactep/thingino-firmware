@@ -1,12 +1,17 @@
 #!/bin/sh
 # Host test for the ingenic-sdk patch "sensor-t41-sc5336-deterministic-revision-
-# timing-set" (T41 sc5336 chip-revision timing set). Applies the patch to the
-# pinned upstream sc5336.c, extracts the revision / timing-set / s_stream code
-# and runs it against a scripted i2c bus with a fake clock.
+# timing-set" (T41 sc5336 chip-revision timing set). Applies the patch to every
+# sc5336.c copy it touches in the pinned upstream SDK, extracts the revision /
+# timing-set / s_stream code and runs it against a scripted i2c bus with a fake
+# clock.
 #
-# Run: sh package/ingenic-sdk/tests/sc5336-t41-revision.sh [unpatched sc5336.c]
-# Without an argument the pinned file (INGENIC_SDK_SITE/INGENIC_SDK_VERSION)
-# is downloaded. Exit 0 = PASS.
+# The SDK ships this driver once per kernel tree, so the patch carries one hunk
+# set per copy. All copies must end up with the same code block; the harness
+# then runs on the first one.
+#
+# Run: sh package/ingenic-sdk/tests/sc5336-t41-revision.sh [sdk-root]
+# Without an argument the pinned files (INGENIC_SDK_SITE/INGENIC_SDK_VERSION)
+# are downloaded. Exit 0 = PASS.
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 PKG=$(dirname "$HERE")
@@ -18,8 +23,9 @@ done
 	echo "FAIL: patch not found in $PKG"
 	exit 1
 }
-REL=$(sed -n 's|^--- a/\([^[:space:]]*sc5336\.c\).*|\1|p' "$PATCH" | head -n 1)
-[ -n "$REL" ] || {
+# every sensor source the patch touches, in patch order
+RELS=$(sed -n 's|^--- a/\([^[:space:]]*sc5336\.c\).*|\1|p' "$PATCH")
+[ -n "$RELS" ] || {
 	echo "FAIL: no sc5336.c path in $PATCH"
 	exit 1
 }
@@ -27,29 +33,47 @@ CC=${HOSTCC:-cc}
 D=$(mktemp -d -p "${TMPDIR:-/tmp}")
 trap 'rm -rf "$D"' EXIT
 
-mkdir -p "$D/src/$(dirname "$REL")"
-if [ -n "$1" ]; then
-	cp "$1" "$D/src/$REL" || exit 2
-else
-	VER=$(sed -n 's/^INGENIC_SDK_VERSION *= *//p' "$PKG/ingenic-sdk.mk")
-	REPO=$(sed -n 's|^INGENIC_SDK_SITE *= *https://github.com/||p' "$PKG/ingenic-sdk.mk")
-	URL=https://raw.githubusercontent.com/$REPO/$VER/$REL
-	curl -fsSL -o "$D/src/$REL" "$URL" || {
-		echo "download failed: $URL"
-		exit 2
-	}
-fi
+VER=$(sed -n 's/^INGENIC_SDK_VERSION *= *//p' "$PKG/ingenic-sdk.mk")
+REPO=$(sed -n 's|^INGENIC_SDK_SITE *= *https://github.com/||p' "$PKG/ingenic-sdk.mk")
+for rel in $RELS; do
+	mkdir -p "$D/src/$(dirname "$rel")"
+	if [ -n "$1" ]; then
+		cp "$1/$rel" "$D/src/$rel" || exit 2
+	else
+		URL=https://raw.githubusercontent.com/$REPO/$VER/$rel
+		curl -fsSL -o "$D/src/$rel" "$URL" || {
+			echo "download failed: $URL"
+			exit 2
+		}
+	fi
+done
 (cd "$D/src" && patch -s -p1 <"$PATCH") || {
 	echo "FAIL: patch does not apply"
 	exit 1
 }
 
-SRC=$D/src/$REL
-sed -n '/^static int rev_poll_ms/,/^static int sensor_set_fps/p' "$SRC" | sed '$d' >"$D/fn.c"
-[ -s "$D/fn.c" ] || {
-	echo "FAIL: code block not found"
-	exit 1
-}
+# One block per patched copy; they must be identical, the harness runs on the
+# first (the kernel tree T41 profiles build).
+n=0
+for rel in $RELS; do
+	n=$((n + 1))
+	sed -n '/^static int rev_poll_ms/,/^static int sensor_set_fps/p' "$D/src/$rel" | sed '$d' >"$D/fn.$n.c"
+	[ -s "$D/fn.$n.c" ] || {
+		echo "FAIL: code block not found in $rel"
+		exit 1
+	}
+done
+i=2
+while [ "$i" -le "$n" ]; do
+	if ! cmp -s "$D/fn.1.c" "$D/fn.$i.c"; then
+		echo "FAIL: the copies the patch touches disagree, its hunk sets drifted apart:"
+		diff "$D/fn.1.c" "$D/fn.$i.c" | head -n 20
+		exit 1
+	fi
+	i=$((i + 1))
+done
+[ "$n" -gt 1 ] && echo "$n patched copies carry the same block"
+mv "$D/fn.1.c" "$D/fn.c"
 
 cat >"$D/t.c" <<'C'
 #include <stdio.h>
