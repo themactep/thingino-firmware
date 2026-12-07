@@ -139,6 +139,8 @@ define THINGINO_SYSTEM_INSTALL_TARGET_CMDS
 		if [ "$(BR2_PACKAGE_NOVATEK_UBOOT_BOOT_SD)" = "y" ]; then \
 			$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/novatek/S02growroot \
 				$(TARGET_DIR)/etc/init.d/S02growroot; \
+			$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/novatek/S03nandimport \
+				$(TARGET_DIR)/etc/init.d/S03nandimport; \
 		fi; \
 	fi
 	if [ "$(BR2_PACKAGE_THINGINO_SYSTEM_SIGMASTAR)" = "y" ]; then \

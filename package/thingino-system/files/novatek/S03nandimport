@@ -1,0 +1,41 @@
+#!/bin/sh
+# SD install: on the first boot, take Wi-Fi, SSH and identity settings
+# from the unit's NAND install (its overlay volume, mounted read-only).
+
+DONE=/etc/.nandimport-done
+MNT=/tmp/nand-overlay
+FILES="etc/wpa_supplicant.conf etc/hostname etc/TZ etc/timezone etc/shadow
+	etc/dropbear/dropbear_ed25519_host_key etc/dropbear/dropbear_ed25519_host_key.pub
+	root/.ssh/authorized_keys"
+
+start() {
+	[ -e "$DONE" ] && return 0
+	grep -q "root=/dev/mmcblk0p2" /proc/cmdline || return 0
+	touch "$DONE"
+	[ -e /dev/ubi0 ] || return 0
+	mkdir -p "$MNT"
+	if ! mount -t ubifs -o ro ubi0:overlay "$MNT" 2>/dev/null; then
+		rmdir "$MNT"
+		return 0
+	fi
+
+	echo -c 15 "Importing settings from the NAND install"
+	for f in $FILES; do
+		[ -f "$MNT/$f" ] || continue
+		mkdir -p "/${f%/*}"
+		cp -p "$MNT/$f" "/$f" && echo -c 240 -e "- /$f"
+	done
+	umount "$MNT"
+	rmdir "$MNT"
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop | restart) ;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac
