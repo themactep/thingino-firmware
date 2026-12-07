@@ -258,6 +258,13 @@ define TIMPS_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0644 $(TIMPS_PKGDIR)/files/timps.conf \
 		$(TARGET_DIR)/etc/timps.conf
 
+	# Environment for timpsd (BR2_PACKAGE_TIMPS_ENV), read by S95timps and fastinit
+	rm -f $(TARGET_DIR)/etc/default/timpsd
+	$(if $(call qstrip,$(BR2_PACKAGE_TIMPS_ENV)), \
+		mkdir -p $(TARGET_DIR)/etc/default && \
+		printf '%s\n' $(call qstrip,$(BR2_PACKAGE_TIMPS_ENV)) \
+			>$(TARGET_DIR)/etc/default/timpsd)
+
 	# One template for every board means every other sensor warns once per
 	# start. Buildroot knows the right name - the kernel driver is built from
 	# it. i2c_addr stays unset (auto-detected, 0x37 fallback) except where a sensor's
