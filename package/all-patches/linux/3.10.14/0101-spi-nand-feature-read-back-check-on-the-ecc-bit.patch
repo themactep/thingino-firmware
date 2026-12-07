@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: runixer <runixer@yandex.ru>
+Date: Tue, 8 Dec 2026 08:24:39 +0300
+Subject: [PATCH] mtd: jz_sfc_nand: run the feature read-back check, on the ECC
+ bit only
+
+A stray ';' after the read-back in jz_sfc_nand_dev_init() made the
+'goto exit' unconditional, so the comparison never ran. It compared
+the whole of B0, but BUF (bit 3) and QE (bit 0) are vendor-specific:
+a W25N01GV reads back 0x19 as written, the QEMU model of it 0x11.
+The driver relies on the on-chip ECC, so compare ECC-E (bit 4) only,
+and warn rather than fail the probe: without the flash there is no
+root filesystem.
+
+Signed-off-by: runixer <runixer@yandex.ru>
+---
+ drivers/mtd/devices/jz_sfc_nand.c | 16 ++++++++++------
+ 1 file changed, 10 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/mtd/devices/jz_sfc_nand.c b/drivers/mtd/devices/jz_sfc_nand.c
+index 18eb747..19f998d 100644
+--- a/drivers/mtd/devices/jz_sfc_nand.c
++++ b/drivers/mtd/devices/jz_sfc_nand.c
+@@ -586,13 +586,17 @@ static int32_t jz_sfc_nand_dev_init(struct sfc_flash *flash)
+ 	if((ret = jz_sfc_nand_set_feature(flash, SPINAND_ADDR_FEATURE, feature)))
+ 		goto exit;
+ 
+-	if((ret = jz_sfc_nand_get_feature(flash, SPINAND_ADDR_FEATURE, &status)));
++	if((ret = jz_sfc_nand_get_feature(flash, SPINAND_ADDR_FEATURE, &status)))
+ 		goto exit;
+-	if(status != feature) {
+-		dev_err(flash->dev, "set feature != get feature, set feature failed!\n");
+-		ret = -EIO;
+-		goto exit;
+-	}
++	/*
++	 * The driver relies on the on-chip ECC, so check ECC-E (bit 4).
++	 * BUF (bit 3) and QE (bit 0) are vendor-specific and may read back
++	 * differently, and failing the probe here would leave the camera
++	 * without its root filesystem: warn instead.
++	 */
++	if((status ^ feature) & (1 << 4))
++		dev_warn(flash->dev, "ECC enable did not stick: wrote B0=%02x, read back %02x\n",
++			 feature, status);
+ 	return 0;
+ exit:
+ 	return ret;
