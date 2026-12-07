@@ -196,10 +196,8 @@
 		compatible = "nvt,nvt_mmc";
 		reg = <0xf0420000 0x1000>;
 		interrupts = <0x00 0x1e 0x04>;
-		/* high-speed only: the loader reads the system from this card, and
-		 * after a warm reset a card left at UHS 1.8 V does not answer it */
-		max-frequency = <0x2dc6c00>;
-		voltage-switch = <0x00>;
+		max-frequency = <96000000>;
+		voltage-switch = <0x01>;
 		max-voltage = <0xce4>;
 		bus-width = <0x04>;
 		neg-sample-edge = <0x00>;
