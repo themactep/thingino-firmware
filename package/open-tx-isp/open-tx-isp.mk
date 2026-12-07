@@ -6,8 +6,8 @@
 
 OPEN_TX_ISP_SITE_METHOD = git
 OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
-# Release tag of the Lu-Fi open-stack fork.
-OPEN_TX_ISP_VERSION = v2026.11.07-rc3
+# Lu-Fi open-stack fork, pinned to a commit after v2026.11.07-rc3 (T30 late chn0 start fix #1215).
+OPEN_TX_ISP_VERSION = 6bdd227ac74edf6834c67ebd0966d43ae929a831
 
 # Upstream identifies the project as GPLv3 but does not currently ship a
 # top-level license file for legal-info to collect.

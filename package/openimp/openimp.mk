@@ -6,8 +6,8 @@
 
 OPENIMP_SITE_METHOD = git
 OPENIMP_SITE = https://github.com/Lu-Fi/openimp
-# Release tag of the Lu-Fi open-stack fork.
-OPENIMP_VERSION = v2026.11.07-rc3
+# Lu-Fi open-stack fork, pinned to a commit after v2026.11.07-rc3 (T30 late chn0 start fix #1215).
+OPENIMP_VERSION = 97f0e48c75e804ea3fde975f32494cff44a4f9dd
 
 # Upstream describes OpenIMP as MIT but does not currently ship a top-level
 # license file for legal-info to collect.
