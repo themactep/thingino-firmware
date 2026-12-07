@@ -30,7 +30,9 @@ die() {
 # Resolve the backup MTD partition by name - partition numbers are not
 # stable across flash layouts (NOR vs NAND). $CFG_BACKUP_MTD overrides.
 if [ -z "$MTD" ]; then
-	MTD="/dev/$(awk -F: '/"backup"$/{print $1}' /proc/mtd)"
+	_name=$(awk -F: '/"backup"$/{print $1}' /proc/mtd)
+	[ -n "$_name" ] || die "no backup MTD partition on this board"
+	MTD="/dev/$_name"
 fi
 [ -e "$MTD" ] || die "backup MTD partition not found ($MTD)"
 
