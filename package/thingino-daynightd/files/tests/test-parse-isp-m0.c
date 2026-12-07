@@ -3,7 +3,7 @@
  *
  * Includes the real parser source with the ISP proc paths redirected to a
  * fixture symlink, then verifies parsed fields and the day/night decision
- * signal against three real device dumps:
+ * signal against four real device dumps:
  *
  *   T31 gc2053 — Wyze Cam v3, ISP H20221206a, legacy field set
  *                (archived live capture, same file format daynightd has
@@ -12,12 +12,17 @@
  *                (live capture from ing-noorio-t110-8569, PR #2008)
  *   T20 jxf23  — ISP H201709151519, isp_info field set
  *                (capture from ing-wyze-cam2-e1e2, kept in samples/)
+ *   T23 gc2083 — O-KAM QC3, ISP H20241028a, legacy field set, night mode
+ *                lit by the IR LEDs only (live capture)
  *
  * Both parsers match field keys at the line start, so a longer field name
  * cannot be swallowed by a shorter one ("MAX SENSOR digital gain" vs "SENSOR
  * digital gain"). That class of collision leaves the parsed values intact and
  * shows up only as a per-sample warning, which is why each parser's warning
  * counter is paired with a broken-capture control below.
+ *
+ * The T23 dump also drives the night -> day decision with the optional color
+ * temperature criterion (daynight.ir_color_temp) and its retry pause.
  *
  * It also checks the EVLog2 scale identity that PR review asked to prove:
  * both ISP generations print 65536*log2(integration_lines x total_gain),
@@ -149,6 +154,14 @@ static void write_broken(const char *src, const char *dst) {
     }
 }
 
+/* A switch to day on the color temperature, back to night `lasted` seconds
+ * later. Returns the time of the switch back. */
+static time_t ct_day_for(time_t at, int lasted) {
+    ct_note_switch(MODE_DAY, true, at);
+    ct_note_switch(MODE_NIGHT, false, at + lasted);
+    return at + lasted;
+}
+
 int main(void) {
     sensor_sample_t s;
     int rc;
@@ -243,6 +256,80 @@ int main(void) {
     point_fixture("broken.txt");
     CHECK_INT("t20 broken value -> 1 warning", parse_warnings(parse_isp_info), 1);
     unlink("fixtures/broken.txt");
+
+    /* ---------- T23 gc2083 sample, night mode, IR light only ---------- */
+    point_fixture("t23-proc-jz-isp-m0.txt");
+    rc = parse_isp(&s);
+    CHECK_INT("t23 parse_isp rc", rc, 0);
+    CHECK_STR("t23 platform", s.platform, "t31");  /* legacy field set */
+    CHECK_STR("t23 isp_mode", s.isp_mode, "Night");
+    CHECK_INT("t23 ev_log2", s.ev_log2, 587160);
+    CHECK_INT("t23 integration_time", s.integration_time, 281);
+    CHECK_INT("t23 max_integration_time", s.max_integration_time, 1346);
+    CHECK_INT("t23 wb_rgain", s.wb_rgain, 284);
+    CHECK_INT("t23 wb_bgain", s.wb_bgain, 315);
+    CHECK_INT("t23 wb_color_temp", s.wb_color_temp, 3436);
+    CHECK_INT("t23 primary_signal", s.primary_signal, 587160);
+    CHECK_RANGE("t23 brightness_pct", compute_brightness_pct(&s), 52, 56);
+    /* The capture the "MAX SENSOR digital gain" warning was first seen on. */
+    CHECK_INT("t23 parse warnings", parse_warnings(parse_isp), 0);
+
+    /* ---------- night -> day decision ----------
+     * The IR-lit scene above reads 53 %, below a 65 % day threshold. On the
+     * same camera IR light alone read 3436 K every time, and lamps that read
+     * 48-55 % moved it to 2863 K (warm) and 3766-4536 K. */
+    int day_thr = pct_to_raw_ev(65);
+    sensor_sample_t lit = s;
+    sensor_sample_t bright = s;
+    time_t t = 1000;
+
+    lit.wb_color_temp = 2863;
+    bright.primary_signal = pct_to_raw_ev(80);
+
+    set_config_defaults();
+    g_config.log_level = 0;
+    CHECK_INT("default ir_color_temp (off)", g_config.ir_color_temp, 0);
+    CHECK_INT("default ir_color_temp_tolerance", g_config.ir_color_temp_tol, 200);
+    CHECK_INT("off, IR only: night", night_sample_is_day(&s, day_thr, t), 0);
+    CHECK_INT("off, warm lamp: night", night_sample_is_day(&lit, day_thr, t), 0);
+    CHECK_INT("off, bright exposure: day", night_sample_is_day(&bright, day_thr, t), 1);
+
+    g_config.ir_color_temp = 3436;
+    CHECK_INT("3436, IR only: night", night_sample_is_day(&s, day_thr, t), 0);
+    CHECK_INT("3436, warm lamp (2863 K): day", night_sample_is_day(&lit, day_thr, t), 1);
+    lit.wb_color_temp = 3766;
+    CHECK_INT("3436, cool lamp (3766 K): day", night_sample_is_day(&lit, day_thr, t), 1);
+    lit.wb_color_temp = 3636;
+    CHECK_INT("3436, +200 K: night", night_sample_is_day(&lit, day_thr, t), 0);
+    lit.wb_color_temp = 3637;
+    CHECK_INT("3436, +201 K: day", night_sample_is_day(&lit, day_thr, t), 1);
+    lit.wb_color_temp = 3236;
+    CHECK_INT("3436, -200 K: night", night_sample_is_day(&lit, day_thr, t), 0);
+    lit.wb_color_temp = 3235;
+    CHECK_INT("3436, -201 K: day", night_sample_is_day(&lit, day_thr, t), 1);
+    lit.wb_color_temp = -1;
+    CHECK_INT("3436, no color data: night", night_sample_is_day(&lit, day_thr, t), 0);
+    lit.wb_color_temp = 2863;
+    lit.primary_signal = -1;
+    CHECK_INT("3436, warm lamp, no exposure data: day", night_sample_is_day(&lit, day_thr, t), 1);
+    lit.primary_signal = s.primary_signal;
+
+    /* ---------- a failed color temperature day pauses the criterion ----------
+     * Dusk or a dim lamp: the color temperature says day, but in day mode the
+     * exposure is below the night threshold and the camera goes back. */
+    t = ct_day_for(t, 60);
+    CHECK_INT("failed day: paused", night_sample_is_day(&lit, day_thr, t + 599), 0);
+    CHECK_INT("failed day: exposure still counts", night_sample_is_day(&bright, day_thr, t), 1);
+    CHECK_INT("failed day: resumes", night_sample_is_day(&lit, day_thr, t + 600), 1);
+
+    t = ct_day_for(t + 600, 600);
+    CHECK_INT("held day: not paused", night_sample_is_day(&lit, day_thr, t), 1);
+
+    /* A day the exposure supported is the exposure hysteresis' business. */
+    ct_note_switch(MODE_DAY, false, t);
+    ct_note_switch(MODE_NIGHT, false, t + 60);
+    CHECK_INT("quick exposure night: not paused", night_sample_is_day(&lit, day_thr, t + 60), 1);
+    g_config.ir_color_temp = 0;
 
     /* ---------- EVLog2 scale identity (review item) ----------
      * value = 65536 * log2(lines * gain) with near-identical line times.
