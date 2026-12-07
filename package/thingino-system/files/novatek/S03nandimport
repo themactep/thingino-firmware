@@ -1,6 +1,7 @@
 #!/bin/sh
 # SD install: on the first boot, take Wi-Fi, SSH and identity settings
-# from the unit's NAND install (its overlay volume, mounted read-only).
+# from the unit's NAND install: the upper layer of its overlay volume,
+# mounted read-only.
 
 DONE=/etc/.nandimport-done
 MNT=/tmp/nand-overlay
@@ -21,9 +22,9 @@ start() {
 
 	echo -c 15 "Importing settings from the NAND install"
 	for f in $FILES; do
-		[ -f "$MNT/$f" ] || continue
+		[ -f "$MNT/root/$f" ] || continue
 		mkdir -p "/${f%/*}"
-		cp -p "$MNT/$f" "/$f" && echo -c 240 -e "- /$f"
+		cp -p "$MNT/root/$f" "/$f" && echo -c 240 -e "- /$f"
 	done
 	umount "$MNT"
 	rmdir "$MNT"
