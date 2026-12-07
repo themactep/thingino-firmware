@@ -7,7 +7,7 @@
 OPENIMP_SITE_METHOD = git
 OPENIMP_SITE = https://github.com/Lu-Fi/openimp
 # Lu-Fi open-stack fork: aperto follows the newest Lu-Fi state, so this is the
-# HEAD of Lu-Fi/openimp next (2026-11-23, T23 IVDC direct mode for the QC3), not a release tag.
+# Lu-Fi/openimp next at 2026-12-07 (latest next, not a release tag).
 #
 # Building from a local checkout instead of the pinned commit: put
 #   OPENIMP_OVERRIDE_SRCDIR = /path/to/openimp
@@ -15,7 +15,7 @@ OPENIMP_SITE = https://github.com/Lu-Fi/openimp
 # THINGINO_USER_DIR) and
 # run `make rebuild-openimp`. Buildroot then rsyncs that tree, skips the
 # download/hash check, and the .hash entry below is not used.
-OPENIMP_VERSION = b14b292c1986091ded6953a3b6a125c709d58655
+OPENIMP_VERSION = 9a18ebb12dedbef8ccfbc418b53dd34d1202fb90
 
 # Upstream describes OpenIMP as MIT but does not currently ship a top-level
 # license file for legal-info to collect.
