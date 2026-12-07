@@ -15,6 +15,7 @@ BR2_PACKAGE_THINGINO_KOPT_UART=y
 BR2_PACKAGE_THINGINO_KOPT_UART_UART0=y
 # Streamer: timps (OpenIMP) instead of prudynt
 BR2_PACKAGE_THINGINO_STREAMER_TIMPS=y
+BR2_PACKAGE_TIMPS_ENV="OPENIMP_HELIX_JPEG_ONE_JOB=2 OPENIMP_HELIX_JPEG_BS_KB=2400"
 BR2_PACKAGE_WAKE_NOTIFY=y
 BR2_PACKAGE_XR871_BRIDGE=y
 BR2_SENSOR_1_NAME="imx307"
@@ -25,10 +26,11 @@ BR2_TARGET_UBOOT_CUSTOM_REPO_VERSION="0d2b9f30e4804c6ce1b7014e09911dd819816c2c"
 BR2_TARGET_UBOOT_FORMAT_CUSTOM_NAME="u-boot-with-tpl-lzma.bin"
 BR2_THINGINO_AUDIO=y
 BR2_THINGINO_AUDIO_GPIO=63
-# timps H.264 (helix bitstream 4 MB + refs) at 1080p needs ~27 MB rmem;
-# stock layout is mem=36M rmem=28M
+# timps H.264 (helix bitstream 4 MB + refs) at 1080p needs ~27 MB rmem; the
+# first JPEG as one VPU job (OPENIMP_HELIX_JPEG_ONE_JOB=2, openimp#1266, about
+# 130 ms earlier) needs a 2400 KB JPEG buffer: rmem 29 MB (stock is 28 MB)
 # BR2_THINGINO_RMEM_MB_AUTO is not set
-BR2_THINGINO_RMEM_MB=28
+BR2_THINGINO_RMEM_MB=29
 # Fast boot: falcon SPL (gtxaspec/u-boot + the T30 Zeratul series) and the
 # initramfs video path (package/thingino-fastboot). Different flash layout
 # than the plain profile: moving a camera needs one full image write.

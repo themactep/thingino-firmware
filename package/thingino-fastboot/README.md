@@ -90,9 +90,12 @@ Everything below keeps the vendor timing unless a camera profile sets it.
 | `BR2_PACKAGE_THINGINO_FASTBOOT_I2C0_KHZ` | defconfig | Sensor I2C bus clock (e.g. 400). |
 | `reset_ms=`, `init_delay_ms=` | `BR2_SENSOR_1_PARAMS` | T30 IMX307: reset pulse and init table waits (vendor 50 ms / 24 ms). |
 | `csi_reset_us=` | `BR2_ISP_PARAMS` | T30 ISP: the five MIPI PHY/CSI2 reset waits (vendor 10 ms each). |
+| `BR2_PACKAGE_TIMPS_ENV` | defconfig | Environment for timpsd (e.g. OpenIMP tunables); fastinit sets it for the early timpsd only, S95timps on a normal start. |
+| `OPENIMP_HELIX_JPEG_ONE_JOB=2`, `OPENIMP_HELIX_JPEG_BS_KB=2400` | `BR2_PACKAGE_TIMPS_ENV` | T30 (0x258000 parts): the first JPEG as one VPU job, ~13 ms instead of ~150 ms; +1376 KiB rmem (ABUS: `BR2_THINGINO_RMEM_MB=29`). See OpenIMP docs/HELIX_JPEG.md. |
 | `BR2_PACKAGE_THINGINO_FASTBOOT_DEBUG` | defconfig | fastinit timing marks on ttyS0, streamer output in the kernel log. |
 
-The ABUS PPIC90520 profile uses all of them except the debug build.
+The ABUS PPIC90520 profile uses all of them except the debug build: first
+JPEG with OSD 546 ms after fastinit starts (about 1.28 s after T30 power-on).
 
 ## Upgrades
 
