@@ -62,9 +62,10 @@ agent_json_bool_field() {
 # puts between the answers start with a random mark that no answer can know.
 AGENT_AWK_LOAD='
 BEGIN {
-	# The keys wanted of each reply, with their type: n, s or b.
-	want["isp"] = "nbrightness ncontrast nsaturation nsharpness nhflip nvflip nae_comp nwb_r nwb_b swb_mode"
-	want["wb"] = "smode nr_gain nb_gain"
+	# The keys wanted of each reply, with their type: n, s, b or o, an object
+	# that holds at most one more level.
+	want["isp"] = "nbrightness ncontrast nsaturation nsharpness nhflip nvflip nae_comp nwb_r nwb_b swb_mode ocaps"
+	want["wb"] = "smode nr_gain nb_gain sreason"
 	want["exposure"] = "nexposure_us ntotal_gain nae_luma nev"
 	want["ric"] = "sstate smode"
 	want["rmd"] = "sstate bactive bmotion"
@@ -93,6 +94,12 @@ function reply(  rest, m, key, v, type, val, list, n, i) {
 	n = split(want[name], list, " ")
 	for (i = 1; i <= n; i++) {
 		key = list[i]
+		if (key ~ /^o/ && match($0, "\"" substr(key, 2) "\"[ \t]*:[ \t]*[{]([^{}]|[{][^{}]*[}])*[}]")) {
+			v = substr($0, RSTART, RLENGTH)
+			sub(/^[^{]*/, "", v)
+			gsub(/[ \t\r]/, "", v)
+			val[key] = v
+		}
 		if (!((name, key) in seen) && key in val) {
 			seen[name, key] = 1
 			put("AGENT_R_" name "_" substr(key, 2), val[key])
@@ -696,6 +703,21 @@ agent_json_bool_to_01() {
 			return 1
 			;;
 	esac
+}
+
+# Set $value to the camera's own ranges, get-isp's "caps", empty without any.
+agent_image_ranges_json() {
+	agent_reply isp caps
+	[ "$value" != "{}" ] || value=
+}
+
+agent_image_capabilities() {
+	printf '{"brightness":true,"contrast":true,"saturation":true,"sharpness":true,"anti_flicker":true,"hflip":true,"vflip":true'
+	agent_image_ranges_json
+	[ -n "$value" ] && printf ',"ranges":%s' "$value"
+	agent_reply wb reason
+	[ "$value" = "not supported" ] && printf ',"wb":false'
+	printf '}'
 }
 
 # Set $value: live from the ISP, else from the config.
@@ -1892,7 +1914,7 @@ agent_get_capabilities() {
 		all)
 			printf '{'
 			printf '"backend":{"name":"raptor"},'
-			printf '"image":{"brightness":true,"contrast":true,"saturation":true,"sharpness":true,"anti_flicker":true,"hflip":true,"vflip":true},'
+			printf '"image":%s,' "$(agent_image_capabilities)"
 			printf '"motion":%s,' "$(agent_print_motion_capabilities)"
 			printf '"daynight":{"enabled":%s,"force_mode":%s,"modes":["auto","day","night"]},' \
 				"$(agent_json_bool "$(agent_has_daynight)")" \
@@ -1911,7 +1933,8 @@ agent_get_capabilities() {
 			printf '}\n'
 			;;
 		image)
-			printf '{"brightness":true,"contrast":true,"saturation":true,"sharpness":true,"anti_flicker":true,"hflip":true,"vflip":true}\n'
+			agent_image_capabilities
+			printf '\n'
 			;;
 		motion)
 			agent_print_motion_capabilities

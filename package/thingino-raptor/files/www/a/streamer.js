@@ -5,8 +5,24 @@
 (function (global) {
   "use strict";
 
+  const IMAGE_CAPS = "/api/v1/capabilities/image";
+
   function preferAgent() {
     return typeof global.agentJsonRequest === "function";
+  }
+
+  // The image fields' ranges: scripts that ask together share one request, and
+  // it follows the config, as a camera with little memory cannot build both at
+  // once.
+  let imageCaps = null;
+  function getImageCaps() {
+    if (!imageCaps) {
+      imageCaps = agentRequest("/api/v1/config")
+        .catch(() => null)
+        .then(() => global.agentJsonRequest(IMAGE_CAPS, { cache: "no-store" }))
+        .finally(() => (imageCaps = null));
+    }
+    return imageCaps;
   }
 
   async function agentRequest(path, options) {
@@ -23,6 +39,7 @@
     ) {
       return global.getThinginoAgentConfig();
     }
+    if (method === "GET" && path === IMAGE_CAPS) return getImageCaps();
     if (
       method !== "GET" &&
       typeof global.invalidateThinginoAgentConfig === "function"
