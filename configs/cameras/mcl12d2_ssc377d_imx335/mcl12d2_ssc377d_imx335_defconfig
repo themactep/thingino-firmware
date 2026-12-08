@@ -1,0 +1,61 @@
+# NAME: Jennov JL12D2 / Anjvision MCL12D2 (SSC377D, IMX335)
+# FRAG: soc-infinity6c core-sigmastar
+BR2_ETHERNET=y
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THINGINO_PATH)/configs/cameras/mcl12d2_ssc377d_imx335/mcl12d2_ssc377d_imx335.kernel.config"
+BR2_PACKAGE_DROPBEAR=y
+BR2_PACKAGE_SIGMASTAR_SDK_SDCARD=y
+BR2_PACKAGE_SIGMASTAR_UBOOT=y
+BR2_PACKAGE_THINGINO_LENSD=y
+BR2_PACKAGE_THINGINO_LENSD_HEAD="ys183"
+BR2_PACKAGE_THINGINO_LENSD_MODE_AF=y
+BR2_PACKAGE_THINGINO_RAPTOR_SUB_SOURCE="port"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES="baseline main high"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES="1000000 2000000 3000000 4000000 6000000 8000000"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS="2592x1944 2048x1536"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_BITRATES="256000 512000 768000 1000000 1500000 2000000 3000000"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_RESOLUTIONS="640x480 800x600 1280x960"
+BR2_PACKAGE_THINGINO_SYSTEM_AUTOMOUNT=y
+BR2_PACKAGE_THINGINO_SYSUPGRADE_OEM_UBOOT=y
+BR2_PACKAGE_THINGINO_VPN_NONE=y
+BR2_PACKAGE_ZLIB=y
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_THINGINO_PATH)/board/sigmastar/post-image.sh"
+BR2_SENSOR_1_NAME="imx335"
+BR2_SIGMASTAR_SENSOR_SOURCE=y
+BR2_SIGMASTAR_SOC_MODEL="ssc377d"
+BR2_THINGINO_DEV_IPCAM=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_PREFIX="arm-thingino-linux-uclibcgnueabihf"
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_UCLIBC=y
+BR2_TOOLCHAIN_EXTERNAL_CXX=y
+BR2_TOOLCHAIN_EXTERNAL_DOWNLOAD=y
+BR2_TOOLCHAIN_EXTERNAL_GCC_16=y
+BR2_TOOLCHAIN_EXTERNAL_HAS_SSP=y
+BR2_TOOLCHAIN_EXTERNAL_HAS_THREADS_DEBUG=y
+# BR2_TOOLCHAIN_EXTERNAL_INET_RPC is not set
+BR2_TOOLCHAIN_EXTERNAL_HEADERS_4_9=y
+BR2_TOOLCHAIN_EXTERNAL_LOCALE=y
+BR2_TOOLCHAIN_EXTERNAL_URL="https://github.com/themactep/thingino-firmware/releases/download/toolchain-x86_64/thingino-toolchain-x86_64_infinity6e_uclibc_gcc16-linux-arm.tar.gz"
+BR2_TOOLCHAIN_EXTERNAL_WCHAR=y
+FLASH_SIZE_MB=16
+
+# Board: the Anjvision MCL12D2 module (SSC377D, 128 MB) with a Sony IMX335 (5MP)
+# in the Jennov JL12D2 PTZ: a 12x autofocus zoom head (CAM-YS183) on the lens
+# UART. 16 MB NOR, Ethernet, microSD. The OEM U-Boot is kept; only the kernel
+# and rootfs partitions are written.
+#
+# Sensor: the IMX335 with the SDK's own tuning (no OEM tuning is needed).
+#
+# Kernel: the fragment forces the command line for the OEM U-Boot and this
+# board's flash layout (a 71 MB MMA carve), its device tree, and the microSD
+# slot as modules.
+#
+# PTZ: lensd in af mode feeds the head the ISP's focus values every frame, so
+# it focuses; heads/ys183.conf is its calibration.
+#
+# IR-cut: GPIO 80 (day) and 11 (night), pulsed for 250 ms; the head moves its
+# own filter from lensd's day/night byte. The IR and white LED banks are on
+# PWM 4 and PWM 0 (thingino.json).
+#
+# HAL: SUB_SOURCE="port", the substream on a scaler port of its own; on this
+# board the encoder's main->sub cascade hung the encoder after 10 to 60
+# minutes.
