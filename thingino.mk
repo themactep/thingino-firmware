@@ -90,6 +90,14 @@ CAMERA_DTS_DEST = goat
 else
 CAMERA_DTS_NO_TREE = the t32 3.10.14 kernel is board-file based and has no dts tree
 endif
+else ifeq ($(SOC_FAMILY),t31)
+# Mainline 7.x builds its built-in dtb from ingenic/thingino-t31.dts; the
+# 3.10.14 vendor kernel is board-file based.
+ifeq ($(KERNEL_VERSION_7),y)
+CAMERA_DTS_DEST = thingino-t31
+else
+CAMERA_DTS_NO_TREE = the t31 3.10.14 kernel is board-file based and has no dts tree
+endif
 else ifeq ($(SOC_FAMILY),t33)
 CAMERA_DTS_DEST = goat_prj008
 else ifeq ($(SOC_FAMILY),a1)
