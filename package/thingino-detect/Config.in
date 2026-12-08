@@ -1,0 +1,17 @@
+config BR2_PACKAGE_THINGINO_DETECT
+	bool "thingino-detect"
+	select BR2_PACKAGE_THINGINO_JCT
+	select BR2_PACKAGE_THINGINO_RAPTOR_IPC if BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT
+	help
+	  The common part of on-camera detection, whichever detector a
+	  camera has: the Detection page of the web UI, and one event
+	  front end (MQTT, ONVIF, Home Assistant, Frigate) for what the
+	  detector finds.
+
+	  On SigmaStar thingino-ipud selects it: ipud is built with its
+	  front end (detfront.c) and sets up its outputs with
+	  /usr/libexec/detect-events. On Ingenic raptor's IVS detection
+	  selects it: detectd reads rvd's detections over raptor's
+	  control socket and publishes them through the same front end,
+	  to the same targets, from the "detect" block of
+	  /etc/thingino.json.

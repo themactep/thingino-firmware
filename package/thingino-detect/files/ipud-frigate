@@ -1,0 +1,48 @@
+#!/bin/sh
+
+URL=${IPUD_FRIGATE_URL%/}
+CAM=$IPUD_FRIGATE_CAMERA
+DIR=/run/ipud/frigate
+
+log() { logger -t ipud-frigate "$*"; }
+
+[ -n "$URL" ] && [ -n "$CAM" ] || {
+	log "ipud.frigate_url or ipud.frigate_camera is not set"
+	exit 1
+}
+
+end_event() {
+	id=$(cat "$1" 2>/dev/null)
+	rm -f "$1"
+	[ -n "$id" ] || return 0
+	curl -s -m 5 -X PUT -H 'Content-Type: application/json' -d '{}' \
+		"$URL/api/events/$id/end" >/dev/null || log "ending event $id failed"
+}
+
+case "$1:$2" in
+	reset:*)
+		for f in "$DIR"/*; do
+			[ -f "$f" ] && end_event "$f"
+		done
+		;;
+	*:ON)
+		mkdir -p "$DIR"
+		[ -f "$DIR/$1" ] && end_event "$DIR/$1"
+		draw=${IPUD_DRAW:-'{}'}
+		body="{\"sub_label\":\"ipud\",\"score\":${IPUD_SCORE:-0},\"duration\":null,\"include_recording\":true,\"draw\":$draw}"
+		r=$(curl -s -m 5 -H 'Content-Type: application/json' -d "$body" "$URL/api/events/$CAM/$1/create")
+		id=$(printf '%s' "$r" | sed -n 's/.*"event_id": *"\([^"]*\)".*/\1/p')
+		if [ -n "$id" ]; then
+			printf '%s\n' "$id" >"$DIR/$1"
+		else
+			log "creating the $1 event failed: $r"
+		fi
+		;;
+	*:OFF)
+		end_event "$DIR/$1"
+		;;
+	*)
+		echo "usage: $0 LABEL ON|OFF | reset" >&2
+		exit 2
+		;;
+esac

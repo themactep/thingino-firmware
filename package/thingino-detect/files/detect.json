@@ -1,0 +1,14 @@
+{
+  "detect": {
+    "report": "person,car",
+    "hold_ms": 3000,
+    "mqtt": false,
+    "mqtt_topic": "",
+    "mqtt_interval_ms": 500,
+    "onvif": false,
+    "ha": false,
+    "frigate": false,
+    "frigate_url": "",
+    "frigate_camera": ""
+  }
+}

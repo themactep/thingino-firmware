@@ -1,0 +1,124 @@
+#!/bin/sh
+
+DAEMON=/usr/sbin/detectd
+PIDFILE=/run/detectd.pid
+NAME=detectd
+CONFIG=${DETECT_CONFIG:-/etc/thingino.json}
+DEFAULTS=/usr/share/thingino-defaults/46-detect.json
+STATUS=/run/detectd/status.json
+EVENT_DIR=/run/motion
+
+# shellcheck source=/dev/null
+. /usr/libexec/detect-events
+
+get() {
+	_v=$(jct "$CONFIG" get "detect.$1" 2>/dev/null)
+	[ -n "$_v" ] || _v=$(jct "$DEFAULTS" get "detect.$1" 2>/dev/null)
+	printf '%s' "$_v"
+}
+
+raptor_get() {
+	raptorctl config get "$1" "$2" 2>/dev/null | tr -d '\r\n"'
+}
+
+not_running() {
+	mkdir -p "${STATUS%/*}"
+	printf '{"running":false,"reason":"%s"}\n' "$1" >"$STATUS"
+}
+
+num() {
+	case "$1" in
+		"" | *[!0-9]*) echo "$2" ;;
+		*) echo "$1" ;;
+	esac
+}
+
+labels() {
+	if [ "$1" = persondet ]; then
+		echo person
+		return
+	fi
+	agentctl get-setting motion/labels 2>/dev/null |
+		sed -n 's/.*"labels": *\[\(.*\)\].*/\1/p' | sed 's/", *"/,/g; s/^"//; s/"$//'
+}
+
+start() {
+	[ -x "$DAEMON" ] || return 0
+	if [ "$(raptor_get motion enabled)" != "true" ]; then
+		detect_events_off
+		not_running "detection is off"
+		return 0
+	fi
+	algo=$(raptor_get motion algorithm)
+	case "$algo" in
+		yolo | persondet) ;;
+		*)
+			detect_events_off
+			not_running "the method (${algo:-move}) finds motion, not objects"
+			return 0
+			;;
+	esac
+	if [ "$(get mqtt)" != "true" ] && [ "$(get onvif)" != "true" ] &&
+		[ "$(get ha)" != "true" ] && [ "$(get frigate)" != "true" ]; then
+		detect_events_off
+		not_running "no event output is on"
+		return 0
+	fi
+	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+		echo "$NAME already running"
+		return 0
+	fi
+
+	lab=$(labels "$algo")
+	set -- -H "$(num "$(get hold_ms)" 3000)" -M "$(num "$(get mqtt_interval_ms)" 500)"
+	[ -n "$lab" ] && set -- "$@" -L "$lab"
+	report=$(get report)
+	[ -n "$report" ] && set -- "$@" -k "$report"
+
+	detect_events "$NAME" "$report" "$lab"
+	[ -n "$DE_DIR" ] && set -- "$@" -O "$DE_DIR"
+	[ -n "$DE_TOPIC" ] && set -- "$@" -q "$DE_TOPIC"
+	[ -n "$DE_HOOK" ] && set -- "$@" -x "$DE_HOOK"
+
+	echo "Starting $NAME..."
+	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- "$@"
+}
+
+stop() {
+	pid=$(cat "$PIDFILE" 2>/dev/null)
+	[ -n "$pid" ] || pid=$(pidof detectd)
+	rm -f "$PIDFILE"
+	[ -n "$pid" ] || return 0
+	echo "Stopping $NAME..."
+	kill "$pid" 2>/dev/null
+	i=0
+	while [ "$i" -lt 30 ] && kill -0 "$pid" 2>/dev/null; do
+		usleep 100000
+		i=$((i + 1))
+	done
+	if kill -0 "$pid" 2>/dev/null; then
+		kill -9 "$pid" 2>/dev/null
+	fi
+	# detectd clears its event files on exit; a killed one leaves them
+	rm -f "$EVENT_DIR/ipud_person" "$EVENT_DIR/ipud_vehicle" "$EVENT_DIR/ipud_pet"
+	return 0
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart)
+		stop
+		start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}" >&2
+		exit 1
+		;;
+esac
+
+exit 0

@@ -1,0 +1,101 @@
+#!/bin/sh
+# shellcheck disable=SC1091,SC2153
+
+HA_LIB=/usr/share/ha-common
+LIST="${IPUD_HA_LIST:-/etc/ipud-ha.list}"
+
+[ -f "$HA_LIB" ] || {
+	echo "ipud-ha: thingino-ha is not installed ($HA_LIB)" >&2
+	exit 1
+}
+# shellcheck source=/dev/null
+. "$HA_LIB"
+
+T="cameras/${HA_CAMERA_ID}/ipud"
+
+need_broker() {
+	[ -n "$HA_MQTT_HOST" ] && return 0
+	echo "ipud-ha: no broker (ha.mqtt.host, or mqtt_sub.host)" >&2
+	return 1
+}
+
+in_list() {
+	case ",$1," in *,"$2",*) return 0 ;; esac
+	return 1
+}
+
+# the device thingino-ha's ha-discovery registers, so the entities join it
+device_json() {
+	name=$(ha_cfg device_name)
+	name=${name:-$HA_CAMERA_HOSTNAME}
+	model=$(ha_cfg device_model)
+	[ -n "$model" ] || model=$(grep '^IMAGE_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"')
+	model=${model:-Thingino Camera}
+	printf '{"identifiers":["thingino_%s"],"name":"%s","model":"%s","manufacturer":"Thingino"}' \
+		"$HA_CAMERA_ID" "$(ha_json_escape "$name")" "$(ha_json_escape "$model")"
+}
+
+disc_on() {
+	report=$1 labels=$2
+	dev=$(device_json)
+	av="\"availability\":[{\"topic\":\"${HA_AVAIL_TOPIC}\"},{\"topic\":\"${T}/status\"}],\"availability_mode\":\"all\""
+	want=
+	ha_pub_begin
+	for l in $(echo "$labels" | tr ',' ' '); do
+		[ -n "$report" ] && ! in_list "$report" "$l" && continue
+		case "$l" in *[!a-zA-Z0-9_-]* | "") continue ;; esac
+		name=$(printf '%s' "$l" | awk '{print toupper(substr($0, 1, 1)) substr($0, 2)}')
+		ha_pub_disc binary_sensor "ipud_$l" \
+			"{\"name\":\"${name} detected\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_ipud_${l}\",\"state_topic\":\"${T}/${l}\",\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"device_class\":\"occupancy\",${av},\"device\":${dev}}"
+		want="$want binary_sensor:ipud_$l"
+	done
+	ha_pub_disc sensor ipud_objects \
+		"{\"name\":\"Objects\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_ipud_objects\",\"state_topic\":\"${T}/detections\",\"value_template\":\"{{ value_json.objects | count }}\",\"json_attributes_topic\":\"${T}/detections\",\"json_attributes_template\":\"{{ {'objects': value_json.objects} | tojson }}\",\"state_class\":\"measurement\",\"icon\":\"mdi:shape-outline\",${av},\"device\":${dev}}"
+	want="$want sensor:ipud_objects"
+
+	if [ -f "$LIST" ]; then
+		while read -r e; do
+			case " $want " in *" $e "*) ;; *) ha_clear_disc "${e%%:*}" "${e#*:}" ;; esac
+		done <"$LIST"
+	fi
+	ha_pub_flush
+	new=$(echo "$want" | tr ' ' '\n' | sed '/^$/d')
+	[ "$new" = "$(cat "$LIST" 2>/dev/null)" ] || printf '%s\n' "$new" >"$LIST"
+}
+
+disc_off() {
+	[ -f "$LIST" ] || return 0
+	ha_pub_begin
+	while read -r e; do
+		[ -n "$e" ] && ha_clear_disc "${e%%:*}" "${e#*:}"
+	done <"$LIST"
+	ha_pub_flush
+	rm -f "$LIST"
+}
+
+case "$1" in
+	on)
+		need_broker || exit 1
+		disc_on "$2" "$3"
+		;;
+	off)
+		[ -f "$LIST" ] || exit 0
+		need_broker || exit 1
+		disc_off
+		;;
+	env)
+		need_broker || exit 1
+		[ "$HA_MQTT_SSL" = "true" ] &&
+			echo "ipud-ha: the broker uses TLS, which ipud's MQTT client does not support yet" >&2
+		echo "IPUD_MQTT_HOST=$(_sq "$HA_MQTT_HOST")"
+		echo "IPUD_MQTT_PORT=$(_sq "$HA_MQTT_PORT")"
+		echo "IPUD_MQTT_USER=$(_sq "$HA_MQTT_USER")"
+		echo "IPUD_MQTT_PASS=$(_sq "$HA_MQTT_PASS")"
+		echo "IPUD_MQTT_CLIENT_ID=$(_sq "${HA_MQTT_CLIENT_PREFIX}-ipud-${HA_CAMERA_ID}")"
+		echo "IPUD_HA_TOPIC=$(_sq "$T")"
+		;;
+	*)
+		echo "usage: $0 on REPORT LABELS | off | env" >&2
+		exit 2
+		;;
+esac
