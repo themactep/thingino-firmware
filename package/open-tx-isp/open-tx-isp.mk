@@ -7,7 +7,8 @@
 OPEN_TX_ISP_SITE_METHOD = git
 OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
 # Lu-Fi open-stack fork: aperto follows the newest Lu-Fi state, so this is the
-# HEAD of Lu-Fi/open-tx-isp next (2026-11-23, T23 IVDC direct re-init for the QC3), not a release tag.
+# HEAD of Lu-Fi/open-tx-isp next (2026-12-07, T41 driver de-lift after the
+# T41 OIMP Plus AWB modes), not a release tag.
 #
 # Building from a local checkout instead of the pinned commit: put
 #   OPEN_TX_ISP_OVERRIDE_SRCDIR = /path/to/open-tx-isp
@@ -16,7 +17,7 @@ OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
 # run `make rebuild-open-tx-isp`. Buildroot then rsyncs that tree, skips the
 # download/hash check, and the .hash entry below is not used. With a git
 # checkout set OTX_BUILD_ID yourself if the module should print its describe.
-OPEN_TX_ISP_VERSION = 036e87a4f8d8c94185da6341ec040051e62c5473
+OPEN_TX_ISP_VERSION = 5a995b1a4dda25ed28cd0f19d96d5f1099ffd56a
 
 # Upstream identifies the project as GPLv3 but does not currently ship a
 # top-level license file for legal-info to collect.

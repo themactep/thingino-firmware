@@ -202,6 +202,22 @@ config BR2_PACKAGE_TIMPS_OSD_HINTING
 	  .text on T31/GCC 16.1.0/-Os). With this off, setting osd.hinting=1
 	  in timps.conf is accepted but has no effect.
 
+config BR2_PACKAGE_TIMPS_ENV
+	string "Environment for timpsd"
+	default ""
+	help
+	  Space-separated NAME=value pairs written to /etc/default/timpsd,
+	  one per line. S95timps loads the file before it starts timpsd, and
+	  the thingino-fastboot initramfs (fastinit) does the same, so both
+	  start paths get the same environment. Meant for library tunables
+	  such as OpenIMP's OPENIMP_* variables that a camera profile needs.
+	  Use only letters, digits and _ . , : / - in names and values
+	  (no spaces, quotes, $ or ;): the string goes through make and the
+	  shell at build time, and fastinit takes the lines literally.
+	  The fast boot reads the copy in its initramfs; a changed file in
+	  the overlay takes effect when S95timps restarts timpsd.
+	  Empty: no file.
+
 config BR2_PACKAGE_TIMPS_BACKCHANNEL
 	bool "ONVIF audio backchannel (client -> speaker)"
 	default n

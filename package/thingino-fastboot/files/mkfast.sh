@@ -77,7 +77,7 @@ add_elf() { # path-in-target: the file and, recursively, its NEEDED libraries
 }
 
 for d in /dev /bin /sbin /usr /usr/bin /usr/sbin /lib /lib/modules /usr/lib \
-	/etc /etc/ssl /etc/ssl/certs /etc/ssl/private /etc/modules.d /proc /sys \
+	/etc /etc/default /etc/ssl /etc/ssl/certs /etc/ssl/private /etc/modules.d /proc /sys \
 	/run /tmp /var /newroot /usr/share /usr/share/sensor /usr/share/fonts; do
 	echo "dir $d 755 0 0" >>"$L"
 done
@@ -110,7 +110,7 @@ done
 { [ -e "$T/etc/sensor" ] || [ -L "$T/etc/sensor" ]; } &&
 	echo "slink /etc/sensor /usr/share/sensor 777 0 0" >>"$L"
 f=$(resolve /usr/share/fonts/default.ttf) && add_file /usr/share/fonts/default.ttf "$f" 644
-for e in timps.conf TZ hostname passwd group; do
+for e in timps.conf default/timpsd TZ hostname passwd group; do
 	f=$(resolve "/etc/$e") && add_file "/etc/$e" "$f" 644
 done
 f=$(resolve /usr/lib/os-release) && add_file /etc/os-release "$f" 644

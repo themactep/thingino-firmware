@@ -4,6 +4,14 @@ PIDFILE=/var/run/timpsd.pid
 DAEMON=/usr/bin/timpsd
 CONF=/etc/timps.conf
 
+# profile tunables (BR2_PACKAGE_TIMPS_ENV), the same file fastinit reads
+if [ -r /etc/default/timpsd ]; then
+	set -a
+	# shellcheck source=/dev/null
+	. /etc/default/timpsd
+	set +a
+fi
+
 conf_get() {
 	sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$CONF" 2>/dev/null |
 		sed 's/[[:space:]]*#.*$//; s/^"\(.*\)"$/\1/; s/^'\''\(.*\)'\''$/\1/' |

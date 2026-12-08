@@ -6,7 +6,7 @@
 
 TIMPS_SITE_METHOD = git
 TIMPS_SITE = https://github.com/Lu-Fi/timps
-TIMPS_VERSION = v1.13.4
+TIMPS_VERSION = v1.13.5
 TIMPS_LICENSE = MIT
 TIMPS_CAMERA_CONF = $(BR2_EXTERNAL_THINGINO_PATH)/$(CAMERA_SUBDIR)/$(CAMERA)/timps.conf
 # Upstream ships no LICENSE file yet; add one and set TIMPS_LICENSE_FILES = LICENSE
@@ -257,6 +257,13 @@ define TIMPS_INSTALL_TARGET_CMDS
 	# Install default configuration file
 	$(INSTALL) -D -m 0644 $(TIMPS_PKGDIR)/files/timps.conf \
 		$(TARGET_DIR)/etc/timps.conf
+
+	# Environment for timpsd (BR2_PACKAGE_TIMPS_ENV), read by S95timps and fastinit
+	rm -f $(TARGET_DIR)/etc/default/timpsd
+	$(if $(call qstrip,$(BR2_PACKAGE_TIMPS_ENV)), \
+		mkdir -p $(TARGET_DIR)/etc/default && \
+		printf '%s\n' $(call qstrip,$(BR2_PACKAGE_TIMPS_ENV)) \
+			>$(TARGET_DIR)/etc/default/timpsd)
 
 	# One template for every board means every other sensor warns once per
 	# start. Buildroot knows the right name - the kernel driver is built from

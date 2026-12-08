@@ -309,7 +309,43 @@ static void set_hostname(void)
 		sethostname(h, strlen(h));
 }
 
-static pid_t spawn(char *const argv[])
+/*
+ * Profile tunables for the streamer (BR2_PACKAGE_TIMPS_ENV): NAME=value
+ * lines, the file S95timps loads on a normal start. Set in the streamer's
+ * child only, so /init and the rest of the system do not inherit them.
+ */
+static void load_env(const char *path)
+{
+	static char b[1024];
+	char *l, *e;
+	int fd = open(path, O_RDONLY);
+	ssize_t n;
+
+	if (fd < 0)
+		return;
+	n = read(fd, b, sizeof(b) - 1);
+	close(fd);
+	if (n <= 0)
+		return;
+	b[n] = 0;
+	if (n == sizeof(b) - 1) {
+		/* too long: drop the cut last line instead of a truncated value */
+		e = strrchr(b, '\n');
+		if (!e)
+			return;
+		e[1] = 0;
+	}
+	for (l = b; l; l = e) {
+		e = strchr(l, '\n');
+		if (e)
+			*e++ = 0;
+		if ((*l >= 'A' && *l <= 'Z') || (*l >= 'a' && *l <= 'z') || *l == '_')
+			if (strchr(l, '='))
+				putenv(l);
+	}
+}
+
+static pid_t spawn(char *const argv[], const char *envfile)
 {
 	pid_t pid = fork();
 
@@ -333,6 +369,8 @@ static pid_t spawn(char *const argv[])
 				close(fd);
 		}
 #endif
+		if (envfile)
+			load_env(envfile);
 		setsid();
 		execv(argv[0], argv);
 		_exit(127);
@@ -380,7 +418,7 @@ static void run_list(const char *list)
 			msg("\n");
 			continue;
 		}
-		run_pids[n_run++] = spawn(argv);
+		run_pids[n_run++] = spawn(argv, NULL);
 		msg("fastinit: started ");
 		msg(argv[0]);
 		msg("\n");
@@ -411,7 +449,7 @@ static pid_t __attribute__((unused)) fast_path(void)
 
 	fastcfg_load();
 	set_hostname();
-	pid = spawn(timps);
+	pid = spawn(timps, "/etc/default/timpsd");
 	mark("timpsd");
 	/* light helpers the picture depends on (xr871d sets the clock for
 	 * the OSD before the first frame) */
@@ -459,10 +497,6 @@ int main(void)
 
 	setenv("PATH", "/usr/bin:/bin:/usr/sbin:/sbin", 1);
 	setenv("LD_LIBRARY_PATH", "/usr/lib:/lib", 1);
-#ifdef FASTINIT_TIMPS_ENV
-	/* extra environment for the streamer, "NAME=value" (package option) */
-	putenv((char *)FASTINIT_TIMPS_ENV);
-#endif
 	mount("proc", "/proc", "proc", 0, NULL);
 	mount("sys", "/sys", "sysfs", 0, NULL);
 	mount("dev", "/dev", "devtmpfs", 0, NULL);
