@@ -8,3 +8,16 @@ config BR2_PACKAGE_XR871_BRIDGE
 	  XR871 power-cycles the main SoC a few seconds after boot.
 
 	  It is started from rcF (F00xr871d) right after the sysinit mounts.
+
+config BR2_PACKAGE_XR871_BRIDGE_DEBUG_SHELL
+	bool "Shell and full kernel log over the XR871 console"
+	depends on BR2_PACKAGE_XR871_BRIDGE
+	help
+	  The XR871 service console (debug pads on the board) can run
+	  shell commands on the main SoC ("t30 sh") and read its whole
+	  kernel log ("t30 kmsg all"). Normally that needs
+	  /etc/xr871d.debug in the overlay, which is gone after a broken
+	  or wiped overlay. This option enables both in the build itself,
+	  for development cameras. Anyone with access to the debug pads
+	  gets a root shell. "t30 kmsg 1" (warnings) and "t30 recover"
+	  (reset the overlay and reboot) work without it.
