@@ -187,6 +187,22 @@ define THINGINO_RAPTOR_INSTALL_STREAM_CHOICES
 	} > $(TARGET_DIR)/var/www/a/stream-choices.js
 endef
 
+# The Infinity6C HAL's per-camera options, as the environment S31raptor
+# exports to the daemons from /etc/default/raptor. Unset options are left out.
+# At finalize, in the final tree: the merge of the per-package trees deletes
+# nothing, so a file from the last build would outlive its options.
+THINGINO_RAPTOR_HAL_ENV = SCL_RING_DIV AE_MAX_SHUTTER_US ORIENT_AT SUB_SOURCE
+
+define THINGINO_RAPTOR_INSTALL_HAL_ENV
+	rm -f $(TARGET_DIR)/etc/default/raptor
+	$(foreach v,$(THINGINO_RAPTOR_HAL_ENV),\
+		$(if $(call qstrip,$(BR2_PACKAGE_THINGINO_RAPTOR_$(v))),\
+			$(INSTALL) -d $(TARGET_DIR)/etc/default; \
+			echo "RSS_I6C_$(v)='$(call qstrip,$(BR2_PACKAGE_THINGINO_RAPTOR_$(v)))'" \
+				>> $(TARGET_DIR)/etc/default/raptor$(sep)))
+endef
+THINGINO_RAPTOR_TARGET_FINALIZE_HOOKS += THINGINO_RAPTOR_INSTALL_HAL_ENV
+
 define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 	# Install the thingino-agent backend adapter at the fixed path, overwriting
 	# the null fallback installed by thingino-agent.
