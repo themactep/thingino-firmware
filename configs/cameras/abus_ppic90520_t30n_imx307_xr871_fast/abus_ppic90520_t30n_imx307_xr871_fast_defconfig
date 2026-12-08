@@ -5,7 +5,7 @@ BR2_ISP_CLK_150MHZ=y
 # The IMX307 line is 1948x1109; the T30 NCU/mscaler only run when the ISP core
 # crops to 1920x1080 at 12/20 - the compiled-in defaults of the stock ABUS
 # kernel (openimp#695, verified with the vendor pair on hardware)
-BR2_ISP_PARAMS="ispw=1920 isph=1080 ispleft=12 isptop=20"
+BR2_ISP_PARAMS="ispw=1920 isph=1080 ispleft=12 isptop=20 csi_reset_us=1000"
 BR2_PACKAGE_THINGINO_FASTBOOT=y
 # lpj: the T30N's delay loop calibration result, skips ~0.25 s at boot
 BR2_PACKAGE_THINGINO_FASTBOOT_CMDLINE="quiet lpj=4493312 cca=3 pty.legacy_count=0"
