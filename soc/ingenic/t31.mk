@@ -19,7 +19,7 @@ SOC_RAM_MB    := 64
 SOC_UBOOT     := $(if $(BR2_THINGINO_FLASH_NAND),isvp_t31_sfcnand,isvp_t31n_sfcnor)
 else ifeq ($(SOC_MODEL),t31x)
 SOC_RAM_MB    := 128
-SOC_UBOOT     := $(if $(BR2_THINGINO_FLASH_NAND),isvp_t31_sfcnand_ddr128M,isvp_t31x_sfcnor)
+SOC_UBOOT     := $(if $(BR2_THINGINO_FLASH_NAND),isvp_t31x_sfcnand,isvp_t31x_sfcnor)
 else ifeq ($(SOC_MODEL),t31a)
 SOC_RAM_MB    := 128
 SOC_UBOOT     := $(if $(BR2_THINGINO_FLASH_NAND),isvp_t31a_sfcnand_ddr128M,isvp_t31a_sfcnor)
@@ -31,7 +31,7 @@ SOC_RAM_MB    := 64
 SOC_UBOOT     := $(if $(BR2_THINGINO_FLASH_NAND),isvp_t31_sfcnand_lite,isvp_t31n_sfcnor)
 else
 SOC_RAM_MB    := 128
-SOC_UBOOT     := $(if $(BR2_THINGINO_FLASH_NAND),isvp_t31_sfcnand_ddr128M,isvp_t31x_sfcnor)
+SOC_UBOOT     := $(if $(BR2_THINGINO_FLASH_NAND),isvp_t31x_sfcnand,isvp_t31x_sfcnor)
 endif
 
 endif
