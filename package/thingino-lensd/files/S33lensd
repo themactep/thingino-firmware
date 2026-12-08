@@ -29,9 +29,41 @@ onvif_ptz() {
 	fi
 }
 
+RAPTOR_CONF=/etc/raptor.conf
+ric_pin() {
+	v=$(awk -v want="$1" '
+		function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+		{ line = trim($0) }
+		line == "" || line ~ /^[#;]/ { next }
+		substr(line, 1, 1) == "[" { e = index(line, "]"); sec = tolower(trim(substr(line, 2, e - 2))); next }
+		sec == "ircut" && index(line, "=") {
+			e = index(line, "=")
+			if (tolower(trim(substr(line, 1, e - 1))) != want) next
+			val = trim(substr(line, e + 1))
+			sub(/[ \t]+#.*$/, "", val)
+		}
+		END { print val }' "$RAPTOR_CONF" 2>/dev/null | tr -d '"')
+	case "$v" in
+		"" | *[!0-9]*) return 1 ;;
+	esac
+	echo "$v"
+}
+
+ric_state() {
+	raptorctl ric status 2>/dev/null | grep -o '"state":"[a-z]*"' | sed 's/.*:"//; s/"//'
+}
+
 mode_args() {
 	MODE_ARGS=
 	case "$LENSD_MODE" in
+		af)
+			d=$(ric_pin gpio_ircut) && MODE_ARGS="-d $d"
+			n=$(ric_pin gpio_ircut2) && MODE_ARGS="$MODE_ARGS -n $n"
+			s=$(ric_state)
+			case "$s" in
+				day | night) MODE_ARGS="$MODE_ARGS -m $s" ;;
+			esac
+			;;
 		pelco)
 			MODE_ARGS="-P"
 			;;
@@ -40,7 +72,7 @@ mode_args() {
 
 start() {
 	case "$LENSD_MODE" in
-		pelco) ;;
+		af | pelco) ;;
 		off) return 0 ;;
 		*)
 			echo "$NAME: unknown LENSD_MODE '$LENSD_MODE' in /etc/default/lensd" >&2
@@ -64,6 +96,7 @@ start() {
 	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- $MODE_ARGS $LENSD_ARGS
 }
 
+# Wait for the exit: raptor needs lensd gone before rvd stops.
 stop() {
 	pid=$(cat "$PIDFILE" 2>/dev/null)
 	[ -n "$pid" ] || pid=$(pidof lensd)
