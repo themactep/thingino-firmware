@@ -316,6 +316,15 @@ config BR2_PACKAGE_THINGINO_KOPT_NVT_WATCHDOG
 	  /dev/watchdog exists when inittab starts the watchdog daemon
 	  at sysinit (a module would load too late). Range 1-89 s.
 
+config BR2_PACKAGE_THINGINO_KOPT_NVT_HASH
+	bool "Novatek hash engine (SHA-1/SHA-256)"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	depends on BR2_SOC_VENDOR_NOVATEK
+	help
+	  The NA51055 hash engine as the kernel's sha1/sha256, so AF_ALG
+	  users such as the recorder's signing hash on it instead of the
+	  CPU.
+
 config BR2_PACKAGE_THINGINO_KOPT_PSTORE_RAM
 	bool "Crash log in RAM (pstore/ramoops)"
 	depends on BR2_PACKAGE_THINGINO_KOPT
