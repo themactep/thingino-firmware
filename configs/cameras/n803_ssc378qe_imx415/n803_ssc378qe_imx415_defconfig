@@ -4,6 +4,9 @@ BR2_ETHERNET=y
 BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THINGINO_PATH)/configs/cameras/n803_ssc378qe_imx415/n803_ssc378qe_imx415.kernel.config"
 BR2_PACKAGE_DROPBEAR=y
 BR2_PACKAGE_SIGMASTAR_SDK_SDCARD=y
+BR2_PACKAGE_THINGINO_LENSD=y
+BR2_PACKAGE_THINGINO_LENSD_HEAD="hs5x"
+BR2_PACKAGE_THINGINO_LENSD_MODE_PELCO=y
 BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES="baseline main high"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES="2000000 3000000 4000000 6000000 8000000 10000000"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS="3840x2160 2560x1440 1920x1080"
@@ -61,6 +64,9 @@ FLASH_SIZE_MB=16
 #
 # Streams: the lists above are the choices the stream pages offer, at the
 # sensor's 16:9 aspect.
+#
+# PTZ: the head is a Pelco-D board (an STM32, 5x zoom) on the lens UART,
+# driven by lensd in pelco mode; heads/hs5x.conf is its calibration.
 #
 # MAC: overlay/etc/init.d/S04oemmac gives each unit a MAC of its own; the OEM
 # U-Boot programs one factory address shared by the whole family.
