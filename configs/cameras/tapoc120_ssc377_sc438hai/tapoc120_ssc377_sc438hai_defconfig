@@ -1,0 +1,55 @@
+# NAME: TP-Link Tapo C120 (SSC377, SC438HAI)
+# FRAG: soc-infinity6c core-sigmastar
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THINGINO_PATH)/configs/cameras/tapoc120_ssc377_sc438hai/tapoc120_ssc377_sc438hai.kernel.config"
+BR2_PACKAGE_DROPBEAR=y
+BR2_PACKAGE_SIGMASTAR_SDK_SDCARD=y
+BR2_PACKAGE_SIGMASTAR_UBOOT=y
+BR2_PACKAGE_THINGINO_RAPTOR_ORIENT_AT="sensor"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES="baseline main high"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES="1000000 2000000 3000000 4000000 6000000 8000000"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS="1920x1080 1280x720"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_BITRATES="256000 512000 768000 1000000 1500000 2000000 3000000"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_RESOLUTIONS="640x360"
+BR2_PACKAGE_THINGINO_SYSTEM_AUTOMOUNT=y
+BR2_PACKAGE_THINGINO_VPN_NONE=y
+BR2_PACKAGE_WIFI=y
+BR2_PACKAGE_WIFI_RTL8188FU=y
+BR2_PACKAGE_ZLIB=y
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_THINGINO_PATH)/board/sigmastar/post-image.sh"
+BR2_SENSOR_1_IQ_FILE="configs/cameras/tapoc120_ssc377_sc438hai/sc438hai.bin"
+BR2_SENSOR_1_NAME="sc438hai"
+BR2_SIGMASTAR_SENSOR_SOURCE=y
+BR2_SIGMASTAR_SOC_MODEL="ssc377"
+BR2_THINGINO_DEV_IPCAM=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_PREFIX="arm-thingino-linux-uclibcgnueabihf"
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_UCLIBC=y
+BR2_TOOLCHAIN_EXTERNAL_CXX=y
+BR2_TOOLCHAIN_EXTERNAL_DOWNLOAD=y
+BR2_TOOLCHAIN_EXTERNAL_GCC_16=y
+BR2_TOOLCHAIN_EXTERNAL_HAS_SSP=y
+BR2_TOOLCHAIN_EXTERNAL_HAS_THREADS_DEBUG=y
+# BR2_TOOLCHAIN_EXTERNAL_INET_RPC is not set
+BR2_TOOLCHAIN_EXTERNAL_HEADERS_4_9=y
+BR2_TOOLCHAIN_EXTERNAL_LOCALE=y
+BR2_TOOLCHAIN_EXTERNAL_URL="https://github.com/themactep/thingino-firmware/releases/download/toolchain-x86_64/thingino-toolchain-x86_64_infinity6e_uclibc_gcc16-linux-arm.tar.gz"
+BR2_TOOLCHAIN_EXTERNAL_WCHAR=y
+FLASH_SIZE_MB=16
+
+# Board: TP-Link Tapo C120, SSC377 (64 MB) with a SmartSens SC438HAI, 16 MB
+# NOR, RTL8188FU USB Wi-Fi, microSD. The camera runs Thingino's U-Boot, which
+# its first flash installs (its stock U-Boot takes only a TP-Link kernel); the
+# kernel and rootfs are written after that.
+#
+# Sensor: the SC438HAI driver comes from sigmastar-sdk (0002). The per-sensor
+# tuning raptor loads on the first frame is sc438hai.bin beside this file, the
+# stock firmware's own; without it the ISP runs on the SDK's generic tuning.
+#
+# Kernel: the fragment forces the command line for this board's 64 MB (a 22 MB
+# MMA carve) and its flash layout, and builds the microSD slot as modules.
+#
+# IR-cut: one coil on GPIO 81, pulsed for 250 ms; the board has no IR LED bank.
+# The picture is flipped both ways (raptor.config): the sensor is mounted
+# upside down. ORIENT_AT="sensor" flips it at the sensor, which takes no
+# video memory; the ISP's vertical flip, the HAL default, has oopsed the MI
+# module on this 64 MB board.
