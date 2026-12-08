@@ -33,7 +33,6 @@
       <form id="mqttForm" class="needs-validation" novalidate autocomplete="off">
         <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-4 mb-4">
 
-          <!-- Broker Settings -->
           <div class="col">
             <div class="card h-100">
               <div class="card-header">Broker Settings</div>
@@ -64,11 +63,16 @@
                   <input type="checkbox" class="form-check-input" id="mqtt_use_ssl" name="mqtt_use_ssl">
                   <label class="form-check-label" for="mqtt_use_ssl">Use SSL</label>
                 </p>
+                <p class="form-switch d-none" id="mqtt_tls_skip_verify_row">
+                  <input type="checkbox" class="form-check-input" id="mqtt_tls_skip_verify" name="mqtt_tls_skip_verify">
+                  <label class="form-check-label" for="mqtt_tls_skip_verify">Skip TLS certificate verification</label>
+                  <br>
+                  <small class="form-text text-secondary">Insecure: MQTT broker identity will not be verified</small>
+                </p>
               </div>
             </div>
           </div>
 
-          <!-- Message Settings -->
           <div class="col">
             <div class="card h-100">
               <div class="card-header">Message Settings</div>

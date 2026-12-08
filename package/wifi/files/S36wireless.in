@@ -1,11 +1,14 @@
 #!/bin/sh
+# shellcheck disable=SC2018,SC2019,SC2034,SC2086,SC2154,SC2295,SC2317,SC3026,SC3043
 
 IFACE=wlan0
 EXPECTED_WLAN_MODULE="@WLAN_MODULE@"
 WLAN_MODULE_NAME="@WLAN_MODULE_NAME@"
 WLAN_MODULE_OPTS="@WLAN_MODULE_OPTS@"
 WLAN_CONFIG_JSON="/etc/thingino.json"
+WLAN_WAIT_FLAG="/run/wlan_wait"
 wlan_pins_used=""
+wlan_pins_off=""
 
 wlan_mac=$(jct /etc/thingino.json get wlan.mac 2>/dev/null || fw_printenv -n wlan_mac)
 
@@ -210,8 +213,9 @@ get_wlan_sequence() {
 }
 
 apply_wlan_sequence() {
-	local sequence="$1" pin action state
+	local sequence="$1" pin action state off
 	wlan_pins_used=""
+	wlan_pins_off=""
 	while IFS=' ' read -r pin action state; do
 		[ -n "$pin" ] || continue
 		case "$action" in
@@ -223,6 +227,17 @@ apply_wlan_sequence() {
 				[ -n "$state" ] || state=1
 				echo "Set GPIO $pin to $state"
 				gpio set "$pin" "$state"
+				case "$state" in
+					0) off=1 ;;
+					1) off=0 ;;
+					*) off="" ;;
+				esac
+				if [ -n "$off" ]; then
+					case " $wlan_pins_off " in
+						*" $pin:"*) ;;
+						*) wlan_pins_off="${wlan_pins_off:+$wlan_pins_off }$pin:$off" ;;
+					esac
+				fi
 				;;
 			*)
 				echo "Unknown GPIO action '$action' for pin $pin"
@@ -240,6 +255,39 @@ apply_wlan_sequence() {
 	EOF
 }
 
+# A USB radio comes up in its ROM loader and only starts firmware after
+# the loader driver talks to it. Pulse its supply once the driver is
+# loaded so the radio boots from a clean state.
+wlan_reset() {
+	local pair pin off
+	[ -n "$wlan_pins_off" ] || return 0
+	for pair in $wlan_pins_off; do
+		pin=${pair%%:*}
+		off=${pair##*:}
+		echo "Reset GPIO $pin to $off"
+		gpio set "$pin" "$off"
+	done
+	sleep 1
+	apply_wlan_sequence "$wlan_sequence"
+	return 0
+}
+
+set_mac_if_needed() {
+	@if !WIFI_IS_HI3881@
+	@if !WIFI_ATBM6461@
+	@if !WIFI_ATBM6441@
+	if [ -n "$wlan_mac" ] && ip link show dev "$IFACE" >/dev/null 2>&1; then
+		echo "Bring interface $IFACE down"
+		ip link set dev "$IFACE" down
+		echo "Set MAC address to $wlan_mac"
+		ip link set dev "$IFACE" address "$wlan_mac"
+	fi
+	@endif@
+	@endif@
+	@endif@
+	return 0
+}
+
 start() {
 	echo -c 15 "Starting wireless interface"
 
@@ -253,23 +301,41 @@ start() {
 		exit 1
 	fi
 
-	if ! wlan_sequence=$(get_wlan_sequence); then
-		wlan_sequence=""
+	# The interface can appear after boot (mdev calls this again when it
+	# does); only the MAC has to be set at that point.
+	if ip link show dev "$IFACE" >/dev/null 2>&1; then
+		echo "$IFACE is already present"
+		set_mac_if_needed
+		exit 0
 	fi
 
-	if [ -z "$wlan_sequence" ]; then
-		echo "Wireless module GPIO is not set"
-	else
-		apply_wlan_sequence "$wlan_sequence"
+	kernel_version=$(uname -r | cut -d. -f1-2)
 
-		if [ "bcmdhd" = "$WLAN_MODULE_NAME" ] && [ -n "$wlan_pins_used" ]; then
-			for pin in $wlan_pins_used; do
-				echo "Unexport GPIO pin $pin"
-				gpio unexport "$pin"
-			done
-		fi
-	fi
+	case "$kernel_version" in
+		3.10 | 4.4)
+			if ! wlan_sequence=$(get_wlan_sequence); then
+				wlan_sequence=""
+			fi
 
+			if [ -z "$wlan_sequence" ]; then
+				echo "Wireless module GPIO is not set"
+			else
+				apply_wlan_sequence "$wlan_sequence"
+
+				if [ "bcmdhd" = "$WLAN_MODULE_NAME" ] && [ -n "$wlan_pins_used" ]; then
+					for pin in $wlan_pins_used; do
+						echo "Unexport GPIO pin $pin"
+						gpio unexport "$pin"
+					done
+				fi
+			fi
+			;;
+		*)
+			echo "Skipping WLAN GPIO toggling for kernel $kernel_version"
+			;;
+	esac
+
+	@if !WIFI_ATBM6441@
 	@if WIFI_MODULE_IS_SDIO@
 	echo "$WLAN_MODULE_NAME is an SDIO module"
 
@@ -301,6 +367,7 @@ start() {
 		echo "GMAC is enabled, disabling MSC1..."
 	fi
 	@endif@
+	@endif@
 
 	@if WIFI_IS_HI3881@
 	if [ -n "$wlan_mac" ]; then
@@ -313,31 +380,43 @@ start() {
 	fi
 	@endif@
 
+	@if WIFI_ATBM6441@
+	if grep -q "^$WLAN_MODULE_NAME " /proc/modules; then
+		echo "Module $WLAN_MODULE_NAME is already loaded"
+	else
+		echo "ATBM6441: waiting for S09mmc to load $WLAN_MODULE_NAME"
+	fi
+
+	m=300 # limit to 30 seconds
+	while [ "$m" -gt 0 ]; do
+		ip link show dev "$IFACE" >/dev/null 2>&1 && break
+		m=$((m - 1))
+		sleep 0.1
+	done
+	@else@
+	WIFI_BUS=@WIFI_MODULE_IS_HOST_ENUMERATED@ # 1 = usb/pcie: the script loads the module that creates the netdev
+
 	if grep -q "^$WLAN_MODULE_NAME\b" /proc/modules; then
 		echo "Module $WLAN_MODULE_NAME is already loaded"
 	else
 		echo "Loading $WLAN_MODULE_NAME module with parameters $WLAN_MODULE_OPTS"
-		modprobe $WLAN_MODULE_NAME $WLAN_MODULE_OPTS
+		if ! modprobe $WLAN_MODULE_NAME $WLAN_MODULE_OPTS; then
+			if [ "$WIFI_BUS" = "1" ]; then
+				echo "Failed to load $WLAN_MODULE_NAME module" >&2
+				exit 1
+			fi
+		fi
 	fi
 
-	m=50 # limit to 5 seconds
-	while [ "$m" -gt 0 ]; do
-		grep -q $IFACE /proc/net/wireless && break
-		m=$((m - 1))
-		sleep 0.1
-	done
-
-	@if !WIFI_IS_HI3881@
-	if [ -n "$wlan_mac" ]; then
-		if ip link | grep -q $IFACE >/dev/null; then
-			echo "Bring interface $IFACE down"
-			ip link set dev $IFACE down
-		fi
-
-		echo "Set MAC address to $wlan_mac"
-		ip link set dev $IFACE address $wlan_mac
+	# The module is loaded. Pulse a host-enumerated radio so it leaves its
+	# ROM loader and fetches firmware. Nothing waits for wlan0 here: the
+	# mdev rule starts the supplicant when the interface appears.
+	if [ "$WIFI_BUS" = "1" ]; then
+		wlan_reset
 	fi
 	@endif@
+
+	set_mac_if_needed
 	# play /usr/share/sounds/wificonnected.opus
 }
 

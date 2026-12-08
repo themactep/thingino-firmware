@@ -1,0 +1,19 @@
+#!/bin/sh
+# wlan0 appeared. The boot pass may have run before the radio finished
+# booting, so set the MAC now, and start the supplicant/portal that the
+# boot pass skipped when it found no interface.
+
+[ -x /etc/init.d/S36wireless ] && /etc/init.d/S36wireless start
+
+[ -f /run/wlan_wait ] || exit 0
+rm -f /run/wlan_wait
+
+logger -t wlan "wlan0 appeared; bringing up the wireless stack"
+[ -x /etc/init.d/S38wpa_supplicant ] && /etc/init.d/S38wpa_supplicant start
+[ -x /etc/init.d/S40wired-gateway ] && /etc/init.d/S40wired-gateway start
+
+if [ ! -f /run/portal_pending ] && [ ! -f /run/portal_mode ] && [ ! -f /run/wlan_ap_mode ]; then
+	/sbin/ifup wlan0 >/dev/null 2>&1 &
+fi
+
+exit 0

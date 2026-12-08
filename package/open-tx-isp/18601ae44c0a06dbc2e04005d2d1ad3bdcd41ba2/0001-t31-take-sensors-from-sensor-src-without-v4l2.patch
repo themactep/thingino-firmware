@@ -1,0 +1,89 @@
+From: gtxaspec <gtxent@gmail.com>
+Date: Mon, 30 Nov 2026 07:44:55 -0800
+Subject: [PATCH] t31: take sensors from sensor-src when the kernel has no V4L2
+ core
+
+---
+ driver/t31/Kbuild               |  7 ++++++-
+ driver/t31/tx_isp_module.c      |  4 ++--
+ driver/t31/tx_isp_v4l2_sensor.h | 19 +++++++++++++++++++
+ 3 files changed, 27 insertions(+), 3 deletions(-)
+
+diff --git a/driver/t31/Kbuild b/driver/t31/Kbuild
+index 4d1af61c..b1ff024c 100644
+--- a/driver/t31/Kbuild
++++ b/driver/t31/Kbuild
+@@ -52,9 +52,14 @@ tx-isp-t31-objs := tx_isp_module.o \
+                tx_isp_tuning_abi.o \
+                tx_isp_vin.o
+ 
+-# Mainline V4L2 sensor bridge: kernel >= 5.0 only (3.10/4.4 builds unchanged).
++# Mainline V4L2 sensor bridge: kernel >= 5.0 with the V4L2 core (3.10/4.4
++# builds unchanged). A kernel without CONFIG_VIDEO_DEV takes its sensors from
++# sensor-src/t31, like 3.10.
+ ifeq ($(shell [ $(VERSION) -ge 5 ] && echo y),y)
++ifneq ($(CONFIG_VIDEO_DEV),)
+ tx-isp-t31-objs += tx_isp_v4l2_sensor.o
++ccflags-y += -DTX_ISP_T31_V4L2_SENSOR
++endif
+ endif
+ tx-isp-t31-$(CONFIG_TX_ISP_T31_V4L2) += tx_isp_v4l2.o
+ 
+diff --git a/driver/t31/tx_isp_module.c b/driver/t31/tx_isp_module.c
+index f9639c38..d803bbe6 100644
+--- a/driver/t31/tx_isp_module.c
++++ b/driver/t31/tx_isp_module.c
+@@ -554,7 +554,7 @@ long subdev_sensor_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, void *a
+         struct tx_isp_sensor_register_info *reg_info =
+                 (struct tx_isp_sensor_register_info *)arg;
+         struct i2c_adapter *adapter;
+-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)
++#ifndef TX_ISP_T31_V4L2_SENSOR
+         struct i2c_board_info sensor_board_info;
+ #endif
+         struct tx_isp_subdev *sensor_sd = NULL;
+@@ -578,7 +578,7 @@ long subdev_sensor_ops_ioctl(struct tx_isp_subdev *sd, unsigned int cmd, void *a
+                 return -ENODEV;
+             }
+ 
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
++#ifdef TX_ISP_T31_V4L2_SENSOR
+             pr_info("*** subdev_sensor_ops_ioctl: request sensor=%s addr=0x%02x adapter=%d ***\n",
+                     reg_info->i2c.type, reg_info->i2c.addr, i2c_adapter_num);
+ 
+diff --git a/driver/t31/tx_isp_v4l2_sensor.h b/driver/t31/tx_isp_v4l2_sensor.h
+index 2aed42fe..06889df2 100644
+--- a/driver/t31/tx_isp_v4l2_sensor.h
++++ b/driver/t31/tx_isp_v4l2_sensor.h
+@@ -6,6 +6,7 @@ struct i2c_adapter;
+ struct i2c_client;
+ struct tx_isp_subdev;
+ 
++#ifdef TX_ISP_T31_V4L2_SENSOR
+ struct tx_isp_subdev *tx_isp_v4l2_sensor_get(struct i2c_adapter *adapter,
+ 					     const char *name);
+ void tx_isp_v4l2_sensor_put(struct tx_isp_subdev *sd);
+@@ -14,5 +15,23 @@ void tx_isp_v4l2_sensor_put(struct tx_isp_subdev *sd);
+    publishes its bus and address into the sensor registry; the streamer's
+    register info carries neither when sensor.i2c_addr is unset. */
+ struct i2c_client *tx_isp_v4l2_sensor_client(struct tx_isp_subdev *sd);
++#else
++/* No V4L2 core in this kernel: sensors are the sensor-src modules. */
++static inline struct tx_isp_subdev *
++tx_isp_v4l2_sensor_get(struct i2c_adapter *adapter, const char *name)
++{
++	return NULL;
++}
++
++static inline void tx_isp_v4l2_sensor_put(struct tx_isp_subdev *sd)
++{
++}
++
++static inline struct i2c_client *
++tx_isp_v4l2_sensor_client(struct tx_isp_subdev *sd)
++{
++	return NULL;
++}
++#endif
+ 
+ #endif /* __TX_ISP_V4L2_SENSOR_H__ */

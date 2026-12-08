@@ -9,6 +9,10 @@
   const wifiPassInput = $("#wifi_pass");
   const wifiBssidInput = $("#wifi_bssid");
   const wifiApToggle = $("#wifi_ap_enabled");
+  const netwatchEnabledToggle = $("#netwatch_enabled");
+  const netwatchTargetInput = $("#netwatch_target");
+  const netwatchFailInput = $("#netwatch_fail");
+  const netwatchIntervalInput = $("#netwatch_interval");
 
   const ifaceCards = $$(".iface-card");
 
@@ -157,12 +161,28 @@
       dnsPrimaryInput.value = (data.dns && data.dns.primary) || "";
       dnsSecondaryInput.value = (data.dns && data.dns.secondary) || "";
       wifiSsidInput.value = (data.wifi && data.wifi.ssid) || "";
-      wifiPassInput.value = (data.wifi && data.wifi.password) || "";
+      wifiPassInput.value = "";
+      wifiPassInput.dataset.savedSsid = (data.wifi && data.wifi.ssid) || "";
+      wifiPassInput.placeholder =
+        data.wifi && data.wifi.password_set
+          ? "Leave blank to keep the saved password"
+          : "Enter Wi-Fi password";
       wifiBssidInput.value = (data.wifi && data.wifi.bssid) || "";
       wifiApToggle.checked =
         data.wifi_ap &&
         (data.wifi_ap.enabled === true || data.wifi_ap.enabled === "true");
       updateWifiApValidation();
+      if (data.netwatch) {
+        netwatchEnabledToggle.checked =
+          data.netwatch.enabled === true || data.netwatch.enabled === "true";
+        netwatchTargetInput.value =
+          data.netwatch.target || data.netwatch.default_target || "";
+        netwatchFailInput.value =
+          data.netwatch.fail_count != null ? data.netwatch.fail_count : 3;
+        netwatchIntervalInput.value =
+          data.netwatch.interval != null ? data.netwatch.interval : 30;
+        netwatchTargetInput.placeholder = "";
+      }
       if (data.interfaces) {
         ifaceCards.forEach((card) => {
           const ifaceData = data.interfaces[card.dataset.iface] || {};
@@ -192,6 +212,12 @@
       wifi_ap: {
         enabled: wifiApToggle.checked,
       },
+      netwatch: {
+        enabled: netwatchEnabledToggle.checked,
+        target: netwatchTargetInput.value.trim(),
+        fail_count: parseInt(netwatchFailInput.value, 10) || 3,
+        interval: parseInt(netwatchIntervalInput.value, 10) || 30,
+      },
       interfaces: {},
     };
     ifaceCards.forEach((card) => {
@@ -205,6 +231,17 @@
     toggleBusy(true, "Saving network settings...");
     try {
       const payload = buildPayload();
+      if (
+        payload.wifi.ssid &&
+        !payload.wifi.password &&
+        payload.wifi.ssid !== (wifiPassInput.dataset.savedSsid || "")
+      ) {
+        throw new Error(
+          "Enter the Wi-Fi password for " +
+            payload.wifi.ssid +
+            ": the saved password belongs to a different network.",
+        );
+      }
       const response = await fetch("/x/json-config-network.cgi", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -223,6 +260,9 @@
         "Network settings updated. A reboot may be required to apply everything.",
         "success",
       );
+      if (typeof window.updateNetworkRestartNotice === "function") {
+        window.updateNetworkRestartNotice(true, true);
+      }
       await loadConfig();
     } catch (err) {
       showAlert("danger", err.message || "Failed to save network settings.");

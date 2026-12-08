@@ -1,6 +1,7 @@
 #!/bin/sh
+# shellcheck disable=SC2086,SC3043
 
-CNET=172.16.0.1
+CNET=172.16.17.1
 
 decrement_mac() {
 	local mac last_byte_dec
@@ -24,10 +25,15 @@ start() {
 	echo -c 15 "Starting CDC Ethernet gadget"
 	# Skip gadget load if g_webcam composite already provides NCM
 	if ! lsmod 2>/dev/null | grep -q g_webcam; then
-		ethaddr=$(fw_printenv -n ethaddr)
+		ethaddr=$(fw_printenv -n ethaddr 2>/dev/null || jct /etc/thingino.json get eth.mac 2>/dev/null)
+		[ -z "$ethaddr" ] && {
+			echo "Error: MAC address not found" >&2
+			exit 1
+		}
+		host_addr=$ethaddr
 		decrement_mac
 		usb-role -m device
-		modprobe g_ncm iManufacturer=thingino host_addr=$(fw_printenv -n ethaddr) dev_addr=$ethaddr iProduct="NCM CDC Ethernet Gadget"
+		modprobe g_ncm iManufacturer=thingino host_addr=$host_addr dev_addr=$ethaddr iProduct="NCM CDC Ethernet Gadget"
 	fi
 	# Wait for usb0 to appear
 	i=0
@@ -36,9 +42,9 @@ start() {
 		i=$((i + 1))
 	done
 	ifconfig usb0 $CNET netmask 255.255.255.0 up 2>/dev/null
-	touch /run/udhcpd.leases
-	start-stop-daemon -S -x /sbin/dnsd -- -i $CNET -c /etc/dnsd.conf -d
-	start-stop-daemon -S -x /sbin/udhcpd -- -S -I $CNET /etc/udhcpd.conf 2>&1
+	touch /run/udhcpd_usb.leases
+	start-stop-daemon -S -b -m -p /run/dnsd_usb.pid -x /sbin/dnsd -- -i $CNET -c /etc/dnsd.conf
+	start-stop-daemon -S -b -m -p /run/udhcpd_usb.pid -x /sbin/udhcpd -- -f -S -I $CNET /etc/udhcpd.conf 2>&1
 }
 
 case "$1" in

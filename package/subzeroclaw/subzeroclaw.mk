@@ -2,7 +2,7 @@
 # subzeroclaw
 ################################################################################
 
-SUBZEROCLAW_VERSION = d287552cf4439a9d83609d8702e53baf4bcab032
+SUBZEROCLAW_VERSION = ab18b786da2486a39a680fdcc87d3a08a6c9f5b9
 SUBZEROCLAW_SITE = https://github.com/jmlago/subzeroclaw
 SUBZEROCLAW_SITE_METHOD = git
 

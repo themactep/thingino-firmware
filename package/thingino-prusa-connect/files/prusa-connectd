@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC2034,SC2086,SC3043
 
 DAEMON="/sbin/prusa-connectd"
 
@@ -152,6 +153,7 @@ curl_put() {
 		-H "Token: $TOKEN" \
 		--data-binary "@$payload" \
 		--compressed \
+		--tls-max 1.2 \
 		--silent \
 		--show-error \
 		--output "$resp_file" \

@@ -27,7 +27,6 @@
       <p class="text-secondary mb-4">Configure where snapshots and video clips are delivered when motion is detected.</p>
 
       <div class="row g-3">
-        <!-- Motion Detection Card -->
         <div class="col-12 col-lg-6">
           <div class="card h-100">
             <div class="card-header">Motion Detection</div>
@@ -36,22 +35,49 @@
                 <input class="form-check-input me-2" type="checkbox" id="motion_enabled">
                 <label class="form-check-label" for="motion_enabled">Start motion detection on boot</label>
               </p>
-              <p>
-                <label for="motion_sensitivity">Sensitivity: <span id="motion_sensitivity_value"></span></label>
-                <input type="range" class="form-range" id="motion_sensitivity" min="1" max="8" step="1">
+              <p class="row">
+                <label class="col-4" for="motion_sensitivity">Sensitivity: <span id="motion_sensitivity_value"></span></label>
+                <input class="col form-range" type="range" id="motion_sensitivity" min="1" max="8" step="1">
               </p>
-              <p>
-                <label for="motion_cooldown">Cooldown: <span id="motion_cooldown_value"></span> seconds</label>
-                <input type="range" class="form-range" id="motion_cooldown" min="1" max="60" step="1">
+              <p class="row">
+                <label class="col-4" for="motion_cooldown">Cooldown: <span id="motion_cooldown_value"></span> seconds</label>
+                <input class="col form-range" type="range" id="motion_cooldown" min="1" max="60" step="1">
               </p>
-	      <button type="button" class="btn btn-primary" id="save_motion">
-                <i class="bi bi-check-circle"></i> Save Motion Settings
-              </button>
+
+              <h4 class="mb-3">Speaker</h4>
+              <p class="form-switch">
+                <input class="form-check-input me-2" type="checkbox" id="motion_playonspeaker">
+                <label class="form-check-label" for="motion_playonspeaker">Play audio on speaker when motion detected</label>
+              </p>
+              <p class="row">
+                <label class="col-4 form-label" for="speaker_file">Audio file path</label>
+                <input class="col form-control" type="text" id="speaker_file" placeholder="/usr/share/sounds/chime_1.opus">
+              </p>
+              <p class="row">
+                <label class="col-4 form-label" for="speaker_volume">Volume: <span id="speaker_volume_value"></span></label>
+                <input class="col form-range" type="range" id="speaker_volume" min="0" max="120" step="1">
+              </p>
+              <p class="row">
+                <label class="col-4 form-label" for="speaker_gain">Gain: <span id="speaker_gain_value"></span></label>
+                <input class="col form-range" type="range" id="speaker_gain" min="0" max="31" step="1">
+              </p>
+              <p class="row">
+                <label class="col-4 form-label" for="speaker_loop">Repeat (0 = forever)</label>
+                <input class="col form-control" type="number" id="speaker_loop" min="0" step="1" value="1">
+              </p>
+
+              <div class="d-flex gap-2">
+                <button type="button" class="btn btn-primary" id="save_all">
+                  <i class="bi bi-check-circle"></i> Save Settings
+                </button>
+                <button type="button" class="btn btn-outline-secondary" id="test_speaker" title="Play the configured audio file now">
+                  <i class="bi bi-volume-up"></i> Test
+                </button>
+              </div>
             </div>
           </div>
         </div>
 
-        <!-- Services Overview Card -->
         <div class="col-12 col-lg-6">
           <div class="card h-100">
             <div class="card-header">Available Services</div>
@@ -146,6 +172,17 @@
                       <td><button type="button" class="btn btn-outline-secondary btn-sm" data-sendto="ntfy" data-sendto-bypass="true" title="Test Ntfy service">Test</button></td>
                     </tr>
                     <tr>
+                      <td><a href="tool-send2-xmpp.html"><i class="bi bi-chat-dots me-2"></i>XMPP</a></td>
+                      <td>
+                        <div class="form-switch d-inline-block m-0">
+                          <input class="form-check-input motion-sendto" type="checkbox" id="motion_send2xmpp" data-service="send2xmpp">
+                        </div>
+                      </td>
+                      <td><span id="status-xmpp-photo" class="badge bg-secondary">…</span></td>
+                      <td><span id="status-xmpp-video" class="badge bg-secondary">…</span></td>
+                      <td><button type="button" class="btn btn-outline-secondary btn-sm" data-sendto="xmpp" data-sendto-bypass="true" title="Test XMPP service">Test</button></td>
+                    </tr>
+                    <tr>
                       <td><a href="tool-send2-gotify.html"><i class="bi bi-bell-fill me-2"></i>Gotify</a></td>
                       <td>
                         <div class="form-switch d-inline-block m-0">
@@ -155,6 +192,17 @@
                       <td><span id="status-gotify-photo" class="badge bg-secondary">…</span></td>
                       <td><span id="status-gotify-video" class="badge bg-secondary">…</span></td>
                       <td><button type="button" class="btn btn-outline-secondary btn-sm" data-sendto="gotify" data-sendto-bypass="true" title="Test Gotify service">Test</button></td>
+                    </tr>
+                    <tr>
+                      <td><a href="tool-send2-pushover.html"><i class="bi bi-send-fill me-2"></i>Pushover</a></td>
+                      <td>
+                        <div class="form-switch d-inline-block m-0">
+                          <input class="form-check-input motion-sendto" type="checkbox" id="motion_send2pushover" data-service="send2pushover">
+                        </div>
+                      </td>
+                      <td><span id="status-pushover-photo" class="badge bg-secondary">…</span></td>
+                      <td><span id="status-pushover-video" class="badge bg-secondary">…</span></td>
+                      <td><button type="button" class="btn btn-outline-secondary btn-sm" data-sendto="pushover" data-sendto-bypass="true" title="Test Pushover service">Test</button></td>
                     </tr>
                     <tr>
                       <td><a href="tool-send2-gphotos.html"><i class="bi bi-google me-2"></i>Google Photos</a></td>
@@ -178,7 +226,6 @@
   </div>
 </main>
 
-<!-- Test Modal -->
 <div class="modal fade" id="send2-test-modal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
     <div class="modal-content">

@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC1091,SC2018,SC2019,SC2329,SC3043
 
 # Check authentication
 . /var/www/x/auth.sh
@@ -111,6 +112,7 @@ handle_post() {
 	new_mqtt_password=$(jct "$REQ_FILE" get mqtt.password 2>/dev/null)
 	new_mqtt_client_id=$(jct "$REQ_FILE" get mqtt.client_id_prefix 2>/dev/null)
 	new_mqtt_ssl=$(jct "$REQ_FILE" get mqtt.use_ssl 2>/dev/null)
+	new_mqtt_tls_skip_verify=$(jct "$REQ_FILE" get mqtt.tls_skip_verify 2>/dev/null)
 
 	# Entity toggles
 	new_en_motion=$(jct "$REQ_FILE" get enable_motion 2>/dev/null)
@@ -122,6 +124,8 @@ handle_post() {
 	new_en_ir850=$(jct "$REQ_FILE" get enable_ir850 2>/dev/null)
 	new_en_ir940=$(jct "$REQ_FILE" get enable_ir940 2>/dev/null)
 	new_en_white=$(jct "$REQ_FILE" get enable_white_light 2>/dev/null)
+	new_en_floodlight=$(jct "$REQ_FILE" get enable_floodlight 2>/dev/null)
+	new_en_lamp_socket=$(jct "$REQ_FILE" get enable_lamp_socket 2>/dev/null)
 	new_en_gain=$(jct "$REQ_FILE" get enable_gain 2>/dev/null)
 	new_en_rssi=$(jct "$REQ_FILE" get enable_rssi 2>/dev/null)
 	new_en_snapshot=$(jct "$REQ_FILE" get enable_snapshot 2>/dev/null)
@@ -135,6 +139,7 @@ handle_post() {
 	# Normalize
 	enabled=$(normalize_bool "$new_enabled") || bad_bool
 	mqtt_ssl=$(normalize_bool "$new_mqtt_ssl") || bad_bool
+	mqtt_tls_skip_verify=$(normalize_bool "$new_mqtt_tls_skip_verify") || bad_bool
 	en_motion=$(normalize_bool "$new_en_motion") || bad_bool
 	en_motion_guard=$(normalize_bool "$new_en_motion_guard") || bad_bool
 	en_ircut=$(normalize_bool "$new_en_ircut") || bad_bool
@@ -144,6 +149,8 @@ handle_post() {
 	en_ir850=$(normalize_bool "$new_en_ir850") || bad_bool
 	en_ir940=$(normalize_bool "$new_en_ir940") || bad_bool
 	en_white=$(normalize_bool "$new_en_white") || bad_bool
+	en_floodlight=$(normalize_bool "$new_en_floodlight") || bad_bool
+	en_lamp_socket=$(normalize_bool "$new_en_lamp_socket") || bad_bool
 	en_gain=$(normalize_bool "$new_en_gain") || bad_bool
 	en_rssi=$(normalize_bool "$new_en_rssi") || bad_bool
 	en_snapshot=$(normalize_bool "$new_en_snapshot") || bad_bool
@@ -195,6 +202,7 @@ handle_post() {
 	jct "$TMP_FILE" set "${DOMAIN}.mqtt.password" "$mqtt_password" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.mqtt.client_id_prefix" "$mqtt_client_id" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.mqtt.use_ssl" "$mqtt_ssl" >/dev/null 2>&1
+	jct "$TMP_FILE" set "${DOMAIN}.mqtt.tls_skip_verify" "$mqtt_tls_skip_verify" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_motion" "$en_motion" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_motion_guard" "$en_motion_guard" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_ircut" "$en_ircut" >/dev/null 2>&1
@@ -204,6 +212,8 @@ handle_post() {
 	jct "$TMP_FILE" set "${DOMAIN}.enable_ir850" "$en_ir850" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_ir940" "$en_ir940" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_white_light" "$en_white" >/dev/null 2>&1
+	jct "$TMP_FILE" set "${DOMAIN}.enable_floodlight" "$en_floodlight" >/dev/null 2>&1
+	jct "$TMP_FILE" set "${DOMAIN}.enable_lamp_socket" "$en_lamp_socket" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_gain" "$en_gain" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_rssi" "$en_rssi" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_snapshot" "$en_snapshot" >/dev/null 2>&1

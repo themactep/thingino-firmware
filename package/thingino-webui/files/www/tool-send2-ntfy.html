@@ -31,9 +31,8 @@
       </div>
 
       <form id="ntfyForm" class="needs-validation" novalidate autocomplete="off">
-        <div class="row row-cols-1 row-cols-md-2 g-4 mb-4">
+        <div class="row row-cols-1 row-cols-md-2 row-cols-xl-3 g-4 mb-4">
 
-          <!-- Server Settings -->
           <div class="col">
             <div class="card h-100">
               <div class="card-header">Server Settings</div>
@@ -61,7 +60,6 @@
             </div>
           </div>
 
-          <!-- Authentication -->
           <div class="col">
             <div class="card h-100">
               <div class="card-header">Authentication</div>
@@ -78,6 +76,22 @@
                   <label for="ntfy_token">Access Token</label>
                   <input type="text" class="form-control" id="ntfy_token" name="ntfy_token">
                   <small class="form-text text-secondary">Use token instead of username/password</small>
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div class="col">
+            <div class="card h-100">
+              <div class="card-header">Message Content</div>
+              <div class="card-body">
+                <p class="form-switch">
+                  <input type="checkbox" class="form-check-input" id="ntfy_send_photo" name="ntfy_send_photo">
+                  <label class="form-check-label" for="ntfy_send_photo">Send photo</label>
+                </p>
+                <p class="form-switch">
+                  <input type="checkbox" class="form-check-input" id="ntfy_send_video" name="ntfy_send_video">
+                  <label class="form-check-label" for="ntfy_send_video">Send video</label>
                 </p>
               </div>
             </div>
@@ -102,6 +116,7 @@
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"
   integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
 <script src="/a/main.js"></script>
+<script src="/a/navigation.js"></script>
 <script src="/a/footer.js"></script>
 <script src="/a/control-bar.js"></script>
 <script src="/a/tool-send2-ntfy.js"></script>

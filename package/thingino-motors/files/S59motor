@@ -1,7 +1,8 @@
 #!/bin/sh
+# shellcheck disable=SC2068,SC2086,SC2154,SC3043
 
 DAEMON="/usr/bin/motors-daemon"
-DAEMON_ARGS="-d -p"
+DAEMON_ARGS="-p"
 PIDFILE="/run/motors-daemon.pid"
 
 ensure_command() {
@@ -15,18 +16,93 @@ start_daemon() {
 	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- $@
 }
 
+# Returns 0 only if the daemon is genuinely gone afterwards, 1 otherwise.
+# stop() depends on that contract -- see the rmmod guard there.
+#
+# The daemon self-daemonizes (double-fork + setsid under -d, see
+# motor-daemon.c), so the PID start-stop-daemon records via -m is the
+# intermediate child, which exits immediately: the pidfile is stale from
+# the moment it is written and -K can never match the real process.
+# Confirmed live -- this used to print "no /usr/bin/motors-daemon found;
+# none killed" while ps plainly showed the daemon running, after which
+# stop() went on to rmmod the module out from under it. Because motor_fops
+# in ingenic-sdk's motor.c has no .owner = THIS_MODULE (see
+# themactep/ingenic-sdk#45), opening /dev/motor never takes a module
+# reference (/proc/modules shows use count 0 with a live opener), so that
+# rmmod SUCCEEDS and frees the module's code, IRQ handler and completions
+# under the running daemon -- leaving it in permanently uninterruptible D
+# state, immune to SIGKILL, recoverable only by a power cycle.
+#
+# Match anchored on the binary path: an unanchored -f pattern also
+# matches any shell/ssh command line that merely mentions the path
+# (verified -- an unanchored pgrep matched this script's own caller).
 stop_daemon() {
 	if [ -f "$PIDFILE" ]; then
-		start-stop-daemon -K -p "$PIDFILE" -x "$DAEMON"
-		status=$?
+		start-stop-daemon -K -q -p "$PIDFILE" -x "$DAEMON" 2>/dev/null
 		rm -f "$PIDFILE"
-		return $status
 	fi
 
-	start-stop-daemon -K -x "$DAEMON"
+	if ! pgrep -f "^$DAEMON" >/dev/null 2>&1; then
+		return 0
+	fi
+
+	pkill -TERM -f "^$DAEMON" 2>/dev/null
+
+	# 5s for a graceful exit, then escalate. Fractional sleep is
+	# supported by this firmware's busybox (verified).
+	i=0
+	while [ "$i" -lt 25 ]; do
+		pgrep -f "^$DAEMON" >/dev/null 2>&1 || return 0
+		i=$((i + 1))
+		sleep 0.2
+	done
+
+	echo "motors-daemon ignored SIGTERM, escalating to SIGKILL" >&2
+	pkill -KILL -f "^$DAEMON" 2>/dev/null
+
+	i=0
+	while [ "$i" -lt 25 ]; do
+		pgrep -f "^$DAEMON" >/dev/null 2>&1 || return 0
+		i=$((i + 1))
+		sleep 0.2
+	done
+
+	return 1
 }
 
-MOTORS_CONFIG="/etc/motors.json"
+# Wait until the daemon answers a status round-trip. The kernel module can
+# take a while to expose /dev/motor after probe, and the daemon binds
+# /dev/md after opening it, so the first client calls can legitimately fail.
+wait_for_daemon() {
+	local i=0
+	while [ "$i" -lt 100 ]; do
+		if motors -j >/dev/null 2>&1; then
+			return 0
+		fi
+		i=$((i + 1))
+		sleep 0.2
+	done
+	return 1
+}
+
+# Retry a motors client call. Retry only helps while the daemon is settling;
+# once it answers, failures are real. Sleep between attempts only.
+run_motors() {
+	local i=0
+	while [ "$i" -lt 3 ]; do
+		if "$@"; then
+			return 0
+		fi
+		i=$((i + 1))
+		if [ "$i" -lt 3 ]; then
+			sleep 0.5
+		fi
+	done
+	echo "motors command failed after retries: $*" >&2
+	return 1
+}
+
+MOTORS_CONFIG="/etc/thingino.json"
 
 ensure_command "motors"
 
@@ -45,29 +121,43 @@ set_motor_phases() {
 
 home_motors() {
 	echo "Home motors"
-	motors -r
+	# The daemon runs homing synchronously inside its serial request loop and
+	# serves one client at a time, so a preset move sent now is executed
+	# after homing completes; its exit status only says the request was
+	# sent. Boot must not wait on it.
+	run_motors motors -r || return 1
 }
 
 set_motors_speed() {
 	echo "Set motors speed to $speed_pan"
-	motors -s $1
+	if ! run_motors motors -s $1; then
+		echo "Speed setting failed after retries" >&2
+	fi
 }
 
 position_motors() {
 	local x y
 
-	pos_0=$(jct $MOTORS_CONFIG get motors.pos_0)
+	# Initial point is the first preset (motors.presets[0]); fall back to
+	# the legacy pos_0 key on configs that predate the presets array.
+	x=$(jct $MOTORS_CONFIG get motors.presets.0.x 2>/dev/null)
+	y=$(jct $MOTORS_CONFIG get motors.presets.0.y 2>/dev/null)
 
-	if [ -n "$pos_0" ]; then
-		x=$(echo $pos_0 | cut -d, -f1)
-		y=$(echo $pos_0 | cut -d, -f2)
-	else
-		x=$((steps_pan / 2))
-		y=$((steps_tilt / 2))
+	if [ -z "$x" ] || [ -z "$y" ]; then
+		pos_0=$(jct $MOTORS_CONFIG get motors.pos_0 2>/dev/null)
+		if [ -n "$pos_0" ]; then
+			x=$(echo $pos_0 | cut -d, -f1)
+			y=$(echo $pos_0 | cut -d, -f2)
+		else
+			x=$((steps_pan / 2))
+			y=$((steps_tilt / 2))
+		fi
 	fi
 
 	echo "Move to $x,$y"
-	motors -d h -x $x -y $y
+	if ! run_motors motors -d h -x $x -y $y; then
+		echo "Preset-position move failed after retries" >&2
+	fi
 }
 
 start() {
@@ -83,8 +173,6 @@ start() {
 	speed_tilt=$(jct $MOTORS_CONFIG get motors.speed_tilt)
 	homing=$(jct $MOTORS_CONFIG get motors.homing)
 	is_spi=$(jct $MOTORS_CONFIG get motors.is_spi)
-	invert_x=$(jct $MOTORS_CONFIG get motors.invert_x)
-	invert_y=$(jct $MOTORS_CONFIG get motors.invert_y)
 
 	[ -z "$gpio_pan" ] && echo "gpio_pan is not set"
 	[ -z "$gpio_tilt" ] && echo "gpio_tilt is not set"
@@ -101,15 +189,7 @@ start() {
 	else
 		modprobe_args="hmaxstep=$steps_pan vmaxstep=$steps_tilt"
 
-		if [ "true" = "$is_spi" ]; then
-			if [ -n "$invert_x" ]; then
-				modprobe_args="$modprobe_args invert_x=$invert_x"
-			fi
-
-			if [ -n "$invert_y" ]; then
-				modprobe_args="$modprobe_args invert_y=$invert_y"
-			fi
-		else
+		if [ "true" != "$is_spi" ]; then
 			modprobe_args="$modprobe_args tcu_channels=2"
 
 			echo "Set GPIO per motor phase"
@@ -141,16 +221,15 @@ start() {
 
 	# shellcheck disable=SC2086
 	start_daemon $DAEMON_ARGS
-	# FIXME: daemon should be reporting running state from the very first moment
-	sleep 1
+
+	wait_for_daemon || echo "Warning: daemon not ready after 20s; continuing anyway" >&2
 
 	# FIXME: motors may have different speeds for pan and tilt
 	set_motors_speed $speed_pan
 
 	if [ "false" = "$homing" ]; then
 		echo "Homing disabled"
-	else
-		home_motors
+	elif home_motors; then
 		position_motors
 	fi
 }
@@ -158,10 +237,29 @@ start() {
 stop() {
 	echo -c 15 "Stopping motors"
 
-	stop_daemon
+	# Refuse to unload the module while anything still holds /dev/motor.
+	# The kernel will NOT stop us -- motor_fops lacks .owner = THIS_MODULE
+	# (themactep/ingenic-sdk#45), so the module's use count stays 0 even
+	# with a live opener and rmmod succeeds, orphaning that opener in
+	# unkillable D state (power cycle only). Failing loudly here is
+	# strictly better than that.
+	if ! stop_daemon; then
+		echo "motors-daemon still running; refusing to rmmod (would wedge it)" >&2
+		exit 1
+	fi
 
 	if ! rmmod motor; then
 		echo "Failed to unload motor module." >&2
+		exit 1
+	fi
+}
+
+reload() {
+	echo -c 15 "Reloading motors config"
+
+	# Re-reads userspace settings without cycling the kernel module, which has oopsed live kernels on restart.
+	if ! motors -R; then
+		echo "Reload failed; is motors-daemon running?" >&2
 		exit 1
 	fi
 }
@@ -178,8 +276,11 @@ case "$1" in
 		sleep 1
 		start
 		;;
+	reload)
+		reload
+		;;
 	*)
-		echo "Usage: $0 {start|stop|restart}"
+		echo "Usage: $0 {start|stop|restart|reload}"
 		exit 1
 		;;
 esac

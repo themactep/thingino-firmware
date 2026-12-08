@@ -1,2 +1,0 @@
-gpio_default=18O
-serialport=ttyS1

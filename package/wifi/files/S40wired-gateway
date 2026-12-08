@@ -107,7 +107,7 @@ start_wireless() {
 	# With no stored credentials S38 only records the pending decision;
 	# the boot path confirms it from watch_wired_uplink, so do the same
 	# when the wired link disappears after boot.
-	if [ -f /run/portal_pending ] || [ -f /run/portal_mode ]; then
+	if [ -f /run/portal_pending ]; then
 		/etc/init.d/S38wpa_supplicant portal_confirmed
 	fi
 }
@@ -127,7 +127,7 @@ watch_wired_uplink() {
 		done
 	fi
 	# No wired uplink: this is a wireless camera, bring the portal up
-	if [ -f /run/portal_pending ] || [ -f /run/portal_mode ]; then
+	if [ -f /run/portal_pending ]; then
 		/etc/init.d/S38wpa_supplicant portal_confirmed
 	fi
 }

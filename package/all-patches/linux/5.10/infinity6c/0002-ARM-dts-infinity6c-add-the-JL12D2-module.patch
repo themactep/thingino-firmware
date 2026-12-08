@@ -1,0 +1,161 @@
+From: Andy <andylee77@users.noreply.github.com>
+Subject: [PATCH] ARM: dts: infinity6c: add the Anjvision MCL12D2 / JL12D2 module
+
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
+--- /dev/null
++++ b/arch/arm/boot/dts/infinity6c-ssc377d-anjvision.dtsi
+@@ -0,0 +1,102 @@
++/*
++ * infinity6c-ssc377d-anjvision.dtsi - the Anjvision SSC377D module board
++ *
++ * The board wiring two Anjvision SSC377D (Infinity6C) modules share: the
++ * MCL12D2 / Jennov JL12D2 PTZ (Sony IMX335) and the YMF46D / Anpviz
++ * IPC-B8A63WD-S bullet (GalaxyCore GC4653). Both OEM device trees (stock
++ * flash dumps) carry the same 15 padmux triplets, only reordered, and
++ * byte-identical csi/vif sr0 properties; everything else that differs is the
++ * BSP (2023-06 on the YMF46D, 2024-12 on the JL12D2). Each board's .dts
++ * includes this file and adds its model string and its lights: the pads of
++ * its LED banks and Ethernet LED, and the frame-sync PWM those depend on.
++ * The padmux schematic is one property, so a board's schematic lists its
++ * light pads and ends with ANJV_SSC377D_PADMUX, the shared lines below.
++ *
++ * This program is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2, as published
++ * by the Free Software Foundation.
++ *
++ * Shared padmux: the 2-wire FUART (ttyS2; the JL12D2's Pelco-D lens board),
++ * the sensor on I2C1, and a microSD slot (SDIO1).
++ *
++ * Sensor MIPI (sr0), from the OEM device tree. The SSC027D base is the eval
++ * board's wiring and is wrong here in three properties:
++ *   - csi_sr0_lane_pn_swap: the eval board swaps every lane's P/N, this PCB
++ *     does not. With the base value the D-PHY never sees a start of
++ *     transmission -- every CSI counter stays at 0 and the VIF never gets a
++ *     frame start.
++ *   - vif_sr0_mipi_rst_mode: the IMX335 XCLR is on PAD_SR_IO16 (SR00_RST
++ *     mode 3). The base's mode 1 drives PAD_SR_IO13 instead and never resets
++ *     the sensor.
++ *   - vif_sr0_mipi_pdn_mode: the IMX335 has no power-down pin; the base's
++ *     mode 1 drives PAD_SR_IO12 for nothing.
++ * Verified on the JL12D2 bench unit (2026-10-25) by patching these three in
++ * the live tree before the first mi.ko insmod: CSI traffic with no ECC/CRC
++ * errors, VIF frame starts at 25 fps, Recv_size 2616x1964 (identical to the
++ * stock OEM firmware), and the full pipeline streaming H.264 1080p25 +
++ * 360p25. lane_num, lane_select, mipi_mode/ctrl_mode/mclk_mode and
++ * mclk_37p125 already match the OEM and are left alone.
++ *
++ * microSD: one slot, on SDIO IP 1 and pad set 1, card detect on PAD_PM_SD_CDZ
++ * (0x16) and power on PAD_FUART_RTS (0x2d) -- the padmux's SDIO1 lines. The
++ * base node is the eval board's two slots, the first on IP 0 with detect and
++ * power on pads 0x06 / 0x21, which this board does not wire that way. Both
++ * the JL12D2's and the YMF46D's OEM trees say the same. Verified on the
++ * YMF46D bench unit (2026-10-25) with these values patched into the live
++ * tree before the module load: the host comes up on IP 1's interrupt (86)
++ * with slot 1's card-detect (184), probing exactly as the OEM does.
++ *
++ * Earlier attempts at these same values were blamed for "bricking" the
++ * board. They did not: the image's fw_env.config pointed fw_setenv at mtd1,
++ * which is the kernel on this layout, so S97sysupgrade overwrote the uImage
++ * header on the first boot after each flash (fixed in the camera overlay).
++ *
++ * core_power is left as the SSC027D base has it: a 1-bit VID on PAD_PM_GPIO8
++ * (900 / 1000 mV). Both OEM trees name the SSC027A-S01A reference board and
++ * have no core_power node; that reference puts the VID on PAD_PM_GPIO4, and
++ * the YMF46D's OEM app drives gpio 30 (PAD_PM_GPIO4) high when it raises the
++ * CPU to 1 GHz. Which pin the core regulator reads is not measured yet, so
++ * this file does not change it.
++ */
++
++#include "infinity6c-ssc027d-s01a.dts"
++
++#define ANJV_SSC377D_PADMUX \
++	/* 2-wire FUART -> ttyS2 (the JL12D2's PTZ lens/motor board) */ \
++	<PAD_FUART_RX    PINMUX_FOR_FUART_2W_MODE_1    MDRV_PUSE_FUART_RX>, \
++	<PAD_FUART_TX    PINMUX_FOR_FUART_2W_MODE_1    MDRV_PUSE_FUART_TX>, \
++	/* sensor I2C (adapter 1) */ \
++	<PAD_I2C1_SCL    PINMUX_FOR_I2C1_MODE_1        MDRV_PUSE_I2C1_SCL>, \
++	<PAD_I2C1_SDA    PINMUX_FOR_I2C1_MODE_1        MDRV_PUSE_I2C1_SDA>, \
++	/* microSD slot (SDIO1 on the SD0 pads) */ \
++	<PAD_SD_D1       PINMUX_FOR_SD0_MODE_1         MDRV_PUSE_SDIO1_D1>, \
++	<PAD_SD_D0       PINMUX_FOR_SD0_MODE_1         MDRV_PUSE_SDIO1_D0>, \
++	<PAD_SD_CLK      PINMUX_FOR_SD0_MODE_1         MDRV_PUSE_SDIO1_CLK>, \
++	<PAD_SD_CMD      PINMUX_FOR_SD0_MODE_1         MDRV_PUSE_SDIO1_CMD>, \
++	<PAD_SD_D3       PINMUX_FOR_SD0_MODE_1         MDRV_PUSE_SDIO1_D3>, \
++	<PAD_SD_D2       PINMUX_FOR_SD0_MODE_1         MDRV_PUSE_SDIO1_D2>, \
++	<PAD_FUART_RTS   PINMUX_FOR_GPIO_MODE          MDRV_PUSE_SDIO1_PWR>, \
++	<PAD_PM_SD_CDZ   PINMUX_FOR_SD0_CDZ_MODE_1     MDRV_PUSE_SDIO1_CDZ>
++
++/ {
++	soc {
++		/* One microSD slot on SDIO IP 1 (see above); the per-slot arrays keep
++		 * the base's three cells, only the first is read. */
++		sdmmc {
++			slotnum = <1>;
++			slot-ip-orders = <1 1 2>;
++			slot-pad-orders = <1 1 2>;
++			slot-cdzs-pad = <0x16 0x16 0x16>;
++			slot-pwr-pad = <0x2d 0x2d 0x2d>;
++		};
++	};
++};
++
++&csi {
++	csi_sr0_lane_pn_swap = <0x00 0x00 0x00 0x00 0x00>;
++};
++
++&vif {
++	vif_sr0_mipi_rst_mode = <0x03>;
++	vif_sr0_mipi_pdn_mode = <0x00>;
++};
+--- /dev/null
++++ b/arch/arm/boot/dts/infinity6c-ssc377d-jl12d2.dts
+@@ -0,0 +1,48 @@
++/*
++ * infinity6c-ssc377d-jl12d2.dts - Anjvision MCL12D2 / Jennov JL12D2 PTZ module
++ *
++ * SigmaStar SSC377D (Infinity6C) + Sony IMX335 (MIPI), 16 MB SPI NOR, 128 MB
++ * DDR. A 20x-zoom pan/tilt dome whose pan/tilt/zoom/focus is a Pelco-D
++ * lens/motor controller on the FUART. Sold as the Jennov JL12D2.
++ *
++ * This program is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2, as published
++ * by the Free Software Foundation.
++ *
++ * The board wiring it shares with the YMF46D (FUART, sensor MIPI and I2C,
++ * microSD) is in infinity6c-ssc377d-anjvision.dtsi. This file has the model
++ * string and the lights, decoded from this unit's OEM device tree (a stock
++ * flash dump): two LED banks (PAD_PWM0, PAD_SPI0_CZ) and ETH1_LED on
++ * PAD_PWM1.
++ *
++ * One deliberate difference from the OEM padmux: on this single-sensor board
++ * infinity6c.dtsi still enables the dual-sensor frame-sync wave on PWM0
++ * (vif_ds_rt_pwm_sync = <1>, pin <0>). We keep sync = <1> -- forcing it to 0
++ * left the ISP IQ semaphore uninitialised and crashed rvd on the MC-A85 -- so
++ * instead move the wave to the unconnected PWM2 (vif_ds_rt_pwm_pin = <2>, in
++ * &vif below). That frees PWM0 so PAD_PWM0 carries the white LED bank on PWM0,
++ * exactly as the OEM device tree does.
++ */
++
++#include "infinity6c-ssc377d-anjvision.dtsi"
++
++/ {
++	model = "Anjvision MCL12D2 / Jennov JL12D2 (SSC377D + IMX335)";
++
++	soc {
++		padmux {
++			schematic =
++				<GPIO_NR         PINMUX_FOR_UNKNOWN_MODE       MDRV_PUSE_NA>,
++				/* LED banks; PAD_PWM0 on PWM0 (OEM routing); frame-sync moved off PWM0 in &vif */
++				<PAD_PWM0        PINMUX_FOR_PWM0_MODE_1        MDRV_PUSE_PWM0>,
++				<PAD_SPI0_CZ     PINMUX_FOR_PWM4_MODE_2        MDRV_PUSE_PWM4>,
++				/* Ethernet activity LED */
++				<PAD_PWM1        PINMUX_FOR_LED1_MODE_2        MDRV_PUSE_ETH1_LED>,
++				ANJV_SSC377D_PADMUX;
++		};
++	};
++};
++
++&vif {
++	vif_ds_rt_pwm_pin = <0x02>;	/* frame-sync off PWM0 -> unconnected PWM2, freeing PWM0 for the white LED */
++};

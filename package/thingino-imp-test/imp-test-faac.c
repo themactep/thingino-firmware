@@ -21,7 +21,7 @@
  * Exit codes:
  *   0   OK, no crash
  *   1   Usage error
- *   2   faac_params_init or faac_encoder_open failed
+ *   2   faac_encoder_open failed
  *   3   faac_encoder_get_info failed
  *   4   malloc failed
  *   20  SIGFPE caught
@@ -34,16 +34,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-
-/* faac_params_init() gained a caller_size argument in SONAME 2; pass sizeof(*p)
- * there and keep the one-argument form for SONAME 1. */
-static faac_status faac_params_init_compat(faac_params *p) {
-#if defined(FAAC_VERSION_MAJOR) && (FAAC_VERSION_MAJOR >= 2)
-	return faac_params_init(p, (uint32_t)sizeof(*p));
-#else
-	return faac_params_init(p);
-#endif
-}
 
 /* ---- MIPS FPU Control/Status Register (FCSR) helpers ----
  *
@@ -153,61 +143,69 @@ int main(int argc, char *argv[]) {
 
 	fcsr_dump("at-startup");
 
-	/* Open FAAC encoder - same configuration as prudynt's AACEncoder::open() */
+	/* Open FAAC encoder - same as prudynt's AACEncoder::open() */
 	faac_params params;
-	faac_status st = faac_params_init_compat(&params);
+	faac_status st = faac_params_init(&params, (uint32_t)sizeof(params));
 	if (st != FAAC_OK) {
-		fprintf(stderr, "[imp-test-faac] FAIL: faac_params_init: %s\n", faac_strerror(st));
+		fprintf(stderr, "[imp-test-faac] FAIL: faac_params_init: %s\n",
+			faac_strerror(st));
 		return 2;
 	}
 
-	params.sample_rate = sample_rate;
+	params.sample_rate = (uint32_t)sample_rate;
 	params.channels = (uint32_t)num_channels;
 	params.object_type = FAAC_OBJ_LC;
 	params.input_format = FAAC_INPUT_16BIT;
 	params.stream_format = FAAC_STREAM_RAW;
 	params.bit_rate = (uint32_t)bitrate_kbps * 1000 * (uint32_t)num_channels;
 	params.bandwidth = (uint32_t)sample_rate;
-	params.stereo_mode = FAAC_STEREO_LR;
 	params.flags &= ~FAAC_FLAG_TNS;
+	params.stereo_mode = FAAC_STEREO_LR;
 
 	faac_encoder *handle = NULL;
 	st = faac_encoder_open(&params, &handle);
 	if (st != FAAC_OK) {
-		fprintf(stderr, "[imp-test-faac] FAIL: faac_encoder_open: %s\n", faac_strerror(st));
+		fprintf(stderr, "[imp-test-faac] FAIL: faac_encoder_open: %s\n",
+			faac_strerror(st));
 		return 2;
 	}
 
 	faac_encoder_info info;
-	info.struct_size = sizeof(info);
+	info.struct_size = (uint32_t)sizeof(info);
 	st = faac_encoder_get_info(handle, &info);
 	if (st != FAAC_OK) {
-		fprintf(stderr, "[imp-test-faac] FAIL: faac_encoder_get_info: %s\n", faac_strerror(st));
+		fprintf(stderr, "[imp-test-faac] FAIL: faac_encoder_get_info: %s\n",
+			faac_strerror(st));
 		faac_encoder_close(&handle);
 		return 3;
 	}
 
-	uint32_t frame_samples = info.frame_samples;
-	uint32_t out_cap = info.max_output_bytes;
-	uint32_t frame_total = frame_samples * (uint32_t)num_channels;
+	uint32_t input_samples = info.frame_samples * params.channels;
+	uint32_t output_buffer_size = info.max_output_bytes;
 
-	fprintf(stderr, "[imp-test-faac] faac_encoder_open OK: frameSamples=%u maxOutputBytes=%u\n",
-		frame_samples, out_cap);
+	fprintf(stderr, "[imp-test-faac] faac_encoder_open OK: inputSamples=%u outputBufferSize=%u\n",
+		input_samples, output_buffer_size);
 	fcsr_dump("after-open");
 
+	fprintf(stderr, "[imp-test-faac] configured: bitRate=%u bandWidth=%u\n",
+		params.bit_rate, params.bandwidth);
+	fcsr_dump("after-config");
+
 	/* Allocate buffers */
-	int16_t *pcm = (int16_t *)calloc(frame_total, sizeof(int16_t));
-	unsigned char *outbuf = (unsigned char *)malloc(out_cap);
+	int16_t *pcm = (int16_t *)calloc(input_samples, sizeof(int16_t));
+	unsigned char *outbuf = (unsigned char *)malloc(output_buffer_size);
 	if (!pcm || !outbuf) {
 		fprintf(stderr, "[imp-test-faac] FAIL: malloc\n");
 		faac_encoder_close(&handle);
+		free(pcm);
+		free(outbuf);
 		return 4;
 	}
 
 	if (!use_silence) {
 		/* Fill with very low-level noise (like a quiet mic) */
 		srand(42);
-		for (uint32_t i = 0; i < frame_total; i++)
+		for (unsigned long i = 0; i < input_samples; i++)
 			pcm[i] = (int16_t)((rand() % 16) - 8);
 	}
 
@@ -217,14 +215,14 @@ int main(int argc, char *argv[]) {
 		fcsr_dump("after-fix");
 	}
 
-	fprintf(stderr, "[imp-test-faac] --- encoding %d frames (%u samples/channel, %u per call) ---\n",
-		max_frames, frame_samples, frame_total);
+	fprintf(stderr, "[imp-test-faac] --- encoding %d frames (inputSamples=%u per frame) ---\n",
+		max_frames, input_samples);
 
 	int total_bytes = 0;
 	for (int i = 0; i < max_frames; i++) {
-		uint32_t written = 0;
-		st = faac_encoder_encode(handle, pcm, frame_total,
-			outbuf, out_cap, &written);
+		uint32_t len = 0;
+		st = faac_encoder_encode(handle, pcm, input_samples,
+			outbuf, output_buffer_size, &len);
 
 		if (st != FAAC_OK) {
 			fprintf(stderr, "[imp-test-faac] ERROR: faac_encoder_encode: %s at frame %d\n",
@@ -233,25 +231,16 @@ int main(int argc, char *argv[]) {
 			break;
 		}
 
-		total_bytes += (int)written;
+		total_bytes += (int)len;
 		if (i < 5 || (i % 10 == 0)) {
 			fprintf(stderr, "[imp-test-faac] frame %d: encoded %u bytes (total %d)\n",
-				i, written, total_bytes);
+				i, len, total_bytes);
 		}
 
 		/* Dump FCSR on first few frames to catch when flags appear */
 		if (i < 3) {
 			fcsr_dump("encode-loop");
 		}
-	}
-
-	/* Flush the encoder with an empty input until no more bytes come out. */
-	for (;;) {
-		uint32_t written = 0;
-		st = faac_encoder_encode(handle, NULL, 0, outbuf, out_cap, &written);
-		if (st != FAAC_OK || written == 0)
-			break;
-		total_bytes += (int)written;
 	}
 
 	fcsr_dump("after-encode");

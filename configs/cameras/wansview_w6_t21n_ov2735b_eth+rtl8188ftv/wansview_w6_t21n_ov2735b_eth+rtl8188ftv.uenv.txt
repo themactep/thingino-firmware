@@ -1,2 +1,0 @@
-gpio_button=50
-serialport=ttyS1

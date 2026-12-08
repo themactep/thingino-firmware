@@ -4,6 +4,14 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- sc5336 (T41) sensor: deterministic chip-revision timing set at stream on
+  (ingenic-sdk patch 0011). `sensor_s_stream` read 0x3040 right after stream on,
+  before the sensor answers reliably, so the revision-dependent timing set
+  (0x3258/0x3249/0x3934/0x3935/0x3937) was chosen by chance and the picture
+  started 4 sensor rows higher or lower between streamer restarts. The
+  revision is now polled (two equal valid reads, `rev_poll_ms`, default 20 ms,
+  0 = single vendor read), kept per sensor, and the set is written with
+  read-back and one retry. Host test: package/ingenic-sdk/tests/sc5336-t41-revision.sh.
 - thingino-button / kernel 3.10: a lost key release can no longer arm the
   20 s factory reset. XBurst1 GPIO both-edge emulation re-arms until the pin
   level is stable, gpio-keys re-checks a pressed key every 50 ms, and

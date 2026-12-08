@@ -8,6 +8,10 @@ THINGINO_ONVIF_LICENSE_FILES = LICENSE
 
 THINGINO_ONVIF_DEPENDENCIES += thingino-jct thingino-mxml
 
+ifeq ($(BR2_PACKAGE_THINGINO_ONVIF_SYNOLOGY_COMPAT),y)
+MAKE_OPTS += HAVE_SYNOLOGY_COMPAT=y
+endif
+
 ifeq ($(BR2_PACKAGE_MBEDTLS),y)
 THINGINO_ONVIF_DEPENDENCIES += mbedtls
 MAKE_OPTS += HAVE_MBEDTLS=y
@@ -53,6 +57,12 @@ define THINGINO_ONVIF_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 0755 -d $(TARGET_DIR)/var/www/onvif/media_service_files
 	$(INSTALL) -m 0644 -t $(TARGET_DIR)/var/www/onvif/media_service_files \
 		$(@D)/res/media_service_files/*
+	# Synology compatibility shims are optional and non-compliant; only install
+	# their templates when the build opted in (BR2_PACKAGE_THINGINO_ONVIF_SYNOLOGY_COMPAT).
+	if [ "$(BR2_PACKAGE_THINGINO_ONVIF_SYNOLOGY_COMPAT)" = "y" ]; then \
+		$(INSTALL) -m 0644 -t $(TARGET_DIR)/var/www/onvif/media_service_files \
+			$(@D)/res/synology/CreateProfile.xml; \
+	fi
 
 	$(INSTALL) -m 0755 -d $(TARGET_DIR)/var/www/onvif/media2_service_files
 	$(INSTALL) -m 0644 -t $(TARGET_DIR)/var/www/onvif/media2_service_files \

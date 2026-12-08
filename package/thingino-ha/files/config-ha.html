@@ -23,9 +23,8 @@
     <div data-app-controls></div>
 
     <section>
-      <form id="haForm" class="needs-validation" novalidate autocomplete="off">
+      <form id="haForm" class="needs-validation" novalidate>
 
-        <!-- MQTT Broker -->
         <div class="card mb-3">
           <div class="card-header">
             <h2 class="card-title">Home Assistant Integration</h2>
@@ -37,7 +36,6 @@
           <div class="card-body">
             <div class="row g-4">
 
-              <!-- MQTT Broker -->
               <div class="col-12 col-lg-4">
                 <h4>MQTT Broker</h4>
                 <small>Connection details for your MQTT broker</small>
@@ -55,7 +53,7 @@
                 </p>
                 <p>
                   <label for="ha_mqtt_password">Password</label>
-                  <input type="password" id="ha_mqtt_password" class="form-control" placeholder="optional">
+                  <input type="password" id="ha_mqtt_password" class="form-control" placeholder="optional" autocomplete="current-password">
                 </p>
                 <p>
                   <label for="ha_mqtt_client_id_prefix">Client ID prefix</label>
@@ -65,9 +63,14 @@
                   <input type="checkbox" id="ha_mqtt_use_ssl" class="form-check-input" role="switch">
                   <label for="ha_mqtt_use_ssl" class="form-check-label">Use SSL/TLS</label>
                 </p>
+                <p class="form-switch d-none" id="ha_mqtt_tls_skip_verify_row">
+                  <input type="checkbox" id="ha_mqtt_tls_skip_verify" class="form-check-input" role="switch">
+                  <label for="ha_mqtt_tls_skip_verify" class="form-check-label">Skip TLS certificate verification</label>
+                  <br>
+                  <small class="form-text text-secondary">Insecure: MQTT broker identity will not be verified</small>
+                </p>
               </div>
 
-              <!-- Device & Timing -->
               <div class="col-12 col-lg-4">
                 <h4>Device</h4>
                 <small>How this camera appears in Home Assistant</small>
@@ -108,7 +111,6 @@
                 </p>
               </div>
 
-              <!-- Entities -->
               <div class="col-12 col-lg-4">
                 <h4>Entities</h4>
                 <small>Choose which entities to expose in Home Assistant</small>
@@ -118,6 +120,18 @@
                   <p class="form-switch">
                     <input type="checkbox" id="ha_enable_motion" class="form-check-input" role="switch">
                     <label for="ha_enable_motion" class="form-check-label">Motion sensor</label>
+                  </p>
+                  <p class="form-switch">
+                    <input type="checkbox" id="ha_enable_doorbell" class="form-check-input" role="switch">
+                    <label for="ha_enable_doorbell" class="form-check-label">Doorbell button</label>
+                  </p>
+                  <p class="form-switch">
+                    <input type="checkbox" id="ha_enable_firmware_version" class="form-check-input" role="switch">
+                    <label for="ha_enable_firmware_version" class="form-check-label">Firmware version</label>
+                  </p>
+                  <p class="form-switch">
+                    <input type="checkbox" id="ha_enable_firmware_timestamp" class="form-check-input" role="switch">
+                    <label for="ha_enable_firmware_timestamp" class="form-check-label">Firmware build</label>
                   </p>
                   <p class="form-switch">
                     <input type="checkbox" id="ha_enable_gain" class="form-check-input" role="switch">
@@ -169,6 +183,14 @@
                   <p class="form-switch">
                     <input type="checkbox" id="ha_enable_white_light" class="form-check-input" role="switch">
                     <label for="ha_enable_white_light" class="form-check-label">White light</label>
+                  </p>
+                  <p class="form-switch">
+                    <input type="checkbox" id="ha_enable_floodlight" class="form-check-input" role="switch">
+                    <label for="ha_enable_floodlight" class="form-check-label">Floodlight</label>
+                  </p>
+                  <p class="form-switch">
+                    <input type="checkbox" id="ha_enable_lamp_socket" class="form-check-input" role="switch">
+                    <label for="ha_enable_lamp_socket" class="form-check-label">Lamp Socket</label>
                   </p>
                   <p class="form-switch">
                     <input type="checkbox" id="ha_enable_snapshot" class="form-check-input" role="switch">

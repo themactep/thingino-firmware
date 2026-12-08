@@ -3,15 +3,27 @@
 /.vscode
 /.gitconfig
 /.settings
+.env
 
 # OS files
 .DS_Store
 *.backup
 *.log
+*~
+\#*#
+.*.sw[a-p]
+*.sw[a-p]
+core
+core.*
 
 # Docker
 .bash_history
 .wget-hsts
+
+# Generated
+*.pyc
+*.pyo
+__pycache__/
 
 # Buildroot
 /.cache
@@ -27,7 +39,16 @@
 /sdk
 /tmp
 /toolchain
-/trash
+/trash/*
+!/trash/README.md
 /local.mk
 /.prereqs.done
 /.selected_camera*
+
+# AI
+/.kilo
+
+# Contrib
+/contrib/frigate/.env
+/contrib/frigate/config
+/contrib/frigate/media

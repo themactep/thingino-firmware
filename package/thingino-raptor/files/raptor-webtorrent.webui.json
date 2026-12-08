@@ -1,0 +1,17 @@
+{
+  "name": "raptor-webtorrent",
+  "label": "Raptor WebTorrent Sharing",
+  "apiVersion": 1,
+  "nav": [
+    {
+      "section": "ddStreamer",
+      "position": "append",
+      "items": [
+        {
+          "label": "WebTorrent Share",
+          "href": "/streamer-webtorrent.html"
+        }
+      ]
+    }
+  ]
+}

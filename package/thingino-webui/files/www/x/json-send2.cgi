@@ -1,11 +1,14 @@
 #!/bin/sh
+# shellcheck disable=SC3043  # busybox ash supports local; POSIX does not define it
 
 # Check authentication
+# shellcheck disable=SC1091  # auth.sh is installed on the camera, not in the build tree
 . /var/www/x/auth.sh
 require_auth
 
 config_file="/etc/send2.json"
 prudynt_config="/etc/prudynt.json"
+thingino_config="/etc/thingino.json"
 
 send_json_response() {
 	printf 'Content-Type: application/json\r\nConnection: close\r\n\r\n'
@@ -16,11 +19,21 @@ send_error() {
 	send_json_response "{\"error\":{\"message\":\"$1\"}}"
 }
 
+# send2* members of a motion object, one "key":value per line
+motion_send2_members() {
+	sed 's/[,{}]/\n/g' | sed -n 's/^[[:space:]]*\("send2[a-z0-9]*"\)[[:space:]]*:[[:space:]]*\(.*[^[:space:]]\)[[:space:]]*$/\1:\2/p'
+}
+
 default_domain_config() {
 	case "$1" in
 		gotify)
 			cat <<'EOF'
 {"url":"","token":"","title":"Thingino Camera","message":"Motion detected at %Y-%m-%d %H:%M:%S","extras":"","priority":5,"send_photo":false,"send_video":false}
+EOF
+			;;
+		pushover)
+			cat <<'EOF'
+{"token":"","user":"","title":"Thingino Camera","message":"Motion detected at %Y-%m-%d %H:%M:%S","priority":0,"send_photo":false,"send_video":false}
 EOF
 			;;
 		*)
@@ -31,12 +44,25 @@ EOF
 
 # GET - Load configuration
 if [ "$REQUEST_METHOD" = "GET" ]; then
-	# Read motion config from prudynt
+	# The full motion object (enabled, sensitivity, cooldown_time, send2*)
+	# lives in prudynt.json. The agent answers only per-leaf, so a single
+	# motion/enabled query drops the send2* keys and the UI renders every
+	# "On Motion" toggle as off.
+	motion_data=
 	if [ -f "$prudynt_config" ]; then
-		motion_data=$(jct "$prudynt_config" get motion 2>/dev/null || echo '{}')
-	else
-		motion_data='{}'
+		motion_data=$(jct "$prudynt_config" get motion 2>/dev/null)
 	fi
+	case "$motion_data" in
+		'' | null | '{}') motion_data='' ;;
+	esac
+	if [ -z "$motion_data" ] && command -v agentctl >/dev/null 2>&1; then
+		enabled=$(agentctl get-setting motion/enabled 2>/dev/null | sed -n 's/.*"enabled"[[:space:]]*:[[:space:]]*\(true\|false\).*/\1/p' | head -n 1)
+		if [ -n "$enabled" ]; then
+			flags=$(jct "$thingino_config" get motion 2>/dev/null | motion_send2_members | grep -E ':(true|false)$' | tr '\n' ',')
+			motion_data="{\"enabled\":$enabled${flags:+,${flags%,}}}"
+		fi
+	fi
+	[ -n "$motion_data" ] || motion_data='{}'
 
 	# Helper to safely get config values
 	get_domain_config() {
@@ -62,11 +88,13 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
   "ftp": $(get_domain_config ftp),
   "telegram": $(get_domain_config telegram),
   "gotify": $(get_domain_config gotify),
+  "pushover": $(get_domain_config pushover),
   "mqtt": $(get_domain_config mqtt),
   "webhook": $(get_domain_config webhook),
   "storage": $(get_domain_config storage),
   "ntfy": $(get_domain_config ntfy),
-  "gphotos": $(get_domain_config gphotos)
+  "gphotos": $(get_domain_config gphotos),
+  "speaker": $(get_domain_config speaker)
 }
 EOF
 	exit 0
@@ -90,18 +118,92 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 	temp_json=$(mktemp)
 	echo "$post_data" >"$temp_json"
 
-	# Detect which domain is being updated by checking keys
+	# Helper: extract a single top-level key to its own temp file and
+	# import that file into the target config.  Keeps domains isolated
+	# so a combined payload (e.g. motion+speaker) works correctly.
+	import_domain() {
+		local domain="$1"
+		local target="$2"
+		local val
+		val=$(jct "$temp_json" get "$domain" 2>/dev/null) || return 1
+		local domain_temp
+		domain_temp=$(mktemp)
+		printf '{"%s": %s}\n' "$domain" "$val" >"$domain_temp"
+		jct "$target" import "$domain_temp"
+		rm -f "$domain_temp"
+	}
+
+	saved=0
+
+	# Motion config — prefer agent when available, else prudynt.json
 	if jct "$temp_json" get motion >/dev/null 2>&1; then
-		# Motion config - import into prudynt.json
-		jct "$prudynt_config" import "$temp_json"
-		sync
-
-		# Update running prudynt instance if it's running
-		if pidof prudynt >/dev/null 2>&1; then
-			prudyntctl json - <"$temp_json" >/dev/null 2>&1
+		if command -v agentctl >/dev/null 2>&1; then
+			enabled=$(jct "$temp_json" get motion.enabled 2>/dev/null | tr -d '"')
+			case "$enabled" in
+				true | false)
+					tmp=$(mktemp /tmp/send2-motion.XXXXXX) || true
+					if [ -n "$tmp" ]; then
+						printf '{"enabled":%s}\n' "$enabled" >"$tmp"
+						agentctl set-setting motion/enabled "$tmp" >/dev/null 2>&1 || true
+						rm -f "$tmp"
+					fi
+					;;
+			esac
+			if [ ! -f "$prudynt_config" ]; then
+				# no prudynt.json: the agent stores the send2* flags
+				for member in $(jct "$temp_json" get motion 2>/dev/null | motion_send2_members | tr -d ' "'); do
+					service=${member%%:*}
+					service=${service#send2}
+					flag=${member#*:}
+					stored=1
+					case "$flag" in
+						true | false)
+							tmp=$(mktemp /tmp/send2-motion.XXXXXX) || true
+							if [ -n "$tmp" ]; then
+								printf '{"enabled":%s}\n' "$flag" >"$tmp"
+								agentctl set-setting "motion/outputs/send2/$service" "$tmp" >/dev/null 2>&1
+								stored=$?
+								rm -f "$tmp"
+							fi
+							;;
+					esac
+					if [ "$stored" -ne 0 ]; then
+						rm -f "$temp_json"
+						send_error "Could not save the motion setting for $service"
+						exit 1
+					fi
+				done
+			fi
 		fi
+		motion_temp=$(mktemp)
+		motion_val=$(jct "$temp_json" get motion)
+		printf '{"motion": %s}\n' "$motion_val" >"$motion_temp"
+		if [ -f "$prudynt_config" ]; then
+			jct "$prudynt_config" import "$motion_temp"
+			sync
+			if pidof prudynt >/dev/null 2>&1; then
+				prudyntctl json - <"$motion_temp" >/dev/null 2>&1
+			fi
+		fi
+		rm -f "$motion_temp"
+		saved=1
+	fi
 
-	elif jct "$temp_json" get email >/dev/null 2>&1; then
+	# Speaker config - import into send2.json (separate if so it can be
+	# combined with motion in a single request)
+	if jct "$temp_json" get speaker >/dev/null 2>&1; then
+		import_domain speaker "$config_file"
+		saved=1
+	fi
+
+	if [ "$saved" -eq 1 ]; then
+		rm -f "$temp_json"
+		send_json_response '{"result":"success","message":"Settings saved"}'
+		exit 0
+	fi
+
+	# Other domains (still mutually exclusive via elif)
+	if jct "$temp_json" get email >/dev/null 2>&1; then
 		jct "$config_file" import "$temp_json"
 
 	elif jct "$temp_json" get ftp >/dev/null 2>&1; then
@@ -111,6 +213,9 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 		jct "$config_file" import "$temp_json"
 
 	elif jct "$temp_json" get gotify >/dev/null 2>&1; then
+		jct "$config_file" import "$temp_json"
+
+	elif jct "$temp_json" get pushover >/dev/null 2>&1; then
 		jct "$config_file" import "$temp_json"
 
 	elif jct "$temp_json" get mqtt >/dev/null 2>&1; then

@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC1091
 
 . /var/www/x/auth.sh
 require_auth
@@ -152,11 +153,18 @@ esac
 [ -n "$TARGET_PATH" ] || TARGET_PATH=$(extract_query_param agent_path "${QUERY_STRING:-}")
 [ -n "$TARGET_PATH" ] || TARGET_PATH=$(extract_request_uri_path "${REQUEST_URI:-}")
 [ -n "$TARGET_PATH" ] || json_error '400 Bad Request' 'Missing agent path.'
+# The proxy only ever targets the local listener, so the path must stay within
+# the agent API namespace. This blocks a crafted agent_path such as "@host"
+# from redirecting curl to a non-local address via URL userinfo.
+case "$TARGET_PATH" in
+	/api/v1 | /api/v1/*) ;;
+	*) json_error '400 Bad Request' 'Invalid agent path.' ;;
+esac
 
-TARGET_URL_BASE="$(agent_base_url)"
+TARGET_URL="$(agent_base_url)$TARGET_PATH"
 FORWARD_QUERY=$(strip_query_param agent_path "${QUERY_STRING:-}")
 if [ -n "$FORWARD_QUERY" ]; then
-	TARGET_URL_BASE="$TARGET_URL_BASE?$FORWARD_QUERY"
+	TARGET_URL="$TARGET_URL?$FORWARD_QUERY"
 fi
 
 if [ "${REQUEST_METHOD:-GET}" = GET ] && is_event_stream_request; then
@@ -164,15 +172,15 @@ if [ "${REQUEST_METHOD:-GET}" = GET ] && is_event_stream_request; then
 	auth_header=$(agent_auth_header || true)
 	if [ -n "$HTTP_ACCEPT" ]; then
 		if [ -n "$auth_header" ]; then
-			exec curl -sS -N -H "$auth_header" -H "Accept: $HTTP_ACCEPT" "$TARGET_URL_BASE"
+			exec curl -sS -N -H "$auth_header" -H "Accept: $HTTP_ACCEPT" "$TARGET_URL"
 		else
-			exec curl -sS -N -H "Accept: $HTTP_ACCEPT" "$TARGET_URL_BASE"
+			exec curl -sS -N -H "Accept: $HTTP_ACCEPT" "$TARGET_URL"
 		fi
 	else
 		if [ -n "$auth_header" ]; then
-			exec curl -sS -N -H "$auth_header" -H 'Accept: text/event-stream' "$TARGET_URL_BASE"
+			exec curl -sS -N -H "$auth_header" -H 'Accept: text/event-stream' "$TARGET_URL"
 		else
-			exec curl -sS -N -H 'Accept: text/event-stream' "$TARGET_URL_BASE"
+			exec curl -sS -N -H 'Accept: text/event-stream' "$TARGET_URL"
 		fi
 	fi
 fi
@@ -237,7 +245,7 @@ if [ "$curl_failed" -ne 0 ]; then
 	json_error '502 Bad Gateway' 'Camera agent request failed.'
 fi
 
-STATUS_LINE=$(awk 'toupper($1) ~ /^HTTP\// { code=$2; text=$3; for (i = 4; i <= NF; i++) text = text " " $i } END { if (code == "") code=502; if (text == "") text="Bad Gateway"; printf "%s %s", code, text }' "$HEADERS_FILE")
+STATUS_LINE=$(awk 'toupper($1) ~ /^HTTP\// { code=$2; text=$3; for (i = 4; i <= NF; i++) text = text " " $i } END { if (code == "") code=502; if (text == "") text="Bad Gateway"; sub(/\r$/, "", text); printf "%s %s", code, text }' "$HEADERS_FILE")
 CONTENT_TYPE=$(awk 'BEGIN { IGNORECASE=1 } /^Content-Type:/ { sub(/^Content-Type:[[:space:]]*/, "", $0); sub(/\r$/, "", $0); print; exit }' "$HEADERS_FILE")
 [ -n "$CONTENT_TYPE" ] || CONTENT_TYPE='application/json'
 

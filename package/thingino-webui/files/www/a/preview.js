@@ -1,7 +1,7 @@
 const ImageBlackMode = 1;
 const ImageColorMode = 0;
 
-const endpoint = "/x/json-prudynt.cgi";
+// apiFetch() and thinginoApiKey() come from main.js, which loads first.
 
 // Create fullscreen preview modal dynamically if preview element exists
 (function createPreviewModal() {
@@ -50,7 +50,6 @@ const stream_params = [
   "rtsp_endpoint",
   "audio_enabled",
 ];
-const osd_params = ["enabled", "fontsize", "strokesize"];
 const previewEndpointState = {
   rtsp: {
     username: "thingino",
@@ -151,9 +150,10 @@ function buildPreviewEndpointUrl(baseUrl) {
 
 function renderPreviewEndpoints() {
   const list = $("#preview-endpoint-list");
-  if (!list) return;
+  const dropdownMenu = $("#preview-endpoint-dropdown-menu");
+  if (!list && !dropdownMenu) return;
   const host =
-    window.network_address || window.location.hostname || "localhost";
+    window.location.hostname || window.network_address || "localhost";
   const httpOrigin = buildPreviewOrigin();
   const rtspHost = formatPreviewHostWithPort(
     wrapIpv6Host(host),
@@ -191,29 +191,51 @@ function renderPreviewEndpoints() {
     },
   ];
 
-  list.innerHTML = "";
+  if (list) {
+    list.innerHTML = "";
+  }
+  if (dropdownMenu) {
+    dropdownMenu.innerHTML = "";
+  }
   entries.forEach((entry) => {
-    const link = document.createElement("a");
-    link.className = "preview-endpoint-link";
-    link.href = entry.url;
-    link.rel = "noopener";
-    link.dataset.copyUrl = entry.url;
-    link.title = `${entry.label}: ${entry.url}`;
-    link.setAttribute("aria-label", `${entry.label} endpoint`);
+    if (list) {
+      const link = document.createElement("a");
+      link.className = "preview-endpoint-link";
+      link.href = entry.url;
+      link.rel = "noopener";
+      link.dataset.copyUrl = entry.url;
+      link.title = `${entry.label}: ${entry.url}`;
+      link.setAttribute("aria-label", `${entry.label} endpoint`);
 
-    const shortLabel = document.createElement("span");
-    shortLabel.className = "preview-endpoint-short";
-    shortLabel.textContent = entry.label;
+      const shortLabel = document.createElement("span");
+      shortLabel.className = "preview-endpoint-short";
+      shortLabel.textContent = entry.label;
 
-    const hint = document.createElement("span");
-    hint.className = "preview-endpoint-hint";
-    hint.innerHTML = '<i class="bi bi-clipboard"></i>';
+      const hint = document.createElement("span");
+      hint.className = "preview-endpoint-hint";
+      hint.innerHTML = '<i class="bi bi-clipboard"></i>';
 
-    link.appendChild(shortLabel);
-    link.appendChild(hint);
-    link.addEventListener("click", copyPreviewEndpoint);
+      link.appendChild(shortLabel);
+      link.appendChild(hint);
+      link.addEventListener("click", copyPreviewEndpoint);
 
-    list.appendChild(link);
+      list.appendChild(link);
+    }
+
+    if (dropdownMenu) {
+      const li = document.createElement("li");
+      const link = document.createElement("a");
+      link.className = "dropdown-item preview-endpoint-dropdown-item";
+      link.href = entry.url;
+      link.rel = "noopener";
+      link.dataset.copyUrl = entry.url;
+      link.title = `${entry.label}: ${entry.url}`;
+      link.setAttribute("aria-label", `${entry.label} endpoint`);
+      link.innerHTML = `<span class="preview-endpoint-short">${entry.label}</span> <i class="bi bi-clipboard"></i>`;
+      link.addEventListener("click", copyPreviewEndpoint);
+      li.appendChild(link);
+      dropdownMenu.appendChild(li);
+    }
   });
 }
 
@@ -248,15 +270,9 @@ function updatePreviewEndpointState(msg) {
 }
 
 async function loadPreviewEndpointApiKey() {
-  try {
-    const response = await fetch("/x/api-key.cgi", { cache: "no-store" });
-    if (!response.ok) return;
-    const data = await response.json();
-    if (data.exists && data.api_key) {
-      previewEndpointApiKey = data.api_key;
-    }
-  } catch (err) {
-    console.warn("Could not load API key for preview endpoints:", err);
+  const key = await thinginoApiKey();
+  if (key) {
+    previewEndpointApiKey = key;
   }
 }
 
@@ -267,173 +283,29 @@ async function initPreviewEndpoints() {
 
 initPreviewEndpoints();
 
-function handleOsdData(osd, streamIndex) {
-  if (!osd) return;
-
-  if (osd.enabled !== undefined) {
-    const el = $(`#osd${streamIndex}_enabled`);
-    if (el) {
-      el.checked = osd.enabled;
-      el.disabled = false;
-    }
-  }
-  if (osd.font_size !== undefined) {
-    const el = $(`#osd${streamIndex}_fontsize`);
-    if (el) {
-      el.value = osd.font_size;
-      el.disabled = false;
-    }
-  }
-  if (osd.stroke_size !== undefined) {
-    const el = $(`#osd${streamIndex}_strokesize`);
-    if (el) {
-      el.value = osd.stroke_size;
-      el.disabled = false;
-    }
-  }
-
-  // Logo element
-  if (osd.logo) {
-    if (osd.logo.enabled !== undefined) {
-      const el = $(`#osd${streamIndex}_logo_enabled`);
-      if (el) {
-        el.checked = osd.logo.enabled;
-        el.disabled = false;
-      }
-    }
-    if (osd.logo.position !== undefined) {
-      const el = $(`#osd${streamIndex}_logo_position`);
-      if (el) {
-        el.value = osd.logo.position;
-        el.disabled = false;
-      }
-    }
-  }
-
-  // Time element
-  if (osd.time) {
-    if (osd.time.enabled !== undefined) {
-      const el = $(`#osd${streamIndex}_time_enabled`);
-      if (el) {
-        el.checked = osd.time.enabled;
-        el.disabled = false;
-      }
-    }
-    if (osd.time.format !== undefined) {
-      const el = $(`#osd${streamIndex}_time_format`);
-      if (el) {
-        el.value = osd.time.format;
-        el.disabled = false;
-      }
-    }
-    if (osd.time.position !== undefined) {
-      const el = $(`#osd${streamIndex}_time_position`);
-      if (el) {
-        el.value = osd.time.position;
-        el.disabled = false;
-      }
-    }
-    if (osd.time.fill_color) {
-      const el = $(`#osd${streamIndex}_time_fillcolor`);
-      if (el) {
-        el.value = rgba2color(osd.time.fill_color);
-        el.disabled = false;
-      }
-    }
-    if (osd.time.stroke_color) {
-      const el = $(`#osd${streamIndex}_time_strokecolor`);
-      if (el) {
-        el.value = rgba2color(osd.time.stroke_color);
-        el.disabled = false;
-      }
-    }
-  }
-
-  // Uptime element
-  if (osd.uptime) {
-    if (osd.uptime.enabled !== undefined) {
-      const el = $(`#osd${streamIndex}_uptime_enabled`);
-      if (el) {
-        el.checked = osd.uptime.enabled;
-        el.disabled = false;
-      }
-    }
-    if (osd.uptime.position !== undefined) {
-      const el = $(`#osd${streamIndex}_uptime_position`);
-      if (el) {
-        el.value = osd.uptime.position;
-        el.disabled = false;
-      }
-    }
-    if (osd.uptime.fill_color) {
-      const el = $(`#osd${streamIndex}_uptime_fillcolor`);
-      if (el) {
-        el.value = rgba2color(osd.uptime.fill_color);
-        el.disabled = false;
-      }
-    }
-    if (osd.uptime.stroke_color) {
-      const el = $(`#osd${streamIndex}_uptime_strokecolor`);
-      if (el) {
-        el.value = rgba2color(osd.uptime.stroke_color);
-        el.disabled = false;
-      }
-    }
-  }
-
-  // Usertext element
-  if (osd.usertext) {
-    if (osd.usertext.enabled !== undefined) {
-      const el = $(`#osd${streamIndex}_usertext_enabled`);
-      if (el) {
-        el.checked = osd.usertext.enabled;
-        el.disabled = false;
-      }
-    }
-    if (osd.usertext.format !== undefined) {
-      const el = $(`#osd${streamIndex}_usertext_format`);
-      if (el) {
-        el.value = osd.usertext.format;
-        el.disabled = false;
-      }
-    }
-    if (osd.usertext.position !== undefined) {
-      const el = $(`#osd${streamIndex}_usertext_position`);
-      if (el) {
-        el.value = osd.usertext.position;
-        el.disabled = false;
-      }
-    }
-    if (osd.usertext.fill_color) {
-      const el = $(`#osd${streamIndex}_usertext_fillcolor`);
-      if (el) {
-        el.value = rgba2color(osd.usertext.fill_color);
-        el.disabled = false;
-      }
-    }
-    if (osd.usertext.stroke_color) {
-      const el = $(`#osd${streamIndex}_usertext_strokecolor`);
-      if (el) {
-        el.value = rgba2color(osd.usertext.stroke_color);
-        el.disabled = false;
-      }
-    }
-  }
-}
-
 function handleMessage(msg) {
   if (msg.motion && msg.motion.enabled !== undefined) {
-    $("#motion").checked = msg.motion.enabled;
+    const motionBtn = $("#motion");
+    if (motionBtn) {
+      motionBtn.classList.toggle(
+        "active",
+        msg.motion.enabled !== 0 &&
+          msg.motion.enabled !== false &&
+          msg.motion.enabled !== "false",
+      );
+    }
   }
   if (msg.privacy && msg.privacy.enabled !== undefined) {
-    $("#privacy").checked = msg.privacy.enabled;
+    const privacyBtn = $("#privacy");
+    if (privacyBtn) {
+      privacyBtn.classList.toggle(
+        "active",
+        msg.privacy.enabled !== 0 &&
+          msg.privacy.enabled !== false &&
+          msg.privacy.enabled !== "false",
+      );
+    }
   }
-
-  // if (msg.rtsp) {
-  //   const r = msg.rtsp;
-  //   if (r.username && r.password && r.port && msg.stream0?.rtsp_endpoint)
-  //     $('#playrtsp').innerHTML = `ffplay -hide_banner -rtsp_transport tcp rtsp://${r.username}:${r.password}@${document.location.hostname}:${r.port}/${msg.stream0.rtsp_endpoint}`;
-  // }
 
   // Handle image params
   if (msg.image) {
@@ -459,7 +331,6 @@ function handleMessage(msg) {
         setValue(msg.stream0, "stream0", param);
       }
     });
-    handleOsdData(msg.stream0.osd, 0);
   }
 
   // Handle stream1 params
@@ -469,13 +340,26 @@ function handleMessage(msg) {
         setValue(msg.stream1, "stream1", param);
       }
     });
-    handleOsdData(msg.stream1.osd, 1);
   }
+
+  // Override FPS from config file so night-mode halving doesn't persist
+  loadConfigFps();
 
   updatePreviewEndpointState(msg);
 }
 
 async function loadMotorParams() {
+  const uiConfig = window.thinginoUIConfig || {};
+  const hasMotors = uiConfig.device && uiConfig.device.motors === true;
+  if (!hasMotors) {
+    window.motorParams = {
+      steps_pan: 0,
+      steps_tilt: 0,
+      pos_0_x: 0,
+      pos_0_y: 0,
+    };
+    return;
+  }
   try {
     const response = await fetch("/x/json-motor-params.cgi");
     const motorParams = await response.json();
@@ -494,124 +378,35 @@ async function loadMotorParams() {
 
 async function loadConfig() {
   showBusy("Loading camera configuration...");
-  const payload = JSON.stringify({
-    image: {
-      hflip: null,
-      vflip: null,
-      wb_bgain: null,
-      wb_rgain: null,
-      ae_compensation: null,
-      core_wb_mode: null,
-    },
-    motion: { enabled: null },
-    privacy: { enabled: null },
-    rtsp: { username: null, password: null, port: null },
-    stream0: {
-      enabled: null,
-      width: null,
-      height: null,
-      fps: null,
-      bitrate: null,
-      gop: null,
-      max_gop: null,
-      format: null,
-      mode: null,
-      buffers: null,
-      profile: null,
-      rtsp_endpoint: null,
-      audio_enabled: null,
-      osd: {
-        enabled: null,
-        font_path: null,
-        font_size: null,
-        stroke_size: null,
-        logo: { enabled: null, position: null },
-        time: {
-          enabled: null,
-          format: null,
-          position: null,
-          fill_color: null,
-          stroke_color: null,
-        },
-        uptime: {
-          enabled: null,
-          position: null,
-          fill_color: null,
-          stroke_color: null,
-        },
-        usertext: {
-          enabled: null,
-          format: null,
-          position: null,
-          fill_color: null,
-          stroke_color: null,
-        },
-      },
-    },
-    stream1: {
-      enabled: null,
-      width: null,
-      height: null,
-      fps: null,
-      bitrate: null,
-      gop: null,
-      max_gop: null,
-      format: null,
-      mode: null,
-      buffers: null,
-      profile: null,
-      rtsp_endpoint: null,
-      audio_enabled: null,
-      osd: {
-        enabled: null,
-        font_path: null,
-        font_size: null,
-        stroke_size: null,
-        logo: { enabled: null, position: null },
-        time: {
-          enabled: null,
-          format: null,
-          position: null,
-          fill_color: null,
-          stroke_color: null,
-        },
-        uptime: {
-          enabled: null,
-          position: null,
-          fill_color: null,
-          stroke_color: null,
-        },
-        usertext: {
-          enabled: null,
-          format: null,
-          position: null,
-          fill_color: null,
-          stroke_color: null,
-        },
-      },
-    },
-    action: { capture: null },
-  });
-  console.log("===>", payload);
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: payload,
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const text = await response.text();
-    if (text) {
-      try {
-        const msg = JSON.parse(text);
-        console.log(ts(), "<===", JSON.stringify(msg));
-        handleMessage(msg);
-      } catch (parseErr) {
-        console.warn(ts(), "Invalid JSON response", text, parseErr);
+  const helper = window.thinginoStreamer;
+  if (helper && helper.preferAgent && helper.preferAgent()) {
+    try {
+      const cfg = await helper.agentRequest("/api/v1/config", {
+        cache: "no-store",
+      });
+      const msg = helper.configToMessage(cfg);
+      handleMessage(msg);
+      if (typeof helper.hideUnsupportedControls === "function") {
+        helper.hideUnsupportedControls();
       }
-    } else {
-      console.log(ts(), "<===", "Empty response");
+      return;
+    } catch (err) {
+      console.warn("Agent config load failed, falling back:", err);
+    } finally {
+      hideBusy();
     }
+  }
+  const BASE = "http://" + location.hostname + ":8080/api/v1/config/";
+  try {
+    const [image, motion, privacy, rtsp, stream0, stream1] = await Promise.all([
+      apiFetch(BASE + "image").then((r) => r.json()),
+      apiFetch(BASE + "motion").then((r) => r.json()),
+      apiFetch(BASE + "privacy").then((r) => r.json()),
+      apiFetch(BASE + "rtsp").then((r) => r.json()),
+      apiFetch(BASE + "stream0").then((r) => r.json()),
+      apiFetch(BASE + "stream1").then((r) => r.json()),
+    ]);
+    handleMessage({ image, motion, privacy, rtsp, stream0, stream1 });
   } catch (err) {
     console.error("Load config error", err);
   } finally {
@@ -619,13 +414,30 @@ async function loadConfig() {
   }
 }
 
+var API_BASE = "http://" + location.hostname + ":8080/api/v1/config";
+
 async function sendToEndpoint(payload) {
   console.log(ts(), "--->", payload);
+  const helper = window.thinginoStreamer;
+  if (helper && helper.preferAgent && helper.preferAgent()) {
+    try {
+      const obj =
+        typeof payload === "string" ? JSON.parse(payload) : payload || {};
+      const applied = await helper.applyPayload(obj);
+      if (!applied) {
+        console.warn(ts(), "No agent-mapped fields in payload", obj);
+      }
+      return;
+    } catch (err) {
+      console.error("Agent send error", err);
+      return;
+    }
+  }
   const payloadStr =
     typeof payload === "string" ? payload : JSON.stringify(payload);
   console.log(ts(), "===>", payloadStr);
   try {
-    const response = await fetch(endpoint, {
+    const response = await apiFetch(API_BASE, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: payloadStr,
@@ -714,15 +526,242 @@ loadInitialData().then(async () => {
   const streamChannel = preview?.dataset?.stream || "ch0";
   const streamUrl = `/x/${streamChannel}.mjpg`;
 
-  // Preview
-  const timeout = 15000;
-  const restartBackoffInitialMs = 15000;
-  const restartBackoffMaxMs = 60000;
-  let lastLoadTime = Date.now();
+  // An <img src="….mjpg"> fires "load" for the first frame only and nothing
+  // when the stream ends (a streamer restart leaves its last frame frozen), so
+  // a watchdog on "load" cannot tell a live stream from a dead one and would
+  // reconnect a healthy one every 15 s. mjpegStream() reads the stream with
+  // fetch() and puts each JPEG part on screen as it arrives; a stalled or ended
+  // stream reconnects and a live one is left alone. Parts without a
+  // Content-Length, or a browser without streaming fetch, fall back to the
+  // plain <img> source.
+  const PREVIEW_STALL_MS = 15000;
+  const PREVIEW_RETRY_MIN_MS = 2000;
+  const PREVIEW_RETRY_MAX_MS = 60000;
+  const EMPTY = new Uint8Array(0);
+
+  function concatBytes(a, b) {
+    const out = new Uint8Array(a.length + b.length);
+    out.set(a);
+    out.set(b, a.length);
+    return out;
+  }
+
+  // Offset of the blank line (CRLF CRLF) that ends a part's headers, or -1.
+  function headerEnd(bytes) {
+    for (let i = 0; i + 3 < bytes.length; i++) {
+      if (
+        bytes[i] === 13 &&
+        bytes[i + 1] === 10 &&
+        bytes[i + 2] === 13 &&
+        bytes[i + 3] === 10
+      )
+        return i;
+    }
+    return -1;
+  }
+
+  // One MJPEG stream shown in an <img>, read with fetch(). Returns start/stop to
+  // run or clear it, check(now) for the once-a-second stall test, and destroy to
+  // drop its listeners.
+  function mjpegStream(img, url) {
+    let native = !(window.ReadableStream && window.AbortController);
+    let controller = null;
+    let retryTimer = null;
+    let retryMs = PREVIEW_RETRY_MIN_MS;
+    let lastFrame = 0;
+    let running = false;
+    // On screen, being decoded, and the newest frame waiting for that decode
+    // (frames that arrive faster than they decode are dropped).
+    let shown = null;
+    let loading = null;
+    let pending = null;
+
+    function present(blob) {
+      if (loading) {
+        pending = blob;
+        return;
+      }
+      loading = URL.createObjectURL(blob);
+      img.src = loading;
+    }
+
+    function onDecoded(ev) {
+      if (native) {
+        if (ev.type === "load") lastFrame = Date.now();
+        return;
+      }
+      if (!loading || img.src !== loading) return;
+      if (shown) URL.revokeObjectURL(shown);
+      shown = loading;
+      loading = null;
+      if (pending) {
+        const next = pending;
+        pending = null;
+        present(next);
+      }
+    }
+
+    function frame(blob) {
+      lastFrame = Date.now();
+      retryMs = PREVIEW_RETRY_MIN_MS;
+      present(blob);
+    }
+
+    // Resolves "ended" when the server closes the stream, "native" when its
+    // parts carry no length; rejects on a network error or an abort.
+    async function read(signal) {
+      const res = await fetch(url + "?" + Date.now(), {
+        cache: "no-store",
+        signal,
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      if (!res.body || typeof res.body.getReader !== "function")
+        return "native";
+      const reader = res.body.getReader();
+      let head = EMPTY; // the part header read so far
+      let need = 0; // body bytes still to come (0: reading a header)
+      let body = [];
+      for (;;) {
+        const { value, done } = await reader.read();
+        // Stopped while this read was pending: nothing more goes on screen.
+        if (signal.aborted) return "aborted";
+        if (done) return "ended";
+        let chunk = value;
+        while (chunk.length) {
+          if (need > 0) {
+            const take = Math.min(need, chunk.length);
+            body.push(chunk.subarray(0, take));
+            need -= take;
+            chunk = chunk.subarray(take);
+            if (need === 0) {
+              frame(new Blob(body, { type: "image/jpeg" }));
+              body = [];
+            }
+            continue;
+          }
+          head = head.length ? concatBytes(head, chunk) : chunk;
+          // The CRLF that ends the previous part comes before the boundary.
+          let skip = 0;
+          while (skip < head.length && (head[skip] === 13 || head[skip] === 10))
+            skip++;
+          if (skip) head = head.subarray(skip);
+          const end = headerEnd(head);
+          if (end < 0) {
+            if (head.length > 8192) throw new Error("no MJPEG part header");
+            break;
+          }
+          let text = "";
+          for (let i = 0; i < end; i++) text += String.fromCharCode(head[i]);
+          const length = /content-length:\s*(\d+)/i.exec(text);
+          if (!length) return "native";
+          need = Number(length[1]);
+          chunk = head.subarray(end + 4);
+          head = EMPTY;
+        }
+      }
+    }
+
+    function retry() {
+      running = false;
+      controller = null;
+      clearTimeout(retryTimer);
+      retryTimer = setTimeout(start, retryMs);
+      retryMs = Math.min(retryMs * 2, PREVIEW_RETRY_MAX_MS);
+    }
+
+    function start() {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      if (running || document.hidden) return;
+      running = true;
+      lastFrame = Date.now();
+      if (native) {
+        img.src = url + "?" + Date.now();
+        return;
+      }
+      const ac = new AbortController();
+      controller = ac;
+      read(ac.signal).then(
+        (how) => {
+          if (controller !== ac) return;
+          ac.abort();
+          if (how === "native") {
+            controller = null;
+            native = true;
+            running = false;
+            start();
+          } else {
+            retry();
+          }
+        },
+        () => {
+          if (controller === ac) retry();
+        },
+      );
+    }
+
+    function stop() {
+      running = false;
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      if (controller) {
+        const ac = controller;
+        controller = null;
+        ac.abort();
+      }
+      pending = null;
+      if (loading) URL.revokeObjectURL(loading);
+      loading = null;
+      img.src = ImageNoStream;
+      if (shown) URL.revokeObjectURL(shown);
+      shown = null;
+    }
+
+    // Called once a second by the preview watchdog.
+    function check(now) {
+      if (native) {
+        if (!running || document.hidden) return;
+        if (now - lastFrame < PREVIEW_STALL_MS) return;
+        lastFrame = now;
+        img.src = url + "?" + Date.now();
+        return;
+      }
+      if (!controller || now - lastFrame < PREVIEW_STALL_MS) return;
+      const ac = controller;
+      controller = null;
+      ac.abort();
+      retry();
+    }
+
+    function destroy() {
+      stop();
+      img.removeEventListener("load", onDecoded);
+      img.removeEventListener("error", onDecoded);
+    }
+
+    img.addEventListener("load", onDecoded);
+    img.addEventListener("error", onDecoded);
+    return { start, stop, check, destroy };
+  }
+
   let isWindowVisible = true;
+  let isModalOpen = false;
   let focusTimeoutId = null;
-  let nextRestartAt = 0;
-  let restartBackoffMs = restartBackoffInitialMs;
+
+  const small = mjpegStream(preview, streamUrl);
+  let full = null;
+
+  function stopAll() {
+    small.stop();
+    if (full) full.stop();
+  }
+
+  // Back from the back/forward cache: pagehide stopped the streams.
+  function onPageShow(ev) {
+    if (!ev.persisted) return;
+    if (isModalOpen && full) full.start();
+    else startPreview();
+  }
 
   // Function to start the preview stream
   function startPreview() {
@@ -730,10 +769,8 @@ loadInitialData().then(async () => {
       clearTimeout(focusTimeoutId);
       focusTimeoutId = null;
     }
-    if (isWindowVisible) {
-      preview.src = streamUrl;
-      lastLoadTime = Date.now();
-      nextRestartAt = 0;
+    if (isWindowVisible && !isModalOpen) {
+      small.start();
     }
   }
 
@@ -743,8 +780,7 @@ loadInitialData().then(async () => {
       clearTimeout(focusTimeoutId);
       focusTimeoutId = null;
     }
-    preview.src = ImageNoStream;
-    nextRestartAt = 0;
+    small.stop();
   }
 
   // Function to stop preview with delay
@@ -771,26 +807,11 @@ loadInitialData().then(async () => {
   // Start the preview stream
   startPreview();
 
-  preview.addEventListener("load", () => {
-    lastLoadTime = Date.now();
-    restartBackoffMs = restartBackoffInitialMs;
-    nextRestartAt = 0;
-  });
-
-  // Stream watchdog - restart if no frames received
+  // Stream watchdog - reconnect only a stalled or ended stream.
   setInterval(() => {
     const now = Date.now();
-    if (
-      isWindowVisible &&
-      now - lastLoadTime > timeout &&
-      now >= nextRestartAt
-    ) {
-      // Restart stream
-      preview.src = preview.src.split("?")[0] + "?" + new Date().getTime();
-      lastLoadTime = now;
-      nextRestartAt = now + restartBackoffMs;
-      restartBackoffMs = Math.min(restartBackoffMs * 2, restartBackoffMaxMs);
-    }
+    small.check(now);
+    if (full) full.check(now);
   }, 1000);
 
   // Handle window visibility changes
@@ -798,9 +819,11 @@ loadInitialData().then(async () => {
     if (document.hidden) {
       isWindowVisible = false;
       stopPreview();
+      if (full) full.stop();
     } else {
       isWindowVisible = true;
-      startPreview();
+      if (isModalOpen && full) full.start();
+      else startPreview();
     }
   }
 
@@ -815,8 +838,9 @@ loadInitialData().then(async () => {
     stopPreviewWithDelay();
   }
 
-  window.addEventListener("beforeunload", stopPreview);
-  window.addEventListener("pagehide", stopPreview);
+  window.addEventListener("beforeunload", stopAll);
+  window.addEventListener("pagehide", stopAll);
+  window.addEventListener("pageshow", onPageShow);
 
   // Add event listeners for visibility changes only if tracking is enabled
   document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -829,27 +853,36 @@ loadInitialData().then(async () => {
   // Full-screen preview modal
   const previewModal = $("#mdPreview");
   const previewFullsize = $("#preview_fullsize");
-  let savedPreviewSrc = "";
 
   if (previewModal && previewFullsize) {
+    full = mjpegStream(previewFullsize, "/x/ch0.mjpg");
+
     previewModal.addEventListener("show.bs.modal", () => {
-      // Save current small preview source
-      savedPreviewSrc = preview.src;
-      // Stop the small preview
-      preview.src = ImageNoStream;
+      // Stop the small preview and suppress watchdog restarts
+      isModalOpen = true;
+      small.stop();
       // Load main stream (ch0) in full-screen modal
-      previewFullsize.src = "/x/ch0.mjpg?" + new Date().getTime();
+      full.start();
+      // Apply SEI rotation to full-screen image
+      fetch("/x/json-osd-sei.cgi")
+        .then(function (r) {
+          return r.ok ? r.json() : null;
+        })
+        .then(function (d) {
+          if (d && d.rotation)
+            previewFullsize.style.transform = "rotate(" + d.rotation + "deg)";
+        })
+        .catch(function () {});
     });
 
     previewModal.addEventListener("hidden.bs.modal", () => {
       // Stop the full-screen stream
-      previewFullsize.src = ImageNoStream;
+      full.stop();
+      previewFullsize.style.transform = "";
+      // Allow watchdog to restart the small preview again
+      isModalOpen = false;
       // Restart the small preview
-      if (savedPreviewSrc && isWindowVisible) {
-        preview.src =
-          savedPreviewSrc.split("?")[0] + "?" + new Date().getTime();
-        lastLoadTime = Date.now();
-      }
+      startPreview();
     });
   }
 });
@@ -864,6 +897,7 @@ const imagingFields = [
   "tone",
   "defog",
   "noise_reduction",
+  "temper_strength",
 ];
 
 const imageConfigKeyMap = {
@@ -876,6 +910,7 @@ const imageConfigKeyMap = {
   tone: "highlight_depress",
   defog: "defog_strength",
   noise_reduction: "sinter_strength",
+  temper_strength: "temper_strength",
 };
 
 const previewSliderIds = [
@@ -888,6 +923,7 @@ const previewSliderIds = [
   "tone",
   "defog",
   "noise_reduction",
+  "temper_strength",
   "image_wb_bgain",
   "image_wb_rgain",
   "image_ae_compensation",
@@ -1033,9 +1069,49 @@ function applyFieldMetadata(field, data) {
   updateImagingLabel(field, data.value);
 }
 
+function preferStreamerAgent() {
+  const helper = window.thinginoStreamer;
+  return !!(helper && helper.preferAgent && helper.preferAgent());
+}
+
+async function fetchImagingStateFromAgent() {
+  const helper = window.thinginoStreamer;
+  const cfg = await helper.agentRequest("/api/v1/config", {
+    cache: "no-store",
+  });
+  const image = (cfg && cfg.image) || {};
+  const mapped = {
+    brightness: image.brightness,
+    contrast: image.contrast,
+    sharpness: image.sharpness,
+    saturation: image.saturation,
+  };
+  imagingFields.forEach((field) => {
+    const value = mapped[field];
+    if (value === undefined || value === null) {
+      applyFieldMetadata(field, { supported: false });
+      return;
+    }
+    const input = $(`#${field}`);
+    const min = input ? Number(input.dataset.min) : 0;
+    const max = input ? Number(input.dataset.max) : 255;
+    applyFieldMetadata(field, {
+      supported: true,
+      min: Number.isFinite(min) ? min : 0,
+      max: Number.isFinite(max) ? max : 255,
+      value: Number(value),
+      default: Number(value),
+    });
+  });
+}
+
 async function fetchImagingState() {
   showBusy("Loading imaging settings...");
   try {
+    if (preferStreamerAgent()) {
+      await fetchImagingStateFromAgent();
+      return;
+    }
     const res = await fetch("/x/json-imaging.cgi", { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const payload = await res.json();
@@ -1064,11 +1140,17 @@ async function persistImagingSetting(field, value) {
 }
 
 async function sendImagingUpdate(field, value, element) {
-  const params = new URLSearchParams({ cmd: "set" });
-  params.append(field, value);
   element?.setAttribute("data-busy", "1");
   element?.classList.add("opacity-75");
   try {
+    if (preferStreamerAgent()) {
+      // Agent-backed streamers (raptor) have no json-imaging.cgi — PATCH leaves directly.
+      await persistImagingSetting(field, value);
+      updateImagingLabel(field, value);
+      return;
+    }
+    const params = new URLSearchParams({ cmd: "set" });
+    params.append(field, value);
     const res = await fetch("/x/json-imaging.cgi", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -1219,33 +1301,6 @@ function sendOsdUpdate(streamId, osdPayload) {
   sendToEndpoint(payload);
 }
 
-function setFont(streamId) {
-  const fontSizeInput = $(`#osd${streamId}_fontsize`);
-  const strokeSizeInput = $(`#osd${streamId}_strokesize`);
-  if (!fontSizeInput || !strokeSizeInput) return;
-
-  const payload = {};
-
-  const fontSize = Number(fontSizeInput.value);
-  if (!Number.isNaN(fontSize)) {
-    payload.font_size = fontSize;
-  }
-
-  const strokeSize = Number(strokeSizeInput.value);
-  if (!Number.isNaN(strokeSize)) {
-    payload.stroke_size = strokeSize;
-  }
-
-  if (Object.keys(payload).length === 0) return;
-  console.log(ts(), "setFont for stream", streamId, ":", payload);
-  // Font changes require Video + OSD thread restart for immediate effect
-  const fullPayload = {
-    [`stream${streamId}`]: { osd: payload },
-    action: { restart_thread: ThreadVideo | ThreadOSD },
-  };
-  sendToEndpoint(fullPayload);
-}
-
 // Setup OSD controls for both stream0 and stream1
 [0, 1].forEach((streamId) => {
   // Configuration for OSD controls
@@ -1253,18 +1308,6 @@ function setFont(streamId) {
     {
       id: "enabled",
       handler: (e) => sendOsdUpdate(streamId, { enabled: e.target.checked }),
-    },
-    { id: "fontsize", handler: () => setFont(streamId) },
-    { id: "strokesize", handler: () => setFont(streamId) },
-    {
-      id: "logo_enabled",
-      handler: (e) =>
-        sendOsdUpdate(streamId, { logo: { enabled: e.target.checked } }),
-    },
-    {
-      id: "logo_position",
-      handler: (e) =>
-        sendOsdUpdate(streamId, { logo: { position: e.target.value } }),
     },
     {
       id: "time_enabled",
@@ -1282,20 +1325,6 @@ function setFont(streamId) {
         sendOsdUpdate(streamId, { time: { position: e.target.value } }),
     },
     {
-      id: "time_fillcolor",
-      handler: (e) =>
-        sendOsdUpdate(streamId, {
-          time: { fill_color: e.target.value + "ff" },
-        }),
-    },
-    {
-      id: "time_strokecolor",
-      handler: (e) =>
-        sendOsdUpdate(streamId, {
-          time: { stroke_color: e.target.value + "ff" },
-        }),
-    },
-    {
       id: "uptime_enabled",
       handler: (e) =>
         sendOsdUpdate(streamId, { uptime: { enabled: e.target.checked } }),
@@ -1304,20 +1333,6 @@ function setFont(streamId) {
       id: "uptime_position",
       handler: (e) =>
         sendOsdUpdate(streamId, { uptime: { position: e.target.value } }),
-    },
-    {
-      id: "uptime_fillcolor",
-      handler: (e) =>
-        sendOsdUpdate(streamId, {
-          uptime: { fill_color: e.target.value + "ff" },
-        }),
-    },
-    {
-      id: "uptime_strokecolor",
-      handler: (e) =>
-        sendOsdUpdate(streamId, {
-          uptime: { stroke_color: e.target.value + "ff" },
-        }),
     },
     {
       id: "usertext_enabled",
@@ -1333,20 +1348,6 @@ function setFont(streamId) {
       id: "usertext_position",
       handler: (e) =>
         sendOsdUpdate(streamId, { usertext: { position: e.target.value } }),
-    },
-    {
-      id: "usertext_fillcolor",
-      handler: (e) =>
-        sendOsdUpdate(streamId, {
-          usertext: { fill_color: e.target.value + "ff" },
-        }),
-    },
-    {
-      id: "usertext_strokecolor",
-      handler: (e) =>
-        sendOsdUpdate(streamId, {
-          usertext: { stroke_color: e.target.value + "ff" },
-        }),
     },
   ];
 
@@ -1400,56 +1401,54 @@ imageParams.forEach((param) => {
 // Export configuration button
 const exportConfigBtn = $("#export-config");
 if (exportConfigBtn) {
-  exportConfigBtn.addEventListener("click", () => {
+  exportConfigBtn.addEventListener("click", async () => {
     exportConfigBtn.disabled = true;
-
-    // Open the CGI endpoint which will trigger download
-    window.location.href = "/x/json-prudynt-config.cgi";
-
-    // Re-enable button after a short delay
-    setTimeout(() => {
-      exportConfigBtn.disabled = false;
-    }, 1000);
-  });
-}
-
-// Save configuration button
-const saveConfigBtn = $("#save-config");
-if (saveConfigBtn) {
-  saveConfigBtn.addEventListener("click", async () => {
-    const confirmed = await confirm(
-      "Save the current configuration to /etc/prudynt.json?\n\nThis will overwrite the saved configuration file on the camera.",
-    );
-    if (!confirmed) return;
-
     try {
-      saveConfigBtn.disabled = true;
-
-      const payload = { action: { save_config: null } };
-      const res = await fetch("/x/json-prudynt.cgi", {
+      const res = await apiFetch(API_BASE, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ action: { dump_config: null } }),
       });
-
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-
-      if (data.action && data.action.save_config === "ok") {
-        alert("Configuration saved successfully to /etc/prudynt.json");
-      } else {
-        throw new Error("Save failed");
-      }
-    } catch (err) {
-      console.error("Failed to save config:", err);
-      alert("Failed to save configuration: " + err.message);
+      if (!res.ok) throw new Error("Export failed");
+      const json = await res.text();
+      const blob = new Blob([json], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download =
+        "prudynt-config-" + new Date().toISOString().slice(0, 10) + ".json";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      console.error("Export failed:", e);
     } finally {
-      saveConfigBtn.disabled = false;
+      setTimeout(() => {
+        exportConfigBtn.disabled = false;
+      }, 1000);
     }
   });
 }
 
 fetchImagingState();
+
+async function loadConfigFps() {
+  try {
+    if (preferStreamerAgent()) return;
+    const resp = await fetch("/etc/prudynt.json", { cache: "no-store" });
+    if (!resp.ok) return;
+    const cfg = await resp.json();
+    if (cfg.stream0 && cfg.stream0.fps !== undefined && cfg.stream0.fps !== 0) {
+      const el0 = $("#stream0_fps");
+      if (el0) el0.value = cfg.stream0.fps;
+    }
+    if (cfg.stream1 && cfg.stream1.fps !== undefined && cfg.stream1.fps !== 0) {
+      const el1 = $("#stream1_fps");
+      if (el1) el1.value = cfg.stream1.fps;
+    }
+  } catch (_) {
+    /* ignore */
+  }
+}
 
 // Add reload button handler
 const reloadBtn = $("#preview-reload");

@@ -1,24 +1,133 @@
+# Fork (WebSocket PTZ, not yet upstream) when WS is wanted or timps is the
+# streamer; upstream otherwise. Keyed on timps too so a timps build never
+# falls back to plain upstream just because the WS toggle is stale/off - but
+# not on a DW9714-only build, where WS is unavailable anyway (Config.in's
+# !DW9714_ONLY depends on), so there's nothing to gain from the fork there.
 THINGINO_MOTORS_SITE_METHOD = git
-THINGINO_MOTORS_SITE = https://github.com/themactep/thingino-motors.git
-THINGINO_MOTORS_SITE_BRANCH = master
-THINGINO_MOTORS_VERSION = c27bb9a64368e3bfe838b20002a557244a47ec98
+ifneq ($(filter y,$(BR2_PACKAGE_THINGINO_MOTORS_WS) $(if $(BR2_PACKAGE_THINGINO_MOTORS_DW9714_ONLY),,$(BR2_PACKAGE_THINGINO_STREAMER_TIMPS))),)
+THINGINO_MOTORS_SITE = https://github.com/Lu-Fi/thingino-motors.git
+THINGINO_MOTORS_SITE_BRANCH = thingino-motors-websocket
+THINGINO_MOTORS_VERSION = c257c2d18cfc053f82d9b03948151490ab6d59d7
+else
+THINGINO_MOTORS_SITE = https://github.com/thingino/thingino-motors.git
+THINGINO_MOTORS_SITE_BRANCH = main
+THINGINO_MOTORS_VERSION = dcfdc27473d23a528e7bb57407fbc242de9b7053
+endif
 THINGINO_MOTORS_LICENSE = MIT
 THINGINO_MOTORS_LICENSE_FILES = LICENSE
 
-THINGINO_MOTORS_DEPENDENCIES += host-thingino-jct thingino-jct
+THINGINO_MOTORS_DEPENDENCIES += thingino-jct
 
-THINGINO_MOTORS_OVERRIDE_FILE = $(BR2_EXTERNAL_THINGINO_PATH)/$(CAMERA_SUBDIR)/$(CAMERA)/motors.json
+# Everything in this block only matters for the WS build (version stamp,
+# extra sources/libs/defs, the size-optimization flags below) - gated on the
+# same BR2_PACKAGE_THINGINO_MOTORS_WS the SITE choice above already keys off,
+# so it never touches a plain upstream-daemon build's command line.
+ifeq ($(BR2_PACKAGE_THINGINO_MOTORS_WS),y)
+
+# `motors --version` and the "version" key in `motors -j` answer "which build
+# is this camera actually running" - snapshot with := here, because
+# $(eval $(generic-package)) below rewrites THINGINO_MOTORS_VERSION to the
+# literal "custom" whenever an OVERRIDE_SRCDIR is set.
+THINGINO_MOTORS_PINNED_VERSION := $(THINGINO_MOTORS_VERSION)
+ifneq ($(call qstrip,$(THINGINO_MOTORS_OVERRIDE_SRCDIR)),)
+THINGINO_MOTORS_GIT_DESCRIBE := $(shell git -C $(call qstrip,$(THINGINO_MOTORS_OVERRIDE_SRCDIR)) describe --tags --always --dirty 2>/dev/null)
+endif
+ifneq ($(THINGINO_MOTORS_GIT_DESCRIBE),)
+THINGINO_MOTORS_BUILD_VERSION = $(THINGINO_MOTORS_GIT_DESCRIBE)
+else
+THINGINO_MOTORS_BUILD_VERSION = $(THINGINO_MOTORS_PINNED_VERSION)
+endif
+# Single quotes make it survive as a C string literal through the recipe.
+THINGINO_MOTORS_VERSION_DEF = -DMOTORS_BUILD_VERSION='"$(THINGINO_MOTORS_BUILD_VERSION)"'
+
+# Compiled directly via $(TARGET_CC). $(@D) is only valid in a recipe, so
+# these stay recursively expanded (+=). WS is already guaranteed y by the
+# ifeq above, so no need to re-check it here.
+THINGINO_MOTORS_DAEMON_SRCS = \
+	$(@D)/src/motor-daemon.c \
+	$(@D)/src/sha1.c \
+	$(@D)/src/sha256.c \
+	$(@D)/src/ws.c \
+	$(@D)/src/ws_token.c \
+	$(@D)/src/motor-ws.c
+THINGINO_MOTORS_DAEMON_LIBS = -ljct -lm -lpthread
+# motor-daemon.c starts the listener only under #ifdef MOTORS_WS.
+THINGINO_MOTORS_DAEMON_DEFS = -DMOTORS_WS
+
+# TLS wraps the WS listener, nothing to wrap without it.
+ifeq ($(BR2_PACKAGE_THINGINO_MOTORS_WS_TLS),y)
+THINGINO_MOTORS_DEPENDENCIES += mbedtls
+THINGINO_MOTORS_DAEMON_SRCS += $(@D)/src/ws_tls.c
+# libmbedx509/libmbedcrypto too: --gc-sections won't pull them in transitively.
+THINGINO_MOTORS_DAEMON_LIBS += -lmbedtls -lmbedx509 -lmbedcrypto
+THINGINO_MOTORS_DAEMON_DEFS += -DMOTORS_WS_TLS
+endif
+endif # BR2_PACKAGE_THINGINO_MOTORS_WS
+
+define THINGINO_MOTORS_INSTALL_JSON_CMDS
+	# Stage defaults for later merge by thingino-core
+	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_PKGDIR)/files/motors.json \
+		$(TARGET_DIR)/usr/share/thingino-defaults/30-motors.json
+endef
 
 ifeq ($(BR2_PACKAGE_THINGINO_MOTORS_DW9714_ONLY),y)
 define THINGINO_MOTORS_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_PKGDIR)/files/dw9714-ctrl \
 		$(TARGET_DIR)/usr/sbin/dw9714-ctrl
+
+	$(THINGINO_MOTORS_INSTALL_JSON_CMDS)
+endef
+else
+
+ifeq ($(BR2_PACKAGE_THINGINO_WEBUI),y)
+# Web pages must be installed after thingino-webui so that the
+# plugin assembly finalize hook discovers the motors manifest.
+THINGINO_MOTORS_DEPENDENCIES += thingino-webui
+
+define THINGINO_MOTORS_INSTALL_WWW_CMDS
+	$(INSTALL) -d $(TARGET_DIR)/var/www/a
+	$(INSTALL) -d $(TARGET_DIR)/var/www/x
+	$(INSTALL) -d $(TARGET_DIR)/var/www/a/plugins
+	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_PKGDIR)/files/www/config-motors.html \
+		$(TARGET_DIR)/var/www/config-motors.html
+	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_PKGDIR)/files/www/a/config-motors.js \
+		$(TARGET_DIR)/var/www/a/config-motors.js
+	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_PKGDIR)/files/www/a/preview-motors.js \
+		$(TARGET_DIR)/var/www/a/preview-motors.js
+	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_PKGDIR)/files/www/a/preview-motors-settings.js \
+		$(TARGET_DIR)/var/www/a/preview-motors-settings.js
+	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_PKGDIR)/files/www/x/json-motor.cgi \
+		$(TARGET_DIR)/var/www/x/json-motor.cgi
+	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_PKGDIR)/files/www/x/json-motor-params.cgi \
+		$(TARGET_DIR)/var/www/x/json-motor-params.cgi
+	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_PKGDIR)/files/www/x/json-motor-stream.cgi \
+		$(TARGET_DIR)/var/www/x/json-motor-stream.cgi
+	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_PKGDIR)/files/www/x/json-motors-config.cgi \
+		$(TARGET_DIR)/var/www/x/json-motors-config.cgi
+
+	# Install plugin manifest for build-time assembly by thingino-webui
+	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_PKGDIR)/files/motors.webui.json \
+		$(TARGET_DIR)/var/www/a/plugins/motors.webui.json
+endef
+endif
+
+ifeq ($(BR2_PACKAGE_THINGINO_MOTORS_WS),y)
+# -ffunction-sections/-fdata-sections + --gc-sections: per-function dead-code
+# stripping. Measured -7680 B (-12.2%) on the WS build. WS-only, same as
+# the variables it references - the plain upstream daemon build below is
+# untouched, byte for byte, from what thingino/thingino-motors ships.
+# -flto on the daemon: cross-file inlining over the fork's sources, text
+# 63522 -> 57734 B (-9.1%) on the WS+TLS build.
+define THINGINO_MOTORS_BUILD_CMDS
+	$(TARGET_CC) $(TARGET_LDFLAGS) -Os -s -ffunction-sections -fdata-sections $(THINGINO_MOTORS_VERSION_DEF) $(@D)/src/motor.c -o $(@D)/motors -ljct -Wl,--gc-sections
+	$(TARGET_CC) $(TARGET_LDFLAGS) -Os -s -flto -ffunction-sections -fdata-sections $(THINGINO_MOTORS_DAEMON_DEFS) $(THINGINO_MOTORS_DAEMON_SRCS) -o $(@D)/motors-daemon $(THINGINO_MOTORS_DAEMON_LIBS) -Wl,--gc-sections
 endef
 else
 define THINGINO_MOTORS_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_LDFLAGS) -Os -s $(@D)/src/motor.c -o $(@D)/motors -ljct
 	$(TARGET_CC) $(TARGET_LDFLAGS) -Os -s $(@D)/src/motor-daemon.c -o $(@D)/motors-daemon -ljct -lm
 endef
+endif
 
 define THINGINO_MOTORS_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/motors \
@@ -36,31 +145,9 @@ define THINGINO_MOTORS_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_PKGDIR)/files/ptz-ctrl \
 		$(TARGET_DIR)/usr/sbin/ptz-ctrl
 
-	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_PKGDIR)/files/ptz_presets.conf \
-		$(TARGET_DIR)/etc/ptz_presets.conf
+	$(THINGINO_MOTORS_INSTALL_JSON_CMDS)
 
-	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_PKGDIR)/files/motors.json \
-		$(TARGET_DIR)/etc/motors.json
-
-	# Apply camera and user motors overrides using host jct
-	if [ -n "$(THINGINO_USER_MOTORS_JSON_FILES)" ] || [ -f "$(THINGINO_MOTORS_OVERRIDE_FILE)" ]; then \
-		if [ ! -x "$(HOST_DIR)/bin/jct" ]; then \
-			echo "ERROR: host jct tool missing: $(HOST_DIR)/bin/jct"; \
-			exit 1; \
-		fi; \
-	fi
-	if [ -s "$(THINGINO_MOTORS_OVERRIDE_FILE)" ]; then \
-		echo "Applying motors override from $(THINGINO_MOTORS_OVERRIDE_FILE)"; \
-		echo '$(HOST_DIR)/bin/jct $(TARGET_DIR)/etc/motors.json import "$(THINGINO_MOTORS_OVERRIDE_FILE)"'; \
-		$(HOST_DIR)/bin/jct $(TARGET_DIR)/etc/motors.json import "$(THINGINO_MOTORS_OVERRIDE_FILE)"; \
-	fi
-	for USER_MOTORS_CONFIG in $(THINGINO_USER_MOTORS_JSON_FILES); do \
-		if [ -s "$$USER_MOTORS_CONFIG" ]; then \
-			echo "Applying user motors override from $$USER_MOTORS_CONFIG"; \
-			echo "$(HOST_DIR)/bin/jct $(TARGET_DIR)/etc/motors.json import \"$$USER_MOTORS_CONFIG\""; \
-			$(HOST_DIR)/bin/jct $(TARGET_DIR)/etc/motors.json import "$$USER_MOTORS_CONFIG"; \
-		fi; \
-	done
+	$(THINGINO_MOTORS_INSTALL_WWW_CMDS)
 endef
 endif
 

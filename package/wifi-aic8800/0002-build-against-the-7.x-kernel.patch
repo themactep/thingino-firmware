@@ -1,0 +1,545 @@
+wifi-aic8800: build the USB driver against the 7.x kernel
+
+The 7.4 cfg80211 passes the wireless_dev to the key and station ops and the
+cookie in, dropped probe_client, and the timer, wakeup source and strncpy
+helpers were renamed or removed. Gated on LINUX_VERSION_CODE >= 7.0 where
+the old API must keep building.
+---
+diff -ruN a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_defs.h b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_defs.h
+--- a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_defs.h	2026-12-05 09:24:35.472156525 -0800
++++ b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_defs.h	2026-12-05 09:24:35.477593877 -0800
+@@ -75,6 +75,42 @@
+ 
+ 
+ 
++/* kernels from 7.0 changed several cfg80211 ops to take the wireless_dev, pass
++ * the cookie in, and renamed the timer helpers */
++#define RWNX_K7 (LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0))
++#if RWNX_K7
++#define RWNX_NDEV_ARG(n) struct wireless_dev *n##_wdev
++#define RWNX_NDEV_INIT(n) struct net_device *n = n##_wdev->netdev
++#define RWNX_KEYTYPE_ARG enum nl80211_key_type key_type
++#define RWNX_KEYTYPE_INIT bool pairwise = (key_type == NL80211_KEYTYPE_PAIRWISE)
++#define RWNX_NOTIFY_DEV(v) (&(v)->wdev)
++#define RWNX_NDEV_PASS(d) ((d)->ieee80211_ptr)
++#define RWNX_COOKIE_ARG u64 cookie_in
++#define RWNX_COOKIE_INIT u64 cookie_val = cookie_in; u64 *cookie = &cookie_val
++#define RWNX_ROC_EXTRA , const u8 *rx_addr
++#else
++#define RWNX_NDEV_ARG(n) struct net_device *n
++#define RWNX_NDEV_INIT(n) do { } while (0)
++#define RWNX_KEYTYPE_ARG bool pairwise
++#define RWNX_KEYTYPE_INIT do { } while (0)
++#define RWNX_NOTIFY_DEV(v) ((v)->ndev)
++#define RWNX_NDEV_PASS(d) (d)
++#define RWNX_COOKIE_ARG u64 *cookie
++#define RWNX_COOKIE_INIT do { } while (0)
++#define RWNX_ROC_EXTRA
++#endif
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 2, 0)
++#define del_timer(t) timer_delete(t)
++#define del_timer_sync(t) timer_delete_sync(t)
++#endif
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
++#define from_timer(var, callback_timer, timer_fieldname) \
++	timer_container_of(var, callback_timer, timer_fieldname)
++#endif
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 11, 0)
++#define in_irq() in_hardirq()
++#endif
++
+ #if LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION
+ #define IEEE80211_MAX_AMPDU_BUF                             IEEE80211_MAX_AMPDU_BUF_HE
+ #define IEEE80211_HE_PHY_CAP6_TRIG_MU_BEAMFORMER_FB         IEEE80211_HE_PHY_CAP6_TRIG_MU_BEAMFORMING_PARTIAL_BW_FB
+diff -ruN a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_main.c b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_main.c
+--- a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_main.c	2026-12-05 09:24:35.473919265 -0800
++++ b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_main.c	2026-12-05 09:24:35.478895167 -0800
+@@ -1073,7 +1073,7 @@
+         } else
+             rwnx_txq_vif_stop(vif, RWNX_TXQ_STOP_CHAN, rwnx_hw);
+         spin_unlock_bh(&rwnx_hw->cb_lock);
+-#if (LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION3)
++#if (LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION3) && !RWNX_K7
+ 		cfg80211_ch_switch_notify(vif->ndev, &csa->chandef, 0, 0);
+ #elif (LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION)
+ 		cfg80211_ch_switch_notify(vif->ndev, &csa->chandef, 0);
+@@ -2562,13 +2562,15 @@
+  * @add_key: add a key with the given parameters. @mac_addr will be %NULL
+  *	when adding a group key.
+  */
+-static int rwnx_cfg80211_add_key(struct wiphy *wiphy, struct net_device *netdev,
++static int rwnx_cfg80211_add_key(struct wiphy *wiphy, RWNX_NDEV_ARG(netdev),
+ #if (LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION2)
+                                                                  int link_id,
+ #endif
+-                                 u8 key_index, bool pairwise, const u8 *mac_addr,
++                                 u8 key_index, RWNX_KEYTYPE_ARG, const u8 *mac_addr,
+                                  struct key_params *params)
+-{
++{    RWNX_NDEV_INIT(netdev);
++    RWNX_KEYTYPE_INIT;
++
+     struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
+     struct rwnx_vif *vif = netdev_priv(netdev);
+     int i, error = 0;
+@@ -2658,15 +2660,17 @@
+  *	not possible to retrieve the key, -ENOENT if it doesn't exist.
+  *
+  */
+-static int rwnx_cfg80211_get_key(struct wiphy *wiphy, struct net_device *netdev,
++static int rwnx_cfg80211_get_key(struct wiphy *wiphy, RWNX_NDEV_ARG(netdev),
+ #if (LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION2)
+                                                                  int link_id,
+ #endif
+ 
+-                                 u8 key_index, bool pairwise, const u8 *mac_addr,
++                                 u8 key_index, RWNX_KEYTYPE_ARG, const u8 *mac_addr,
+                                  void *cookie,
+                                  void (*callback)(void *cookie, struct key_params*))
+-{
++{    RWNX_NDEV_INIT(netdev);
++    RWNX_KEYTYPE_INIT;
++
+     RWNX_DBG(RWNX_FN_ENTRY_STR);
+ 
+     return -1;
+@@ -2677,13 +2681,15 @@
+  * @del_key: remove a key given the @mac_addr (%NULL for a group key)
+  *	and @key_index, return -ENOENT if the key doesn't exist.
+  */
+-static int rwnx_cfg80211_del_key(struct wiphy *wiphy, struct net_device *netdev,
++static int rwnx_cfg80211_del_key(struct wiphy *wiphy, RWNX_NDEV_ARG(netdev),
+ #if (LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION2)
+                                                                  int link_id,
+ #endif
+ 
+-                                 u8 key_index, bool pairwise, const u8 *mac_addr)
+-{
++                                 u8 key_index, RWNX_KEYTYPE_ARG, const u8 *mac_addr)
++{    RWNX_NDEV_INIT(netdev);
++    RWNX_KEYTYPE_INIT;
++
+     struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
+     struct rwnx_vif *vif = netdev_priv(netdev);
+     int error;
+@@ -2733,7 +2739,7 @@
+  * @set_default_mgmt_key: set the default management frame key on an interface
+  */
+ static int rwnx_cfg80211_set_default_mgmt_key(struct wiphy *wiphy,
+-                                              struct net_device *netdev,
++                                              RWNX_NDEV_ARG(netdev),
+ #if (LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION2)
+                                                                  int link_id,
+ #endif
+@@ -2823,11 +2829,17 @@
+         key_params.key_len = sme->key_len;
+         key_params.seq_len = 0;
+         key_params.cipher = sme->crypto.cipher_group;
+-        rwnx_cfg80211_add_key(wiphy, dev,
++        rwnx_cfg80211_add_key(wiphy, RWNX_NDEV_PASS(dev),
+ #if (LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION2)
+                                 0,
+ #endif
+-	sme->key_idx, false, NULL, &key_params);
++	sme->key_idx,
++#if RWNX_K7
++	NL80211_KEYTYPE_GROUP,
++#else
++	false,
++#endif
++	NULL, &key_params);
+     }
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 17, 0) || defined(CONFIG_WPA3_FOR_OLD_KERNEL)
+     else if ((sme->auth_type == NL80211_AUTHTYPE_SAE) &&
+@@ -3050,14 +3062,15 @@
+  * @add_station: Add a new station.
+  */
+ static int rwnx_cfg80211_add_station(struct wiphy *wiphy,
+-	struct net_device *dev,
++	RWNX_NDEV_ARG(dev),
+ #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 16, 0))
+ 		u8 *mac,
+ #else
+ 		const u8 *mac,
+ #endif
+ 	struct station_parameters *params)
+-{
++{    RWNX_NDEV_INIT(dev);
++
+     struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
+     struct rwnx_vif *rwnx_vif = netdev_priv(dev);
+     struct me_sta_add_cfm me_sta_add_cfm;
+@@ -3143,7 +3156,7 @@
+                 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+                 sinfo.filled |= STATION_INFO_ASSOC_REQ_IES;
+                 #endif
+-		        cfg80211_new_sta(rwnx_vif->ndev, sta->mac_addr, &sinfo, GFP_KERNEL);
++		        cfg80211_new_sta(RWNX_NOTIFY_DEV(rwnx_vif), sta->mac_addr, &sinfo, GFP_KERNEL);
+             }
+ #ifdef CONFIG_RWNX_BFMER
+             if (rwnx_hw->mod_params->bfmer)
+@@ -3181,7 +3194,7 @@
+  * @del_station: Remove a station
+  */
+ static int rwnx_cfg80211_del_station_compat(struct wiphy *wiphy,
+-                                            struct net_device *dev,
++                                            RWNX_NDEV_ARG(dev),
+ #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 16, 0))
+ 		u8 *mac
+ #elif (LINUX_VERSION_CODE < KERNEL_VERSION(3, 19, 0))
+@@ -3190,7 +3203,8 @@
+ 		struct station_del_parameters *params
+ #endif
+ )
+-{
++{    RWNX_NDEV_INIT(dev);
++
+     struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
+     struct rwnx_vif *rwnx_vif = netdev_priv(dev);
+     struct rwnx_sta *cur, *tmp;
+@@ -3246,7 +3260,7 @@
+ 				}
+ 			}
+             		if (rwnx_vif->wdev.iftype == NL80211_IFTYPE_AP || rwnx_vif->wdev.iftype == NL80211_IFTYPE_P2P_GO) {
+-                		cfg80211_del_sta(rwnx_vif->ndev, cur->mac_addr, GFP_KERNEL);
++                		cfg80211_del_sta(RWNX_NOTIFY_DEV(rwnx_vif), cur->mac_addr, GFP_KERNEL);
+             		}
+ 
+ #ifdef AICWF_RX_REORDER
+@@ -3438,7 +3452,9 @@
+ 	   spin_unlock_bh(&rwnx_vif->rwnx_hw->cb_lock);
+ 
+        printk("sta %pM found = %d\n", mac, found);
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 17, 0)
++#if RWNX_K7
++       cfg80211_probe_status(rwnx_vif->ndev, mac, (u64)rwnx_vif->sta_probe.probe_id, 0, found, 0, false, GFP_ATOMIC);
++#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 17, 0)
+        if(found)
+                cfg80211_probe_status(rwnx_vif->ndev, mac, (u64)rwnx_vif->sta_probe.probe_id, 1, 0, false, GFP_ATOMIC);
+        else
+@@ -3459,14 +3475,15 @@
+  *	them, also against the existing state! Drivers must call
+  *	cfg80211_check_station_change() to validate the information.
+  */
+-static int rwnx_cfg80211_change_station(struct wiphy *wiphy, struct net_device *dev,
++static int rwnx_cfg80211_change_station(struct wiphy *wiphy, RWNX_NDEV_ARG(dev),
+ #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 16, 0))
+ 	u8 *mac,
+ #else
+ 	const u8 *mac,
+ #endif
+ 	struct station_parameters *params)
+-{
++{    RWNX_NDEV_INIT(dev);
++
+     struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
+     struct rwnx_vif *vif = netdev_priv(dev);
+     struct rwnx_sta *sta;
+@@ -3797,7 +3814,7 @@
+ 
+     /* delete any remaining STA*/
+     while (!list_empty(&rwnx_vif->ap.sta_list)) {
+-        rwnx_cfg80211_del_station_compat(wiphy, dev, NULL);
++        rwnx_cfg80211_del_station_compat(wiphy, RWNX_NDEV_PASS(dev), NULL);
+     }
+ 
+     if (rwnx_vif->wdev.iftype == NL80211_IFTYPE_P2P_GO)
+@@ -3844,6 +3861,9 @@
+ #endif
+ 
+ static int rwnx_cfg80211_set_monitor_channel(struct wiphy *wiphy,
++#if RWNX_K7
++                                             struct net_device *dev,
++#endif
+                                              struct cfg80211_chan_def *chandef)
+ {
+     struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
+@@ -3899,7 +3919,11 @@
+ 
+ int rwnx_cfg80211_set_monitor_channel_(struct wiphy *wiphy,
+                                              struct cfg80211_chan_def *chandef){
++#if RWNX_K7
++    return rwnx_cfg80211_set_monitor_channel(wiphy, NULL, chandef);
++#else
+     return rwnx_cfg80211_set_monitor_channel(wiphy, chandef);
++#endif
+ }
+ 
+ 
+@@ -3960,7 +3984,11 @@
+  *	have changed. The actual parameter values are available in
+  *	struct wiphy. If returning an error, no value should be changed.
+  */
+-static int rwnx_cfg80211_set_wiphy_params(struct wiphy *wiphy, u32 changed)
++static int rwnx_cfg80211_set_wiphy_params(struct wiphy *wiphy,
++#if RWNX_K7
++                                          int radio_idx,
++#endif
++                                          u32 changed)
+ {
+     return 0;
+ }
+@@ -3977,6 +4005,9 @@
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0)
+  struct wireless_dev *wdev,
+ #endif
++#if RWNX_K7
++                                      int radio_idx,
++#endif
+                                       enum nl80211_tx_power_setting type, int mbm)
+ {
+     #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 8, 0)
+@@ -4233,8 +4264,12 @@
+                             #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 8, 0)
+                                 enum nl80211_channel_type channel_type,
+                             #endif
+-                                unsigned int duration, u64 *cookie)
++                                unsigned int duration, RWNX_COOKIE_ARG RWNX_ROC_EXTRA)
+ {
++	RWNX_COOKIE_INIT;
++#if RWNX_K7
++	((struct rwnx_hw *)wiphy_priv(wiphy))->roc_cookie_cnt = (u32)cookie_in;
++#endif
+ 	return rwnx_cfg80211_remain_on_channel_(wiphy,
+                             #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 6, 0)
+                                 wdev,
+@@ -4375,7 +4410,11 @@
+     if (rwnx_vif->vif_index == rwnx_hw->monitor_vif)
+     {
+         //retrieve channel from firmware
++#if RWNX_K7
++        rwnx_cfg80211_set_monitor_channel(wiphy, NULL, NULL);
++#else
+         rwnx_cfg80211_set_monitor_channel(wiphy, NULL);
++#endif
+     }
+ 
+     //Check if channel context is valid
+@@ -4422,7 +4461,7 @@
+ #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0))
+ static int rwnx_cfg80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
+                                  struct cfg80211_mgmt_tx_params *params,
+-                                 u64 *cookie)
++                                 RWNX_COOKIE_ARG)
+ #else
+ static int rwnx_cfg80211_mgmt_tx(struct wiphy *wiphy, struct wireless_dev *wdev,
+                                  struct ieee80211_channel *channel, bool offchan,
+@@ -4436,6 +4475,7 @@
+                                  u64 *cookie)
+ #endif /* LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0) */
+ {
++    RWNX_COOKIE_INIT;
+     struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
+ #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0))
+     struct rwnx_vif *rwnx_vif = netdev_priv(dev);
+@@ -4710,7 +4750,7 @@
+         goto end;
+     } else {
+         INIT_WORK(&csa->work, rwnx_csa_finish);
+-#if LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION4
++#if LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION4 && !RWNX_K7
+ 		cfg80211_ch_switch_started_notify(dev, &csa->chandef, 0, params->count, false, 0);
+ #elif LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION2
+         cfg80211_ch_switch_started_notify(dev, &csa->chandef, 0, params->count, false);
+@@ -5177,14 +5217,15 @@
+  * @get_station: get station information for the station identified by @mac
+  */
+ static int rwnx_cfg80211_get_station(struct wiphy *wiphy,
+-	struct net_device *dev,
++	RWNX_NDEV_ARG(dev),
+ #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 16, 0))
+ 	u8 *mac,
+ #else
+ 	const u8 *mac,
+ #endif
+ 	struct station_info *sinfo)
+-{
++{    RWNX_NDEV_INIT(dev);
++
+     struct rwnx_vif *vif = netdev_priv(dev);
+     struct rwnx_sta *sta = NULL;
+ 
+@@ -5218,9 +5259,10 @@
+ /**
+  * @dump_station: dump station callback -- resume dump at index @idx
+  */
+-static int rwnx_cfg80211_dump_station(struct wiphy *wiphy, struct net_device *dev,
++static int rwnx_cfg80211_dump_station(struct wiphy *wiphy, RWNX_NDEV_ARG(dev),
+                                       int idx, u8 *mac, struct station_info *sinfo)
+-{
++{    RWNX_NDEV_INIT(dev);
++
+     struct rwnx_vif *rwnx_vif = netdev_priv(dev);
+     struct rwnx_hw *rwnx_hw = wiphy_priv(wiphy);
+     struct rwnx_sta *sta_iter, *sta = NULL;
+@@ -5706,7 +5748,9 @@
+     .change_beacon = rwnx_cfg80211_change_beacon,
+     .stop_ap = rwnx_cfg80211_stop_ap,
+     .set_monitor_channel = rwnx_cfg80211_set_monitor_channel,
++#if !RWNX_K7
+     .probe_client = rwnx_cfg80211_probe_client,
++#endif
+ //    .mgmt_frame_register = rwnx_cfg80211_mgmt_frame_register,
+     .set_wiphy_params = rwnx_cfg80211_set_wiphy_params,
+     .set_txq_params = rwnx_cfg80211_set_txq_params,
+@@ -8578,7 +8622,7 @@
+ 
+ module_init(rwnx_mod_init);
+ module_exit(rwnx_mod_exit);
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 13, 0)
+ MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+ #endif
+ MODULE_FIRMWARE(RWNX_CONFIG_FW_NAME);
+diff -ruN a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_msg_tx.c b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_msg_tx.c
+--- a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_msg_tx.c	2026-12-05 09:24:35.472602114 -0800
++++ b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_msg_tx.c	2026-12-05 09:24:35.478016602 -0800
+@@ -3942,7 +3942,11 @@
+         return -ENOMEM;
+ 
+     /* Set parameters for the MM_DBG_TRIGGER_REQ message */
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0)
++    strscpy_pad(req->error, msg, sizeof(req->error));
++#else
+     strncpy(req->error, msg, sizeof(req->error));
++#endif
+ 
+     /* Send the MM_DBG_TRIGGER_REQ message to LMAC FW */
+     return rwnx_send_msg(rwnx_hw, req, 0, -1, NULL);
+diff -ruN a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_rx.c b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_rx.c
+--- a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_rx.c	2026-12-05 09:24:35.473128211 -0800
++++ b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_rx.c	2026-12-05 09:24:35.478309734 -0800
+@@ -2052,7 +2052,11 @@
+         hdr = (struct ieee80211_hdr *)(skb->data + msdu_offset);
+         rwnx_vif = rwnx_rx_get_vif(rwnx_hw, hw_rxhdr->flags_vif_idx);
+         if (rwnx_vif) {
++            #if RWNX_K7
++            cfg80211_rx_spurious_frame(rwnx_vif->ndev, hdr->addr2, 0, GFP_ATOMIC);
++#else
+             cfg80211_rx_spurious_frame(rwnx_vif->ndev, hdr->addr2, GFP_ATOMIC);
++#endif
+         }
+         goto end;
+     }
+@@ -2147,8 +2151,13 @@
+                 }
+ 
+                 if (hw_rxhdr->flags_is_4addr && !rwnx_vif->use_4addr) {
++#if RWNX_K7
++                    cfg80211_rx_unexpected_4addr_frame(rwnx_vif->ndev,
++                                                       sta->mac_addr, 0, GFP_ATOMIC);
++#else
+                     cfg80211_rx_unexpected_4addr_frame(rwnx_vif->ndev,
+                                                        sta->mac_addr, GFP_ATOMIC);
++#endif
+                 }
+             }
+ 
+diff -ruN a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_tdls.c b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_tdls.c
+--- a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_tdls.c	2026-12-05 09:24:35.473264948 -0800
++++ b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_tdls.c	2026-12-05 09:24:35.478394790 -0800
+@@ -115,12 +115,21 @@
+ 
+     switch (action_code) {
+     case WLAN_PUB_ACTION_TDLS_DISCOVER_RES:
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 0, 0)
++        skb_put(skb, 2 + sizeof(mgmt->u.action.tdls_discover_resp));
++        mgmt->u.action.category = WLAN_CATEGORY_PUBLIC;
++        mgmt->u.action.action_code = WLAN_PUB_ACTION_TDLS_DISCOVER_RES;
++        mgmt->u.action.tdls_discover_resp.dialog_token = dialog_token;
++        mgmt->u.action.tdls_discover_resp.capability =
++            cpu_to_le16(rwnx_get_tdls_sta_capab(rwnx_vif, status_code));
++#else
+         skb_put(skb, 1 + sizeof(mgmt->u.action.u.tdls_discover_resp));
+         mgmt->u.action.category = WLAN_CATEGORY_PUBLIC;
+         mgmt->u.action.u.tdls_discover_resp.action_code = WLAN_PUB_ACTION_TDLS_DISCOVER_RES;
+         mgmt->u.action.u.tdls_discover_resp.dialog_token = dialog_token;
+         mgmt->u.action.u.tdls_discover_resp.capability =
+             cpu_to_le16(rwnx_get_tdls_sta_capab(rwnx_vif, status_code));
++#endif
+         break;
+     default:
+         return -EINVAL;
+diff -ruN a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_tx.c b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_tx.c
+--- a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_tx.c	2026-12-05 09:24:35.473364041 -0800
++++ b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_tx.c	2026-12-05 09:24:35.478457964 -0800
+@@ -1702,7 +1702,9 @@
+         return -ENOMEM;
+     }
+ 
++#if !RWNX_K7
+     *cookie = (unsigned long)skb;
++#endif
+ 
+     /*
+      * Move skb->data pointer in order to reserve room for rwnx_txhdr
+@@ -1772,6 +1774,7 @@
+     sw_txhdr->rwnx_sta = sta;
+     sw_txhdr->rwnx_vif = vif;
+     sw_txhdr->skb = skb;
++    sw_txhdr->mgmt_cookie = *cookie;
+     sw_txhdr->headroom = headroom;
+     sw_txhdr->map_len = skb->len - offsetof(struct rwnx_txhdr, hw_hdr);
+ #ifdef CONFIG_RWNX_AMSDUS_TX
+@@ -2250,7 +2253,7 @@
+ #endif
+         /* Confirm transmission to CFG80211 */
+         cfg80211_mgmt_tx_status(&sw_txhdr->rwnx_vif->wdev,
+-                                (unsigned long)skb,
++                                sw_txhdr->mgmt_cookie,
+                                 (skb->data + sw_txhdr->headroom),
+                                 sw_txhdr->frame_len,
+                                 rwnx_txst.acknowledged,
+diff -ruN a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_tx.h b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_tx.h
+--- a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_tx.h	2026-12-05 09:24:35.473406103 -0800
++++ b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_tx.h	2026-12-05 09:24:35.478510075 -0800
+@@ -134,6 +134,7 @@
+     dma_addr_t dma_addr;
+     struct txdesc_api desc;
+     u8 raw_frame;
++    u64 mgmt_cookie;
+     u8 fixed_rate;
+     u16 rate_config;
+ };
+diff -ruN a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_wakelock.c b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_wakelock.c
+--- a/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_wakelock.c	2026-12-05 09:24:35.473655009 -0800
++++ b/USB/driver_fw/drivers/aic8800/aic8800_fdrv/rwnx_wakelock.c	2026-12-05 09:24:35.478712781 -0800
+@@ -11,18 +11,26 @@
+ 
+ struct wakeup_source *rwnx_wakeup_init(const char *name)
+ {
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
++	return wakeup_source_register(NULL, name);
++#else
+ 	struct wakeup_source *ws;
+ 	ws = wakeup_source_create(name);
+ 	wakeup_source_add(ws);
+ 	return ws;
++#endif
+ }
+ 
+ void rwnx_wakeup_deinit(struct wakeup_source *ws)
+ {
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0)
++	wakeup_source_unregister(ws);
++#else
+ 	if (ws && ws->active)
+ 		__pm_relax(ws);
+ 	wakeup_source_remove(ws);
+ 	wakeup_source_destroy(ws);
++#endif
+ }
+ 
+ struct wakeup_source *rwnx_wakeup_register(struct device *dev, const char *name)
+diff -ruN a/USB/driver_fw/drivers/aic8800/aic_load_fw/aic_bluetooth_main.c b/USB/driver_fw/drivers/aic8800/aic_load_fw/aic_bluetooth_main.c
+--- a/USB/driver_fw/drivers/aic8800/aic_load_fw/aic_bluetooth_main.c	2026-12-05 09:24:35.474131730 -0800
++++ b/USB/driver_fw/drivers/aic8800/aic_load_fw/aic_bluetooth_main.c	2026-12-05 09:24:35.479121008 -0800
+@@ -69,7 +69,7 @@
+ module_init(aic_bluetooth_mod_init);
+ module_exit(aic_bluetooth_mod_exit);
+ 
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(6, 13, 0)
+ MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
+ #endif
+ 

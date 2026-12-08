@@ -1,0 +1,155 @@
+From: gtxaspec <gtxent@gmail.com>
+Date: Mon, 30 Nov 2026 08:41:45 -0800
+Subject: [PATCH] t31: publish the vendor clock names and round requested rates
+ on mainline
+
+---
+ driver/t31/include/tx_isp_core.h |  3 ++
+ driver/t31/tx_isp_core.c         | 56 ++++++++++++++++++++++++++++++--
+ driver/t31/tx_isp_module.c       |  5 +++
+ 3 files changed, 62 insertions(+), 2 deletions(-)
+
+diff --git a/driver/t31/include/tx_isp_core.h b/driver/t31/include/tx_isp_core.h
+index adffac0e..1eaca0c9 100644
+--- a/driver/t31/include/tx_isp_core.h
++++ b/driver/t31/include/tx_isp_core.h
+@@ -191,4 +191,7 @@ int isp_frame_done_wait(int timeout_ms, uint64_t *frame_count);
+ #define CORE_ERR_OVERFLOW   BIT(2)
+ #define CORE_ERR_HARDWARE   BIT(3)
+ 
++void tx_isp_clk_aliases_register(void);
++void tx_isp_clk_aliases_unregister(void);
++
+ #endif /* __TX_ISP_CORE_H__ */
+diff --git a/driver/t31/tx_isp_core.c b/driver/t31/tx_isp_core.c
+index a6669f9e..0fe05ea6 100644
+--- a/driver/t31/tx_isp_core.c
++++ b/driver/t31/tx_isp_core.c
+@@ -7,6 +7,7 @@
+ #include <linux/interrupt.h>
+ #include <linux/i2c.h>
+ #include <linux/clk.h>
++#include <linux/clkdev.h>
+ #include <linux/version.h>
+ #include <linux/vmalloc.h>
+ #include <linux/proc_fs.h>
+@@ -2083,7 +2084,7 @@ int tx_isp_configure_clocks(struct tx_isp_dev *isp)
+ 
+     pr_info("[CLK] Setting ISP clock rate to %lu Hz (current=%lu Hz)\n",
+             target_rate, clk_get_rate(cgu_isp));
+-    ret = clk_set_rate(cgu_isp, target_rate);
++    ret = private_clk_set_rate(cgu_isp, target_rate);
+     if (ret) {
+         pr_warn("[CLK] Failed to set CGU ISP clock rate to %lu Hz: %d (continuing with current rate)\n",
+                 target_rate, ret);
+@@ -2093,7 +2094,7 @@ int tx_isp_configure_clocks(struct tx_isp_dev *isp)
+     }
+ 
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+-    ret = clk_set_rate(isp_core_clk, target_rate);
++    ret = private_clk_set_rate(isp_core_clk, target_rate);
+     if (ret)
+         pr_warn("[CLK] Failed to set ISP core clock rate to %lu Hz: %d (continuing with current rate)\n",
+                 target_rate, ret);
+@@ -4896,6 +4897,49 @@ static const struct {
+ #endif
+ #endif
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
++/*
++ * Vendor sensor sources ask for "cgu_cim" with a bare clk_get(), which never
++ * reaches the aliasing in private_clk_get().  Publish the vendor names as
++ * clkdev entries for the module's lifetime, unless the kernel has them.
++ */
++static struct clk_lookup *tx_isp_clk_alias_lookups[ARRAY_SIZE(tx_isp_clk_aliases)];
++
++void tx_isp_clk_aliases_register(void)
++{
++    int i;
++
++    for (i = 0; i < ARRAY_SIZE(tx_isp_clk_aliases); i++) {
++        struct clk *clk = clk_get(NULL, tx_isp_clk_aliases[i].vendor);
++
++        if (!IS_ERR(clk)) {
++            clk_put(clk);
++            continue;
++        }
++        clk = clk_get(NULL, tx_isp_clk_aliases[i].mainline);
++        if (IS_ERR(clk))
++            continue;
++        tx_isp_clk_alias_lookups[i] =
++            clkdev_create(clk, tx_isp_clk_aliases[i].vendor, NULL);
++        clk_put(clk);
++    }
++}
++
++void tx_isp_clk_aliases_unregister(void)
++{
++    int i;
++
++    for (i = 0; i < ARRAY_SIZE(tx_isp_clk_alias_lookups); i++) {
++        if (tx_isp_clk_alias_lookups[i])
++            clkdev_drop(tx_isp_clk_alias_lookups[i]);
++        tx_isp_clk_alias_lookups[i] = NULL;
++    }
++}
++#else
++void tx_isp_clk_aliases_register(void) { }
++void tx_isp_clk_aliases_unregister(void) { }
++#endif
++
+ struct clk * private_clk_get(struct device *dev, const char *id)
+ {
+     struct clk *clk;
+@@ -5159,6 +5203,14 @@ void private_clk_put(struct clk *clk)
+ 
+ int private_clk_set_rate(struct clk *clk, unsigned long rate)
+ {
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
++    /* 3.10 took the nearest rate; a common-clock provider may refuse a rate
++     * it cannot make exactly. */
++    long rounded = clk_round_rate(clk, rate);
++
++    if (rounded > 0)
++        rate = rounded;
++#endif
+     return clk_set_rate(clk, rate);
+ }
+ 
+diff --git a/driver/t31/tx_isp_module.c b/driver/t31/tx_isp_module.c
+index d803bbe6..b0e882b8 100644
+--- a/driver/t31/tx_isp_module.c
++++ b/driver/t31/tx_isp_module.c
+@@ -6676,6 +6676,8 @@ static int tx_isp_init(void)
+     if (ret)
+         return ret;
+ 
++    tx_isp_clk_aliases_register();
++
+     /* Step 1: Check driver interface (matches reference) */
+     gpio_mode_check = 0;  // Always return success for standard kernel
+     if (gpio_mode_check != 0) {
+@@ -6722,6 +6724,7 @@ static int tx_isp_init(void)
+             pr_err("Failed to create VIC device structure: %d\n", ret);
+             kfree(ourISPdev);
+             ourISPdev = NULL;
++            tx_isp_clk_aliases_unregister();
+             return ret;
+         }
+     } else {
+@@ -7105,6 +7108,7 @@ err_cleanup_base:
+ err_free_dev:
+     kfree(ourISPdev);
+     ourISPdev = NULL;
++    tx_isp_clk_aliases_unregister();
+     return ret;
+ }
+ 
+@@ -7135,6 +7139,7 @@ static void tx_isp_exit(void)
+     int i;
+ 
+     pr_info("TX ISP driver exiting...\n");
++    tx_isp_clk_aliases_unregister();
+     t31_awb_selftest_cancel();
+     tx_isp_t31_wdr_stop();
+     /* Tear down the netlink channel before the objects its requests use

@@ -5,6 +5,11 @@ const ThreadOSD = 8;
 
 const ImageNoStream = "/a/nostream.svg";
 
+var API_BASE =
+  "http://" +
+  (window.network_address || location.hostname) +
+  ":8080/api/v1/config";
+
 // The API key ("" when none is set), fetched once per page on first use.
 function thinginoApiKey() {
   if (!window.__thinginoApiKeyPromise) {
@@ -44,30 +49,11 @@ let recordingState = {
   ch0: false,
   ch1: false,
 };
-let timelapseState = {
-  enabled: false,
-  mount: "",
-  filepath: "",
-  filename: "",
-  interval: 1,
-  keep_days: 7,
-  preset_enabled: false,
-  presets: {
-    ircut: false,
-    ir850: false,
-    ir940: false,
-    white: false,
-    color: false,
-  },
-};
-let timelapseStateLoaded = false;
 const HeartBeatReconnectDelay = 5 * 1000;
 const HeartBeatMaxReconnectDelay = 120 * 1000;
 const HeartBeatEndpoint = "/x/json-heartbeat.cgi";
 const SlowHeartbeatEndpoint = "/x/json-heartbeat-slow.cgi";
-const SlowHeartbeatPollInterval = 15 * 1000;
 let heartbeatSource = null;
-let slowHeartbeatTimer = null;
 let slowHeartbeatInFlight = false;
 let currentReconnectDelay = HeartBeatReconnectDelay;
 let debugModalCtx = null;
@@ -352,6 +338,17 @@ function applyThemeAttribute(theme) {
   }
 
   document.documentElement.setAttribute("data-bs-theme", resolvedTheme);
+  syncThemeToggle();
+}
+
+// Keep the footer toggle's aria-pressed in step with the theme in force,
+// whoever changed it: a click, the cached theme or the server's answer.
+function syncThemeToggle() {
+  const themeBtn = $("#theme-toggle");
+  if (!themeBtn) return;
+  const dark =
+    document.documentElement.getAttribute("data-bs-theme") === "dark";
+  themeBtn.setAttribute("aria-pressed", dark ? "true" : "false");
 }
 
 function rememberThemeState(activeTheme, preferenceTheme) {
@@ -385,10 +382,13 @@ async function refreshThemeFromServer() {
   }
 }
 
+// A browser keeps its own theme until its user changes it. The camera's
+// default is asked for once, by a browser that has none stored.
 (function initThemeBridge() {
   const cachedTheme = safeStorageGet(ThemeState.activeKey);
   if (cachedTheme) {
     applyThemeAttribute(cachedTheme);
+    return;
   }
   refreshThemeFromServer();
 })();
@@ -517,12 +517,19 @@ function setValue(data, domain, name) {
   }
 }
 
+function setButtonPressed(button, on) {
+  if (!button) return;
+  const pressed = !!on;
+  button.classList.toggle("active", pressed);
+  button.setAttribute("aria-pressed", pressed ? "true" : "false");
+}
+
 function updateRecordingIcons() {
   $$("#recorder-ch0, #recorder-ch1").forEach((button) => {
     const channel = parseInt(button.dataset.channel);
     const isRecording = recordingState[`ch${channel}`];
     button.classList.remove("pending");
-    button.classList.toggle("active", isRecording);
+    setButtonPressed(button, isRecording);
     button.classList.toggle("recorder-active", isRecording);
   });
 }
@@ -533,120 +540,12 @@ function updateRecordingState(state) {
   updateRecordingIcons();
 }
 
-function applyTimelapseState(timelapse = {}) {
-  const presets = timelapse.presets || {};
-  timelapseState = {
-    enabled: timelapse.enabled === true,
-    mount: typeof timelapse.mount === "string" ? timelapse.mount : "",
-    filepath: typeof timelapse.filepath === "string" ? timelapse.filepath : "",
-    filename: typeof timelapse.filename === "string" ? timelapse.filename : "",
-    interval:
-      Number.isInteger(timelapse.interval) && timelapse.interval > 0
-        ? timelapse.interval
-        : 1,
-    keep_days:
-      Number.isInteger(timelapse.keep_days) && timelapse.keep_days >= 0
-        ? timelapse.keep_days
-        : 7,
-    preset_enabled: timelapse.preset_enabled === true,
-    presets: {
-      ircut: presets.ircut === true,
-      ir850: presets.ir850 === true,
-      ir940: presets.ir940 === true,
-      white: presets.white === true,
-      color: presets.color === true,
-    },
-  };
-  timelapseStateLoaded = true;
-  updateTimelapseButtonState();
-}
-
-function updateTimelapseButtonState() {
-  const timelapseBtn = $("#timelapse");
-  if (!timelapseBtn) return;
-
-  timelapseBtn.classList.remove("pending");
-  timelapseBtn.classList.toggle("active", timelapseState.enabled === true);
-}
-
-async function loadTimelapseState() {
-  const response = await fetch("/x/tool-record.cgi", {
-    headers: { Accept: "application/json" },
-  });
-
-  const payload = await response.json();
-  if (!response.ok || (payload && payload.error)) {
-    const message =
-      payload && payload.error
-        ? payload.error.message
-        : `Request failed with status ${response.status}`;
-    throw new Error(message || "Unable to load timelapse state");
-  }
-
-  applyTimelapseState((payload.data && payload.data.timelapse) || {});
-  return timelapseState;
-}
-
-function buildTimelapseToggleParams(enabled) {
-  const params = new URLSearchParams();
-  params.set("form", "timelapse");
-  params.set("tl_enabled", enabled ? "true" : "false");
-  params.set("tl_mount", timelapseState.mount || "");
-  params.set("tl_filepath", timelapseState.filepath || "");
-  params.set("tl_filename", timelapseState.filename || "");
-  params.set("tl_interval", String(timelapseState.interval || 1));
-  params.set("tl_keep_days", String(timelapseState.keep_days ?? 7));
-  params.set(
-    "tl_preset_enabled",
-    timelapseState.preset_enabled ? "true" : "false",
-  );
-  params.set("tl_ircut", timelapseState.presets.ircut ? "true" : "false");
-  params.set("tl_ir850", timelapseState.presets.ir850 ? "true" : "false");
-  params.set("tl_ir940", timelapseState.presets.ir940 ? "true" : "false");
-  params.set("tl_white", timelapseState.presets.white ? "true" : "false");
-  params.set("tl_color", timelapseState.presets.color ? "true" : "false");
-  return params;
-}
-
-async function toggleTimelapse() {
-  const timelapseBtn = $("#timelapse");
-  if (timelapseBtn) timelapseBtn.classList.add("pending");
-
-  try {
-    if (!timelapseStateLoaded) {
-      await loadTimelapseState();
-    }
-
-    const nextEnabled = !timelapseState.enabled;
-    const response = await fetch("/x/tool-record.cgi", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: buildTimelapseToggleParams(nextEnabled).toString(),
-    });
-
-    const payload = await response.json();
-    if (!response.ok || (payload && payload.error)) {
-      const message =
-        payload && payload.error
-          ? payload.error.message
-          : `Request failed with status ${response.status}`;
-      throw new Error(message || "Unable to update timelapse recorder");
-    }
-
-    applyTimelapseState((payload.data && payload.data.timelapse) || {});
-    if (typeof showAlert === "function") {
-      showAlert(
-        "success",
-        nextEnabled ? "Timelapse enabled." : "Timelapse disabled.",
-        2500,
-      );
-    }
-  } catch (err) {
-    console.error("Timelapse toggle failed:", err);
-    updateTimelapseButtonState();
-    if (typeof showAlert === "function") {
-      showAlert("danger", err.message || "Failed to toggle timelapse.", 5000);
-    }
+function reportRecordingFailure(action, channel) {
+  const message = `Failed to ${action} recording on channel ${channel}`;
+  if (typeof showAlert === "function") {
+    showAlert("danger", message);
+  } else {
+    alert(message);
   }
 }
 
@@ -661,53 +560,28 @@ function toggleRecording(channel) {
 
   if (button) button.classList.add("pending");
 
-  const payload = isRecording
-    ? JSON.stringify({ mp4: { stop: { channel: channel } } })
-    : JSON.stringify({ mp4: { start: { channel: channel } } });
-
-  console.log(`Sending payload: ${payload}`);
-
-  fetch("/x/json-prudynt.cgi", {
+  agentJsonRequest("/api/v1/actions/record", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: payload,
+    body: { action, stream_id: channel },
+    cache: "no-store",
   })
-    .then((response) => {
-      if (!response.ok) throw new Error(`HTTP error ${response.status}`);
-      return response.text();
-    })
-    .then((text) => {
-      if (!text) {
-        console.log(`Empty response (assumed success)`);
+    .then((data) => {
+      console.log(`Response received:`, data);
+      if (data && data.status === "accepted") {
+        const newState = action === "start";
+        updateRecordingState({
+          ch0: channel === 0 ? newState : recordingState.ch0,
+          ch1: channel === 1 ? newState : recordingState.ch1,
+        });
         return;
       }
-      const data = JSON.parse(text);
-      console.log(`Response received:`, data);
-      if (data.mp4 && data.mp4[action]) {
-        if (data.mp4[action] === "ok") {
-          console.log(`Recording ${action} successful on channel ${channel}`);
-          const newState = action === "start";
-          updateRecordingState({
-            ch0: channel === 0 ? newState : recordingState.ch0,
-            ch1: channel === 1 ? newState : recordingState.ch1,
-          });
-        } else {
-          console.error("Recording control error:", data.mp4[action]);
-          if (button) button.classList.remove("pending");
-          alert(
-            `Failed to ${action} recording on channel ${channel}: ${data.mp4[action]}`,
-          );
-        }
-      } else {
-        console.error("Unexpected response:", data);
-        if (button) button.classList.remove("pending");
-        alert(`Failed to ${action} recording on channel ${channel}`);
-      }
+      if (button) button.classList.remove("pending");
+      reportRecordingFailure(action, channel);
     })
     .catch((err) => {
       console.error("Recording control failed:", err);
       if (button) button.classList.remove("pending");
-      alert(`Failed to ${action} recording on channel ${channel}`);
+      reportRecordingFailure(action, channel);
     });
 }
 
@@ -715,24 +589,24 @@ function toggleMotion(state) {
   const button = $("#motion");
   if (button) button.classList.add("pending");
 
-  const payload = JSON.stringify({ motion: { enabled: state } });
-  fetch("/x/json-prudynt.cgi", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: payload,
+  agentJsonRequest("/api/v1/settings/motion/enabled", {
+    method: "PATCH",
+    body: { enabled: state },
+    cache: "no-store",
   })
-    .then((res) => {
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-      return res.text();
-    })
-    .then((text) => {
-      if (text) {
-        const data = JSON.parse(text);
-        console.log(ts(), "<===", JSON.stringify(data));
-        if (data.motion && data.motion.enabled !== undefined) {
-          updateHeartbeatUi({ motion_enabled: data.motion.enabled });
-          return;
-        }
+    .then((data) => {
+      console.log(ts(), "<===", JSON.stringify(data));
+      if (data && data.resource && data.resource.enabled !== undefined) {
+        updateHeartbeatUi({ motion_enabled: data.resource.enabled });
+        return;
+      }
+      if (data && data.enabled !== undefined) {
+        updateHeartbeatUi({ motion_enabled: data.enabled });
+        return;
+      }
+      if (data && data.motion && data.motion.enabled !== undefined) {
+        updateHeartbeatUi({ motion_enabled: data.motion.enabled });
+        return;
       }
       updateHeartbeatUi({ motion_enabled: state });
     })
@@ -746,24 +620,20 @@ function togglePrivacy(state) {
   const button = $("#privacy");
   if (button) button.classList.add("pending");
 
-  const payload = JSON.stringify({ privacy: { enabled: state } });
-  fetch("/x/json-prudynt.cgi", {
+  agentJsonRequest("/api/v1/actions/privacy", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: payload,
+    body: { enabled: state },
+    cache: "no-store",
   })
-    .then((res) => {
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-      return res.text();
-    })
-    .then((text) => {
-      if (text) {
-        const data = JSON.parse(text);
-        console.log(ts(), "<===", JSON.stringify(data));
-        if (data.privacy && data.privacy.enabled !== undefined) {
-          updateHeartbeatUi({ privacy_enabled: data.privacy.enabled });
-          return;
-        }
+    .then((data) => {
+      console.log(ts(), "<===", JSON.stringify(data));
+      if (data && data.privacy && data.privacy.enabled !== undefined) {
+        updateHeartbeatUi({ privacy_enabled: data.privacy.enabled });
+        return;
+      }
+      if (data && data.enabled !== undefined) {
+        updateHeartbeatUi({ privacy_enabled: data.enabled });
+        return;
       }
       updateHeartbeatUi({ privacy_enabled: state });
     })
@@ -774,6 +644,9 @@ function togglePrivacy(state) {
 }
 
 function toggleWireGuard(state) {
+  var uiConfig = window.thinginoUIConfig || {};
+  if (!uiConfig.device || !uiConfig.device.wireguard) return;
+
   const button = $("#wireguard");
   if (button) button.classList.add("pending");
 
@@ -813,24 +686,18 @@ function toggleDayNight(mode) {
   const button = $("#daynight");
   if (button) button.classList.add("pending");
 
-  const payload = JSON.stringify({ cmd: "daynight", val: mode });
-  console.log("Sending daynight payload:", payload);
-  fetch("/x/json-imp.cgi", {
+  agentJsonRequest("/api/v1/actions/daynight", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: payload,
+    body: { mode },
+    cache: "no-store",
   })
-    .then((res) => {
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-      return res.text();
-    })
-    .then((text) => {
-      if (text) {
-        const data = JSON.parse(text);
-        console.log(ts(), "<===", JSON.stringify(data));
+    .then((data) => {
+      console.log(ts(), "<===", JSON.stringify(data));
+      if (mode === "auto") {
+        updateHeartbeatUi({ daynight_enabled: true });
+      } else {
+        updateHeartbeatUi({ daynight_mode: mode, daynight_enabled: false });
       }
-      // Update button state immediately from the known target mode
-      updateHeartbeatUi({ daynight_mode: mode, daynight_enabled: false });
     })
     .catch((err) => {
       console.error("DayNight toggle error", err);
@@ -843,30 +710,26 @@ function toggleAudio(device, state) {
   if (button) button.classList.add("pending");
 
   const param = device === "microphone" ? "mic_enabled" : "spk_enabled";
-  const payload = JSON.stringify({
-    audio: { [param]: state },
-  });
-  console.log(ts(), "===>", payload);
-  fetch("/x/json-prudynt.cgi", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: payload,
+  const settingPath =
+    device === "microphone"
+      ? "/api/v1/settings/audio/mic-enabled"
+      : "/api/v1/settings/audio/spk-enabled";
+
+  agentJsonRequest(settingPath, {
+    method: "PATCH",
+    body: { [param]: state },
+    cache: "no-store",
   })
-    .then((res) => {
-      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
-      return res.text();
-    })
-    .then((text) => {
-      if (text) {
-        const data = JSON.parse(text);
-        console.log(ts(), "<===", JSON.stringify(data));
-        // Use confirmed value from response if available
-        if (data.audio && data.audio[param] !== undefined) {
-          updateHeartbeatUi({ [param]: data.audio[param] });
-          return;
-        }
+    .then((data) => {
+      console.log(ts(), "<===", JSON.stringify(data));
+      if (data && data.resource && data.resource[param] !== undefined) {
+        updateHeartbeatUi({ [param]: data.resource[param] });
+        return;
       }
-      // Fall back to the known target state
+      if (data && data[param] !== undefined) {
+        updateHeartbeatUi({ [param]: data[param] });
+        return;
+      }
       updateHeartbeatUi({ [param]: state });
     })
     .catch((err) => {
@@ -880,7 +743,8 @@ function toggleTheme() {
   const currentTheme = htmlEl.getAttribute("data-bs-theme");
   const newTheme = currentTheme === "dark" ? "light" : "dark";
 
-  htmlEl.setAttribute("data-bs-theme", newTheme);
+  // This browser's choice: stored here, written nowhere else.
+  rememberThemeState(newTheme);
 
   const themeBtn = $("#theme-toggle");
   if (themeBtn) {
@@ -890,6 +754,7 @@ function toggleTheme() {
       img.alt = newTheme === "dark" ? "Light mode" : "Dark mode";
     }
   }
+  syncThemeToggle();
 }
 
 async function toggleButton(el) {
@@ -905,6 +770,32 @@ async function toggleButton(el) {
   }
 
   el.classList.add("pending");
+
+  // Auto day/night uses the agent action; other ISP/light cmds stay on json-imp.
+  if (el.id === "auto") {
+    try {
+      const daynightBtn = $("#daynight");
+      const currentMode =
+        daynightBtn && daynightBtn.classList.contains("is-night")
+          ? "night"
+          : "day";
+      const mode = newState ? "auto" : currentMode;
+      await agentJsonRequest("/api/v1/actions/daynight", {
+        method: "POST",
+        body: { mode },
+        cache: "no-store",
+      });
+      const update = {
+        daynight_enabled: !!newState,
+      };
+      if (!newState) update.daynight_mode = currentMode;
+      updateHeartbeatUi(update);
+    } catch (err) {
+      console.error("toggleButton auto error", err);
+      el.classList.remove("pending");
+    }
+    return;
+  }
 
   const payload = JSON.stringify({ cmd: el.id, val: newState });
   console.log("Sending to json-imp.cgi:", payload);
@@ -923,17 +814,18 @@ async function toggleButton(el) {
         ir850: { ir850_state: newState },
         ir940: { ir940_state: newState },
         white: { white_state: newState },
-        auto: {
-          daynight_enabled: newState,
-          daynight_mode: newState ? undefined : "day",
-        },
       };
-      const update = keyMap[el.id];
-      if (update) {
-        // Remove undefined values (e.g. daynight_mode when enabling auto)
-        Object.keys(update).forEach(
-          (k) => update[k] === undefined && delete update[k],
-        );
+      const update = keyMap[el.id] ? { ...keyMap[el.id] } : {};
+      // json-imp clears daynight.enabled for ircut/IR on daynightd images.
+      if (
+        el.id === "ircut" ||
+        el.id === "ir850" ||
+        el.id === "ir940" ||
+        el.id === "white"
+      ) {
+        update.daynight_enabled = false;
+      }
+      if (Object.keys(update).length) {
         updateHeartbeatUi(update);
       } else {
         el.classList.remove("pending");
@@ -945,50 +837,82 @@ async function toggleButton(el) {
     });
 }
 
-function resolveDeviceTimezone() {
-  const uiConfig = window.thinginoUIConfig || {};
-  const deviceTimezone =
-    uiConfig.device && typeof uiConfig.device.timezone === "string"
-      ? uiConfig.device.timezone.trim()
-      : "";
-  if (deviceTimezone) return deviceTimezone;
-  if (typeof uiConfig.timezone === "string" && uiConfig.timezone.trim())
-    return uiConfig.timezone.trim();
-  return "";
+const NetworkRestartDismissKey = "thingino.networkRestartDismissed";
+
+function networkRestartDismissed() {
+  try {
+    return sessionStorage.getItem(NetworkRestartDismissKey) === "1";
+  } catch (err) {
+    return false;
+  }
 }
+
+function setNetworkRestartDismissed() {
+  try {
+    sessionStorage.setItem(NetworkRestartDismissKey, "1");
+  } catch (err) {
+    /* ignore unavailable sessionStorage */
+  }
+}
+
+function clearNetworkRestartDismissed() {
+  try {
+    sessionStorage.removeItem(NetworkRestartDismissKey);
+  } catch (err) {
+    /* ignore unavailable sessionStorage */
+  }
+}
+
+function updateNetworkRestartNotice(pending, force) {
+  const existing = document.getElementById("network-restart-notice");
+  if (!pending) {
+    if (existing) existing.remove();
+    clearNetworkRestartDismissed();
+    return;
+  }
+  if (force) clearNetworkRestartDismissed();
+  if (existing || networkRestartDismissed()) return;
+
+  const container =
+    document.querySelector("main > .container") ||
+    document.querySelector("main") ||
+    document.body;
+  if (!container) return;
+
+  const notice = document.createElement("div");
+  notice.id = "network-restart-notice";
+  notice.className =
+    "alert alert-warning d-flex align-items-center gap-2 shadow-sm mb-3";
+  notice.setAttribute("role", "alert");
+  notice.innerHTML =
+    '<i class="bi bi-exclamation-triangle-fill"></i>' +
+    '<div class="flex-grow-1">Network settings changed. Restart to apply them.</div>' +
+    '<a class="btn btn-sm btn-warning" href="/x/reboot.cgi">Reboot</a>' +
+    '<button type="button" class="btn-close" aria-label="Dismiss"></button>';
+  notice.querySelector(".btn-close").addEventListener("click", () => {
+    setNetworkRestartDismissed();
+    notice.remove();
+  });
+  container.insertBefore(notice, container.firstChild);
+}
+
+window.updateNetworkRestartNotice = updateNetworkRestartNotice;
 
 function updateHeartbeatUi(json) {
   if (!json) return;
-  const timeNowEl = $("#time-now");
-  if (timeNowEl && json.time_now != null && json.time_now !== "") {
-    const d = new Date(json.time_now * 1000);
-    const configuredTimezone = resolveDeviceTimezone();
-    const heartbeatTimezone =
-      typeof json.timezone === "string" ? json.timezone.trim() : "";
-    const timezoneLabel = configuredTimezone || heartbeatTimezone;
-    const timeZoneId = timezoneLabel
-      ? timezoneLabel.replaceAll(" ", "_")
-      : "UTC";
-    let options = {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      timeZone: timeZoneId,
-    };
-    const formatted = d.toLocaleString(navigator.language, options);
-    timeNowEl.textContent = timezoneLabel
-      ? formatted + " " + timezoneLabel
-      : formatted;
+
+  if (typeof json.network_restart_pending !== "undefined") {
+    updateNetworkRestartNotice(json.network_restart_pending === true);
   }
 
   const hasBrightness =
     typeof json.daynight_brightness !== "undefined" &&
+    json.daynight_brightness !== null &&
     json.daynight_brightness !== "unknown" &&
     json.daynight_brightness !== "";
   const hasTotalGain =
     typeof json.total_gain !== "undefined" &&
+    json.total_gain !== null &&
     json.total_gain !== "unknown" &&
     json.total_gain !== "" &&
     json.total_gain >= 0;
@@ -1012,8 +936,8 @@ function updateHeartbeatUi(json) {
     uptimeEl.textContent = "Uptime:️ " + json.uptime;
 
   updateRecordingState({
-    ch0: json.rec_ch0 === true,
-    ch1: json.rec_ch1 === true,
+    ch0: json.rec_ch0 === true || json.rec_ch0 === 1,
+    ch1: json.rec_ch1 === true || json.rec_ch1 === 1,
   });
 
   // Update motion detection icon
@@ -1021,7 +945,10 @@ function updateHeartbeatUi(json) {
     const motionBtn = $("#motion");
     if (motionBtn) {
       motionBtn.classList.remove("pending");
-      motionBtn.classList.toggle("active", json.motion_enabled === true);
+      setButtonPressed(
+        motionBtn,
+        json.motion_enabled === true || json.motion_enabled === 1,
+      );
     }
   }
 
@@ -1030,7 +957,10 @@ function updateHeartbeatUi(json) {
     const privacyBtn = $("#privacy");
     if (privacyBtn) {
       privacyBtn.classList.remove("pending");
-      privacyBtn.classList.toggle("active", json.privacy_enabled === true);
+      setButtonPressed(
+        privacyBtn,
+        json.privacy_enabled === true || json.privacy_enabled === 1,
+      );
     }
   }
 
@@ -1039,7 +969,7 @@ function updateHeartbeatUi(json) {
     const wireguardBtn = $("#wireguard");
     if (wireguardBtn) {
       wireguardBtn.classList.remove("pending");
-      wireguardBtn.classList.toggle("active", json.wg_status === 1);
+      setButtonPressed(wireguardBtn, json.wg_status === 1);
     }
   }
 
@@ -1051,7 +981,7 @@ function updateHeartbeatUi(json) {
       const isNight = json.daynight_mode === "night";
       const isAutoEnabled =
         json.daynight_enabled === true || json.daynight_enabled === 1;
-      daynightBtn.classList.toggle("active", isAutoEnabled);
+      setButtonPressed(daynightBtn, isAutoEnabled);
       daynightBtn.classList.toggle("is-night", isNight);
       daynightBtn.classList.toggle("is-day", !isNight);
 
@@ -1078,7 +1008,7 @@ function updateHeartbeatUi(json) {
       const isAutoEnabled =
         json.daynight_enabled === true || json.daynight_enabled === 1;
       const isDay = json.daynight_mode === "day";
-      dayBtn.classList.toggle("active", !isAutoEnabled && isDay);
+      setButtonPressed(dayBtn, !isAutoEnabled && isDay);
     }
 
     // Update Night button active state
@@ -1087,7 +1017,7 @@ function updateHeartbeatUi(json) {
       const isAutoEnabled =
         json.daynight_enabled === true || json.daynight_enabled === 1;
       const isNight = json.daynight_mode === "night";
-      nightBtn.classList.toggle("active", !isAutoEnabled && isNight);
+      setButtonPressed(nightBtn, !isAutoEnabled && isNight);
     }
   }
 
@@ -1097,7 +1027,7 @@ function updateHeartbeatUi(json) {
     if (colorBtn) {
       colorBtn.classList.remove("pending");
       // ISP mode: 0 = color, 1 = b&w, so active when 0
-      colorBtn.classList.toggle("active", json.color_mode === 0);
+      setButtonPressed(colorBtn, json.color_mode === 0);
     }
   }
 
@@ -1106,7 +1036,7 @@ function updateHeartbeatUi(json) {
     const ircutBtn = $("#ircut");
     if (ircutBtn) {
       ircutBtn.classList.remove("pending");
-      ircutBtn.classList.toggle("active", json.ircut_state === 1);
+      setButtonPressed(ircutBtn, json.ircut_state === 1);
     }
   }
 
@@ -1115,7 +1045,7 @@ function updateHeartbeatUi(json) {
     const ir850Btn = $("#ir850");
     if (ir850Btn) {
       ir850Btn.classList.remove("pending");
-      ir850Btn.classList.toggle("active", json.ir850_state === 1);
+      setButtonPressed(ir850Btn, json.ir850_state === 1);
     }
   }
 
@@ -1124,7 +1054,7 @@ function updateHeartbeatUi(json) {
     const ir940Btn = $("#ir940");
     if (ir940Btn) {
       ir940Btn.classList.remove("pending");
-      ir940Btn.classList.toggle("active", json.ir940_state === 1);
+      setButtonPressed(ir940Btn, json.ir940_state === 1);
     }
   }
 
@@ -1133,7 +1063,7 @@ function updateHeartbeatUi(json) {
     const whiteBtn = $("#white");
     if (whiteBtn) {
       whiteBtn.classList.remove("pending");
-      whiteBtn.classList.toggle("active", json.white_state === 1);
+      setButtonPressed(whiteBtn, json.white_state === 1);
     }
   }
 
@@ -1142,8 +1072,11 @@ function updateHeartbeatUi(json) {
     const micBtn = $("#microphone");
     if (micBtn) {
       micBtn.classList.remove("pending");
-      const isActive = json.mic_enabled === true;
-      micBtn.classList.toggle("active", isActive);
+      const isActive =
+        json.mic_enabled &&
+        json.mic_enabled !== 0 &&
+        json.mic_enabled !== "false";
+      setButtonPressed(micBtn, isActive);
       const img = micBtn.querySelector("img");
       if (img) {
         img.src = isActive ? "/a/mic.svg" : "/a/mic-mute.svg";
@@ -1156,8 +1089,11 @@ function updateHeartbeatUi(json) {
     const spkBtn = $("#speaker");
     if (spkBtn) {
       spkBtn.classList.remove("pending");
-      const isActive = json.spk_enabled === true;
-      spkBtn.classList.toggle("active", isActive);
+      const isActive =
+        json.spk_enabled &&
+        json.spk_enabled !== 0 &&
+        json.spk_enabled !== "false";
+      setButtonPressed(spkBtn, isActive);
       const img = spkBtn.querySelector("img");
       if (img) {
         img.src = isActive ? "/a/volume-up.svg" : "/a/volume-mute.svg";
@@ -1173,7 +1109,10 @@ function updateHeartbeatUi(json) {
     const autoBtn = $("#auto");
     if (autoBtn) {
       autoBtn.classList.remove("pending");
-      autoBtn.classList.toggle("active", json.daynight_enabled === 1);
+      setButtonPressed(
+        autoBtn,
+        json.daynight_enabled === true || json.daynight_enabled === 1,
+      );
     }
   }
 }
@@ -1241,31 +1180,11 @@ async function fetchSlowHeartbeatStatus() {
     console.error("Slow heartbeat fetch error", error);
   } finally {
     slowHeartbeatInFlight = false;
-    scheduleSlowHeartbeatStatus();
   }
-}
-
-function scheduleSlowHeartbeatStatus(delay = SlowHeartbeatPollInterval) {
-  if (slowHeartbeatTimer) {
-    clearTimeout(slowHeartbeatTimer);
-    slowHeartbeatTimer = null;
-  }
-
-  if (!passwordCheckComplete || isDefaultPassword || document.hidden) {
-    return;
-  }
-
-  slowHeartbeatTimer = setTimeout(() => {
-    slowHeartbeatTimer = null;
-    fetchSlowHeartbeatStatus();
-  }, delay);
 }
 
 function startSlowHeartbeatStatus() {
-  if (slowHeartbeatTimer || slowHeartbeatInFlight) {
-    return;
-  }
-
+  if (slowHeartbeatInFlight) return;
   fetchSlowHeartbeatStatus();
 }
 
@@ -1273,10 +1192,6 @@ function cleanupHeartbeatResources() {
   if (heartbeatSource) {
     heartbeatSource.close();
     heartbeatSource = null;
-  }
-  if (slowHeartbeatTimer) {
-    clearTimeout(slowHeartbeatTimer);
-    slowHeartbeatTimer = null;
   }
   slowHeartbeatInFlight = false;
   currentReconnectDelay = HeartBeatReconnectDelay;
@@ -1846,34 +1761,48 @@ function buildSendModalGrid() {
   });
   downloadGroup.appendChild(downloadLinkCh1);
 
-  agentJsonRequest("/api/v1/runtime/media", { cache: "no-store" })
-    .then((mediaConfig) => {
-      const ch0Enabled = resolveSnapshotStreamEnabled(mediaConfig, "ch0");
-      const ch1Enabled = resolveSnapshotStreamEnabled(mediaConfig, "ch1");
-      setDownloadLinkEnabled(
-        downloadLinkCh0,
-        ch0Enabled,
-        "Download main stream is not available on this camera.",
-      );
-      setDownloadLinkEnabled(
-        downloadLinkCh1,
-        ch1Enabled,
-        "Download substream is not available on this camera.",
-      );
-    })
-    .catch((error) => {
-      if (
-        typeof console !== "undefined" &&
-        typeof console.warn === "function"
-      ) {
-        console.warn(
-          "Could not load media capabilities for send modal downloads",
-          error,
+  // The links start enabled; the first open of the modal corrects them.
+  const loadSendModalMedia = () => {
+    agentJsonRequest("/api/v1/runtime/media", { cache: "no-store" })
+      .then((mediaConfig) => {
+        const ch0Enabled = resolveSnapshotStreamEnabled(mediaConfig, "ch0");
+        const ch1Enabled = resolveSnapshotStreamEnabled(mediaConfig, "ch1");
+        setDownloadLinkEnabled(
+          downloadLinkCh0,
+          ch0Enabled,
+          "Download main stream is not available on this camera.",
         );
-      }
-      setDownloadLinkEnabled(downloadLinkCh0, true, "");
-      setDownloadLinkEnabled(downloadLinkCh1, true, "");
+        setDownloadLinkEnabled(
+          downloadLinkCh1,
+          ch1Enabled,
+          "Download substream is not available on this camera.",
+        );
+      })
+      .catch((error) => {
+        if (
+          typeof console !== "undefined" &&
+          typeof console.warn === "function"
+        ) {
+          console.warn(
+            "Could not load media capabilities for send modal downloads",
+            error,
+          );
+        }
+        setDownloadLinkEnabled(downloadLinkCh0, true, "");
+        setDownloadLinkEnabled(downloadLinkCh1, true, "");
+      });
+  };
+  const sendModalEl = document.getElementById("sendModal");
+  if (sendModalEl) {
+    let mediaLoaded = false;
+    sendModalEl.addEventListener("show.bs.modal", () => {
+      if (mediaLoaded) return;
+      mediaLoaded = true;
+      loadSendModalMedia();
     });
+  } else {
+    loadSendModalMedia();
+  }
 
   downloadCol.appendChild(downloadGroup);
   grid.appendChild(downloadCol);
@@ -2564,14 +2493,6 @@ function initPasswordRevealToggles(root = document) {
       });
     });
 
-    const timelapseBtn = $("#timelapse");
-    if (timelapseBtn) {
-      timelapseBtn.addEventListener("click", (ev) => {
-        ev.preventDefault();
-        toggleTimelapse();
-      });
-    }
-
     // setup motion button handler
     const motionBtn = $("#motion");
     if (motionBtn) {
@@ -2668,10 +2589,6 @@ function initPasswordRevealToggles(root = document) {
     }
 
     updateRecordingIcons();
-    loadTimelapseState().catch((err) => {
-      console.error("Unable to load timelapse state:", err);
-      updateTimelapseButtonState();
-    });
   }
 
   // Create universal alert area (uses existing global-message-overlay)

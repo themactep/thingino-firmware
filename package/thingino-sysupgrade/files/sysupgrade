@@ -10,9 +10,10 @@ RUBICON="1768337345" # 2026-01-13
 KERNEL_MAGIC="27051956"
 U_BOOT_MAGIC="06050403"
 ROOTFS_MAGIC="68737173"
+SSTAR_IPL_MAGIC="49504c5f" # "IPL_", at offset 4 rather than 0
 GITHUB_URL="https://github.com"
 GITHUB_API_URL="https://api.github.com"
-PAD="\n\t\t\t    "
+BRANCH="master"
 
 workdir="/tmp/sysupgrade"
 stage1app="sysupgrade"
@@ -22,9 +23,432 @@ SD_CARD_ROOT="/mnt/mmcblk0p1"
 
 self=$(realpath $0)
 selfupdate="true"
-bbapplets="date echo flash_eraseall flashcp killall pidof reboot rm sh sleep sync tail"
+bbapplets="date dd echo flash_eraseall flashcp killall pidof reboot rm sh sleep sync tail watchdog wc"
 upgrade=""
 gestalt_app="/sbin/gestalt"
+
+echo_c() {
+	echo -e "\e[38;5;$1m$2\e[0m"
+}
+
+# Check once whether flashcp supports -A (auto-erase).
+# Cache the result so we only test once.
+__flashcp_has_A=""
+flashcp_has_A() {
+	[ -n "$__flashcp_has_A" ] && {
+		[ "$__flashcp_has_A" = "y" ]
+		return
+	}
+	if flashcp -A 2>&1 | grep -q 'unrecognized'; then
+		__flashcp_has_A="n"
+		return 1
+	else
+		__flashcp_has_A="y"
+		return 0
+	fi
+}
+
+# Flash a file to an MTD device.  Uses flashcp -A (auto-erase) when
+# available to avoid double-erasing, falls back to flash_eraseall + flashcp.
+flash_partition() {
+	local mtd="$1" file="$2"
+	if flashcp_has_A; then
+		flashcp -v -A "$file" "$mtd"
+	else
+		flash_eraseall "$mtd" 2>/dev/null || true
+		flashcp -v "$file" "$mtd"
+	fi
+}
+
+# Ingenic bootloaders begin with a fixed 4-byte magic at offset 0.
+# SigmaStar IPL containers begin with a variable ARM branch at offset 0;
+# their stable signature is "IPL_" at offset 4.
+image_starts_with_bootloader() {
+	[ "$U_BOOT_MAGIC" = "$(xxd -l 4 -p "$1")" ] && return 0
+	[ "$SSTAR_IPL_MAGIC" = "$(xxd -s 4 -l 4 -p "$1")" ] && return 0
+	return 1
+}
+
+die() {
+	echo_c 160 "$1"
+	cleanup 1
+}
+
+bye() {
+	die "\n\n\tMaybe next time..."
+}
+
+report_size() {
+	printf "%-20s %12s\n" "$1" "$2"
+}
+
+check_free_space() {
+	# $1 = URL, $2 = offset in remote file, $3 = optional explicit byte count
+	local dl_size dl_size_offsetted flash_size free_space offset
+
+	dl_size=$(curl -sIL --tls-max 1.2 "$1" |
+		grep -i '^content-length:' |
+		tail -n 1 |
+		cut -d: -f2 |
+		tr -d '\r[:space:]')
+	if [ -z "$dl_size" ]; then
+		if [ ! -f "$gestalt_app" ]; then
+			gestalt_url="https://raw.githubusercontent.com/themactep/thingino-firmware/refs/heads/${BRANCH}/package/thingino-sysupgrade/files/gestalt"
+			download "$gestalt_url" "$gestalt"
+			chmod +x "$gestalt"
+		fi
+		echo "Cannot get remote file size. Camera profile name may have changed."
+		die "Please run gestalt and select the correct profile."
+	fi
+
+	if [ "$dl_size" -le 0 ]; then
+		die "Remote file size is zero"
+	fi
+	report_size "Remote file size" "$dl_size"
+
+	offset="${2:-0}"
+	report_size "Remote file offset" "$offset"
+	if [ "$dl_size" -le $offset ]; then
+		die "Remote file size is less than offset"
+	fi
+
+	flash_size=$(full_upgrade_partition_size)
+	if [ "$dl_size" -gt $flash_size ]; then
+		die "Firmware is larger than flash chip: $dl_size > $flash_size"
+	fi
+	report_size "Full flash size" "$flash_size"
+
+	if [ -n "${3:-}" ]; then
+		dl_size_offsetted="$3"
+	else
+		dl_size_offsetted=$((dl_size - offset))
+	fi
+	report_size "Download size" "$dl_size_offsetted"
+
+	free_space=$(available_free_space)
+	report_size "Available space" "$free_space"
+
+	if [ "$dl_size_offsetted" -gt $free_space ]; then
+		echo "Not enough free space in $dl_dir to download firmware!"
+		if mountpoint "$SD_CARD_ROOT" && test -w "$SD_CARD_ROOT"; then
+			echo "Mountpoint $SD_CARD_ROOT is writable, using it for download."
+			dl_dir="$SD_CARD_ROOT"
+			fw_file="$SD_CARD_ROOT/fw.bin"
+			free_space=$(available_free_space)
+			report_size "Available space" "$free_space"
+			if [ "$dl_size_offsetted" -gt $free_space ]; then
+				die "Not enough free space in $dl_dir to download firmware!"
+			fi
+		else
+			die "Not enough free space to download firmware. Please use an SD card."
+		fi
+	fi
+}
+
+available_free_space() {
+	echo $(($(df -m $dl_dir | awk 'NR==2{print $4}') * 1024 * 1024))
+}
+
+prepare_download_dir() {
+	[ "$download_dir_ready" = "true" ] && return
+	download_dir_ready="true"
+	echo "Downloading firmware into $dl_dir/"
+}
+
+full_upgrade_partition_name() {
+	local dev
+	dev=$(awk -F: '/"all"$/{print $1}' /proc/mtd)
+	[ -n "$dev" ] && echo "$dev" || echo "mtd0"
+}
+
+full_upgrade_partition_size() {
+	local total=0 sz name
+	while read -r _ sz _ name; do
+		name="${name#\"}"
+		name="${name%\"}"
+		[ "$name" = "all" ] && continue
+		[ "$name" = "upgrade" ] && continue
+		total=$((total + 0x$sz))
+	done <<EOF
+$(tail -n +2 /proc/mtd)
+EOF
+	echo $total
+}
+
+partial_upgrade_partition_name() {
+	awk -F: '/"upgrade"$/{print $1}' /proc/mtd
+}
+
+partial_upgrade_partition_size() {
+	echo $(($(awk '/"upgrade"$/{print "0x" $2}' /proc/mtd)))
+}
+
+cleanup() {
+	echo "Clean up temporary files."
+	rm -rf "$workdir"
+	exit ${1:-0}
+}
+
+clone_app() {
+	local target
+
+	target="$2"
+	if [ -z "$target" ]; then
+		target="$(basename $1)"
+	fi
+
+	if ! cp -vf "$1" "$workdir/$target"; then
+		die "Error: Failed to copy $1 to $workdir/$target"
+	fi
+	chmod +x "$workdir/$target"
+}
+
+# url file options
+download() {
+	local file
+
+	file="$2"
+	[ -z "$file" ] && file="$fw_file"
+	echo "Downloading from $1 to $file"
+	curl -fL# --url "$1" -o "$file" $3 || return 1
+}
+
+expand_bb() {
+	echo "set up $1"
+	ln -s "$workdir/busybox" "$workdir/$1"
+}
+
+handle_payload() {
+	echo_c 208 "\nChanging directory to $dl_dir"
+
+	if [ ! -d "$dl_dir" ]; then
+		die "Cannot change directory to $dl_dir"
+	fi
+
+	if [ ! -w "$dl_dir" ]; then
+		die "Cannot write to $dl_dir"
+	fi
+
+	if ! cd "$dl_dir"; then
+		die "Cannot change directory to $dl_dir"
+	fi
+
+	if [ "local" = "$upgrade" ]; then
+		echo_c 112 "\nUpgrade from a provided file"
+		case "$1" in
+			http://* | https://*)
+				prepare_download_dir
+				echo -e "Download firmware from\n$1"
+				check_free_space "$1"
+				if ! download "$1"; then
+					die "Cannot download $1 to $fw_file"
+				fi
+				;;
+			*)
+				if [ ! -f "$fw_file" ]; then
+					die "Cannot find $fw_file"
+				fi
+				;;
+		esac
+	elif [ -n "$url" ]; then
+		echo_c 112 "\nUpgrade from GitHub"
+		prepare_download_dir
+
+		data=/etc/os-release
+		profile=$(awk -F= '/^IMAGE_ID=/ {print $2}' $data)
+		if [ -z "$profile" ]; then
+			die "Building profile is not set in $data"
+		fi
+
+		# Strip kernel version suffixes if present
+		profile="${profile%-3.10}"
+		profile="${profile%-4.4}"
+
+		gh_url="$GITHUB_URL/themactep/thingino-firmware/releases"
+		if [ -n "$release_date" ]; then
+			gh_url="$gh_url/download/$RELEASE_PREFIX-$release_date"
+			echo "Requested release from $release_date"
+		elif [ "$RELEASE_PREFIX" = firmware ]; then
+			gh_url="$gh_url/latest/download"
+		else
+			release_tag=$(latest_release_tag "$RELEASE_PREFIX" "$profile")
+			if [ -n "$release_tag" ]; then
+				gh_url="$gh_url/download/$release_tag"
+				echo "Latest release of current channel: $release_tag"
+			else
+				gh_url="$gh_url/latest/download"
+				echo "No $RELEASE_PREFIX release with firmware assets, falling back to /latest"
+			fi
+		fi
+
+		bin_url="$gh_url/thingino-$profile.bin"
+
+		# Compute byte range to download (0 = full file)
+		if [ "rootfs" = "$upgrade" ]; then
+			# Download only rootfs+data tail (uses HTTP Range)
+			offset=$(get_image_offset rootfs)
+			# Get total size for the Range end byte
+			dl_size=$(curl -sIL --tls-max 1.2 "$bin_url" | grep -i '^content-length:' | tail -1 | cut -d: -f2 | tr -d '\r[:space:]')
+			[ -z "$dl_size" ] && die "Cannot determine remote file size for range request"
+			range_end=$((dl_size - 1))
+			curl_range="-r $offset-$range_end"
+			skip_sha256=1
+		elif [ "kernel" = "$upgrade" ]; then
+			# Download only kernel partition
+			offset=$(get_image_offset kernel)
+			ksz=$(get_mtd_size kernel)
+			range_end=$((offset + ksz - 1))
+			curl_range="-r $offset-$range_end"
+			skip_sha256=1
+		elif [ "boot" = "$upgrade" ]; then
+			# Download only the first 320 KB (boot partition)
+			offset=0
+			range_end=$((320 * 1024 - 1))
+			curl_range="-r 0-$range_end"
+			skip_sha256=1
+		elif [ "part" = "$upgrade" ]; then
+			case "$(partial_upgrade_partition_name)" in
+				mtd5 | mtd6)
+					offset=$(($(full_upgrade_partition_size) - $(partial_upgrade_partition_size)))
+					;;
+				*)
+					die "Unknown partial upgrade partition name"
+					;;
+			esac
+			curl_range="-C $offset"
+			skip_sha256=0
+		else
+			offset=0
+			curl_range=""
+			skip_sha256=0
+		fi
+
+		if [ $offset -gt 0 ]; then
+			bin_file="thingino-$profile-update.bin"
+		else
+			bin_file="thingino-$profile.bin"
+		fi
+		sha_url="$gh_url/$bin_file.sha256sum"
+		sha_file="$(basename $sha_url)"
+
+		# Pass explicit byte count for range-download modes so
+		# check_free_space does not overestimate the required space.
+		if [ -n "$curl_range" ] && [ $offset -eq 0 ]; then
+			# Boot: offset 0 but range is limited
+			check_free_space "$bin_url" "$offset" "$((range_end + 1))"
+		else
+			check_free_space "$bin_url" "$offset"
+		fi
+
+		if [ "$skip_sha256" -eq 0 ]; then
+			echo_c 112 "\nDownload checksum"
+			if ! download "$sha_url" "tempsha256sum"; then
+				die "Cannot download checksum file."
+			fi
+			grep -v '^#' "tempsha256sum" >"$sha_file"
+		fi
+
+		echo_c 112 "\nDownload firmware"
+		if [ -n "$curl_range" ]; then
+			# curl range request - use -o to write directly
+			echo "Range: $curl_range"
+			if ! curl -fL# --url "$bin_url" -o "$fw_file" $curl_range; then
+				die "Cannot download firmware from specified URL."
+			fi
+		else
+			if ! download "$bin_url" "$bin_file" ""; then
+				die "Cannot download firmware from specified URL."
+			fi
+		fi
+
+		if [ "$skip_sha256" -eq 0 ]; then
+			echo_c 112 "\nVerify downloaded file"
+			if ! sha256sum -c "$sha_file"; then
+				die "Checksum does not match!"
+			fi
+			echo_c 112 "\nClean up"
+			rm -v "$sha_file"
+		else
+			echo_c 112 "\nSkipping SHA256 verification (partial range download)"
+		fi
+
+		# Only relocate if we didn't download directly to fw_file
+		if [ "$bin_file" != "$fw_file" ] && [ -f "$bin_file" ]; then
+			echo_c 112 "\nRelocate downloaded file"
+			if ! mv -fv "$bin_file" "$fw_file"; then
+				die "Cannot move $bin_file to $fw_file"
+			fi
+		fi
+	fi
+
+	cd -
+}
+
+flush_memory() {
+	echo_c 112 "\nFree up memory"
+	echo "Sync changes"
+	sync
+	echo "Drop caches"
+	echo 3 >/proc/sys/vm/drop_caches
+}
+
+show_help() {
+	echo -e "Usage: $0 [-x] [-t BRANCH] [-f|-k|-r|-b|-p|<file>|<URL>] [--backup|-B]
+Where:
+  -f      full upgrade with a binary from GitHub
+  -k      kernel-only upgrade
+  -r      rootfs-only upgrade
+  -b      bootloader-only upgrade
+  -p      partial upgrade (rootfs + data + backup)
+  -d      release date (latest of the build channel, if omitted)
+  -t      target branch to download from (full upgrades only)
+  <file>  full or partial upgrade from a local file
+  <URL>   full or partial upgrade from a URL
+  --backup|-B  create config backup before flashing
+  -x      do not update the script
+  -h      this help"
+	exit 0
+}
+
+stop_services() {
+	echo_c 112 "\nStop services"
+	for i in $(find /etc/init.d/ -name "[KS]*" -executable | sort -nr); do
+		case "$(basename $i)" in
+			K99watchdog | S31prudynt | S36wireless | S38wpa_supplicant | S40network | S40wired-gateway | S41ifplugd | S42wireguard | S42wifiap | S30dropbear | S50dropbear | S97sysupgrade)
+				continue
+				;;
+			S50httpd | S90httpd)
+				[ -f "/tmp/webupgrade" ] && continue
+				sh -c "$i stop"
+				;;
+			*)
+				sh -c "$i stop"
+				;;
+		esac
+	done
+
+	echo_c 112 "\nRunning processes:"
+	ps w
+	echo
+}
+
+update_self() {
+	local GH_DL_URL
+
+	GH_DL_URL="https://raw.githubusercontent.com/themactep/thingino-firmware/refs/heads/${BRANCH}/package/thingino-sysupgrade/files/"
+	download "$GH_DL_URL$stage1app" "$workdir/$stage1app"
+	chmod +x "$workdir/$stage1app"
+	download "$GH_DL_URL$stage2app" "/sbin/$stage2app"
+	chmod +x "/sbin/$stage2app"
+}
+
+dl_dir="/tmp"
+fw_file="$workdir/fw.bin"
+download_dir_ready="false"
+do_backup="false"
+target_branch=""
+
+flush_memory
 
 # Print BUILD_CHANNEL from os-release ("master" or "firmware"), or
 # nothing when the image predates the stamp. OS_RELEASE_FILE is for tests.
@@ -64,6 +488,18 @@ release_series() {
 	esac
 }
 
+# Release series published by each branch's CI.  Keep this in sync with the
+# TAG_NAME of the branch's firmware workflow so a device updates to an image
+# built from the same branch it is running.  ciao publishes the main
+# firmware-YYYY-MM-DD series; every other branch publishes <branch>-YYYY-MM-DD.
+release_prefix_for_branch() {
+	case "$1" in
+		master) echo "master" ;;
+		ciao) echo "firmware" ;;
+		*) echo "$1" ;;
+	esac
+}
+
 # Print the newest release tag of <prefix> carrying both the image and
 # its checksum for <profile>. One API call; the asset list skips empty,
 # failed, still-building and per-profile-incomplete releases.
@@ -88,334 +524,22 @@ latest_release_tag() {
 		awk '$2 == "bin" { has_bin[$1] = 1 } $2 == "sha256sum" { has_sum[$1] = 1 } !seen[$1] { seen[$1] = 1; order[++n] = $1 } END { for (i = 1; i <= n; i++) if (has_bin[order[i]] && has_sum[order[i]]) { print order[i]; exit } }'
 }
 
-echo_c() {
-	echo -e "\e[38;5;$1m$2\e[0m"
-}
-
-die() {
-	echo_c 160 "$1"
-	cleanup
-	exit 1
-}
-
-bye() {
-	die "\n\n\tMaybe next time..."
-}
-
-report_size() {
-	printf "%-20s %12s\n" "$1" "$2"
-}
-
-check_free_space() {
-	local dl_size dl_size_offsetted flash_size free_space offset
-
-	dl_size=$(curl -sIL "$1" |
-		grep -i '^content-length:' |
-		tail -n 1 |
-		cut -d: -f2 |
-		tr -d '\r[:space:]')
-	if [ -z "$dl_size" ]; then
-		if [ ! -f "$gestalt_app" ]; then
-			gestalt_url="https://raw.githubusercontent.com/themactep/thingino-firmware/refs/heads/stable/package/thingino-sysupgrade/files/gestalt"
-			download "$gestalt_url" "$gestalt"
-			chmod +x "$gestalt"
-		fi
-		echo "Cannot get remote file size. Camera profile name may have changed."
-		die "Please run gestalt and select the correct profile."
-	fi
-
-	if [ "$dl_size" -le 0 ]; then
-		die "Remote file size is zero"
-	fi
-	report_size "Remote file size" "$dl_size"
-
-	offset="${2:-0}"
-	report_size "Remote file offset" "$offset"
-	if [ "$dl_size" -le $offset ]; then
-		die "Remote file size is less than offset"
-	fi
-
-	flash_size=$(full_upgrade_partition_size)
-	if [ "$dl_size" -gt $flash_size ]; then
-		die "Firmware is larger than flash chip: $dl_size > $flash_size"
-	fi
-	report_size "Full flash size" "$flash_size"
-
-	dl_size_offsetted=$((dl_size - offset))
-	report_size "Download size" "$dl_size_offsetted"
-
-	free_space=$(available_free_space)
-	report_size "Available space" "$free_space"
-
-	if [ "$dl_size_offsetted" -gt $free_space ]; then
-		echo "Not enough free space in $dl_dir to download firmware!"
-		if mountpoint "$SD_CARD_ROOT" && test -w "$SD_CARD_ROOT"; then
-			echo "Mountpoint $SD_CARD_ROOT is writable, using it for download."
-			dl_dir="$SD_CARD_ROOT"
-			fw_file="$SD_CARD_ROOT/fw.bin"
-			free_space=$(available_free_space)
-			report_size "Available space" "$free_space"
-			if [ "$dl_size_offsetted" -gt $free_space ]; then
-				die "Not enough free space in $dl_dir to download firmware!"
-			fi
-		else
-			die "Not enough free space to download firmware. Please use an SD card."
-		fi
-	fi
-}
-
-available_free_space() {
-	echo $(($(df -m $dl_dir | awk 'NR==2{print $4}') * 1024 * 1024))
-}
-
-prepare_download_dir() {
-	[ "$download_dir_ready" = "true" ] && return
-	download_dir_ready="true"
-	echo "Downloading firmware into $dl_dir/"
-}
-
-full_upgrade_partition_name() {
-	awk -F: '/"all"$/{print $1}' /proc/mtd
-}
-
-full_upgrade_partition_size() {
-	echo $(($(awk '/"all"$/{print "0x" $2}' /proc/mtd)))
-}
-
-partial_upgrade_partition_name() {
-	awk -F: '/"upgrade"$/{print $1}' /proc/mtd
-}
-
-partial_upgrade_partition_size() {
-	echo $(($(awk '/"upgrade"$/{print "0x" $2}' /proc/mtd)))
-}
-
-check_upgrade_partitions() {
-	grep -q '"all"' /proc/mtd ||
-		die "Please run 'fw_setenv enable_updates true' then reboot the camera. Re-run upgrade after reboot."
-}
-
-cleanup() {
-	echo "Clean up temporary files."
-	rm -rf "$workdir"
-	exit 0
-}
-
-clone_app() {
-	local target
-
-	target="$2"
-	if [ -z "$target" ]; then
-		target="$(basename $1)"
-	fi
-
-	if ! cp -vf "$1" "$workdir/$target"; then
-		echo "Error: Failed to copy $1 to $workdir/$target"
-		cleanup
-	fi
-	chmod +x "$workdir/$target"
-}
-
-# url file options
-download() {
-	local file
-
-	file="$2"
-	[ -z "$file" ] && file="$fw_file"
-	echo "Downloading from $1 to $file"
-	curl -fL# --url "$1" -o "$file" $3 || return 1
-}
-
-expand_bb() {
-	echo "set up $1"
-	ln -s "$workdir/busybox" "$workdir/$1"
-}
-
-extract_bootloader() {
-	if [ "$U_BOOT_MAGIC" != "$(xxd -l 4 -p $1)" ]; then
-		die "$1 image does not start with a bootloader!"
-	fi
-
-	truncate -s 256K "$1"
-}
-
-handle_payload() {
-	echo_c 208 "\nChanging directory to $dl_dir"
-
-	if [ ! -d "$dl_dir" ]; then
-		die "Cannot change directory to $dl_dir"
-	fi
-
-	if [ ! -w "$dl_dir" ]; then
-		die "Cannot write to $dl_dir"
-	fi
-
-	if ! cd "$dl_dir"; then
-		die "Cannot change directory to $dl_dir"
-	fi
-
-	if [ "local" = "$upgrade" ]; then
-		echo_c 112 "\nUpgrade from a provided file"
-		if echo "$1" | grep -qE '^https?://'; then
-			prepare_download_dir
-			echo -e "Download firmware from\n$1"
-			check_free_space "$1"
-			if ! download "$1"; then
-				die "Cannot download $1 to $fw_file"
-			fi
-		else
-			if [ ! -f "$fw_file" ]; then
-				die "Cannot find $fw_file"
-			fi
-		fi
-	else
-		echo_c 112 "\nUpgrade from GitHub"
-		prepare_download_dir
-
-		data=/etc/os-release
-		profile=$(awk -F= '/^IMAGE_ID=/ {print $2}' $data)
-		if [ -z "$profile" ]; then
-			die "Building profile is not set in $data"
-		fi
-
-		# Strip kernel version suffixes if present
-		profile="${profile%-3.10}"
-		profile="${profile%-4.4}"
-
-		gh_url="$GITHUB_URL/themactep/thingino-firmware/releases"
-		series=$(release_series)
-		if [ -n "$release_date" ]; then
-			gh_url="$gh_url/download/$series-$release_date"
-			echo "Requested release from $release_date"
-		elif [ "$series" = firmware ]; then
-			gh_url="$gh_url/latest/download"
-		else
-			release_tag=$(latest_release_tag "$series" "$profile")
-			if [ -n "$release_tag" ]; then
-				gh_url="$gh_url/download/$release_tag"
-				echo "Latest release of current channel: $release_tag"
-			else
-				gh_url="$gh_url/latest/download"
-				echo "No $series release with firmware assets, falling back to /latest"
-			fi
-		fi
-
-		bin_url="$gh_url/thingino-$profile.bin"
-
-		if [ "part" = "$upgrade" ]; then
-			case "$(partial_upgrade_partition_name)" in
-				mtd5 | mtd6)
-					offset=$(($(full_upgrade_partition_size) - $(partial_upgrade_partition_size)))
-					;;
-				*)
-					die "Unknown partial upgrade partition name"
-					;;
-			esac
-
-			bin_file="thingino-$profile-update.bin"
-		else
-			offset=0
-			bin_file="thingino-$profile.bin"
-		fi
-		sha_url="$gh_url/$bin_file.sha256sum"
-		sha_file="$(basename $sha_url)"
-
-		check_free_space "$bin_url" "$offset"
-
-		echo_c 112 "\nDownload checksum"
-		if ! download "$sha_url" "tempsha256sum"; then
-			die "Cannot download checksum file."
-		fi
-
-		grep -v '^#' "tempsha256sum" >"$sha_file"
-
-		echo_c 112 "\nDownload firmware"
-		if ! download "$bin_url" "$bin_file" "-C $offset"; then
-			die "Cannot download firmware from specified URL."
-		fi
-
-		echo_c 112 "\nVerify downloaded file"
-		if ! sha256sum -c "$sha_file"; then
-			die "Checksum does not match!"
-		fi
-
-		echo_c 112 "\nClean up"
-		rm -v "$sha_file"
-
-		echo_c 112 "\nRelocate downloaded file"
-		if ! mv -fv "$bin_file" "$fw_file"; then
-			die "Cannot move $bin_file to $fw_file"
-		fi
-	fi
-
-	cd -
-}
-
-flush_memory() {
-	echo_c 112 "\nFree up memory"
-	echo "Sync changes"
-	sync
-	echo "Drop caches"
-	echo 3 >/proc/sys/vm/drop_caches
-}
-
-show_help() {
-	echo -e "Usage: $0 [-x] [-f|-p|<file>|<URL>]
-Where:
-  -f      full upgrade with a binary from GitHub
-  -p      partial upgrade with a binary from GitHub
-  -b      upgrade only bootloader
-  -d      release date (latest of the build channel, if omitted)
-  <file>  full or partial upgrade from a local file
-  <URL>   full or partial upgrade from a URL
-  -x      do not update the script
-  -h      this help"
-	exit 0
-}
-
-stop_services() {
-	echo_c 112 "\nStop services"
-	for i in $(find /etc/init.d/ -name "[KS]*" -executable | sort -nr); do
-		case "$(basename $i)" in
-			K99watchdog | S31prudynt | S36wireless | S38wpa_supplicant | S40network | S40wired-gateway | S41ifplugd | S42wireguard | S42wifiap | S30dropbear | S50dropbear | S97sysupgrade)
-				continue
-				;;
-			S50httpd | S90httpd)
-				[ -f "/tmp/webupgrade" ] && continue
-				sh -c "$i stop"
-				;;
-			*)
-				sh -c "$i stop"
-				;;
-		esac
-	done
-
-	echo_c 112 "\nRunning processes:"
-	ps w
-}
-
-update_self() {
-	local GH_DL_URL
-
-	GH_DL_URL="https://raw.githubusercontent.com/themactep/thingino-firmware/refs/heads/stable/package/thingino-sysupgrade/files/"
-	download "$GH_DL_URL$stage1app" "$workdir/$stage1app"
-	chmod +x "$workdir/$stage1app"
-	download "$GH_DL_URL$stage2app" "/sbin/$stage2app"
-	chmod +x "/sbin/$stage2app"
-}
-
-dl_dir="/tmp"
-fw_file="$workdir/fw.bin"
-download_dir_ready="false"
-
-flush_memory
+# Parse long options before getopts
+for arg in "$@"; do
+	case "$arg" in
+		--backup) do_backup="true" ;;
+	esac
+done
 
 ORIGINAL_ARG="$@"
-while getopts "bd:fhpx" flag; do
+while getopts "b:Bd:fhkrpxt:" flag; do
 	case "$flag" in
 		b)
 			upgrade="boot"
 			url="$GITHUB_URL"
+			;;
+		B)
+			do_backup="true"
 			;;
 		d)
 			requested_date=$OPTARG
@@ -424,19 +548,18 @@ while getopts "bd:fhpx" flag; do
 			upgrade="full"
 			url="$GITHUB_URL"
 			;;
+		k)
+			upgrade="kernel"
+			;;
+		r)
+			upgrade="rootfs"
+			;;
 		p)
 			echo "Partial upgrades are not supported anymore."
 			exit 1
-			#	RELEASE_DATE_TIME=$(sed -En 's/^BUILD_TIME="(.+) \+0000"/\1/p' /etc/os-release)
-			#	RELEASE_TIMESTAMP=$(date -ud "$RELEASE_DATE_TIME" +%s)
-			#	if [ "$RELEASE_TIMESTAMP" -lt $RUBICON ]; then
-			#		echo "Build time: $RELEASE_DATE_TIME ($RELEASE_TIMESTAMP < $RUBICON)"
-			#		echo "Your firmware build date is too old for a partial upgrade due to breaking changes."
-			#		echo "Please back up your configuration and perform a full upgrade instead."
-			#		exit 1
-			#	fi
-			#	upgrade="part"
-			#	url="$GITHUB_URL"
+			;;
+		t)
+			target_branch="$OPTARG"
 			;;
 		x)
 			selfupdate="false"
@@ -448,6 +571,25 @@ while getopts "bd:fhpx" flag; do
 done
 shift "$((OPTIND - 1))"
 
+# -t switches which branch's release series is downloaded.  The upgrade
+# scripts themselves still self-update from the running branch.
+RELEASE_BRANCH="${target_branch:-$BRANCH}"
+if [ -n "$target_branch" ]; then
+	echo_c 112 "\nTarget branch: $RELEASE_BRANCH"
+	RELEASE_PREFIX=$(release_prefix_for_branch "$RELEASE_BRANCH")
+else
+	RELEASE_PREFIX=$(release_series)
+fi
+
+# When a positional argument is present and is not a URL, it is a local
+# file.  Override any default GitHub URL that a mode flag may have set
+# (e.g. -b stores GITHUB_URL in getopts).
+case "$1" in
+	http://* | https://*) ;;
+	"") ;;
+	*) url="" ;;
+esac
+
 if [ -n "$requested_date" ]; then
 	if [ "full" = "$upgrade" ] || [ "part" = "$upgrade" ] || [ "boot" = "$upgrade" ]; then
 		if ! release_date=$(date -d "$requested_date" +%F); then
@@ -458,9 +600,11 @@ if [ -n "$requested_date" ]; then
 	fi
 fi
 
-check_upgrade_partitions
-
 # work in $workdir
+if [ -d "$workdir" ] && [ "$(dirname "$self")" != "$workdir" ]; then
+	echo_c 112 "\nRemove stale $workdir from a previous run"
+	rm -rf "$workdir"
+fi
 if [ ! -d "$workdir" ]; then
 	echo_c 112 "\nCreate $workdir directory"
 	if ! mkdir -p "$workdir"; then
@@ -468,28 +612,75 @@ if [ ! -d "$workdir" ]; then
 	fi
 fi
 
+# Determine upgrade mode from positional argument when no flag is given
 if [ -z "$upgrade" ]; then
 	[ -z "$1" ] && show_help
-
 	upgrade="local"
-	if echo "$1" | grep -qE '^https?://'; then
-		echo_c 112 "\nUpgrade from a remote file"
-		url="$1"
-	else
-		echo_c 112 "\nUpgrade from a local file $fw_file"
-		if [ -f "$fw_file" ]; then
-			echo "Found $fw_file"
-		else
-			ufile="$(realpath "$1")"
-			if [ ! -r "$ufile" ]; then
-				die "Cannot find file $ufile (from $(pwd))"
-			fi
-			echo "Found $ufile"
-			mv -fv "$ufile" "$fw_file"
-			ORIGINAL_ARG="$(echo "$ORIGINAL_ARG" | sed "s|$ufile|$fw_file|")"
-		fi
-	fi
+	case "$1" in
+		http://* | https://*)
+			echo_c 112 "\nUpgrade from a remote file"
+			url="$1"
+			;;
+	esac
 fi
+
+# Switching branches replaces the whole image; partial upgrades would mix
+# partitions from two different builds.
+if [ -n "$target_branch" ] && [ "full" != "$upgrade" ]; then
+	die "Target branch (-t) is only supported for full upgrades (-f)."
+fi
+
+# For all modes that receive a local file, move it into the workdir.
+# Handle URL arguments and no-argument (GitHub default) cases too.
+case "$1" in
+	http://* | https://*)
+		case "$upgrade" in
+			rootfs | kernel)
+				echo_c 112 "\nUpgrade from a remote file"
+				url="$1"
+				;;
+		esac
+		;;
+	"")
+		# No file argument - default to GitHub for modes that support it
+		case "$upgrade" in
+			rootfs | kernel | boot) url="$GITHUB_URL" ;;
+		esac
+		;;
+	*)
+		case "$upgrade" in
+			local | rootfs | kernel | boot)
+				if [ -r "$fw_file" ]; then
+					# Already in workdir from a previous pass
+					echo_c 112 "\nUpgrade from a local file"
+					echo "Using $fw_file"
+				else
+					echo_c 112 "\nUpgrade from a local file"
+					ufile="$(realpath "$1" 2>/dev/null)"
+					if [ -z "$ufile" ] || [ ! -r "$ufile" ]; then
+						die "Cannot find file $1 (from $(pwd))"
+					fi
+					echo "Found $ufile"
+					case "$ufile" in
+						"$fw_file") ;;
+						"$SD_CARD_ROOT"/*)
+							echo "Using firmware in place on the SD card"
+							fw_file="$ufile"
+							;;
+						*)
+							rm -f "$fw_file"
+							if ! mv -fv "$ufile" "$fw_file"; then
+								rm -f "$fw_file"
+								die "Cannot move $ufile to $fw_file"
+							fi
+							ORIGINAL_ARG="$(echo "$ORIGINAL_ARG" | sed "s|$ufile|$fw_file|")"
+							;;
+					esac
+				fi
+				;;
+		esac
+		;;
+esac
 
 if ! cd "$workdir"; then
 	die "Cannot change directory to $workdir"
@@ -510,7 +701,11 @@ if [ "$(dirname "$self")" != "$workdir" ]; then
 fi
 
 if [ "full" = "$upgrade" ]; then
-	echo_c 160 "$PAD ____ _____ ___  ____$PAD/ ___|_   _/ _ \\\\|  _ \\\\$PAD\\\\___ \\\\ | || | | | |_) |$PAD ___) || || |_| |  __/$PAD|____/ |_| \\\\___/|_|\n\n"
+	echo_c 160 "\t\t\t     ____ _____ ___  ____"
+	echo_c 160 "\t\t\t    / ___|_   _/ _ \\\\|  _ \\\\"
+	echo_c 160 "\t\t\t    \\\\___ \\\\ | || | | | |_) |"
+	echo_c 160 "\t\t\t     ___) || || |_| |  __/"
+	echo_c 160 "\t\t\t    |____/ |_| \\\\___/|_|\n"
 	echo -e "\tYou have requested to perform a full firmware upgrade,"
 	echo -e "\twhich is a risky operation replacing the existing bootloader.\n"
 	echo -e "\tIn the event of an error, the camera will become inoperable,"
@@ -533,40 +728,273 @@ fi
 
 trap cleanup 2 6 15
 
-handle_payload "$@"
+case "$upgrade" in
+	full | part | local | boot | rootfs | kernel) handle_payload "$@" ;;
+esac
+
+# Read the little-endian u32 at byte offset $2 of file $1 as decimal.
+# BusyBox od without DESKTOP has no -A/-t, so read the raw bytes with xxd
+# and swap them into big-endian order by hand.
+read_le32() {
+	local hex
+	hex=$(xxd -s "$2" -l 4 -p "$1")
+	case "$hex" in
+		[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+		*) return 1 ;;
+	esac
+	hex=$(printf '%s' "$hex" | sed 's/\(..\)\(..\)\(..\)\(..\)/\4\3\2\1/')
+	echo $((0x$hex))
+}
+
+# Shared helper: parse squashfs superblock and split rootfs + data from a
+# file that starts with ROOTFS_MAGIC.  Sets $workdir/rootfs.bin (and
+# optionally $workdir/data.bin).  $rsz and $dsz are the target rootfs and
+# data partition sizes; all parsing and fit checks run before any write.
+extract_rootfs_data() {
+	local src="$1"
+	local sqfs_size sqfs_hi sqfs_aligned src_size data_size
+	sqfs_size=$(read_le32 "$src" 40) || die "Cannot parse squashfs size in $src"
+	sqfs_hi=$(read_le32 "$src" 44) || sqfs_hi=1
+	[ "$sqfs_hi" -eq 0 ] || die "Implausible squashfs size in $src"
+	[ "$sqfs_size" -gt 0 ] || die "Invalid squashfs size in $src"
+	sqfs_aligned=$(((sqfs_size + 65535) / 65536 * 65536))
+	echo "Image rootfs: $sqfs_size bytes -> $sqfs_aligned aligned"
+	[ "$sqfs_aligned" -gt "$rsz" ] &&
+		die "Image rootfs ($sqfs_aligned) larger than partition ($rsz). Use -f."
+	src_size=$(stat -c%s "$src")
+	data_size=0
+	if [ "$sqfs_aligned" -lt "$src_size" ]; then
+		data_size=$((src_size - sqfs_aligned))
+		echo "Appended data partition: $data_size bytes"
+		[ "$data_size" -gt "$dsz" ] &&
+			die "Appended data ($data_size) larger than partition ($dsz). Use -f."
+	fi
+	dd if="$src" of="$workdir/rootfs.bin" bs=1 count=$sqfs_aligned 2>/dev/null
+	if [ "$data_size" -gt 0 ]; then
+		dd if="$src" of="$workdir/data.bin" bs=1 skip=$sqfs_aligned 2>/dev/null
+	else
+		echo "No appended data - data partition unchanged"
+	fi
+}
+
+# --- helper functions for partial upgrades ---
+# Compute byte offset of a named partition within the full firmware image
+# by walking /proc/mtd in order and accumulating partition sizes.
+# Skips virtual partitions (all, upgrade) that overlap real ones.
+get_image_offset() {
+	local target="$1" offset=0 name sz
+	while read -r _ sz _ name; do
+		name="${name#\"}"
+		name="${name%\"}"
+		[ "$name" = "all" ] && continue
+		[ "$name" = "upgrade" ] && continue
+		[ "$name" = "$target" ] && {
+			echo $offset
+			return 0
+		}
+		offset=$((offset + 0x$sz))
+	done <<PARTLIST
+$(tail -n +2 /proc/mtd)
+PARTLIST
+	die "Unknown partition: $target"
+}
+
+get_mtd_size() {
+	local sz
+	sz=$(awk "/\"$1\"$/{print \$2}" /proc/mtd)
+	[ -n "$sz" ] && echo $((0x$sz))
+}
+get_mtd_dev() { awk -F: "/\"$1\"$/{print \$1}" /proc/mtd; }
+
+# Snapshot config files to the backup MTD partition before flashing.
+# cfg-backup is installed by this package (scripts/cfg-backup.sh).
+create_config_backup() {
+	[ "$do_backup" = "true" ] || return 0
+	if [ -z "${CFG_BACKUP_MTD:-}" ] && [ -z "$(get_mtd_dev backup)" ]; then
+		echo_c 160 "Warning: no backup partition on this board, config is not saved (non-fatal)"
+		return 0
+	fi
+	echo_c 112 "\nCreating config backup before upgrade"
+	if cfg-backup write 2>/dev/null; then
+		echo "Config backup written to ${CFG_BACKUP_MTD:-/dev/$(get_mtd_dev backup)}"
+	else
+		echo_c 160 "Warning: cfg-backup failed (non-fatal)"
+	fi
+}
+# --- end helpers ---
 
 # upgrade bootloader only
 if [ "boot" = "$upgrade" ]; then
 	echo_c 112 "\nUpgrading bootloader"
-	extract_bootloader "$fw_file"
-	flash_eraseall /dev/mtd0
-	flashcp -v "$fw_file" /dev/mtd0
+	image_starts_with_bootloader "$fw_file" ||
+		die "Not a bootloader image"
+
+	# Extract boot partition; size from mtd0 (skip "all" if present)
+	boot_sz=$(get_mtd_size boot)
+	[ -z "$boot_sz" ] && die "Boot partition not found in /proc/mtd"
+	boot_kb=$((boot_sz / 1024))
+	dd if="$fw_file" of="$workdir/boot.bin" bs=1024 count=$boot_kb 2>/dev/null
+	truncate -s ${boot_sz} "$workdir/boot.bin"
+
+	echo_c 112 "Flashing bootloader to /dev/mtd0"
+	sync
+	flash_partition /dev/mtd0 "$workdir/boot.bin" || die "boot flash failed"
+
+	# If the file has data beyond the boot partition, flash it as env (mtd1)
+	fw_sz=$(stat -c%s "$fw_file")
+	if [ "$fw_sz" -gt "$boot_sz" ]; then
+		env_sz=$(get_mtd_size env)
+		env_kb=$((env_sz / 1024))
+		dd if="$fw_file" of="$workdir/env.bin" bs=1024 skip=$boot_kb count=$env_kb 2>/dev/null
+		truncate -s ${env_sz} "$workdir/env.bin"
+		echo_c 112 "Flashing U-Boot environment to /dev/mtd1"
+		sync
+		flash_partition /dev/mtd1 "$workdir/env.bin" || die "env flash failed"
+	fi
+
+	echo_c 46 "Bootloader upgrade complete. Rebooting..."
+	sync
+	reboot -f
 	exit 0
 fi
 
-case "$(xxd -l 4 -p "$fw_file")" in
-	"$U_BOOT_MAGIC")
-		echo "Bootloader detected"
-		mtd_dev=$(full_upgrade_partition_name)
-		part_size=$(full_upgrade_partition_size)
-		;;
-	"$KERNEL_MAGIC")
-		echo "Kernel detected"
-		mtd_dev=$(partial_upgrade_partition_name)
-		part_size=$(partial_upgrade_partition_size)
-		;;
-	"$ROOTFS_MAGIC")
-		echo "RootFS detected"
-		die "We cannot flash only rootfs"
-		;;
-	*)
-		die "Unknown file"
-		;;
-esac
+# Pre-validate input magic for flagged modes that extract from full image
+img_magic=$(xxd -l 4 -p "$fw_file")
 
-file_size=$(stat -c%s $fw_file)
-[ "$file_size" -gt $part_size ] &&
-	die "File $fw_file ($file_size) is larger than $mtd_dev partition ($part_size)!"
+# kernel-only: extract kernel partition from full image
+if [ "kernel" = "$upgrade" ]; then
+	echo_c 112 "\nUpgrading kernel"
+	kdev=$(get_mtd_dev kernel)
+	[ -z "$kdev" ] && die "Kernel partition not found in /proc/mtd"
+	if [ "$U_BOOT_MAGIC" = "$img_magic" ]; then
+		koff=$(get_image_offset kernel)
+		ksz=$(get_mtd_size kernel)
+		dd if="$fw_file" of="$workdir/kernel.bin" bs=1 skip=$koff count=$ksz 2>/dev/null
+	elif [ "$KERNEL_MAGIC" = "$img_magic" ]; then
+		cp "$fw_file" "$workdir/kernel.bin"
+	else
+		die "Unknown image magic $img_magic (expected full image or kernel)"
+	fi
+	[ "$KERNEL_MAGIC" != "$(xxd -l 4 -p "$workdir/kernel.bin")" ] &&
+		die "Extracted kernel has bad magic"
+	fw_file="$workdir/kernel.bin"
+	mtd_dev="$kdev"
+fi
+
+# rootfs-only: extract rootfs + data from full image, or flash pre-trimmed / standalone squashfs
+if [ "rootfs" = "$upgrade" ]; then
+	clone_app /bin/busybox
+	if [ -c /dev/watchdog ]; then
+		if pidof watchdog >/dev/null 2>&1; then
+			killall watchdog 2>/dev/null
+			i=0
+			while pidof watchdog >/dev/null 2>&1; do
+				i=$((i + 1))
+				[ $i -gt 10 ] && break
+				sleep 1
+			done
+		fi
+		ln -sf "$workdir/busybox" "$workdir/watchdog"
+		watchdog -T 30 -t 10 -F /dev/watchdog &
+		echo "Hardware watchdog taken over (30s timeout)"
+	fi
+	stop_services
+	echo_c 112 "\nUpgrading rootfs + data"
+	rdev=$(get_mtd_dev rootfs)
+	[ -z "$rdev" ] && die "Rootfs partition not found in /proc/mtd"
+	rsz=$(get_mtd_size rootfs)
+	ddev=$(get_mtd_dev data)
+	[ -z "$ddev" ] && die "Data partition not found in /proc/mtd"
+	dsz=$(get_mtd_size data)
+
+	if [ "$U_BOOT_MAGIC" = "$img_magic" ]; then
+		# Full image: extract rootfs + data using /proc/mtd partition offsets
+		roff=$(get_image_offset rootfs)
+		image_size=$(stat -c%s "$fw_file")
+		dd if="$fw_file" of="$workdir/rest.bin" bs=1 skip=$roff \
+			count=$((image_size - roff)) 2>/dev/null
+		[ "$ROOTFS_MAGIC" != "$(xxd -l 4 -p "$workdir/rest.bin")" ] &&
+			die "No squashfs found at rootfs offset"
+		extract_rootfs_data "$workdir/rest.bin"
+		rm -f "$workdir/rest.bin"
+	elif [ "$ROOTFS_MAGIC" = "$img_magic" ]; then
+		# Pre-trimmed rootfs+data or standalone squashfs
+		extract_rootfs_data "$fw_file"
+	else
+		die "Unknown image magic $img_magic (expected full image or squashfs)"
+	fi
+
+	echo_c 112 "\nFlashing rootfs to /dev/$rdev"
+	sync
+	flash_partition "/dev/$rdev" "$workdir/rootfs.bin" || die "rootfs flash failed"
+
+	if [ -f "$workdir/data.bin" ]; then
+		echo_c 112 "\nFlashing data to /dev/$ddev"
+		sync
+		flash_partition "/dev/$ddev" "$workdir/data.bin" || die "data flash failed"
+	else
+		echo "No data partition in image - data unchanged"
+	fi
+
+	echo_c 46 "\nRootfs upgrade complete. Rebooting..."
+	sync
+	killall watchdog 2>/dev/null && sleep 1
+	$workdir/busybox reboot -f
+	exit 0
+fi
+
+# If a partial upgrade already set mtd_dev, skip magic detection
+if [ -z "$mtd_dev" ]; then
+	case "$(xxd -l 4 -p "$fw_file")" in
+		"$U_BOOT_MAGIC")
+			# Full upgrade: flash each partition individually from a
+			# detached tmpfs process so overwriting rootfs cannot kill
+			# the flash loop or the SSH session.
+			echo "Full firmware upgrade"
+			create_config_backup
+			stop_services
+			clone_app /bin/busybox
+			clone_app /sbin/$stage2app
+			for a in $bbapplets; do expand_bb $a; done
+			export PATH="$workdir:$PATH"
+			watchdog_device=$(jct /etc/thingino.json get watchdog.device 2>/dev/null)
+			[ -n "$watchdog_device" ] || watchdog_device=$(fw_printenv -n watchdog_device 2>/dev/null)
+			[ -n "$watchdog_device" ] || watchdog_device="/dev/watchdog"
+			if ! DO_BACKUP="$do_backup" WATCHDOG_DEV="$watchdog_device" \
+				exec "$workdir/busybox" sh "$workdir/$stage2app" full "$fw_file"; then
+				die "Error: Failed to execute $workdir/$stage2app"
+			fi
+			;;
+		"$KERNEL_MAGIC")
+			echo "Kernel detected"
+			mtd_dev=$(get_mtd_dev kernel)
+			part_size=$(get_mtd_size kernel)
+			;;
+		"$ROOTFS_MAGIC")
+			echo "RootFS detected"
+			mtd_dev=$(get_mtd_dev rootfs)
+			part_size=$(get_mtd_size rootfs)
+			;;
+		*)
+			if image_starts_with_bootloader "$fw_file"; then
+				echo "Bootloader detected"
+				mtd_dev=$(full_upgrade_partition_name)
+				part_size=$(full_upgrade_partition_size)
+			else
+				die "Unknown file"
+			fi
+			;;
+	esac
+
+	file_size=$(stat -c%s $fw_file)
+	[ "$file_size" -gt $part_size ] &&
+		die "File $fw_file ($file_size) is larger than $mtd_dev partition ($part_size)!"
+
+fi # end of [ -z "$mtd_dev" ] guard
+
+# --- config backup ---
+create_config_backup
+# --- end backup ---
 
 #stop_services
 
@@ -590,9 +1018,11 @@ echo_c 112 "\nPartitions"
 cat /proc/mtd
 
 echo_c 208 "Switch to Stage 2.\n"
-if ! PATH="/tmp/sysupgrade" exec "$workdir/busybox" sh "$workdir/$stage2app" "$fw_file" "$mtd_dev"; then
-	echo_c 160 "Error: Failed to execute $workdir/$stage2app"
-	cleanup
+watchdog_device=$(jct /etc/thingino.json get watchdog.device 2>/dev/null)
+[ -n "$watchdog_device" ] || watchdog_device=$(fw_printenv -n watchdog_device 2>/dev/null)
+[ -n "$watchdog_device" ] || watchdog_device="/dev/watchdog"
+if ! WATCHDOG_DEV="$watchdog_device" PATH="/tmp/sysupgrade" exec "$workdir/busybox" sh "$workdir/$stage2app" "$fw_file" "$mtd_dev"; then
+	die "Error: Failed to execute $workdir/$stage2app"
 fi
 
 # If succeeded, do not clean up

@@ -1,10 +1,29 @@
 #!/bin/sh
+# shellcheck disable=SC2162
 
 SOC_FAMILY=$(soc -f)
 SOC_MODEL=$(soc -m)
 
+# kernel PWM drivers: no /dev/pwm, the pin controller lists the pads and
+# muxes them; the table's third column is then the pad's pin group
+PINCTRL=""
+if [ ! -e /dev/pwm ] && ls /sys/class/pwm/pwmchip* >/dev/null 2>&1; then
+	grep -q ' /sys/kernel/debug ' /proc/mounts || mount -t debugfs none /sys/kernel/debug
+	for d in /sys/kernel/debug/pinctrl/*; do
+		[ -e "$d/pinmux-select" ] && PINCTRL=$d
+	done
+fi
+if [ -n "$PINCTRL" ]; then
+	pwm_table=$(awk '
+		/^group: pwm[0-9]/ { g = $2; next }
+		/^pin / && g != "" { n = g; sub(/^pwm/, "", n); sub(/[^0-9].*/, "", n)
+			p = $3; gsub(/[()]/, "", p); print $2, "PWM" n, g, p }
+		{ g = "" }' "$PINCTRL/pingroups")
+fi
+
 # Format: GPIO CHANNEL FUNC PIN
-case "$SOC_FAMILY" in
+case "${PINCTRL:+kernel}$SOC_FAMILY" in
+	kernel*) ;;
 	t10 | t20)
 		pwm_table="
 		49 PWM0 FUNC0 PB17
@@ -21,8 +40,10 @@ case "$SOC_FAMILY" in
 		76 PWM3 FUNC1 PC12
 		77 PWM4 FUNC1 PC13
 		78 PWM5 FUNC1 PC14
-		79 PWM6 FUNC0 PC15
+		79 PWM6 FUNC1 PC15
 		80 PWM7 FUNC1 PC16
+		81 PWM0 FUNC0 PC17
+		82 PWM1 FUNC0 PC18
 		"
 		;;
 	t23)
@@ -48,10 +69,10 @@ case "$SOC_FAMILY" in
 		80 PWM5 FUNC1 PC16
 		81 PWM6 FUNC1 PC17
 		82 PWM7 FUNC1 PC18
-		89 PWM4 FUNC1 PC25
-		90 PWM5 FUNC1 PC26
-		91 PWM6 FUNC1 PC27
-		92 PWM7 FUNC1 PC28
+		89 PWM4 FUNC0 PC25
+		90 PWM5 FUNC0 PC26
+		91 PWM6 FUNC0 PC27
+		92 PWM7 FUNC0 PC28
 		"
 		;;
 	t31)
@@ -68,6 +89,94 @@ case "$SOC_FAMILY" in
 		84 PWM3 FUNC0 PC20
 		"
 		;;
+	t32)
+		pwm_table="
+		14 PWM3 FUNC3 PA14
+		15 PWM2 FUNC3 PA15
+		17 PWM0 FUNC3 PA17
+		19 PWM1 FUNC3 PA19
+		43 PWM2 FUNC2 PB11
+		45 PWM3 FUNC2 PB13
+		58 PWM1 FUNC1 PB26
+		59 PWM2 FUNC1 PB27
+		60 PWM3 FUNC1 PB28
+		62 PWM0 FUNC2 PB30
+		63 PWM3 FUNC0 PB31
+		72 PWM0 FUNC2 PC08
+		73 PWM2 FUNC2 PC09
+		"
+		;;
+	t33)
+		pwm_table="
+		14 PWM3 FUNC3 PA14
+		15 PWM2 FUNC3 PA15
+		17 PWM0 FUNC3 PA17
+		19 PWM1 FUNC3 PA19
+		43 PWM2 FUNC2 PB11
+		45 PWM3 FUNC2 PB13
+		58 PWM1 FUNC1 PB26
+		59 PWM2 FUNC1 PB27
+		60 PWM3 FUNC0 PB28
+		62 PWM0 FUNC0 PB30
+		63 PWM3 FUNC0 PB31
+		72 PWM0 FUNC2 PC08
+		73 PWM2 FUNC2 PC09
+		"
+		;;
+	t40)
+		pwm_table="
+		38 PWM6 FUNC1 PB06
+		39 PWM7 FUNC1 PB07
+		57 PWM4 FUNC1 PB25
+		58 PWM5 FUNC1 PB26
+		62 PWM2 FUNC0 PB30
+		63 PWM3 FUNC0 PB31
+		66 PWM0 FUNC2 PC02
+		67 PWM1 FUNC2 PC03
+		68 PWM2 FUNC2 PC04
+		69 PWM3 FUNC2 PC05
+		70 PWM4 FUNC2 PC06
+		71 PWM5 FUNC2 PC07
+		91 PWM0 FUNC1 PC27
+		92 PWM1 FUNC1 PC28
+		118 PWM6 FUNC2 PD22
+		119 PWM7 FUNC2 PD23
+		122 PWM0 FUNC2 PD26
+		123 PWM1 FUNC2 PD27
+		"
+		;;
+	t41)
+		pwm_table="
+		40 PWM2 FUNC2 PB08
+		41 PWM3 FUNC2 PB09
+		45 PWM4 FUNC2 PB13
+		46 PWM5 FUNC2 PB14
+		47 PWM6 FUNC2 PB15
+		48 PWM7 FUNC2 PB16
+		49 PWM0 FUNC0 PB17
+		50 PWM1 FUNC0 PB18
+		79 PWM0 FUNC2 PC15
+		80 PWM1 FUNC2 PC16
+		81 PWM2 FUNC2 PC17
+		82 PWM3 FUNC2 PC18
+		105 PWM4 FUNC2 PD09
+		106 PWM5 FUNC2 PD10
+		107 PWM6 FUNC2 PD11
+		108 PWM7 FUNC2 PD12
+		"
+		;;
+	a1)
+		pwm_table="
+		60 PWM0 FUNC0 PB28
+		61 PWM1 FUNC0 PB29
+		62 PWM2 FUNC0 PB30
+		63 PWM3 FUNC0 PB31
+		78 PWM0 FUNC2 PC14
+		79 PWM1 FUNC2 PC15
+		80 PWM2 FUNC2 PC16
+		81 PWM3 FUNC2 PC17
+		"
+		;;
 	*)
 		echo "Unsupported SoC"
 		exit 1
@@ -78,9 +187,9 @@ esac
 list_gpios() {
 	echo "$pwm_table" | grep -v '^\s*$' | while read -r gpio pwm func pin; do
 		pin_name=$(echo "$pin" | awk '{print $NF}')
-		if [ "$SOC_MODEL" != "t31a" ]; then
+		if [ "$SOC_FAMILY" = "t31" ] && [ "$SOC_MODEL" != "t31a" ]; then
 			case "$pin_name" in
-				PC*) continue ;;
+				PC* | PA22) continue ;;
 			esac
 		fi
 		echo "GPIO $gpio = $pwm ($pin)"
@@ -161,7 +270,7 @@ Arguments:
 "
 fi
 
-if [ ! -e /dev/pwm ]; then
+if [ -z "$PINCTRL" ] && [ ! -e /dev/pwm ]; then
 	echo "Error: /dev/pwm not found. Ensure the PWM device is available by loading the appropriate kernel modules."
 	exit 1
 fi
@@ -195,8 +304,13 @@ if [ -z "$BRIGHTNESS" ] || [ "$(echo "$BRIGHTNESS < 0" | bc)" -eq 1 ] || [ "$(ec
 	exit 1
 fi
 
-# Set the GPIO function using gpio-diag
-gpio-diag "$PIN" func "$FUNC_NUM"
+if [ -n "$PINCTRL" ]; then
+	[ -n "$pwm_info" ] || { echo "GPIO $GPIO is not a PWM pin"; exit 1; }
+	echo "$FUNC pwm$CHANNEL" >"$PINCTRL/pinmux-select" || exit 1
+else
+	# Set the GPIO function using gpio-diag
+	gpio-diag mode "$PIN" "func$FUNC_NUM"
+fi
 
 # Calculate the duty cycle with non-linear scaling
 DUTY_NS=$(awk -v b="$BRIGHTNESS" -v period=1000000 'BEGIN {
@@ -210,7 +324,18 @@ DUTY_NS=$(awk -v b="$BRIGHTNESS" -v period=1000000 'BEGIN {
 }')
 
 # Enable or disable the PWM channel based on the duty cycle
-if [ "$DUTY_NS" -eq 0 ]; then
+if [ -n "$PINCTRL" ]; then
+	# off: the channel stopped and the pad a GPIO at the off level again,
+	# as the vendor modules leave it, so GPIO users find it as they expect
+	if [ "$DUTY_NS" -eq 0 ]; then
+		pwm -c "$CHANNEL" -d || exit 1
+		pwm -c "$CHANNEL" -p $REVERSE -P 1000000 -D 0 || exit 1
+		gpio set "$GPIO" $((1 - REVERSE))
+	else
+		pwm -c "$CHANNEL" -p $REVERSE -P 1000000 -D "$DUTY_NS" -e || exit 1
+		echo "PWM channel $CHANNEL [$GPIO] enabled with duty cycle $DUTY_NS"
+	fi
+elif [ "$DUTY_NS" -eq 0 ]; then
 	if [ "$REVERSE" -eq 0 ]; then
 		pwm -c "$CHANNEL" -e -p $REVERSE -P 1000000 -D "$DUTY_NS"
 		pwm -c "$CHANNEL" -e

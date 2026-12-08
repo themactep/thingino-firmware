@@ -1,0 +1,336 @@
+#!/bin/sh
+# shellcheck disable=SC2018,SC2019,SC2046,SC2068,SC2086,SC2231,SC3043
+
+# shellcheck source=/dev/null
+. /etc/init.d/lib-log
+
+DAEMON="/usr/sbin/wsd_simple_server"
+DAEMON_SHORT="wsd_simple_server"
+ONVIF_CONFIG=/etc/onvif.json
+PORTAL_MODE_FLAG="/run/portal_mode"
+
+TIMPS_CONFIG=/etc/timps.conf
+
+iface_default() {
+	local iface
+
+	[ -z "$iface" ] && iface=$(ip -4 r | awk '/default/{print $5; exit}')
+	[ -z "$iface" ] && iface=$(ip -4 r | awk '{print $3; exit}')
+	[ -z "$iface" ] && iface=$(ip -6 r | awk '/default/{print $5; exit}')
+	[ -z "$iface" ] && iface=$(ip -6 r | awk '{print $3; exit}')
+
+	echo "$iface"
+}
+
+is_gateway_reachable() {
+	[ -z "$iface" ] && return 1
+	ping -c 1 -W 1 -I $iface $(ip -4 route | grep $iface | grep default | awk '{print $3}') >/dev/null 2>&1 ||
+		ping -6 -c 1 -W 1 -I $iface $(ip -6 route | grep $iface | grep default | awk '{print $3}') >/dev/null 2>&1
+}
+
+timps_conf_get() {
+	key="$1"
+	esc=$(echo "$key" | sed 's/[.[\*^$]/\\&/g')
+	# same rules as timps config.c: "#" starts a comment only after whitespace
+	sed -n "s/^[[:space:]]*${esc}[[:space:]]*=[[:space:]]*\(.*\)$/\1/p" \
+		"$TIMPS_CONFIG" 2>/dev/null | head -n1 |
+		sed 's/[[:space:]]\{1,\}#.*$//; s/[[:space:]]*$//; s/^"\(.*\)"$/\1/; s/^'\''\(.*\)'\''$/\1/'
+}
+
+timps_bool_default() {
+	val=$(timps_conf_get "$1" | tr 'A-Z' 'a-z')
+	[ -n "$val" ] || val="$2"
+	case "$val" in
+		true | yes | 1 | on) echo "true" ;;
+		*) echo "false" ;;
+	esac
+}
+
+timps_rtsp_scheme() {
+	if [ "$(timps_bool_default rtsp.tls false)" = "true" ]; then
+		echo "rtsps"
+	else
+		echo "rtsp"
+	fi
+}
+
+timps_rtsp_port() {
+	if [ "$(timps_rtsp_scheme)" = "rtsps" ]; then
+		port=$(timps_conf_get rtsp.tls_port)
+		[ -n "$port" ] || port="322"
+	else
+		port=$(timps_conf_get rtsp.port)
+		[ -n "$port" ] || port="554"
+	fi
+	echo "$port"
+}
+
+timps_rtsp_endpoint() {
+	case "$1" in
+		0)
+			ep=$(timps_conf_get video0.rtsp_path)
+			def="ch0"
+			;;
+		1)
+			ep=$(timps_conf_get video1.rtsp_path)
+			def="ch1"
+			;;
+		*)
+			echo ""
+			return
+			;;
+	esac
+	[ -n "$ep" ] || ep="$def"
+	echo "${ep#/}"
+}
+
+timps_http_scheme() {
+	case "$(timps_conf_get http.https | tr 'A-Z' 'a-z')" in
+		1 | 2 | true | yes | on) echo "https" ;;
+		*) echo "http" ;;
+	esac
+}
+
+timps_http_port() {
+	port=$(timps_conf_get http.port)
+	[ -n "$port" ] || port="8880"
+	echo "$port"
+}
+
+TIMPS_CONTROL_JSON=""
+TIMPS_CONTROL_TRIED=0
+
+fetch_timps_control() {
+	[ "$TIMPS_CONTROL_TRIED" = "1" ] && return
+	TIMPS_CONTROL_TRIED=1
+
+	scheme=$(timps_http_scheme)
+	url="$scheme://127.0.0.1:$(timps_http_port)/control"
+
+	i=0
+	while [ "$i" -lt 10 ]; do
+		if command -v curl >/dev/null 2>&1; then
+			if [ "$scheme" = "https" ]; then
+				TIMPS_CONTROL_JSON=$(curl -sk -m 3 "$url" 2>/dev/null)
+			else
+				TIMPS_CONTROL_JSON=$(curl -s -m 3 "$url" 2>/dev/null)
+			fi
+		elif [ "$scheme" = "https" ]; then
+			TIMPS_CONTROL_JSON=$(wget -q -T 3 --no-check-certificate -O - "$url" 2>/dev/null)
+		else
+			TIMPS_CONTROL_JSON=$(wget -q -T 3 -O - "$url" 2>/dev/null)
+		fi
+		case "$TIMPS_CONTROL_JSON" in
+			*'"video"'*) return ;;
+		esac
+		i=$((i + 1))
+		sleep 1
+	done
+}
+
+timps_live_get() {
+	json=${TIMPS_CONTROL_JSON#*\"video\":\{}
+	[ "$json" = "$TIMPS_CONTROL_JSON" ] && return
+	json=${json%%\"osd\"*}
+	echo "$json" |
+		sed -n "s/.*\"$1\":{\([^}]*\)}.*/\1/p" |
+		sed -n "s/.*\"$2\":\"\{0,1\}\([^\",}]*\).*/\1/p"
+}
+
+jct_set_stream_num() {
+	case "$3" in
+		"" | 0 | *[!0-9]*) ;;
+		*) jct "$tmpfile" set "profiles.stream$1.$2" "$3" ;;
+	esac
+}
+
+set_timps_video_params() {
+	n="$1"
+
+	width=$(timps_conf_get "video$n.width")
+	height=$(timps_conf_get "video$n.height")
+	fps=$(timps_conf_get "video$n.fps")
+	bitrate=$(timps_conf_get "video$n.bitrate")
+	codec=$(timps_conf_get "video$n.codec" | tr 'A-Z' 'a-z')
+
+	if [ -z "$width" ] || [ -z "$height" ] || [ -z "$fps" ] ||
+		[ -z "$bitrate" ] || [ -z "$codec" ]; then
+		fetch_timps_control
+		[ -n "$width" ] || width=$(timps_live_get "$n" width)
+		[ -n "$height" ] || height=$(timps_live_get "$n" height)
+		[ -n "$fps" ] || fps=$(timps_live_get "$n" fps)
+		[ -n "$bitrate" ] || bitrate=$(timps_live_get "$n" bitrate)
+		[ -n "$codec" ] || codec=$(timps_live_get "$n" codec)
+	fi
+
+	jct_set_stream_num "$n" width "$width"
+	jct_set_stream_num "$n" height "$height"
+	jct_set_stream_num "$n" framerate "$fps"
+	jct_set_stream_num "$n" bitrate "$bitrate"
+
+	case "$codec" in
+		h264) jct "$tmpfile" set "profiles.stream$n.type" "H264" ;;
+		h265 | hevc) jct "$tmpfile" set "profiles.stream$n.type" "H265" ;;
+	esac
+}
+
+timps_stream_jpeg_enabled() {
+	[ "$(timps_bool_default http.enabled true)" = "true" ] || {
+		echo "false"
+		return
+	}
+	[ "$(timps_bool_default "video$1.enabled" true)" = "true" ] || {
+		echo "false"
+		return
+	}
+	timps_bool_default "video$1.jpeg" true
+}
+
+timps_backchannel_enabled() {
+	[ "$(timps_bool_default audio.backchannel false)" = "true" ] || {
+		echo "false"
+		return
+	}
+	fetch_timps_control
+	case "$TIMPS_CONTROL_JSON" in
+		*'"backchannel":{"available":0}'*) echo "false" ;;
+		*) echo "true" ;;
+	esac
+}
+
+timps_backchannel_decoder() {
+	codec=$(timps_conf_get audio.backchannel_codec | tr 'A-Z' 'a-z')
+	case "$codec" in
+		2 | aac) echo "AAC" ;;
+		*) echo "G711" ;;
+	esac
+}
+
+configure_timps_onvif_profiles() {
+	rtsp_scheme=$(timps_rtsp_scheme)
+	rtsp_port=$(timps_rtsp_port)
+	endpoint_main=$(timps_rtsp_endpoint 0)
+	endpoint_sub=$(timps_rtsp_endpoint 1)
+	http_scheme=$(timps_http_scheme)
+	http_port=$(timps_http_port)
+
+	jct "$tmpfile" set profiles.stream0.url "${rtsp_scheme}://%s:${rtsp_port}/${endpoint_main}"
+	jct "$tmpfile" set profiles.stream1.url "${rtsp_scheme}://%s:${rtsp_port}/${endpoint_sub}"
+	snap0_on=$(timps_stream_jpeg_enabled 0)
+	snap1_on=$(timps_stream_jpeg_enabled 1)
+	if [ -x /var/www/x/ch1.jpg ] && [ -e /var/www/onvif/image1.cgi ]; then
+		[ "$snap0_on" = "true" ] && jct "$tmpfile" set profiles.stream0.snapurl "http://%s/onvif/image.cgi"
+		[ "$snap1_on" = "true" ] && jct "$tmpfile" set profiles.stream1.snapurl "http://%s/onvif/image1.cgi"
+	else
+		[ "$snap0_on" = "true" ] && jct "$tmpfile" set profiles.stream0.snapurl "${http_scheme}://%s:${http_port}/snapshot.jpg?chn=0"
+		[ "$snap1_on" = "true" ] && jct "$tmpfile" set profiles.stream1.snapurl "${http_scheme}://%s:${http_port}/snapshot.jpg?chn=1"
+	fi
+
+	set_timps_video_params 0
+	set_timps_video_params 1
+
+	if [ "$(timps_backchannel_enabled)" = "true" ]; then
+		bc_decoder=$(timps_backchannel_decoder)
+		jct "$tmpfile" set audio.output_enabled true
+		jct "$tmpfile" set audio.backchannel.uri "${rtsp_scheme}://%s:${rtsp_port}/${endpoint_main}"
+		jct "$tmpfile" set profiles.stream0.audio_decoder "$bc_decoder"
+		jct "$tmpfile" set profiles.stream1.audio_decoder "$bc_decoder"
+	else
+		jct "$tmpfile" set audio.output_enabled false
+		jct "$tmpfile" set profiles.stream0.audio_decoder "NONE"
+		jct "$tmpfile" set profiles.stream1.audio_decoder "NONE"
+	fi
+}
+
+# no -m: the daemon writes its own pidfile and would find itself "already running"
+start_daemon() {
+	start-stop-daemon -S -b -p "$PIDFILE" -x "$DAEMON" -- $@
+}
+
+stop_daemon() {
+	if [ -f "$PIDFILE" ]; then
+		start-stop-daemon -K -p "$PIDFILE" -x "$DAEMON"
+		status=$?
+		rm -f "$PIDFILE"
+		return $status
+	fi
+
+	start-stop-daemon -K -x "$DAEMON"
+}
+
+iface="$(iface_default)"
+
+# a slow WiFi lease can land after rcS has passed S96
+wait_for_gateway() {
+	i=0
+	while [ "$i" -lt 120 ]; do
+		sleep 5
+		iface="$(iface_default)"
+		is_gateway_reachable && exec "$0" start
+		i=$((i + 1))
+	done
+	log -c 160 -e "Disabled: no reachable gateway" >&2
+}
+
+start() {
+	log -c 15 "Starting ONVIF discovery"
+
+	if [ -f "$PORTAL_MODE_FLAG" ]; then
+		log -c 160 -e "Disabled" >&2
+		exit 1
+	fi
+
+	if ! is_gateway_reachable; then
+		log -c 142 -e "No reachable gateway yet, retrying in the background" >&2
+		wait_for_gateway </dev/null >/dev/null 2>&1 &
+		exit 0
+	fi
+
+	for active_iface in $(ip -4 -o addr show | awk '$2 != "lo" {print $2}' | sort -u); do
+		PIDFILE="/run/${DAEMON_SHORT}_${active_iface}.pid"
+		DAEMON_ARGS="-i $active_iface -x http://%s/onvif/device_service -n thingino -p $PIDFILE"
+		# shellcheck disable=SC2086
+		start_daemon $DAEMON_ARGS
+	done
+
+	tmpfile="$(mktemp /tmp/onvif.XXXXXX)" || exit 1
+	echo '{}' >"$tmpfile"
+
+	configure_timps_onvif_profiles
+	jct $ONVIF_CONFIG import $tmpfile
+
+	# import never removes keys: drop stale snapurls explicitly
+	[ "$snap0_on" = "true" ] || jct $ONVIF_CONFIG del profiles.stream0.snapurl 2>/dev/null
+	[ "$snap1_on" = "true" ] || jct $ONVIF_CONFIG del profiles.stream1.snapurl 2>/dev/null
+
+	rm -f $tmpfile
+}
+
+stop() {
+	log -c 15 "Stopping ONVIF discovery"
+
+	for pidfile in /run/${DAEMON_SHORT}_*.pid; do
+		[ -f "$pidfile" ] || continue
+		PIDFILE="$pidfile"
+		stop_daemon
+	done
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart)
+		stop
+		start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac
+
+exit 0

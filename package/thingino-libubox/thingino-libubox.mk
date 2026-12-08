@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-THINGINO_LIBUBOX_VERSION = 1fe93d2fefb213ec987763e7e94ce5eaa757bfc3
+THINGINO_LIBUBOX_VERSION = a396f38a8568a1d670c240465cd8d24fdfdf6463
 THINGINO_LIBUBOX_SITE = https://git.openwrt.org/project/libubox.git
 THINGINO_LIBUBOX_SITE_METHOD = git
 THINGINO_LIBUBOX_LICENSE = ISC, BSD-3-Clause

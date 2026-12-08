@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: runixer <runixer@yandex.ru>
+Date: Sun, 6 Dec 2026 13:30:00 +0300
+Subject: [PATCH] mtd: spi-nand: nand_set_feature() must not point at its
+ argument
+
+nand_set_feature() only fills in the transfer; the caller runs it later
+with sfc_sync() (jz_sfc_nand_set_feature(), winbond_set_register()).
+transfer->data pointed at the by-value argument val, i.e. at the stack
+frame of a function that has already returned. GCC 16 drops the store
+of val to that slot, so the byte written to the feature register is
+whatever the stack held.
+
+On an Aqara G100 (Winbond W25N01GV) the write to Configuration/Status
+Register-2 (B0h) set OTP-E, after which every page read returns the
+OTP area instead of the array: UBI attach finds no valid volumes and
+the root filesystem does not mount.
+
+Keep the value in a static byte. One byte is enough because every
+caller is serialized: winbond_set_register() is reached from
+write_enable on the write and erase paths with flash->lock held, and
+jz_sfc_nand_dev_init() runs at probe, before the MTD is registered.
+nand_set_feature() is exported, so the comment states that contract
+for any other caller.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Signed-off-by: runixer <runixer@yandex.ru>
+---
+--- a/drivers/mtd/devices/nand_device/nand_common.c
++++ b/drivers/mtd/devices/nand_device/nand_common.c
+@@ -230,7 +230,17 @@ int32_t nand_get_erase_feature(struct flash_operation_message *op_info) {
+ EXPORT_SYMBOL_GPL(nand_get_erase_feature);
+ 
+ void nand_set_feature(struct sfc_transfer *transfer, struct cmd_info *cmd, uint8_t addr, uint8_t val) {
+-
++	/*
++	 * The caller runs the transfer with sfc_sync() after we return, so the
++	 * byte must outlive this call. One static byte is enough because all
++	 * callers are serialized: the write and erase paths call this from
++	 * write_enable with flash->lock held, and jz_sfc_nand_dev_init() runs
++	 * at probe, before the MTD is registered. A caller must hold
++	 * flash->lock (or be in probe) until its transfer has completed.
++	 */
++	static uint8_t feature_val;
++
++	feature_val = val;
+ 	cmd->cmd = SPINAND_CMD_SET_FEATURE;
+ 	transfer->sfc_mode = TM_STD_SPI;
+ 
+@@ -238,7 +248,7 @@ void nand_set_feature(struct sfc_transfer *transfer, struct cmd_info *cmd, uint8
+ 	transfer->addr_len = 1;
+ 
+ 	cmd->dataen = ENABLE;
+-	transfer->data = &val;
++	transfer->data = &feature_val;
+ 	transfer->len = 1;
+ 	transfer->direction = GLB_TRAN_DIR_WRITE;
+ 	transfer->data_dummy_bits = 0;

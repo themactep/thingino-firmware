@@ -19,11 +19,11 @@ on:
         type: choice
         description: 'GCC toolchain version to build'
         required: false
-        default: gcc15
+        default: gcc16
         options:
+          - gcc16
           - gcc15
           - gcc14
-          - gcc13
           - all
       debug_enabled:
         type: boolean
@@ -100,11 +100,11 @@ jobs:
         id: set-matrix
         run: |
           if [[ "${{ github.event_name }}" == 'schedule' ]]; then
-            GCC_FILTER=gcc15
-          elif [[ "${{ github.event.inputs.gcc_version || 'gcc15' }}" == 'all' ]]; then
+            GCC_FILTER=gcc16
+          elif [[ "${{ github.event.inputs.gcc_version || 'gcc16' }}" == 'all' ]]; then
             GCC_FILTER=toolchain
           else
-            GCC_FILTER="${{ github.event.inputs.gcc_version || 'gcc15' }}"
+            GCC_FILTER="${{ github.event.inputs.gcc_version || 'gcc16' }}"
           fi
           CONFIGS=$(find configs/github -type f -name "*defconfig" | sort | sed 's|.*/\(.*\)_defconfig|\1|' | grep "$GCC_FILTER")
           JSON_MATRIX="{\"toolchain-version\": ["
@@ -114,6 +114,22 @@ jobs:
           JSON_MATRIX="${JSON_MATRIX%,}]}"
           echo "Matrix: $JSON_MATRIX"
           echo "matrix=$JSON_MATRIX" >> $GITHUB_OUTPUT
+
+      - name: Ensure ccache release exists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          REPO="${{ github.repository }}"
+          # Single pre-matrix create so the fan-out jobs only ever upload/download (no create races).
+          if gh release view ccache --repo "$REPO" >/dev/null 2>&1; then
+            echo "'ccache' release already exists"
+          else
+            echo "Creating rolling 'ccache' release"
+            gh release create ccache --repo "$REPO" \
+              --title "ccache" \
+              --notes "Rolling per-branch build ccache (compiler cache). Not a firmware release; do not flash." \
+              --latest=false
+          fi
 
   build-toolchain:
     name: ${{ matrix.toolchain-version }}
@@ -127,7 +143,7 @@ jobs:
       run:
         shell: bash
     container:
-      image: debian:bullseye
+      image: debian:bookworm
     strategy:
       fail-fast: false
       matrix: ${{fromJson(needs.generate-matrix.outputs.matrix)}}
@@ -180,6 +196,10 @@ jobs:
           echo "CURRENT_YEAR=$(date +%Y)" >> $GITHUB_ENV
           echo "GIT_HASH=$(git rev-parse --short ${GITHUB_SHA})" >> $GITHUB_ENV
           echo "GIT_BRANCH=${GITHUB_REF_NAME}" >> $GITHUB_ENV
+          # ccache is stored per-branch + per-arch on the rolling 'ccache' release; toolchains build master.
+          echo "CACHE_CHANNEL=master" >> $GITHUB_ENV
+          # X64 / ARM64 — caches never share across host arch (different host + cross compilers).
+          echo "CACHE_ARCH=${{ runner.arch }}" >> $GITHUB_ENV
           echo "TG_DISABLED=${{ github.event.inputs.tg_disabled || 'false' }}" >> $GITHUB_ENV
           echo "TAG_NAME=$TAG_NAME" >> $GITHUB_ENV
 
@@ -188,7 +208,26 @@ jobs:
 
       - name: Setup cache directories
         run: |
+          mkdir -p ~/.buildroot-ccache
           mkdir -p ~/dl
+
+      - name: Restore ccache from release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TC: ${{ matrix.toolchain-version }}
+        run: |
+          REPO="${{ github.repository }}"
+          TC_SAFE=$(printf '%s' "$TC" | tr -c 'A-Za-z0-9._-' '-')
+          mkdir -p /tmp/cc
+          ASSET="ccache-${CACHE_CHANNEL}-${CACHE_ARCH}-${TC_SAFE}.zip"
+          if gh release download ccache --repo "$REPO" --pattern "$ASSET" --dir /tmp/cc 2>/dev/null; then
+            echo "Restoring $ASSET ($(du -h "/tmp/cc/$ASSET" 2>/dev/null | cut -f1))"
+            ( cd ~ && 7z x -y "/tmp/cc/$ASSET" >/dev/null ) || echo "  7z rc=$? during restore (non-fatal)"
+            echo "ccache dir now: $(du -sh ~/.buildroot-ccache 2>/dev/null | cut -f1) in $(find ~/.buildroot-ccache -type f 2>/dev/null | wc -l) files"
+          else
+            echo "No ccache asset for ${TC_SAFE} yet — cold build"
+          fi
+          exit 0   # ccache restore is best-effort — never fail the build on it
 
       - name: Fetch buildroot-dl-cache release
         id: find_release
@@ -276,24 +315,6 @@ jobs:
           find ~/dl -type f | wc -l
           echo "DL cache restored successfully"
 
-      - name: Apply buildroot override patches
-        run: |
-          PATCH_DIR="package/all-patches/buildroot"
-          if [ -d "$PATCH_DIR" ]; then
-            for patch in $(find "$PATCH_DIR" -maxdepth 1 -type f -name '*.patch' | LC_ALL=C sort); do
-              abspatch="$(pwd)/$patch"
-              if git -C buildroot apply --check "$abspatch" 2>/dev/null; then
-                echo "Applying $patch"
-                git -C buildroot apply "$abspatch"
-              elif git -C buildroot apply -R --check "$abspatch" 2>/dev/null; then
-                echo "Already applied: $patch"
-              else
-                echo "ERROR: failed to apply $patch"
-                exit 1
-              fi
-            done
-          fi
-
       - name: Prepare buildroot cache
         if: ${{ github.event.inputs.debug_enabled != 'true' }}
         run: |
@@ -303,8 +324,31 @@ jobs:
 
       - name: Build toolchain
         if: ${{ github.event.inputs.debug_enabled != 'true' }}
+        env:
+          CCACHE_MAXSIZE: "1800M"   # toolchain caches are larger; keep the asset under the 2 GiB limit
         run: |
           BOARD=${{ matrix.toolchain-version }} GROUP=github make sdk WORKFLOW=1
+
+      - name: Save ccache to release
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TC: ${{ matrix.toolchain-version }}
+        run: |
+          REPO="${{ github.repository }}"
+          TC_SAFE=$(printf '%s' "$TC" | tr -c 'A-Za-z0-9._-' '-')
+          ASSET="ccache-${CACHE_CHANNEL}-${CACHE_ARCH}-${TC_SAFE}.zip"
+          # Guard: never overwrite a good cache with an empty one from an early build failure.
+          SZ_MB=$(du -sm ~/.buildroot-ccache 2>/dev/null | cut -f1)
+          if [ "${SZ_MB:-0}" -lt 5 ]; then
+            echo "ccache is only ${SZ_MB:-0} MB — skipping upload (cold/failed build)"
+            exit 0
+          fi
+          mkdir -p /tmp/cc
+          ( cd ~ && 7z a -tzip -mx=0 "/tmp/cc/${ASSET}" .buildroot-ccache >/dev/null ) || echo "  7z rc=$? during pack (non-fatal)"
+          echo "Uploading ${ASSET} ($(du -h /tmp/cc/${ASSET} 2>/dev/null | cut -f1))"
+          gh release upload ccache --repo "$REPO" --clobber "/tmp/cc/${ASSET}" || echo "  ccache upload failed (non-fatal)"
+          exit 0   # ccache save is best-effort — never fail the build on it
 
       - name: Generate debug dummy toolchain for workflow testing
         if: ${{ github.event.inputs.debug_enabled == 'true' }}
@@ -316,14 +360,17 @@ jobs:
 
       - name: Rename toolchain package for release
         run: |
-          INGTC=$(find ${GITHUB_WORKSPACE}/output/${GIT_BRANCH}/${{ matrix.toolchain-version }}*/images/ -name "mipsel-thingino-linux-*_sdk-buildroot.tar.gz" | head -n 1)
+          INGTC=$(find ${GITHUB_WORKSPACE}/output/${GIT_BRANCH}/${{ matrix.toolchain-version }}*/images/ -name "*-thingino-linux-*_sdk-buildroot.tar.gz" | head -n 1)
           if [[ -n "$INGTC" ]]; then
             DIR_PATH=$(dirname "$INGTC")
+            # First field of the tuple is the target architecture: mipsel, arm, ...
+            TC_ARCH=$(basename "$INGTC" | cut -d- -f1)
             TOOLCHAIN_VERSION="${{ matrix.toolchain-version }}"
             CLEAN_VERSION=${TOOLCHAIN_VERSION#toolchain_}
-            INGTC_FINAL="${DIR_PATH}/thingino-toolchain-x86_64_${CLEAN_VERSION}-linux-mipsel.tar.gz"
+            INGTC_FINAL="${DIR_PATH}/thingino-toolchain-x86_64_${CLEAN_VERSION}-linux-${TC_ARCH}.tar.gz"
             mv "$INGTC" "$INGTC_FINAL"
             echo "INGTC=$INGTC_FINAL" >> $GITHUB_ENV
+            echo "TC_ARCH=$TC_ARCH" >> $GITHUB_ENV
           else
             echo "Matching file not found."
             exit 1
@@ -332,7 +379,7 @@ jobs:
       - name: Upload toolchain artifact
         uses: actions/upload-artifact@v7.0.0
         with:
-          name: thingino-${{ matrix.toolchain-version }}-linux-mipsel.tar.gz
+          name: thingino-${{ matrix.toolchain-version }}-linux-${{ env.TC_ARCH }}.tar.gz
           path: ${{ env.INGTC }}
 
       - name: Upload toolchain to release

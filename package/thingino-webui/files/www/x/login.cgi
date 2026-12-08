@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC1091,SC2046,SC2155,SC3043
 
 . /var/www/x/session.sh
 
@@ -34,6 +35,10 @@ read_post_data() {
 verify_password() {
 	local username="$1"
 	local password="$2"
+
+	# The web UI only manages the root account; system accounts such as
+	# the ONVIF/RTSP "thingino" user must never open a web session.
+	[ "$username" = "root" ] || return 1
 
 	# Get shadow entry for user
 	local shadow_entry=$(grep "^${username}:" /etc/shadow 2>/dev/null)
@@ -98,6 +103,14 @@ case "$REQUEST_METHOD" in
 			printf "Cache-Control: no-store\r\n"
 			printf "\r\n"
 			printf '{"success":true,"is_default_password":%s}\n' "$is_default"
+			# The landing page asks for runtime/all and then config at once.
+			# Build them now, detached: its requests then share this build
+			# (agent_cached waits for a build in progress) instead of each
+			# starting one after the redirect.
+			if command -v agentctl >/dev/null 2>&1; then
+				setsid sh -c 'agentctl runtime all; agentctl config' \
+					</dev/null >/dev/null 2>&1 &
+			fi
 			exit 0
 		else
 			json_error 401 "Invalid credentials" "401 Unauthorized"

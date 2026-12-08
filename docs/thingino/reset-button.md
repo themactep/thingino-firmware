@@ -21,7 +21,7 @@ Safeguards against a stuck key
   `gpio_mask_and_ack_irq()`; it now re-samples the pin after clearing the
   flag and re-arms until the level is stable, so a fast press or contact
   bounce no longer loses the release edge
-  (`package/all-patches/linux/3.10.14/0012-*`).
+  (`package/all-patches/linux/3.10.14/0096-*`).
 - gpio-keys (3.10): while a key reads as pressed, its level is re-read
   every 50 ms, so a lost release edge is reported within 50 ms.
 - thingino-button: a hold is only valid between a press and a release
