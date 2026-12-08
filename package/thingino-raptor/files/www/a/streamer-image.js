@@ -32,6 +32,24 @@
     temporal_noise_reduction: ["temporal_noise_reduction", "image/temporal-nr"],
   };
 
+  // preview.js wires the other sliders
+  var SLIDER_FIELDS = [
+    "noise_reduction",
+    "temporal_noise_reduction",
+    "image_ae_compensation",
+    "image_wb_bgain",
+    "image_wb_rgain",
+  ];
+
+  var WB_FIELDS = ["image_core_wb_mode", "image_wb_bgain", "image_wb_rgain"];
+
+  // field id -> rvd's name in /capabilities/image "ranges"
+  var RANGE_KEYS = {
+    noise_reduction: "sinter",
+    temporal_noise_reduction: "temper",
+    image_ae_compensation: "ae_comp",
+  };
+
   function el(id) {
     return document.getElementById(id);
   }
@@ -40,10 +58,15 @@
     return node.closest("p, .select, .boolean, .mb-3") || node.parentElement;
   }
 
+  function slider(id) {
+    return el(id + "-slider");
+  }
+
   function enable(id) {
     var node = el(id);
     if (!node) return;
     node.disabled = false;
+    if (slider(id)) slider(id).disabled = false;
     var wrap = wrapperOf(node);
     if (wrap) wrap.classList.remove("disabled", "d-none");
   }
@@ -52,6 +75,7 @@
     var node = el(id);
     if (!node) return;
     node.disabled = true;
+    if (slider(id)) slider(id).disabled = true;
     var wrap = wrapperOf(node);
     if (wrap) wrap.classList.add("d-none");
   }
@@ -61,6 +85,60 @@
     if (!node) return;
     if (value === null || value === undefined || value === "") return;
     node.value = value;
+    if (slider(id)) slider(id).value = value;
+  }
+
+  // the dblclick reset reads data-min, data-max and the neutral value
+  function applyRange(id, range) {
+    var node = el(id);
+    if (!node || !range) return;
+    var min = Number(range.min);
+    var max = Number(range.max);
+    if (!Number.isFinite(min) || !Number.isFinite(max)) return;
+    node.dataset.min = min;
+    node.dataset.max = max;
+    if (Number.isFinite(Number(range.neutral)))
+      node.dataset.defaultValue = range.neutral;
+    var s = slider(id);
+    if (s) {
+      s.min = min;
+      s.max = max;
+    }
+  }
+
+  function notApplied(id, text) {
+    var node = el(id);
+    if (!node) return;
+    node.disabled = true;
+    if (slider(id)) slider(id).disabled = true;
+    var wrap = wrapperOf(node);
+    if (!wrap) return;
+    wrap.classList.add("disabled");
+    // the row takes the hover; its disabled controls do not
+    node.style.pointerEvents = "none";
+    if (slider(id)) slider(id).style.pointerEvents = "none";
+    if (typeof window.reasonTooltip === "function") {
+      window.reasonTooltip(wrap, text);
+    } else {
+      wrap.style.pointerEvents = "auto";
+      wrap.title = text;
+    }
+  }
+
+  function wireSlider(id) {
+    var node = el(id);
+    var s = slider(id);
+    if (!node || !s) return;
+    s.addEventListener("input", function () {
+      node.value = s.value;
+    });
+    s.addEventListener("change", function () {
+      node.value = s.value;
+      node.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    node.addEventListener("change", function () {
+      if (node.value !== "") s.value = node.value;
+    });
   }
 
   function saveNr(id) {
@@ -84,15 +162,35 @@
     if (!node || node.disabled) return;
     var min = Number(node.dataset.min || 0);
     var max = Number(node.dataset.max || 255);
-    node.value = Math.round((min + max) / 2);
+    var neutral = Number(node.dataset.defaultValue);
+    node.value = Number.isFinite(neutral)
+      ? neutral
+      : Math.round((min + max) / 2);
+    if (slider(id)) slider(id).value = node.value;
     saveNr(id);
   }
 
   async function load() {
     var helper = window.thinginoStreamer;
     if (!helper || typeof helper.agentRequest !== "function") return;
-    var config = await helper.agentRequest("/api/v1/config");
+    var got = await Promise.all([
+      helper.agentRequest("/api/v1/config"),
+      helper.agentRequest("/api/v1/capabilities/image").catch(function () {
+        return null;
+      }),
+    ]);
+    var config = got[0];
+    var ranges = (got[1] && got[1].ranges) || null;
+    var wb = !(got[1] && got[1].wb === false);
     var image = (config && config.image) || {};
+    var overridden = {};
+    if (ranges) {
+      Object.keys(RANGE_KEYS).forEach(function (id) {
+        var range = ranges[RANGE_KEYS[id]];
+        applyRange(id, range);
+        if (range && range.overridden) overridden[id] = true;
+      });
+    }
     Object.keys(FIELD_MAP).forEach(function (id) {
       populate(id, image[FIELD_MAP[id]]);
     });
@@ -105,9 +203,21 @@
       populate(id, value);
       enable(id);
     });
+    if (!wb) {
+      WB_FIELDS.forEach(function (id) {
+        notApplied(id, "Not supported on this camera.");
+      });
+    }
+    Object.keys(overridden).forEach(function (id) {
+      notApplied(
+        id,
+        "Not applied: this camera's image tuning overrides it, so a value would change nothing.",
+      );
+    });
   }
 
   function init() {
+    SLIDER_FIELDS.forEach(wireSlider);
     // Re-enable immediately; values arrive when the config fetch resolves.
     Object.keys(FIELD_MAP).forEach(enable);
     // The noise-reduction fields stay disabled until the agent reports a
