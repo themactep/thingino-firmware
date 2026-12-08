@@ -1,0 +1,20 @@
+config BR2_PACKAGE_THINGINO_IPUD
+	bool "thingino-ipud"
+	depends on BR2_SOC_VENDOR_SIGMASTAR
+	select BR2_PACKAGE_SIGMASTAR_LIB
+	select BR2_PACKAGE_THINGINO_DETECT
+	help
+	  On-camera object detection on the Infinity6C IPU (the SoC's
+	  neural-network unit). ipud takes frames from a spare SCL output
+	  port at the model's input size, runs a compiled SGS YOLOv5 model
+	  through libmi_ipu, and reports the boxes to a status file (the web
+	  UI page and preview overlay), a UNIX socket (/run/ipud.sock, one
+	  JSON line per inference, for local consumers) and MQTT.
+
+	  Every SigmaStar camera ships it, off. It runs only when enabled
+	  in /etc/thingino.json (ipud.enabled) and when the model its source
+	  names is there (ipud.source): built in (/usr/share/ipud, only in
+	  an image whose build staged the vendor files in this package's
+	  vendor/ folder, which is never committed), a model file in a
+	  folder on the SD card, or custom paths. The model must be
+	  compiled for the IPU runtime the image's SigmaStar drop carries.

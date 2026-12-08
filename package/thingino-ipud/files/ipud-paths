@@ -1,0 +1,77 @@
+# shellcheck shell=sh
+
+IPUD_CONFIG=${IPUD_CONFIG:-/etc/thingino.json}
+IPUD_DEFAULTS=/usr/share/thingino-defaults/45-ipud.json
+IPUD_BUILTIN=/usr/share/ipud
+
+ipud_get() {
+	_v=$(jct "$IPUD_CONFIG" get "ipud.$1" 2>/dev/null)
+	[ -n "$_v" ] || _v=$(jct "$IPUD_DEFAULTS" get "ipud.$1" 2>/dev/null)
+	printf '%s' "$_v"
+}
+
+ipud_sd_models() {
+	[ -d "$1" ] || return 1
+	for f in "$1"/*.img; do
+		[ -f "$f" ] && echo "${f##*/}"
+	done
+	return 0
+}
+
+ipud_resolve() {
+	IPUD_MISSING=
+	IPUD_FW=
+	IPUD_MODEL=
+	IPUD_SOURCE=$(jct "$IPUD_CONFIG" get ipud.source 2>/dev/null)
+	if [ -z "$IPUD_SOURCE" ]; then
+		# a config from before ipud.source that names its own model is custom
+		if [ -n "$(jct "$IPUD_CONFIG" get ipud.model 2>/dev/null)" ]; then
+			IPUD_SOURCE=custom
+		else
+			IPUD_SOURCE=$(ipud_get source)
+		fi
+	fi
+	case "$IPUD_SOURCE" in
+		sdcard)
+			_d=$(ipud_get sd_dir)
+			_m=$(ipud_get sd_model)
+			if [ -z "$_d" ] || [ ! -d "$_d" ]; then
+				IPUD_MISSING="SD card folder ${_d:-(none set)} not found"
+			else
+				[ -n "$_m" ] || _m=$(ipud_sd_models "$_d" | head -n 1)
+				if [ -z "$_m" ]; then
+					IPUD_MISSING="no model (.img) in $_d"
+				else
+					IPUD_MODEL="$_d/$_m"
+				fi
+			fi
+			IPUD_FW="$_d/ipu_firmware.bin"
+			[ -f "$IPUD_FW" ] || IPUD_FW="$IPUD_BUILTIN/ipu_firmware.bin"
+			;;
+		custom)
+			IPUD_FW=$(ipud_get firmware)
+			IPUD_MODEL=$(ipud_get model)
+			[ -n "$IPUD_MODEL" ] || IPUD_MISSING="no model path set"
+			[ -n "$IPUD_FW" ] || IPUD_FW="$IPUD_BUILTIN/ipu_firmware.bin"
+			;;
+		*)
+			IPUD_SOURCE=builtin
+			IPUD_FW="$IPUD_BUILTIN/ipu_firmware.bin"
+			IPUD_MODEL="$IPUD_BUILTIN/model.img"
+			[ -f "$IPUD_MODEL" ] || IPUD_MISSING="this image has no built-in model"
+			;;
+	esac
+	[ -f "$IPUD_FW" ] || IPUD_FW=
+	if [ -z "$IPUD_MISSING" ] && [ ! -f "$IPUD_MODEL" ]; then
+		IPUD_MISSING="model $IPUD_MODEL not found"
+	fi
+	IPUD_LABELS=
+	# shellcheck disable=SC2034 # read by S35ipud and json-ipud.cgi
+	IPUD_LABELS_FILE=0
+	if [ -n "$IPUD_MODEL" ] && [ -f "${IPUD_MODEL%.*}.labels" ]; then
+		IPUD_LABELS=$(head -n 1 "${IPUD_MODEL%.*}.labels" | tr -d ' \r')
+		# shellcheck disable=SC2034 # read by S35ipud and json-ipud.cgi
+		[ -n "$IPUD_LABELS" ] && IPUD_LABELS_FILE=1
+	fi
+	[ -n "$IPUD_LABELS" ] || IPUD_LABELS=$(ipud_get labels)
+}
