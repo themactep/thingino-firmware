@@ -3,11 +3,21 @@ config BR2_PACKAGE_THINGINO_LENSD
 	# Both install /usr/bin/motors: thingino-motors drives SoC-side steppers,
 	# this a Pelco-D board that keeps its own positions.
 	depends on !BR2_PACKAGE_THINGINO_MOTORS
+	# The autofocus feed (af_mi.c) links the MI libraries.
+	select BR2_PACKAGE_SIGMASTAR_LIB if BR2_SOC_VENDOR_SIGMASTAR
 	help
 	  Daemon for a PTZ head whose pan, tilt, zoom and focus are on a
 	  board of their own: a Pelco-D board on a UART (the SigmaStar
 	  PTZ modules' FUART, /dev/ttyS2), which keeps its own positions
 	  and presets. The mode below says whether this camera has one.
+
+	  On SigmaStar lensd also feeds an autofocus head (the JL12D2's
+	  CAM-YS183, 57600 baud), which runs its own focus search only
+	  if the SoC streams it two focus values from the ISP's AF
+	  statistics once per frame, as the vendor firmware does: lensd
+	  applies the vendor's AF window and filter configuration,
+	  streams those values with the day/night state that moves the
+	  head's IR-cut filter, and passes it commands as to any other.
 
 	  lensctl is its command line and the backend of the ONVIF
 	  server's PTZ section: continuous pan/tilt/zoom, stop, zoom
@@ -35,6 +45,15 @@ config BR2_PACKAGE_THINGINO_LENSD_MODE_OFF
 	  No lens/PTZ board. lensd is installed but not started, and
 	  ONVIF and the web UI offer no PTZ.
 
+config BR2_PACKAGE_THINGINO_LENSD_MODE_AF
+	bool "autofocus board (af)"
+	depends on BR2_SOC_VENDOR_SIGMASTAR
+	help
+	  An autofocus head fed per-frame AF data, such as the JL12D2's
+	  CAM-YS183. lensd mirrors ric's day/night pins (raptor.conf
+	  [ircut] gpio_ircut, gpio_ircut2) into the AF frame's day/night
+	  byte, which is what moves the head's IR-cut filter.
+
 config BR2_PACKAGE_THINGINO_LENSD_MODE_PELCO
 	bool "Pelco-D (pelco)"
 	help
@@ -45,6 +64,7 @@ endchoice
 
 config BR2_PACKAGE_THINGINO_LENSD_MODE
 	string
+	default "af" if BR2_PACKAGE_THINGINO_LENSD_MODE_AF
 	default "pelco" if BR2_PACKAGE_THINGINO_LENSD_MODE_PELCO
 	default "off"
 
@@ -53,10 +73,10 @@ config BR2_PACKAGE_THINGINO_LENSD_HEAD
 	depends on !BR2_PACKAGE_THINGINO_LENSD_MODE_OFF
 	help
 	  The head's measured motion: a file of
-	  package/thingino-lensd/files/heads/ without its .conf (hs5x
-	  for the N803's). Every head file is installed in
-	  /usr/share/lensd/heads/ and this names one as LENSD_HEAD in
-	  /etc/default/lensd.
+	  package/thingino-lensd/files/heads/ without its .conf (ys183
+	  for the JL12D2's head, hs5x for the N803's). Every head file
+	  is installed in /usr/share/lensd/heads/ and this names one as
+	  LENSD_HEAD in /etc/default/lensd.
 
 	  It gives the field of view and the pan and tilt speed at each
 	  Pelco-D speed level, from which lensctl times an ONVIF
