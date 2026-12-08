@@ -36,45 +36,75 @@
             <div class="col">
               <p>
                 <label for="brightness">Brightness</label>
-                <input type="text" id="brightness" name="brightness" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                <span class="d-flex align-items-center gap-2">
+                  <input type="range" class="form-range" id="brightness-slider" min="0" max="255" step="1" aria-label="brightness">
+                  <input type="text" id="brightness" name="brightness" class="form-control text-end w-auto" size="5" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                </span>
               </p>
               <p>
                 <label for="contrast">Contrast</label>
-                <input type="text" id="contrast" name="contrast" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                <span class="d-flex align-items-center gap-2">
+                  <input type="range" class="form-range" id="contrast-slider" min="0" max="255" step="1" aria-label="contrast">
+                  <input type="text" id="contrast" name="contrast" class="form-control text-end w-auto" size="5" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                </span>
               </p>
               <p>
                 <label for="sharpness">Sharpness</label>
-                <input type="text" id="sharpness" name="sharpness" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                <span class="d-flex align-items-center gap-2">
+                  <input type="range" class="form-range" id="sharpness-slider" min="0" max="255" step="1" aria-label="sharpness">
+                  <input type="text" id="sharpness" name="sharpness" class="form-control text-end w-auto" size="5" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                </span>
               </p>
               <p>
                 <label for="saturation">Saturation</label>
-                <input type="text" id="saturation" name="saturation" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                <span class="d-flex align-items-center gap-2">
+                  <input type="range" class="form-range" id="saturation-slider" min="0" max="255" step="1" aria-label="saturation">
+                  <input type="text" id="saturation" name="saturation" class="form-control text-end w-auto" size="5" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                </span>
               </p>
             </div>
             <div class="col">
               <p>
                 <label for="backlight">Backlight</label>
-                <input type="text" id="backlight" name="backlight" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="10" data-step="1">
+                <span class="d-flex align-items-center gap-2">
+                  <input type="range" class="form-range" id="backlight-slider" min="0" max="10" step="1" aria-label="backlight">
+                  <input type="text" id="backlight" name="backlight" class="form-control text-end w-auto" size="5" value="" pattern="[0-9]{1,}" data-min="0" data-max="10" data-step="1">
+                </span>
               </p>
               <p>
-                <label for="wide_dynamic_range">WDR</label><span class="input-group">
-                <input type="text" id="wide_dynamic_range" name="wide_dynamic_range" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                <label for="wide_dynamic_range">WDR</label>
+                <span class="d-flex align-items-center gap-2">
+                  <input type="range" class="form-range" id="wide_dynamic_range-slider" min="0" max="255" step="1" aria-label="wide_dynamic_range">
+                  <input type="text" id="wide_dynamic_range" name="wide_dynamic_range" class="form-control text-end w-auto" size="5" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                </span>
               </p>
               <p>
                 <label for="tone">Highlights</label>
-                <input type="text" id="tone" name="tone" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                <span class="d-flex align-items-center gap-2">
+                  <input type="range" class="form-range" id="tone-slider" min="0" max="255" step="1" aria-label="tone">
+                  <input type="text" id="tone" name="tone" class="form-control text-end w-auto" size="5" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                </span>
               </p>
               <p>
                 <label for="defog">Defog</label>
-                <input type="text" id="defog" name="defog" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                <span class="d-flex align-items-center gap-2">
+                  <input type="range" class="form-range" id="defog-slider" min="0" max="255" step="1" aria-label="defog">
+                  <input type="text" id="defog" name="defog" class="form-control text-end w-auto" size="5" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                </span>
               </p>
               <p>
                 <label for="noise_reduction">Noise reduction</label>
-                <input type="text" id="noise_reduction" name="noise_reduction" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                <span class="d-flex align-items-center gap-2">
+                  <input type="range" class="form-range" id="noise_reduction-slider" min="0" max="255" step="1" aria-label="noise_reduction">
+                  <input type="text" id="noise_reduction" name="noise_reduction" class="form-control text-end w-auto" size="5" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                </span>
               </p>
               <p>
                 <label for="temporal_noise_reduction">Temporal NR</label>
-                <input type="text" id="temporal_noise_reduction" name="temporal_noise_reduction" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                <span class="d-flex align-items-center gap-2">
+                  <input type="range" class="form-range" id="temporal_noise_reduction-slider" min="0" max="255" step="1" aria-label="temporal_noise_reduction">
+                  <input type="text" id="temporal_noise_reduction" name="temporal_noise_reduction" class="form-control text-end w-auto" size="5" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                </span>
               </p>
             </div>
             <div class="col">
@@ -95,15 +125,24 @@
               </p>
               <p>
                 <label for="image_wb_bgain">Blue channel gain</label>
-                <input type="text" id="image_wb_bgain" name="image_wb_bgain" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="1024" data-step="1">
+                <span class="d-flex align-items-center gap-2">
+                  <input type="range" class="form-range" id="image_wb_bgain-slider" min="0" max="1024" step="1" aria-label="image_wb_bgain">
+                  <input type="text" id="image_wb_bgain" name="image_wb_bgain" class="form-control text-end w-auto" size="5" value="" pattern="[0-9]{1,}" data-min="0" data-max="1024" data-step="1">
+                </span>
               </p>
               <p>
                 <label for="image_wb_rgain">Red channel gain</label>
-                <input type="text" id="image_wb_rgain" name="image_wb_rgain" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="1024" data-step="1">
+                <span class="d-flex align-items-center gap-2">
+                  <input type="range" class="form-range" id="image_wb_rgain-slider" min="0" max="1024" step="1" aria-label="image_wb_rgain">
+                  <input type="text" id="image_wb_rgain" name="image_wb_rgain" class="form-control text-end w-auto" size="5" value="" pattern="[0-9]{1,}" data-min="0" data-max="1024" data-step="1">
+                </span>
               </p>
               <p>
                 <label for="image_ae_compensation"><abbr title="Automatic Exposure">AE</abbr> compensation</label>
-                <input type="text" id="image_ae_compensation" name="image_ae_compensation" class="form-control text-end" value="" pattern="[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                <span class="d-flex align-items-center gap-2">
+                  <input type="range" class="form-range" id="image_ae_compensation-slider" min="0" max="255" step="1" aria-label="image_ae_compensation">
+                  <input type="text" id="image_ae_compensation" name="image_ae_compensation" class="form-control text-end w-auto" size="5" value="" pattern="-?[0-9]{1,}" data-min="0" data-max="255" data-step="1">
+                </span>
               </p>
             </div>
             <div class="col">

@@ -909,6 +909,17 @@ const imageConfigKeyMap = {
   defog: "defog_strength",
 };
 
+const imageRangeKeyMap = {
+  brightness: "brightness",
+  contrast: "contrast",
+  sharpness: "sharpness",
+  saturation: "saturation",
+  backlight: "backlight_comp",
+  wide_dynamic_range: "drc_strength",
+  tone: "highlight_depress",
+  defog: "defog_strength",
+};
+
 const previewSliderIds = [
   "brightness",
   "contrast",
@@ -1071,12 +1082,56 @@ function preferStreamerAgent() {
   return !!(helper && helper.preferAgent && helper.preferAgent());
 }
 
+// made on mouseenter, so it survives a re-render of the row
+function reasonTooltip(row, text) {
+  row.style.pointerEvents = text ? "auto" : "";
+  if (text) {
+    row.dataset.reason = text;
+    row.title = text;
+  } else {
+    delete row.dataset.reason;
+    row.removeAttribute("title");
+  }
+  if (row.dataset.reasonTip) return;
+  row.dataset.reasonTip = "1";
+  row.addEventListener("mouseenter", () => {
+    const Tip = window.bootstrap && window.bootstrap.Tooltip;
+    if (!Tip || !row.dataset.reason) return;
+    Tip.getOrCreateInstance(row, {
+      title: () => row.dataset.reason,
+      trigger: "manual",
+      placement: "top",
+    }).show();
+  });
+  row.addEventListener("mouseleave", () => {
+    const Tip = window.bootstrap && window.bootstrap.Tooltip;
+    const tip = Tip && Tip.getInstance(row);
+    if (tip) tip.hide();
+  });
+}
+window.reasonTooltip = reasonTooltip;
+
+// the row takes the hover; its disabled controls do not
+function setFieldNote(field, text) {
+  const input = $(`#${field}`);
+  if (!input) return;
+  const slider = $(`#${field}-slider`);
+  [input, slider].forEach((el) => {
+    if (el) el.style.pointerEvents = text ? "none" : "";
+  });
+  reasonTooltip(input.closest("p") || input.parentElement, text);
+}
+
 async function fetchImagingStateFromAgent() {
   const helper = window.thinginoStreamer;
-  const cfg = await helper.agentRequest("/api/v1/config", {
-    cache: "no-store",
-  });
+  const [cfg, caps] = await Promise.all([
+    helper.agentRequest("/api/v1/config", { cache: "no-store" }),
+    helper
+      .agentRequest("/api/v1/capabilities/image", { cache: "no-store" })
+      .catch(() => null),
+  ]);
   const image = (cfg && cfg.image) || {};
+  const ranges = (caps && caps.ranges) || null;
   const mapped = {
     brightness: image.brightness,
     contrast: image.contrast,
@@ -1085,19 +1140,34 @@ async function fetchImagingStateFromAgent() {
   };
   imagingFields.forEach((field) => {
     const value = mapped[field];
-    if (value === undefined || value === null) {
+    const range = ranges ? ranges[imageRangeKeyMap[field]] : null;
+    if (value === undefined || value === null || (ranges && !range)) {
       applyFieldMetadata(field, { supported: false });
+      setFieldNote(
+        field,
+        ranges && !range ? "Not supported on this camera." : null,
+      );
       return;
     }
+    if (range && range.overridden) {
+      applyFieldMetadata(field, { supported: false });
+      setFieldNote(
+        field,
+        "Not applied: this camera's image tuning overrides it, so a value would change nothing.",
+      );
+      return;
+    }
+    setFieldNote(field, null);
     const input = $(`#${field}`);
-    const min = input ? Number(input.dataset.min) : 0;
-    const max = input ? Number(input.dataset.max) : 255;
+    const bounds = range || (input ? input.dataset : {});
+    const min = Number(bounds.min ?? 0);
+    const max = Number(bounds.max ?? 255);
     applyFieldMetadata(field, {
       supported: true,
       min: Number.isFinite(min) ? min : 0,
       max: Number.isFinite(max) ? max : 255,
       value: Number(value),
-      default: Number(value),
+      default: range ? Number(range.neutral) : Number(value),
     });
   });
 }
