@@ -20,4 +20,7 @@ config BR2_PACKAGE_XR871_BRIDGE_DEBUG_SHELL
 	  or wiped overlay. This option enables both in the build itself,
 	  for development cameras. Anyone with access to the debug pads
 	  gets a root shell. "t30 kmsg 1" (warnings) and "t30 recover"
-	  (reset the overlay and reboot) work without it.
+	  ("t30 recover wipe": reset the overlay and reboot) work
+	  without it. The XR871 firmware takes these requests from its
+	  console only (physical access), never from WLAN; the T30 side
+	  ignores a recover request without the "wipe" confirmation.
