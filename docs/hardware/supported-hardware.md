@@ -331,6 +331,15 @@ A1
 Sonoff
 ------
 
+### Sonoff CAM Outdoor B1P
+
+- [T23N, SC2336, ATBM6012BX](https://github.com/themactep/thingino-firmware/releases/latest/download/thingino-sonoff_b1p_t23n_sc2336_atbm6012bx.bin)
+
+### Sonoff CAM-PT2
+
+- [T23N, SC2336P, ATBM6012BX](https://github.com/themactep/thingino-firmware/releases/latest/download/thingino-sonoff_pt2_t23n_sc2336p_atbm6012bx.bin)
+- [T23N, SC2337P, ATBM6012BX](https://github.com/themactep/thingino-firmware/releases/latest/download/thingino-sonoff_pt2_t23n_sc2337p_atbm6012bx.bin)
+
 ### Sonoff CAM Slim Gen2
 
 - [T23N, SC2336, ATBM6012BX](https://github.com/themactep/thingino-firmware/releases/latest/download/thingino-sonoff_s2_t23n_sc2336_atbm6012bx.bin)
