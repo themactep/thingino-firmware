@@ -1,0 +1,105 @@
+#!/bin/sh
+# shellcheck disable=SC1091,SC2046,SC3043
+# RTSP playlist (M3U) for IPTV players (TiviMate, OTT Navigator, VLC, ...).
+#
+#   http://<camera>/x/playlist.m3u                   (webui session or trusted IP)
+#   http://<camera>/x/playlist.m3u?token=<api-key>   (no-cookie clients)
+#
+# The API key is the one generated in the web UI (same key the ONVIF-style
+# ?token= URLs use). Entries always reflect the live /etc/raptor.conf:
+# credentials, endpoint aliases, port, TLS. Fetch the playlist once and the
+# stream URLs keep working across config changes -- nothing to go stale.
+
+. /var/www/x/auth.sh
+require_auth
+
+CONF=/etc/raptor.conf
+
+if ! command -v jct >/dev/null 2>&1 || [ ! -f "$CONF" ]; then
+	printf 'Status: 503 Service Unavailable\r\n\r\n'
+	exit 0
+fi
+
+get() {
+	jct "$CONF" get "$1" 2>/dev/null
+}
+
+# Percent-encode a string for the rtsp://user:pass@host/ userinfo part.
+urlenc() {
+	local out="" b c
+	for b in $(printf '%s' "$1" | hexdump -e '1/1 "%02x\n"'); do
+		c=$(printf '%b' "\\x$b" 2>/dev/null)
+		case "$c" in
+			[A-Za-z0-9._~-]) out="$out$c" ;;
+			*) out="$out%$b" ;;
+		esac
+	done
+	printf '%s' "$out"
+}
+
+if [ "$(get rtsp.enabled)" = "false" ]; then
+	printf 'Status: 503 Service Unavailable\r\n\r\n'
+	exit 0
+fi
+
+port=$(get rtsp.port)
+[ -n "$port" ] || port=554
+scheme="rtsp"
+if [ "$(get rtsp.tls)" = "true" ]; then
+	scheme="rtsps"
+	[ -n "$port" ] || port=322
+fi
+
+user=$(get rtsp.username)
+pass=$(get rtsp.password)
+auth=""
+[ -n "$user" ] && auth="$(urlenc "$user")"
+[ -n "$user" ] && [ -n "$pass" ] && auth="$auth:$(urlenc "$pass")"
+[ -n "$auth" ] && auth="$auth@"
+
+host="${HTTP_HOST:-$(hostname -i 2>/dev/null)}"
+host="${host%:*}" # drop the web UI port from the Host header
+
+name=$(hostname 2>/dev/null)
+[ -n "$name" ] || name="thingino"
+
+out="#EXTM3U"
+
+# add <endpoint-path> <entry-title>
+add() {
+	out="$out
+#EXTINF:-1,$2
+$scheme://${auth}${host}:${port}/$1"
+}
+
+for n in 0 1; do
+	[ "$(get "stream$n.enabled")" = "false" ] && continue
+	[ "$(get "stream$n.codec")" = "2" ] && continue # JPEG: covered by the rtsp jpeg= entries below
+	case $n in
+		0) key="rtsp.endpoint_main" default="stream0" label="Main" ;;
+		1) key="rtsp.endpoint_sub" default="stream1" label="Sub" ;;
+	esac
+	path=$(get "$key")
+	[ -n "$path" ] || path=$default
+	dim=""
+	w=$(get "stream$n.width")
+	h=$(get "stream$n.height")
+	[ -n "$w" ] && [ -n "$h" ] && dim=" ($w x $h)"
+	add "$path" "$name - $label$dim"
+done
+
+if [ "$(get rtsp.jpeg)" = "true" ]; then
+	path=$(get rtsp.endpoint_jpeg)
+	[ -n "$path" ] || path="jpeg"
+	add "$path" "$name - MJPEG"
+	path=$(get rtsp.endpoint_jpeg_sub)
+	[ -n "$path" ] || path="jpeg_sub"
+	add "$path" "$name - MJPEG Sub"
+fi
+
+printf 'Content-Type: application/vnd.apple.mpegurl\r\n'
+printf 'Content-Disposition: inline; filename=playlist.m3u\r\n'
+printf 'Cache-Control: no-store\r\n'
+printf 'Connection: close\r\n'
+printf '\r\n'
+printf '%s\n' "$out"
