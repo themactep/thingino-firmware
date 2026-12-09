@@ -82,10 +82,10 @@ remote_uptime_seconds() {
 }
 
 select_remote_fw_path() {
-	# Early canary: a real write to the card (not touch). A card that already
-	# went read-only is caught by test -w; this only trips a failing one early.
+	# Early canary: real write + fsync to the card. A read-only or failing
+	# card fails here and staging falls back to /tmp.
 	local p=/mnt/mmcblk0p1/.fw_ota_probe
-	if [ "${FORCE_TMP_STAGING:-0}" != 1 ] && remote_run "mountpoint -q /mnt/mmcblk0p1 && rm -f $p && dd if=/dev/zero of=$p bs=512 count=1 conv=fsync 2>/dev/null && rm -f $p" >/dev/null 2>&1; then
+	if [ "${FORCE_TMP_STAGING:-0}" != 1 ] && remote_run "mountpoint -q /mnt/mmcblk0p1 && rm -f /mnt/mmcblk0p1/fw.bin $p && dd if=/dev/zero of=$p bs=512 count=1 conv=fsync 2>/dev/null && rm -f $p" >/dev/null 2>&1; then
 		REMOTE_FW_FILE="/mnt/mmcblk0p1/fw.bin"
 		echo "Using SD card staging area at /mnt/mmcblk0p1."
 	else
