@@ -193,6 +193,22 @@
     '            <p class="row"><span class="col-4"></span>' +
     '              <small class="col text-secondary">1-10. Holding the joystick, speed grows from 1 next to the centre to this at the rim; steps use it as is.</small>' +
     "            </p>" +
+    '            <div class="row">' +
+    '              <span class="col-4">Direction</span>' +
+    '              <div class="col">' +
+    '                <p class="boolean form-switch mb-1">' +
+    '                  <input type="checkbox" id="ptz-reverse-pan" role="switch" class="form-check-input">' +
+    '                  <label for="ptz-reverse-pan" class="form-check-label">Reverse pan (left/right)</label>' +
+    "                </p>" +
+    '                <p class="boolean form-switch mb-1">' +
+    '                  <input type="checkbox" id="ptz-reverse-tilt" role="switch" class="form-check-input">' +
+    '                  <label for="ptz-reverse-tilt" class="form-check-label">Reverse tilt (up/down)</label>' +
+    "                </p>" +
+    "              </div>" +
+    "            </div>" +
+    '            <p class="row"><span class="col-4"></span>' +
+    '              <small class="col text-secondary">For a camera mounted upside down: both on, and H-Flip and V-Flip on the Image Quality page. Applies to the preview, ONVIF and lensctl alike, at once.</small>' +
+    "            </p>" +
     '            <p class="row mb-0">' +
     '              <span class="col-4">Zoom</span>' +
     '              <span class="col text-secondary" id="ptz-zoom-status">-</span>' +
@@ -304,6 +320,8 @@
     settings = status;
     $("#ptz-preview-control-mode").value = status.preview_control_mode;
     $("#ptz-speed").value = status.speed;
+    $("#ptz-reverse-pan").checked = !!status.reverse_pan;
+    $("#ptz-reverse-tilt").checked = !!status.reverse_tilt;
     $("#ptz-zoom-status").textContent =
       status.zoom >= 0
         ? `${Math.round((status.zoom / 65535) * 100)}% toward tele`
@@ -321,7 +339,13 @@
     const btn = $("#ptz-save");
     btn.disabled = true;
     try {
-      const status = await call({ a: "settings", mode, speed });
+      const status = await call({
+        a: "settings",
+        mode,
+        speed,
+        reverse_pan: $("#ptz-reverse-pan").checked ? 1 : 0,
+        reverse_tilt: $("#ptz-reverse-tilt").checked ? 1 : 0,
+      });
       const reload = status.preview_control_mode !== settings.preview_control_mode;
       settings = status;
       if (typeof showAlert === "function")
