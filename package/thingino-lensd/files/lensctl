@@ -181,6 +181,9 @@ reads it once and does the arithmetic below itself. It sets:
                   zoom by HEAD_ZOOM_UPS). With it lensd holds a recall only
                   for the way back from where it sent the head, when it
                   knows that (never under min_ms); HEAD_PRESET_MS otherwise.
+  HEAD_QUERY      0: no position query (FF 01 9A): a head that never answers
+                  it and, after it, ignores move frames for seconds (the
+                  N803's). Default: lensd asks after each stop.
   HEAD_ZOOM_FOV   "<zoom>:<h> ...", the horizontal FOV at zoom positions
                   (0-65535, rising); a relative move is scaled by it.
                   Empty: the wide-end FOV at every zoom.
