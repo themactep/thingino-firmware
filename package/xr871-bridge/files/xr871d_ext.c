@@ -930,7 +930,10 @@ static int ext_command(char *c)
  *   0xdd param 4: forward the whole kernel log from boot, then all new lines
  *   0xdd param 5: abort the running command
  *   0xdd param 6: recover: reset the overlay (firstboot -e -f: data and
- *                 config backup erased, U-Boot env kept) and reboot
+ *                 config backup erased, U-Boot env kept) and reboot;
+ *                 only with the payload "wipe", else ignored. The XR871
+ *                 sends it from its service console only (physical access
+ *                 to the debug pads), never from a network request.
  *   0xde param: bits 0-13 sequence, 0x4000 = kernel log line,
  *               0x8000 = last chunk of a command (payload "exit N")
  */
@@ -1071,11 +1074,23 @@ static int dbg_enabled(void)
  * Fixed action, no shell: the camera comes back with defaults (setup portal).
  * Detached from the channel: the erase takes longer than its 30 s limit.
  */
-static void dbg_recover(void)
+static pid_t rec_pid = -1;
+
+static void dbg_recover(const uint8_t *p, uint16_t plen)
 {
 	static const char started[] = "exit 0 (recover started, the T30 reboots)";
 	pid_t pid;
 
+	/* the erase is irreversible: one corrupt packet must not trigger it */
+	if (plen != 4 || memcmp(p, "wipe", 4)) {
+		logk("debug channel: recover ignored (no wipe confirmation)");
+		return;
+	}
+	if (rec_pid > 0 && waitpid(rec_pid, NULL, WNOHANG) == 0) {
+		logk("debug channel: recover already running");
+		return;
+	}
+	rec_pid = -1;
 	if (dbg_pid > 0)
 		dbg_finish(1);
 	logk("debug channel: recover requested, resetting the overlay");
@@ -1093,10 +1108,12 @@ static void dbg_recover(void)
 		execl("/bin/sh", "sh", "-c", "firstboot -e -f", (char *)NULL);
 		_exit(127);
 	}
-	if (pid < 0)
+	if (pid < 0) {
 		dbg_send(0x8000, "exit fork", 9);
-	else
-		dbg_send(0x8000, started, sizeof(started) - 1);
+		return;
+	}
+	rec_pid = pid;
+	dbg_send(0x8000, started, sizeof(started) - 1);
 }
 
 static void dbg_request(uint16_t param, const uint8_t *p, uint16_t plen)
@@ -1113,7 +1130,7 @@ static void dbg_request(uint16_t param, const uint8_t *p, uint16_t plen)
 	case 1: dbg_exec((const char *)p, plen); break;
 	case 2: case 3: case 4: dbg_kmsg(param); break;
 	case 5: if (dbg_pid > 0) dbg_finish(1); break;
-	case 6: dbg_recover(); break;
+	case 6: dbg_recover(p, plen); break;
 	}
 }
 
