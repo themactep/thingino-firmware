@@ -95,6 +95,29 @@ instead. On first boot it is folded under `root/` exactly once, marked with
 upper of `/root` or `/work`, so it is shuffled inside the container rather than
 consumed as it.
 
+### raptor.conf
+
+`/etc/raptor.conf` has no such split. Once raptor or the web UI saves it, the
+whole file lives on the overlay and hides `/rom/etc/raptor.conf`, and
+`cfg-backup` restores the saved file whole.
+
+At every boot, before raptor starts, `S00cfg-sync` adds to the saved file
+each `key = value` line the image's copy has and the saved one lacks, at the
+end of its section, and each missing section at the end of the file:
+
+- A saved value is never changed and nothing is removed.
+- Only live lines of the image's copy count; its commented-out defaults are
+  not added.
+- A live line deleted or commented out by hand in the saved file comes back
+  at the next boot. To change such a key, give it another value.
+- Nothing is written unless something is missing. Each addition is logged
+  to `/tmp/cfg-sync.log`.
+- `/etc/init.d/S00cfg-sync check` prints what the next boot would add and
+  writes nothing.
+- After a restore by `S37cfg-autorestore`, which reboots, the keys arrive on
+  the boot that follows.
+- On a root with no `/rom` (MMC) it does nothing.
+
 ### Size limits
 
 Our overlay partition is not large but should be enough for basic changes to the camera configuration.
