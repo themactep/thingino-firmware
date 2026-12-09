@@ -24,6 +24,7 @@
 <p class="text-center">Saving...</p>
 </div>
 <div id="error-message" class="alert alert-danger hidden"></div>
+<div id="wlan-failed" class="alert alert-warning hidden">The camera could not join <strong id="wlan-failed-ssid"></strong> and returned to this portal. Please check the network name and password.</div>
 <div id="success-wlan" class="hidden">
 <div class="alert alert-success text-center">
 <h3>Configuration Completed</h3>
@@ -185,6 +186,11 @@ async function loadSystemInfo() {
     document.getElementById('build-info').innerHTML = `Built for ${data.image_id || 'Unknown'}<br>${data.build_id || ''}`;
     if (data.wlan_mac) {
       document.getElementById('wlan-mac').textContent = data.wlan_mac;
+    }
+    if (data.wlan_failed) {
+      document.getElementById('wlan-failed-ssid').textContent = data.wlan_failed;
+      document.getElementById('wlan_ssid').value = data.wlan_failed;
+      showElement('wlan-failed');
     }
   } catch (e) {
     showError('Failed to load system information');

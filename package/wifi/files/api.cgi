@@ -55,6 +55,8 @@ get_info() {
 	image_id=$(awk -F= '/IMAGE_ID/{print $2}' $OS_RELEASE_FILE)
 	build_id=$(awk -F= '/BUILD_ID/{print $2}' $OS_RELEASE_FILE | tr -d '"')
 	wlan_mac=$(ip link show wlan0 2>/dev/null | awk '/ether/ {print $2}')
+	# Network that could not be joined before the camera came back here
+	wlan_failed=$(sed -n 's/^ssid=//p' /etc/wpa_supplicant.failed 2>/dev/null | head -n 1)
 
 	cat <<-EOF
 		{
@@ -62,6 +64,7 @@ get_info() {
 			"image_id": "$(json_encode "$image_id")",
 			"build_id": "$(json_encode "$build_id")",
 			"wlan_mac": "$(json_encode "$wlan_mac")",
+			"wlan_failed": "$(json_encode "$wlan_failed")",
 			"features": ["wlan_psk", "rootpass_hash"]
 		}
 	EOF

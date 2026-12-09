@@ -31,6 +31,17 @@ WLAN_MODULE_NAME="@WLAN_MODULE_NAME@"
 CONFIG="/etc/$DAEMON_SHORT.conf"
 PORTAL_CONF="/run/$DAEMON_SHORT.portal.conf"
 
+# Set by `wlan configure` for a client network the camera has not joined yet.
+UNVERIFIED_FLAG="/etc/$DAEMON_SHORT.unverified"
+# Written when an unverified network could not be joined; the portal reads
+# it to tell the user, and it keeps uenv.txt from re-applying the same
+# failing credentials on every boot.
+FAILED_FLAG="/etc/$DAEMON_SHORT.failed"
+CARD_CREDS_SUM="/run/$DAEMON_SHORT.card"
+VERIFY_PIDFILE="/run/$DAEMON_SHORT.verify.pid"
+# Seconds an unverified network gets to associate before the portal returns.
+VERIFY_TIMEOUT=180
+
 PORTAL_MODE_FLAG="/run/portal_mode"
 PORTAL_PENDING_FLAG="/run/portal_pending"
 WLAN_WAIT_FLAG="/run/wlan_wait"
@@ -84,7 +95,7 @@ determine_mode() {
 
 credentials_from_card() {
 	# shellcheck disable=SC3043 # busybox ash supports local
-	local envfile ssid password bom src
+	local envfile ssid password bom src sum
 
 	envfile="/mnt/mmcblk0p1/uenv.txt"
 	[ -f "$envfile" ] || return 0
@@ -113,8 +124,85 @@ credentials_from_card() {
 	# Values may carry a trailing carriage return from Windows line endings
 	ssid=$($src | grep '^wlan_ssid=' | cut -d= -f2- | tr -d '\r')
 	password=$($src | grep '^wlan_pass=' | cut -d= -f2- | tr -d '\r')
+
+	# Credentials that already failed to join would otherwise be written
+	# again on every boot and send the camera round in a reboot loop.
+	sum=$(printf '%s\n%s' "$ssid" "$password" | md5sum | cut -d' ' -f1)
+	if [ -f "$FAILED_FLAG" ] && grep -qx "card=$sum" "$FAILED_FLAG"; then
+		logger -t wlan "SD provisioning skipped: these credentials from $envfile could not join the network before"
+		return 0
+	fi
+	echo "$sum" >"$CARD_CREDS_SUM"
+
 	wlan configure "$ssid" "$password" ||
 		logger -t wlan "SD provisioning failed: wlan configure rejected the credentials from $envfile"
+}
+
+# A network set with `wlan configure` that the camera never joined (wrong
+# password, typo in the name, out of range) would leave it unreachable with
+# no portal. Give it VERIFY_TIMEOUT seconds; on success end the probation,
+# otherwise drop the config and reboot into the portal. A network that has
+# associated once is never removed here, so a later router outage is harmless.
+verify_new_network() {
+	# shellcheck disable=SC3043 # busybox ash supports local
+	local limit waited
+	limit=$1
+	waited=0
+	while [ "$waited" -lt "$limit" ]; do
+		[ -f "$UNVERIFIED_FLAG" ] || return 0
+		if [ "$(wpa_cli -i "$IFACE" status 2>/dev/null | sed -n 's/^wpa_state=//p')" = "COMPLETED" ]; then
+			echo "Joined the new network, keeping it"
+			rm -f "$UNVERIFIED_FLAG" "$FAILED_FLAG"
+			return 0
+		fi
+		sleep 5
+		waited=$((waited + 5))
+	done
+	[ -f "$UNVERIFIED_FLAG" ] || return 0
+	give_up_new_network "within ${limit}s"
+}
+
+give_up_new_network() {
+	# shellcheck disable=SC3043 # busybox ash supports local
+	local ssid
+	ssid=$(sed -n 's/^[[:space:]]*ssid="\(.*\)"$/\1/p' "$CONFIG" | head -n 1)
+	logger -t wlan "Could not join $ssid $1, returning to the portal"
+	{
+		echo "ssid=$ssid"
+		[ -f "$CARD_CREDS_SUM" ] && echo "card=$(cat "$CARD_CREDS_SUM")"
+	} >"$FAILED_FLAG"
+	rm -f /overlay/etc/wpa_supplicant.conf "$UNVERIFIED_FLAG"
+	play /usr/share/sounds/wificonnectionfailed.@SOUND_EXT@ 2>/dev/null
+	reboot
+}
+
+start_verify() {
+	# shellcheck disable=SC3043 # busybox ash supports local
+	local boots limit
+	[ -f "$UNVERIFIED_FLAG" ] || return 0
+	# One watcher at a time: start can run again from mdev or ifplugd
+	if [ -f "$VERIFY_PIDFILE" ] && kill -0 "$(cat "$VERIFY_PIDFILE")" 2>/dev/null; then
+		return 0
+	fi
+	# Something else may reboot the camera before the timeout runs out
+	# (netwatch, a crash, a power cut). Count the boots on probation and
+	# shorten the wait from the fourth on, so that cannot become an endless
+	# reboot loop. A deliberate stop (wired uplink) still ends the watcher.
+	boots=$(($(cat "$UNVERIFIED_FLAG" 2>/dev/null || echo 0) + 1))
+	echo "$boots" >"$UNVERIFIED_FLAG"
+	limit=$VERIFY_TIMEOUT
+	[ "$boots" -gt 3 ] && limit=30
+	echo "New network, the portal returns if it is not joined within ${limit}s"
+	verify_new_network "$limit" &
+	echo $! >"$VERIFY_PIDFILE"
+}
+
+# The wired uplink check stops the client on purpose; the probation then
+# waits for the next start instead of reading that as a failed join.
+stop_verify() {
+	[ -f "$VERIFY_PIDFILE" ] || return 0
+	kill "$(cat "$VERIFY_PIDFILE")" 2>/dev/null
+	rm -f "$VERIFY_PIDFILE"
 }
 
 timeout() {
@@ -415,9 +503,11 @@ start_client() {
 	echo "Start wpa_supplicant"
 	# shellcheck disable=SC2086 # DAEMON_ARGS holds flags that must word-split
 	start-stop-daemon -S -x $DAEMON_FULL -- $DAEMON_ARGS -c "$CONFIG" 2>&1
+	start_verify
 }
 
 stop_client() {
+	stop_verify
 	echo "Stop wpa_supplicant"
 	start-stop-daemon -K -q -x $DAEMON_FULL
 	if [ -f /var/run/udhcpc.${IFACE}.pid ]; then
