@@ -16,6 +16,15 @@ make GROUP=testing CAMERA=qemu_t31x_eth fast  # build a test profile
 scripts/qemu-test/run.sh qemu_t31x_eth        # run its suite
 ```
 
+Build the portal profile with `PRISTINE=1` on a workstation that has a
+user config layer: an overlay that ships a preconfigured WiFi network
+otherwise puts `S38` in client mode and the portal never comes up.
+
+```sh
+make PRISTINE=1 GROUP=testing CAMERA=qemu_t31x fast
+scripts/qemu-test/run.sh qemu_t31x
+```
+
 `run.sh` hands the profile to the driver, which reads what the profile
 is from its `qemu-test.json`, finds the newest matching image under
 `output/`, picks up the QEMU built alongside it, and re-execs itself

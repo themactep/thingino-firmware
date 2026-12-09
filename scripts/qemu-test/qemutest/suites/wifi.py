@@ -12,7 +12,7 @@ def test_wifi_portal(ctx):
     # The portal is deferred behind the wired-uplink probe and its radio
     # prescan, so it can trail login by tens of seconds. Wait for the AP.
     out = guest.run_until("wpa_cli -i wlan0 status 2>/dev/null",
-                          lambda o: "mode=AP" in o, 120, 3)
+                          lambda o: "mode=AP" in o, 180, 2)
     res.check("wifi_ap_mode", "mode=AP" in out)
     res.check("wifi_ssid_set", "ssid=THINGINO-" in out)
 
@@ -255,3 +255,36 @@ def test_host_portal_access(ctx):
               "" if status == 200 else err)
     res.check("host_portal_content",
               "Thingino" in body or "<!DOCTYPE" in body)
+
+
+def test_wifi_late_attach(ctx):
+    """A netdev created after S38 must be brought up by the wlan0 event.
+
+    This is the hardware failure the AIC8800 hits: S38 runs before the
+    radio finishes booting, finds no wlan0 and records that fact. Here the
+    radio is removed and re-added to recreate that timeline; the mdev
+    handler has to set the MAC and restart the supplicant/portal itself.
+    """
+    guest, res = ctx.guest, ctx.res
+
+    guest.run("/etc/init.d/S38wpa_supplicant stop", timeout=30)
+    guest.run("modprobe -r mac80211_hwsim", timeout=30)
+    rc, out = guest.run("ls /sys/class/net")
+    res.check("late_wlan0_removed", "wlan0" not in out,
+              out.replace("\n", " ").strip()[:90])
+    guest.run("touch /run/wlan_wait")
+
+    guest.run("modprobe mac80211_hwsim", timeout=30)
+    out = guest.run_until("wpa_cli -i wlan0 status 2>/dev/null",
+                          lambda o: "mode=AP" in o, 180, 2)
+    res.check("late_attach_ap", "mode=AP" in out)
+
+    rc, out = guest.run("ip addr show wlan0")
+    res.check("late_attach_ip", "172.16.0.1" in out)
+
+    rc, out = guest.run("[ -f /run/portal_mode ] && echo OK")
+    res.check("late_attach_portal_flag", "OK" in out)
+
+    rc, out = guest.run("[ ! -f /run/wlan_wait ] && echo OK")
+    res.check("late_attach_flag_consumed", "OK" in out,
+              "mdev handler did not consume /run/wlan_wait")
