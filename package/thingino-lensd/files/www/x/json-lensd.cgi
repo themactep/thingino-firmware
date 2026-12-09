@@ -58,8 +58,12 @@ setting() {
 	echo "${v:-$2}"
 }
 
-speed=$(setting speed 10)
-mode=$(setting preview_control_mode continuous)
+speed=
+mode=
+load_settings() {
+	speed=$(setting speed 10)
+	mode=$(setting preview_control_mode continuous)
+}
 
 emit_status() {
 	local st moving motion zoom zoom_step
@@ -68,7 +72,10 @@ emit_status() {
 	motion=$(echo "$st" | sed -n 's/^motion=//p')
 	zoom=$(echo "$st" | sed -n 's/^zoom=//p')
 	zoom_step=$(echo "$st" | sed -n 's/^zoom_step=//p')
-	json_ok "{\"moving\":${moving:-0},\"motion\":\"${motion:-none}\",\"zoom\":${zoom:--1},\"zoom_step\":${zoom_step:--1},\"speed\":$speed,\"preview_control_mode\":\"$mode\"}"
+	if [ -n "$speed" ]; then
+		json_ok "{\"moving\":${moving:-0},\"motion\":\"${motion:-none}\",\"zoom\":${zoom:--1},\"zoom_step\":${zoom_step:--1},\"speed\":$speed,\"preview_control_mode\":\"$mode\"}"
+	fi
+	json_ok "{\"moving\":${moving:-0},\"motion\":\"${motion:-none}\",\"zoom\":${zoom:--1},\"zoom_step\":${zoom_step:--1}}"
 }
 
 emit_presets() {
@@ -108,7 +115,10 @@ case "$a" in
 			*) json_error "bad-direction" ;;
 		esac
 		s=$(param s)
-		[ -n "$s" ] || s=$speed
+		[ -n "$s" ] || {
+			load_settings
+			s=$speed
+		}
 		number "$s" && [ "$s" -ge 1 ] && [ "$s" -le 10 ] || json_error "bad-speed"
 		$LENSCTL "$d" "$s" ${ms:+ms=$ms} >/dev/null || json_error "lensd-not-running"
 		emit_status
@@ -126,6 +136,7 @@ case "$a" in
 		emit_status
 		;;
 	status)
+		load_settings
 		emit_status
 		;;
 	presets)
@@ -170,6 +181,7 @@ case "$a" in
 		emit_status
 		;;
 	settings)
+		load_settings
 		new_mode=$(param mode)
 		new_speed=$(param speed)
 		case "$new_mode" in

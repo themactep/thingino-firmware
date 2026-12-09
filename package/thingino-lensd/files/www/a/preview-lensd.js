@@ -2,7 +2,7 @@
   "use strict";
 
   const ENDPOINT = "/x/json-lensd.cgi";
-  const HOLD_MS = 700;
+  const HOLD_MS = 1500;
   const REPEAT_MS = 300;
   const STEP_MS = 250;
   const BIG_STEP_MS = 1000;
@@ -76,31 +76,55 @@
     return { a: "move", d, s };
   }
 
+  let holding = false;
   let holdTimer = null;
   let holdParams = null;
+  let holdSeq = 0;
+  let inflight = null;
 
   function holdMove() {
-    send({ ...holdParams, ms: HOLD_MS });
+    const req = send({ ...holdParams, ms: HOLD_MS });
+    inflight = req;
+    req.finally(() => {
+      if (inflight === req) inflight = null;
+    });
+    return req;
+  }
+
+  // The next repeat waits for this one's answer, then for the rest of
+  // REPEAT_MS since it went out.
+  function holdLoop(seq) {
+    if (!holding || seq !== holdSeq) return;
+    const sent = Date.now();
+    holdMove().finally(() => {
+      if (!holding || seq !== holdSeq) return;
+      holdTimer = setTimeout(() => holdLoop(seq), Math.max(0, REPEAT_MS - (Date.now() - sent)));
+    });
   }
 
   function startHold(params) {
     stopHold(false);
     holdParams = params;
-    holdMove();
-    holdTimer = setInterval(holdMove, REPEAT_MS);
+    holding = true;
+    holdLoop(++holdSeq);
   }
 
   function steerHold(params) {
-    if (!holdTimer || (params.d === holdParams.d && params.s === holdParams.s)) return;
+    if (!holding || (params.d === holdParams.d && params.s === holdParams.s)) return;
     holdParams = params;
     holdMove();
   }
 
   function stopHold(sendStop = true) {
-    if (!holdTimer) return;
-    clearInterval(holdTimer);
+    if (!holding) return;
+    holding = false;
+    holdSeq++;
+    clearTimeout(holdTimer);
     holdTimer = null;
-    if (sendStop) send({ a: "stop" });
+    if (!sendStop) return;
+    send({ a: "stop" });
+    // a move still on its way could land after the stop and restart it
+    if (inflight) inflight.finally(() => send({ a: "stop" }));
   }
 
   // The joystick captures the pointer, so only a release ends its move.
