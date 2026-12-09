@@ -4,6 +4,9 @@
 AGENT_CONFIG="${AGENT_CONFIG:-/etc/raptor.conf}"
 THINGINO_AGENT_SEND2_CONFIG="${THINGINO_AGENT_SEND2_CONFIG:-/etc/send2.json}"
 AGENT_PRIVACY_STATE="${AGENT_PRIVACY_STATE:-/run/agent/raptor-privacy}"
+AGENT_CMDLINE="${AGENT_CMDLINE:-/proc/cmdline}"
+AGENT_RMEM_INFO="${AGENT_RMEM_INFO:-/tmp/alloc_manager_info}"
+AGENT_MMA_DIR="${AGENT_MMA_DIR:-/proc/mi_modules/mi_sys_mma}"
 
 # Per-invocation temp files are keyed by AGENT_TMP_ID (see agent_cache_refresh).
 AGENT_TMP_ID=$$
@@ -1537,6 +1540,110 @@ agent_print_runtime_system() {
 	printf '}'
 }
 
+# KiB of <name>=<size>[KMG][@<base>] on the kernel command line
+agent_cmdline_kib() {
+	awk -v k="$1" '{
+		for (i = 1; i <= NF; i++) {
+			if (index($i, k "=") != 1) continue
+			v = substr($i, length(k) + 2)
+			sub(/@.*/, "", v)
+			u = toupper(substr(v, length(v)))
+			n = v + 0
+			if (u == "M") n *= 1024
+			else if (u == "G") n *= 1048576
+			else if (u != "K") n /= 1024
+			if (n > 0) printf "%d", n
+			exit
+		}
+	}' "$AGENT_CMDLINE" 2>/dev/null
+}
+
+# "holders":[...] from name/bytes pairs in h[], largest first
+AGENT_AWK_HOLDERS='
+function holders(h,  k, n, i, j, t, name, size) {
+	n = 0
+	for (k in h) { n++; name[n] = k; size[n] = h[k] }
+	for (i = 2; i <= n; i++)
+		for (j = i; j > 1 && (size[j] > size[j - 1] || (size[j] == size[j - 1] && name[j] < name[j - 1])); j--) {
+			t = size[j]; size[j] = size[j - 1]; size[j - 1] = t
+			t = name[j]; name[j] = name[j - 1]; name[j - 1] = t
+		}
+	printf "\"holders\":["
+	for (i = 1; i <= n; i++) {
+		t = name[i]
+		gsub(/["\\]/, "", t)
+		printf "%s{\"name\":\"%s\",\"kib\":%d}", (i > 1 ? "," : ""), t, size[i] / 1024 + 0.5
+	}
+	printf "]"
+}'
+
+# SigmaStar: the MI heap, and its users by module from mem_stat
+agent_mma_json() {
+	_mma_stat="$AGENT_MMA_DIR/mem_stat"
+	[ -r "$_mma_stat" ] || _mma_stat=
+	awk "$AGENT_AWK_HOLDERS"'
+	function hex(s,  i, c, n) {
+		n = 0
+		s = tolower(s)
+		for (i = 1; i <= length(s); i++) {
+			c = index("0123456789abcdef", substr(s, i, 1))
+			if (!c) break
+			n = n * 16 + c - 1
+		}
+		return n
+	}
+	FILENAME ~ /mma_heap_name0$/ && $1 == "mma_heap_name0" && NF == 4 && !seen { len = hex($3); avail = hex($4); seen = 1; next }
+	FILENAME ~ /mem_stat$/ && NF == 1 && $1 ~ /^mi_/ { mod = $1; next }
+	FILENAME ~ /mem_stat$/ && NF == 2 && $1 == "TotalSize" && mod != "" { h[mod] += hex($2); mod = ""; next }
+	END {
+		t = int(len / 1024)
+		u = int((len - avail) / 1024 + 0.5)
+		printf "\"total_kib\":%d,\"used_kib\":%d,\"free_kib\":%d,", t, u, t - u
+		holders(h)
+	}' "$AGENT_MMA_DIR/mma_heap_name0" $_mma_stat 2>/dev/null
+}
+
+# Ingenic: the blocks libimp reports holding, against rmem's size
+agent_rmem_json() {
+	awk -v total="$1" "$AGENT_AWK_HOLDERS"'
+	/^info->owner[ \t]*=/ { w = $0; sub(/^[^=]*=[ \t]*/, "", w); sub(/[ \t\r]+$/, "", w); next }
+	/^info->length[ \t]*=/ {
+		v = $0
+		sub(/^[^=]*=[ \t]*/, "", v)
+		if (v + 0 > 0) { h[w == "" ? "-" : w] += v + 0; used += v + 0 }
+		w = ""
+	}
+	END {
+		u = int(used / 1024 + 0.5)
+		f = total - u
+		printf "\"used_kib\":%d,\"free_kib\":%d,", u, (f > 0 ? f : 0)
+		holders(h)
+	}' "$AGENT_RMEM_INFO" 2>/dev/null
+}
+
+agent_print_video_memory() {
+	_vm_nna=$(agent_cmdline_kib nmem)
+	_vm_rmem=$(agent_cmdline_kib rmem)
+	if [ -r "$AGENT_MMA_DIR/mma_heap_name0" ]; then
+		printf '{"pool":"mma",'
+		agent_mma_json
+		printf ',"updated":null'
+	elif [ -n "$_vm_rmem" ] && [ -r "$AGENT_RMEM_INFO" ]; then
+		printf '{"pool":"rmem","total_kib":%s,' "$_vm_rmem"
+		agent_rmem_json "$_vm_rmem"
+		printf ',"updated":%s' "$(agent_json_value_or "$(date -r "$AGENT_RMEM_INFO" +%s 2>/dev/null)" null)"
+	elif [ -n "$_vm_rmem" ]; then
+		printf '{"pool":"rmem","total_kib":%s,"used_kib":null,"free_kib":null,"holders":[],"updated":null' "$_vm_rmem"
+	else
+		printf '{"pool":null,"total_kib":null,"used_kib":null,"free_kib":null,"holders":[],"updated":null'
+	fi
+	if [ -n "$_vm_nna" ]; then
+		printf ',"nna":{"total_kib":%s}}' "$_vm_nna"
+	else
+		printf ',"nna":null}'
+	fi
+}
+
 agent_print_runtime_network() {
 	ip_addr=$(agent_network_ip)
 	printf '{'
@@ -1856,6 +1963,10 @@ agent_get_runtime_live() {
 			;;
 		system)
 			agent_print_runtime_system
+			printf '\n'
+			;;
+		video-memory)
+			agent_print_video_memory
 			printf '\n'
 			;;
 		network)
