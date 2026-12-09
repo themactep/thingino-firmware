@@ -7,6 +7,7 @@ LENSD_MODE=off
 LENSD_ARGS=""
 # shellcheck disable=SC1091 # written at build
 [ -r /etc/default/lensd ] && . /etc/default/lensd
+HEADS=/usr/share/lensd/heads
 ONVIF_CONFIG=/etc/onvif.json
 ONVIF_PTZ=/usr/share/lensd/onvif-ptz.json
 
@@ -53,6 +54,9 @@ start() {
 		return 0
 	fi
 	mode_args
+	if [ -n "$LENSD_HEAD" ] && [ -r "$HEADS/$LENSD_HEAD.conf" ]; then
+		MODE_ARGS="$MODE_ARGS -H $HEADS/$LENSD_HEAD.conf"
+	fi
 	echo "Starting $NAME ($LENSD_MODE $MODE_ARGS)..."
 	# shellcheck disable=SC2086 # argument lists
 	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- $MODE_ARGS $LENSD_ARGS
