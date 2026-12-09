@@ -246,8 +246,13 @@ static void pelco(int fd, unsigned char c1, unsigned char c2, unsigned char d1, 
 static const unsigned char query9a[7] = {0xff, 0x01, 0x9a, 0x00, 0x00, 0x00, 0x9b};
 static long query_sent;		/* when the last position query went out */
 
+/* HEAD_QUERY=0: a head that never answers the position query gets none */
+static int no_query;
+
 static void send_query(int fd)
 {
+	if (no_query)
+		return;
 	tx_log(query9a, sizeof(query9a));
 	put(fd, query9a, sizeof(query9a));
 	query_sent = now_ms();
@@ -1446,10 +1451,10 @@ static int head_load(const char *path)
 		"HEAD_FOV", "HEAD_PAN_DPS", "HEAD_TILT_DPS", "HEAD_PAN_DEAD_MS", "HEAD_PAN_RAMP_MS",
 		"HEAD_TILT_DEAD_MS", "HEAD_TILT_RAMP_MS", "HEAD_SETTLE_MS", "HEAD_PRESET_MS", "HEAD_RECALL",
 		"HEAD_ZOOM_FOV", "HEAD_ZOOM_UPS", "HEAD_ZOOM_DEAD_MS", "HEAD_ZOOM_TICK_MS", "HEAD_ZOOM_TOL",
-		"HEAD_ZOOM_MAX_MS", "HEAD_ZOOM_STEP",
+		"HEAD_ZOOM_MAX_MS", "HEAD_ZOOM_STEP", "HEAD_QUERY",
 	};
 	enum { FOV, PDPS, TDPS, PDEAD, PRAMP, TDEAD, TRAMP, SETTLE, PRESET, RECALL, ZFOV, ZUPS, ZDEAD, ZTICK,
-	       ZTOL, ZMAX, ZSTEP, NKEYS };
+	       ZTOL, ZMAX, ZSTEP, QUERY, NKEYS };
 	char val[NKEYS][256], line[512], ups[256], w[5][32];
 	double fov[2];
 	unsigned int i;
@@ -1477,6 +1482,7 @@ static int head_load(const char *path)
 	}
 	fclose(f);
 	head.loaded = 1;
+	no_query = !strcmp(val[QUERY], "0");
 
 	/* the pan/tilt model, as lensctl's check had it: dead and ramp lists
 	 * are ten whole numbers when given, all 0 when not */
