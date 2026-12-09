@@ -21,11 +21,15 @@ DAEMON=/usr/sbin/lensd
 NAMES=/etc/lensd/presets
 HOME_SET=/etc/lensd/home
 HEADS=/usr/share/lensd/heads
-SLOTS=31
-HOME_PRESET=32
 LENSD_HEAD=
 # shellcheck disable=SC1091 # written at build
 [ -r /etc/default/lensd ] && . /etc/default/lensd
+HEAD_PRESETS=
+# shellcheck disable=SC1090 # the head named at build
+[ -n "$LENSD_HEAD" ] && [ -r "$HEADS/$LENSD_HEAD.conf" ] && . "$HEADS/$LENSD_HEAD.conf"
+case "$HEAD_PRESETS" in '' | *[!0-9]*) HEAD_PRESETS=32 ;; esac
+SLOTS=$((HEAD_PRESETS - 1))
+HOME_PRESET=$HEAD_PRESETS
 
 running() {
 	local pid
@@ -152,11 +156,14 @@ It is also the backend the ONVIF server's ptz section runs
   lensctl preset_set <slot> [name] | preset_goto <slot> | preset_clear <slot>
   lensctl preset_rename <slot> <name>   rename only; the position stays
   lensctl home | home_set
+  lensctl slots        how many preset slots this head has
 
-The board stores positions in presets 1-32 only: a set or call of 33 is
-ignored (bench, 2026-10-26), and some higher numbers are functions (35/36
-scan margins, 38 area scan, 41 cruise, 64, 92/94 human trace, 107, 255).
-So preset slots 0-30 are board presets 1-31 and home is board preset 32.
+The board stores positions in presets 1 to HEAD_PRESETS only (the head
+file; 32 when it does not say): the JL12D2's board ignores a set or call of
+33, and some higher numbers are functions (35/36 scan margins, 38 area scan,
+41 cruise, 64, 92/94 human trace, 107, 255); the N803's keeps 1-16. Preset
+slots are board presets 1 to HEAD_PRESETS-1, and home is board preset
+HEAD_PRESETS.
 The board keeps the positions; the names live in $NAMES. Calling an empty
 board preset does nothing, so `home` refuses (exit 2) until home_set has
 stored one; $HOME_SET records which board preset holds it, and a marker
@@ -181,6 +188,7 @@ reads it once and does the arithmetic below itself. It sets:
                   zoom by HEAD_ZOOM_UPS). With it lensd holds a recall only
                   for the way back from where it sent the head, when it
                   knows that (never under min_ms); HEAD_PRESET_MS otherwise.
+  HEAD_PRESETS    the board presets the head keeps, 1 to this (default 32)
   HEAD_QUERY      0: no position query (FF 01 9A): a head that never answers
                   it and, after it, ignores move frames for seconds (the
                   N803's). Default: lensd asks after each stop.
@@ -331,6 +339,9 @@ case "$1" in
 			exit 2
 		fi
 		send_wait "g$$" preset_goto $HOME_PRESET
+		;;
+	slots)
+		echo "$SLOTS"
 		;;
 	home_set)
 		send preset_set $HOME_PRESET

@@ -9,7 +9,7 @@ LENSCTL=/usr/sbin/lensctl
 FIFO=/run/lensd.cmd
 STATUS=/run/lensd.status
 PIDFILE=/run/lensd.pid
-SLOTS=31
+SLOTS=
 
 json_header() {
 	printf 'Content-Type: application/json\r\n'
@@ -146,10 +146,18 @@ EOF
 	json_ok "{\"presets\":[$out]}"
 }
 
+# the head's preset slots, from lensctl (its head file)
+slots_load() {
+	[ -n "$SLOTS" ] && return
+	SLOTS=$($LENSCTL slots 2>/dev/null)
+	number "$SLOTS" || SLOTS=31
+}
+
 free_slot() {
 	local i=0 used
+	slots_load
 	used=$($LENSCTL presets 2>/dev/null | cut -d, -f1)
-	while [ $i -lt $SLOTS ]; do
+	while [ $i -lt "$SLOTS" ]; do
 		echo "$used" | grep -qx "$i" || {
 			echo $i
 			return 0
@@ -195,7 +203,8 @@ case "$a" in
 		emit_presets
 		;;
 	goto | clear)
-		number "$n" && [ "$n" -lt $SLOTS ] || json_error "bad-preset"
+		slots_load
+		number "$n" && [ "$n" -lt "$SLOTS" ] || json_error "bad-preset"
 		if [ "$a" = goto ]; then
 			$LENSCTL preset_goto "$n" >/dev/null || json_error "lensd-not-running"
 		else
@@ -209,7 +218,8 @@ case "$a" in
 		if [ -z "$n" ] && [ "$a" = save ]; then
 			n=$(free_slot) || json_error "no-free-preset-slot"
 		fi
-		number "$n" && [ "$n" -lt $SLOTS ] || json_error "bad-preset"
+		slots_load
+		number "$n" && [ "$n" -lt "$SLOTS" ] || json_error "bad-preset"
 		if [ "$a" = save ]; then
 			$LENSCTL preset_set "$n" "$name" >/dev/null || json_error "lensd-not-running"
 		else
