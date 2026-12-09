@@ -10,7 +10,9 @@ Add:
    needs tx-isp, and the open driver maps 0x13300000 itself (it does not
    bind through DT);
  - an `msc1_pb` group using the new "mmc1" pins, so a board can enable
-   MSC1 SDIO.
+   MSC1 SDIO;
+ - a `t31_cim_mclk_pins` group (the "cim-mclk" group, PA15 function 1)
+   that the T31 sensor fragments reference.
 
 --- a/arch/mips/boot/dts/ingenic/thingino-t31.dts
 +++ b/arch/mips/boot/dts/ingenic/thingino-t31.dts
@@ -27,7 +29,7 @@ Add:
  };
  
  &exclk {
-@@ -167,4 +173,11 @@
+@@ -167,4 +173,18 @@
  		function = "i2c1";
  		groups = "i2c1-data-b";
  	};
@@ -37,5 +39,12 @@ Add:
 +	msc1_pb: msc1-4bit {
 +		function = "mmc1";
 +		groups = "mmc1-1bit", "mmc1-4bit";
++	};
++
++	/* Sensor MCLK on PA15 (function 1). The T31 sensor fragments claim it
++	   as pinctrl-0 so the pin is muxed before the sensor probes. */
++	t31_cim_mclk_pins: cim-mclk {
++		function = "cim";
++		groups = "cim-mclk";
 +	};
  };
