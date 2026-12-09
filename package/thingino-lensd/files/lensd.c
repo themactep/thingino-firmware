@@ -258,6 +258,26 @@ static void stop_all(int fd)
  * move sooner after the stop moved the head elsewhere on the bench: ~0.1 s
  * after the first frame, back-to-back diagonals drifted 11 deg in five
  * cycles; ~0.2 s after, 1.4-5.9 deg. */
+/* A held move (a button on the page, ONVIF ContinuousMove) ends with no
+ * position to keep: the next command waits only this long after its stop, not
+ * the 250 ms a rel, a preset recall or a zoom_to keeps for the board. A move
+ * clears the stop frames still to go (pelco()). */
+#define HELD_STOP_GAP_MS 100
+
+static int held_move(const char *verb)
+{
+	static const char *const held[] = {
+		"left", "right", "up", "down", "up_left", "up_right", "down_left", "down_right",
+		"zoom_in", "zoom_out", "focus_near", "focus_far",
+	};
+	unsigned int i;
+
+	for (i = 0; verb && i < sizeof(held) / sizeof(*held); i++)
+		if (!strcmp(verb, held[i]))
+			return 1;
+	return 0;
+}
+
 static void stop_soon(int fd)
 {
 	send_query(fd);
@@ -266,6 +286,26 @@ static void stop_soon(int fd)
 	stops_left = 4;
 	next_stop_at = now_ms() + 50;
 }
+
+/* ---- the head: its calibration, read once at start (-H) ----------------
+ *
+ * heads/<head>.conf, shell assignments (KEY="v v ..."; lensctl's usage lists
+ * the keys). lensd turns the ONVIF values into its own terms itself: a speed
+ * 0-1 into a level, a RelativeMove's degrees into leg times, and it adds the
+ * zoom and recall keys to a zoom_to or preset_goto that comes without them.
+ * A caller then sends what it was given, with no shell arithmetic between. */
+static struct {
+	int loaded;		/* a head file was read (-H) */
+	int pt;			/* FOV and both speed lists: move_rel runs */
+	double fov;		/* horizontal FOV at the wide end */
+	double pdps[10], tdps[10];
+	long pdead[10], pramp[10], tdead[10], tramp[10];
+	long settle, preset_ms;
+	char vfov[16];		/* the vertical FOV, as written */
+	char zfov[256];		/* HEAD_ZOOM_FOV, "zoom:fov" words */
+	char zkeys[448];	/* zoom_to's keys, "" without a zoom model */
+	char rkeys[448];	/* preset_goto's recall keys, "" without */
+} head;
 
 /* ---- state ------------------------------------------------------------- */
 
@@ -510,8 +550,10 @@ static void zt_cancel(int fd);
 
 static void move_stop(int fd)
 {
+	long gap = held_move(motion.verb) ? HELD_STOP_GAP_MS : 250 + motion.settle;
+
 	stop_soon(fd);
-	fifo_after = now_ms() + 250 + motion.settle;
+	fifo_after = now_ms() + gap;
 	move_end();
 }
 
@@ -1081,8 +1123,13 @@ static void zoom_to(int fd)
 			;	/* a key of a newer lensctl: ignored */
 		else if (arg[0] == '+' || arg[0] == '-')
 			rel = 1, delta = atol(arg);
-		else
-			target = atol(arg);
+		else	/* ONVIF's AbsoluteMove sends it as a float */
+			target = strtod(arg, NULL) >= -0.5 ? (long)(strtod(arg, NULL) + 0.5) : -1;
+	}
+	if (!*ups && head.loaded) {
+		logm(LOG_WARNING, "zoom_to: the head file has no zoom model (HEAD_ZOOM_UPS)");
+		status_write();	/* the caller still sees its id */
+		return;
 	}
 	if (rel ? delta < -ZOOM_MAX || delta > ZOOM_MAX : target < 0 || target > ZOOM_MAX) {
 		logm(LOG_WARNING, "zoom_to: a position 0-%d or a change of at most that expected", ZOOM_MAX);
@@ -1301,6 +1348,324 @@ static long recall_hold(const struct recall_model *m, int n, long max, char *why
 	return hold;
 }
 
+/* ---- the head file (-H) ------------------------------------------------- */
+
+static int is_num(const char *s, int neg, int frac)
+{
+	int digits = 0, dot = 0;
+
+	if (neg && *s == '-')
+		s++;
+	for (; *s; s++) {
+		if (*s >= '0' && *s <= '9')
+			digits++;
+		else if (*s == '.' && frac && !dot++ && digits)
+			;
+		else
+			return 0;
+	}
+	return digits > 0 && s[-1] != '.';
+}
+
+/* n numbers in v (blank-separated); all > 0 when pos */
+static int num_list(const char *v, int n, int pos, double *d, long *l)
+{
+	char buf[256], *tok, *save;
+	int i = 0;
+
+	snprintf(buf, sizeof(buf), "%s", v);
+	for (tok = strtok_r(buf, " ", &save); tok; tok = strtok_r(NULL, " ", &save)) {
+		if (i >= n || !is_num(tok, !pos, pos))
+			return 0;
+		if (pos && strtod(tok, NULL) <= 0)
+			return 0;
+		if (d)
+			d[i] = strtod(tok, NULL);
+		if (l)
+			l[i] = atol(tok);
+		i++;
+	}
+	return i == n;
+}
+
+/* "a b c" as "a,b,c" */
+static void commas(char *out, size_t n, const char *v)
+{
+	size_t i = 0;
+
+	while (*v == ' ')
+		v++;
+	for (; *v && i + 1 < n; v++)
+		if (*v != ' ' || (v[1] && v[1] != ' '))
+			out[i++] = *v == ' ' ? ',' : *v;
+	out[i] = 0;
+}
+
+static int only(const char *s, const char *set)
+{
+	return s[strspn(s, set)] == 0;
+}
+
+static void kv_add(char *out, size_t n, const char *k, const char *v)
+{
+	size_t l = strlen(out);
+
+	if (*v && is_num(v, 0, 0))
+		snprintf(out + l, n - l, " %s=%s", k, v);
+}
+
+/* the values of heads/<head>.conf; 0 when the file cannot be read */
+static int head_load(const char *path)
+{
+	static const char *const keys[] = {
+		"HEAD_FOV", "HEAD_PAN_DPS", "HEAD_TILT_DPS", "HEAD_PAN_DEAD_MS", "HEAD_PAN_RAMP_MS",
+		"HEAD_TILT_DEAD_MS", "HEAD_TILT_RAMP_MS", "HEAD_SETTLE_MS", "HEAD_PRESET_MS", "HEAD_RECALL",
+		"HEAD_ZOOM_FOV", "HEAD_ZOOM_UPS", "HEAD_ZOOM_DEAD_MS", "HEAD_ZOOM_TICK_MS", "HEAD_ZOOM_TOL",
+		"HEAD_ZOOM_MAX_MS", "HEAD_ZOOM_STEP",
+	};
+	enum { FOV, PDPS, TDPS, PDEAD, PRAMP, TDEAD, TRAMP, SETTLE, PRESET, RECALL, ZFOV, ZUPS, ZDEAD, ZTICK,
+	       ZTOL, ZMAX, ZSTEP, NKEYS };
+	char val[NKEYS][256], line[512], ups[256], w[5][32];
+	double fov[2];
+	unsigned int i;
+	FILE *f = fopen(path, "r");
+
+	memset(&head, 0, sizeof(head));
+	memset(val, 0, sizeof(val));
+	if (!f)
+		return 0;
+	while (fgets(line, sizeof(line), f)) {
+		char *k = line, *v, *e;
+
+		k += strspn(k, " \t");
+		if (*k == '#' || !(v = strchr(k, '=')))
+			continue;
+		*v++ = 0;
+		v[strcspn(v, "\r\n")] = 0;
+		if (*v == '"' && (e = strrchr(v + 1, '"'))) {
+			*e = 0;
+			v++;
+		}
+		for (i = 0; i < NKEYS; i++)
+			if (!strcmp(k, keys[i]))
+				snprintf(val[i], sizeof(val[i]), "%s", v);
+	}
+	fclose(f);
+	head.loaded = 1;
+
+	/* the pan/tilt model, as lensctl's check had it: dead and ramp lists
+	 * are ten whole numbers when given, all 0 when not */
+	head.pt = num_list(val[FOV], 2, 1, fov, NULL) && num_list(val[PDPS], 10, 1, head.pdps, NULL) &&
+		  num_list(val[TDPS], 10, 1, head.tdps, NULL) &&
+		  (!*val[PDEAD] || num_list(val[PDEAD], 10, 0, NULL, head.pdead)) &&
+		  (!*val[PRAMP] || num_list(val[PRAMP], 10, 0, NULL, head.pramp)) &&
+		  (!*val[TDEAD] || num_list(val[TDEAD], 10, 0, NULL, head.tdead)) &&
+		  (!*val[TRAMP] || num_list(val[TRAMP], 10, 0, NULL, head.tramp));
+	for (i = 0; i < 10; i++)	/* ramps are never negative */
+		if (head.pramp[i] < 0 || head.tramp[i] < 0)
+			head.pt = 0;
+	if (head.pt) {
+		char *sp = strchr(val[FOV] + strspn(val[FOV], " "), ' ');
+
+		head.fov = fov[0];
+		snprintf(head.vfov, sizeof(head.vfov), "%s", sp ? sp + strspn(sp, " ") : "");
+	}
+	head.settle = is_num(val[SETTLE], 0, 0) ? atol(val[SETTLE]) : 0;
+	head.preset_ms = is_num(val[PRESET], 0, 0) ? atol(val[PRESET]) : 0;
+	if (strpbrk(val[ZFOV], "123456789") && only(val[ZFOV], "0123456789:. "))
+		snprintf(head.zfov, sizeof(head.zfov), "%s", val[ZFOV]);
+
+	/* zoom_to's keys */
+	commas(ups, sizeof(ups), val[ZUPS]);
+	if (strpbrk(ups, "123456789") && only(ups, "0123456789:,")) {
+		snprintf(head.zkeys, sizeof(head.zkeys), "ups=%s", ups);
+		kv_add(head.zkeys, sizeof(head.zkeys), "dead", val[ZDEAD]);
+		kv_add(head.zkeys, sizeof(head.zkeys), "tick", val[ZTICK]);
+		kv_add(head.zkeys, sizeof(head.zkeys), "tol", val[ZTOL]);
+		kv_add(head.zkeys, sizeof(head.zkeys), "max", val[ZMAX]);
+		kv_add(head.zkeys, sizeof(head.zkeys), "settle", val[SETTLE]);
+		if (head.zfov[0] && is_num(val[ZSTEP], 0, 1)) {
+			char zf[256];
+			size_t l = strlen(head.zkeys);
+
+			commas(zf, sizeof(zf), head.zfov);
+			snprintf(head.zkeys + l, sizeof(head.zkeys) - l, " fov=%s zstep=%s", zf, val[ZSTEP]);
+		}
+
+		/* the recall model: base pan_dps tilt_dps margin [min], with the
+		 * speed lists and the zoom's speed */
+		i = (unsigned int)sscanf(val[RECALL], "%31s %31s %31s %31s %31s", w[0], w[1], w[2], w[3], w[4]);
+		if (head.pt && (i == 4 || i == 5) && is_num(w[0], 0, 0) && is_num(w[1], 0, 1) &&
+		    is_num(w[2], 0, 1) && is_num(w[3], 0, 0) && (i == 4 || is_num(w[4], 0, 0))) {
+			char pd[256], td[256];
+
+			commas(pd, sizeof(pd), val[PDPS]);
+			commas(td, sizeof(td), val[TDPS]);
+			int len = snprintf(head.rkeys, sizeof(head.rkeys),
+					   " rbase=%s rpan=%s rtilt=%s rmargin=%s pdps=%s tdps=%s ups=%s%s%s", w[0],
+					   w[1], w[2], w[3], pd, td, ups, i == 5 ? " rmin=" : "", i == 5 ? w[4] : "");
+
+			if (len < 0 || (size_t)len >= sizeof(head.rkeys)) {
+				logm(LOG_WARNING, "%s: HEAD_RECALL with its lists too long, not used", path);
+				head.rkeys[0] = 0;
+			}
+		}
+	}
+	return 1;
+}
+
+/* busybox awk had no sqrt, nor does lensd link libm: Newton steps */
+static double root(double x)
+{
+	double r = x > 1 ? x : 1;
+	int i;
+
+	if (x <= 0)
+		return 0;
+	for (i = 0; i < 60; i++)
+		r = (r + x / r) / 2;
+	return r;
+}
+
+/* d degrees at top speed v, dead time L, ramp R: L + R/2 + d/v, or
+ * L + sqrt(2dR/v) when the move ends inside the ramp; never under 40 ms */
+static long leg_ms(double deg, double v, long L, long R)
+{
+	double d = deg < 0 ? -deg : deg, m;
+
+	if (d < 0.005)
+		return 0;
+	if (R > 0 && d < v * R / 2000)
+		m = L + 1000 * root(2 * d * R / 1000 / v);
+	else
+		m = L + R / 2.0 + 1000 * d / v;
+	return m < 40 ? 40 : (long)(m + 0.5);
+}
+
+/* the horizontal FOV at this zoom over the wide end's: a RelativeMove's
+ * degrees are of the view as it is */
+static double fov_scale(long zoom)
+{
+	char buf[sizeof(head.zfov)], *tok, *save;
+	double z0 = 0, h0 = 0, z1, h1;
+	int n = 0;
+
+	if (!head.zfov[0] || zoom < 0)
+		return 1;
+	snprintf(buf, sizeof(buf), "%s", head.zfov);
+	for (tok = strtok_r(buf, " ", &save); tok; tok = strtok_r(NULL, " ", &save), n++) {
+		if (sscanf(tok, "%lf:%lf", &z1, &h1) != 2)
+			return 1;
+		if (!n && zoom <= z1)
+			return h1 / head.fov;
+		if (n && zoom <= z1)
+			return (h0 + (h1 - h0) * (zoom - z0) / (z1 - z0)) / head.fov;
+		z0 = z1;
+		h0 = h1;
+	}
+	return n ? h0 / head.fov : 1;
+}
+
+/* an ONVIF speed 0-1 as a level 1-10: stock's floor(10|v|) + 1 */
+static int speed_level(double v)
+{
+	if (v < 0)
+		v = -v;
+	return clampi((int)(v * 10 + 1e-9) + 1, 1, 10);
+}
+
+/* pan <v> | tilt <v> | pantilt <vx> <vy>: an ONVIF ContinuousMove, the sign
+ * for the direction and the size for the speed; zero is a stop */
+static void velocity_move(int fd, double x, double y)
+{
+	static const char *const dirs[3][3] = {
+		{"down_left", "left", "up_left"},
+		{"down", NULL, "up"},
+		{"down_right", "right", "up_right"},
+	};
+	int sx = (x > 0) - (x < 0), sy = (y > 0) - (y < 0), lx = speed_level(x), ly = speed_level(y);
+	char line[32];
+
+	if (!sx && !sy) {
+		snprintf(line, sizeof(line), "stop");
+	} else {
+		int l = !sx ? ly : !sy ? lx : lx > ly ? lx : ly;
+
+		snprintf(line, sizeof(line), "%s %d", dirs[sx + 1][sy + 1], l);
+	}
+	command(fd, line);
+}
+
+/* move_rel <pan_deg> <tilt_deg> [zoom] [speed 0-1] [id=X]: an ONVIF
+ * RelativeMove, turned into a rel (leg times from the head's speeds, scaled
+ * by the FOV at this zoom) and its zoom term into a zoom_to after the legs.
+ * The command it becomes, in line; 0 when there is nothing to send. */
+static int rel_line(char *line, size_t n, const double v[4], const char *id, long zoom)
+{
+	char zr[16] = "";
+	double k, s = v[3] < 0 ? -v[3] : v[3];
+	long pm, tm, r;
+	int l;
+
+	if (v[2] != 0 && !head.zkeys[0])
+		logm(LOG_INFO, "move_rel: no zoom calibration, the zoom term is ignored");
+	else if (v[2] != 0) {
+		r = clampl(v[2] < 0 ? -(long)(-v[2] + 0.5) : (long)(v[2] + 0.5), -ZOOM_MAX, ZOOM_MAX);
+		if (r)
+			snprintf(zr, sizeof(zr), "%+ld", r);
+	}
+	l = clampi((int)(10 * (s > 1 ? 1 : s)) + 1, 1, 10);
+	k = fov_scale(zoom);
+	pm = leg_ms(v[0] * k, head.pdps[l - 1], head.pdead[l - 1], head.pramp[l - 1]);
+	tm = leg_ms(v[1] * k, head.tdps[l - 1], head.tdead[l - 1], head.tramp[l - 1]);
+	if (!pm && !tm) {
+		if (zr[0])
+			return snprintf(line, n, "zoom_to %s %s%s", zr, head.zkeys, id) < (int)n;
+		return id[0] && snprintf(line, n, "noop%s", id) < (int)n;
+	}
+	return snprintf(line, n, "rel %ld %ld %d %d settle=%ld%s%s%s%s%s", v[0] < 0 ? -pm : pm, v[1] < 0 ? -tm : tm,
+			l, l, head.settle, id, zr[0] ? " zoom=" : "", zr, zr[0] ? " " : "",
+			zr[0] ? head.zkeys : "") < (int)n;
+}
+
+static void move_rel(int fd)
+{
+	double v[4] = {0, 0, 0, 1};
+	char *arg, id[48] = "", line[sizeof(motion.then) + 64];
+	int n = 0;
+
+	while ((arg = strtok(NULL, " \t\r\n"))) {
+		if (!strncmp(arg, "id=", 3))
+			snprintf(id, sizeof(id), " id=%.40s", arg + 3);
+		else if (n < 4)
+			v[n++] = strtod(arg, NULL);
+	}
+	if (!head.pt) {
+		logm(LOG_WARNING, "move_rel: no head calibration (-H), no relative moves");
+		if (id[0])
+			set_move_id(id + 4);
+		status_write();
+		return;
+	}
+	if (rel_line(line, sizeof(line), v, id, zoom_pos))
+		command(fd, line);
+}
+
+/* A zoom_to or preset_goto from a caller that sent the head's keys itself
+ * (an older lensctl, a test) goes as it came; one without gets them here. */
+static const char *with_head_keys(const char *line, char *buf, size_t n)
+{
+	if (!strncmp(line, "zoom_to ", 8) && head.zkeys[0] && !strstr(line, "ups=")) {
+		snprintf(buf, n, "%.*s %s", (int)strcspn(line, "\r\n"), line, head.zkeys);
+		return buf;
+	}
+	if (!strncmp(line, "preset_goto ", 12) && head.preset_ms > 0 && !strstr(line, "ms=")) {
+		snprintf(buf, n, "%.*s ms=%ld%s", (int)strcspn(line, "\r\n"), line, head.preset_ms, head.rkeys);
+		return buf;
+	}
+	return line;
+}
+
 static void command(int fd, char *line)
 {
 	static const struct {
@@ -1322,13 +1687,39 @@ static void command(int fd, char *line)
 	} presets[] = {
 		{"preset_set", 0x03}, {"preset_goto", 0x07}, {"preset_clear", 0x05},
 	};
-	char *cmd = strtok(line, " \t\r\n");
+	char keyed[1024], *cmd;
 	unsigned int i;
 
+	if (line != (cmd = (char *)with_head_keys(line, keyed, sizeof(keyed))))
+		line = cmd;
+	cmd = strtok(line, " \t\r\n");
 	if (!cmd)
 		return;
-	if (!strcmp(cmd, "stop")) {
-		move_stop(fd);
+	if (!strcmp(cmd, "pan") || !strcmp(cmd, "tilt") || !strcmp(cmd, "pantilt")) {
+		char *a = strtok(NULL, " \t\r\n"), *b = strtok(NULL, " \t\r\n");
+		double x = a ? strtod(a, NULL) : 0, y = b ? strtod(b, NULL) : 0;
+
+		if (!strcmp(cmd, "tilt"))
+			velocity_move(fd, 0, x);
+		else
+			velocity_move(fd, x, cmd[3] ? y : 0);
+	} else if (!strcmp(cmd, "move_rel")) {
+		move_rel(fd);
+	} else if (!strcmp(cmd, "noop")) {
+		/* only its id: the caller sees it taken */
+		char *arg;
+
+		while ((arg = strtok(NULL, " \t\r\n")))
+			if (!strncmp(arg, "id=", 3))
+				set_move_id(arg + 3);
+		status_write();
+	} else if (!strcmp(cmd, "stop")) {
+		/* Nothing of ours moving (a second stop from the page, an ONVIF
+		 * Stop after a move ended): one frame for the board, no pause. */
+		if (motion.verb)
+			move_stop(fd);
+		else
+			pelco(fd, 0x00, 0x00, 0x00, 0x00);
 	} else if (!strcmp(cmd, "rel")) {
 		rel_move(fd);
 	} else if (!strcmp(cmd, "zoom_to")) {
@@ -1477,12 +1868,12 @@ static void fifo_poll(int ffd, int fd)
 
 int main(int argc, char **argv)
 {
-	const char *port = "/dev/ttyS2", *fifo = "/run/lensd.cmd";
+	const char *port = "/dev/ttyS2", *fifo = "/run/lensd.cmd", *head_path = NULL;
 	char opts[32];
 	long period, next, last_check = 0;
-	int hz = 25, fd, ffd, opt;
+	int hz = 25, fd, ffd, opt, check = 0;
 
-	snprintf(opts, sizeof(opts), "p:f:s:r:vP%s", af_opts);
+	snprintf(opts, sizeof(opts), "p:f:s:r:H:cvP%s", af_opts);
 	while ((opt = getopt(argc, argv, opts)) != -1) {
 		switch (opt) {
 		case 'p': port = optarg; break;
@@ -1491,13 +1882,25 @@ int main(int argc, char **argv)
 		case 'r': hz = atoi(optarg); break;
 		case 'v': verbose = 1; break;
 		case 'P': pelco_only = 1; break;
+		case 'H': head_path = optarg; break;
+		case 'c': check = 1; break;
 		default:
 			if (af_option(opt, optarg))
 				break;
-			fprintf(stderr, "usage: lensd [-p port] [-f fifo] [-s status] [-r hz] [-v] [-P]%s\n",
+			fprintf(stderr, "usage: lensd [-p port] [-f fifo] [-s status] [-r hz] [-H head.conf] [-c] [-v] [-P]%s\n",
 				af_usage);
 			return 2;
 		}
+	}
+	if (head_path && !head_load(head_path) && !check)
+		fprintf(stderr, "lensd: %s: %s\n", head_path, strerror(errno));
+	/* -c: what the head file allows, for S33lensd's ONVIF set-up */
+	if (check) {
+		if (head.pt)
+			printf("fov=%g %s\n", head.fov, head.vfov);
+		if (head.zkeys[0])
+			printf("zoom=%s\n", head.zkeys);
+		return head.pt || head.zkeys[0] ? 0 : 2;
 	}
 	openlog("lensd", LOG_PID, LOG_DAEMON);
 	if (hz < 1 || hz > 60)
