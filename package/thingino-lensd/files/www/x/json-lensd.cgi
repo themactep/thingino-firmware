@@ -6,6 +6,9 @@ require_auth
 
 CONFIG=/etc/thingino.json
 LENSCTL=/usr/sbin/lensctl
+FIFO=/run/lensd.cmd
+STATUS=/run/lensd.status
+PIDFILE=/run/lensd.pid
 SLOTS=31
 
 json_header() {
@@ -36,10 +39,36 @@ json_escape() {
 	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
 }
 
-param() {
-	local v
-	v=$(printf '%s' "$QUERY_STRING" | tr '&' '\n' | sed -n "s/^$1=//p" | head -n 1)
-	printf '%b' "$(printf '%s' "$v" | sed 's/+/ /g; s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"
+url_decode() {
+	case "$1" in
+		*[%+]*) printf '%b' "$(printf '%s' "$1" | sed 's/+/ /g; s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')" ;;
+		*) printf '%s' "$1" ;;
+	esac
+}
+
+a='' d='' s='' ms='' n='' name='' new_mode='' new_speed=''
+set -f
+IFS='&'
+for kv in $QUERY_STRING; do
+	v=${kv#*=}
+	case "$kv" in
+		a=*) : "${a:=$v}" ;;
+		d=*) : "${d:=$v}" ;;
+		s=*) : "${s:=$v}" ;;
+		ms=*) : "${ms:=$v}" ;;
+		n=*) : "${n:=$v}" ;;
+		name=*) : "${name:=$v}" ;;
+		mode=*) : "${new_mode:=$v}" ;;
+		speed=*) : "${new_speed:=$v}" ;;
+	esac
+done
+unset IFS
+set +f
+
+lensd_send() {
+	local pid
+	{ read -r pid <"$PIDFILE" && kill -0 "$pid"; } 2>/dev/null || pidof lensd >/dev/null || json_error "lensd-not-running"
+	echo "$*" 1<>"$FIFO"
 }
 
 number() {
@@ -66,12 +95,17 @@ load_settings() {
 }
 
 emit_status() {
-	local st moving motion zoom zoom_step
-	st=$($LENSCTL status 2>/dev/null)
-	moving=$(echo "$st" | sed -n 's/^moving=//p')
-	motion=$(echo "$st" | sed -n 's/^motion=//p')
-	zoom=$(echo "$st" | sed -n 's/^zoom=//p')
-	zoom_step=$(echo "$st" | sed -n 's/^zoom_step=//p')
+	local k v moving='' motion='' zoom='' zoom_step=''
+	if [ -r "$STATUS" ]; then
+		while IFS='=' read -r k v; do
+			case "$k" in
+				moving) moving=$v ;;
+				motion) motion=$v ;;
+				zoom) zoom=$v ;;
+				zoom_step) zoom_step=$v ;;
+			esac
+		done <"$STATUS"
+	fi
 	if [ -n "$speed" ]; then
 		json_ok "{\"moving\":${moving:-0},\"motion\":\"${motion:-none}\",\"zoom\":${zoom:--1},\"zoom_step\":${zoom_step:--1},\"speed\":$speed,\"preview_control_mode\":\"$mode\"}"
 	fi
@@ -103,9 +137,6 @@ free_slot() {
 	return 1
 }
 
-a=$(param a)
-d=$(param d)
-ms=$(param ms)
 [ -n "$ms" ] && { number "$ms" || json_error "bad-ms"; }
 
 case "$a" in
@@ -114,13 +145,12 @@ case "$a" in
 			up | down | left | right | up_left | up_right | down_left | down_right) ;;
 			*) json_error "bad-direction" ;;
 		esac
-		s=$(param s)
 		[ -n "$s" ] || {
 			load_settings
 			s=$speed
 		}
 		number "$s" && [ "$s" -ge 1 ] && [ "$s" -le 10 ] || json_error "bad-speed"
-		$LENSCTL "$d" "$s" ${ms:+ms=$ms} >/dev/null || json_error "lensd-not-running"
+		lensd_send "$d" "$s" ${ms:+ms=$ms}
 		emit_status
 		;;
 	zoom | focus)
@@ -128,11 +158,11 @@ case "$a" in
 			zoomin | zoomout | focusnear | focusfar) ;;
 			*) json_error "bad-direction" ;;
 		esac
-		$LENSCTL "${a}_$d" ${ms:+ms=$ms} >/dev/null || json_error "lensd-not-running"
+		lensd_send "${a}_$d" ${ms:+ms=$ms}
 		emit_status
 		;;
 	stop)
-		$LENSCTL stop >/dev/null || json_error "lensd-not-running"
+		lensd_send stop
 		emit_status
 		;;
 	status)
@@ -143,7 +173,6 @@ case "$a" in
 		emit_presets
 		;;
 	goto | clear)
-		n=$(param n)
 		number "$n" && [ "$n" -lt $SLOTS ] || json_error "bad-preset"
 		if [ "$a" = goto ]; then
 			$LENSCTL preset_goto "$n" >/dev/null || json_error "lensd-not-running"
@@ -153,8 +182,7 @@ case "$a" in
 		emit_presets
 		;;
 	save | rename)
-		n=$(param n)
-		name=$(clean_name "$(param name)")
+		name=$(clean_name "$(url_decode "$name")")
 		[ -n "$name" ] || json_error "preset-name-required"
 		if [ -z "$n" ] && [ "$a" = save ]; then
 			n=$(free_slot) || json_error "no-free-preset-slot"
@@ -182,8 +210,6 @@ case "$a" in
 		;;
 	settings)
 		load_settings
-		new_mode=$(param mode)
-		new_speed=$(param speed)
 		case "$new_mode" in
 			'') ;;
 			step | continuous)

@@ -53,7 +53,7 @@
   }
 
   function action(el) {
-    if (el.dataset.dir) return { a: "move", d: DIRECTIONS[el.dataset.dir] };
+    if (el.dataset.dir) return { a: "move", d: DIRECTIONS[el.dataset.dir], s: settings.speed };
     if (el.dataset.lens) {
       const [a, d] = el.dataset.lens.split("_");
       return { a, d };
