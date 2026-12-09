@@ -115,6 +115,15 @@ Box coordinates are normalised to the full frame.
 The `ipud` block of `/etc/thingino.json` (defaults in `ipud.json`); `S35ipud`
 reads it at start, and the web UI page writes it and restarts ipud.
 
+`json-ipud.cgi`, signed in:
+
+| Request | Answer |
+|---|---|
+| `GET` | `{"config":{<the ipud block over the defaults>},"resolved":{..},"available":{..},"files":{..},"status":{..}}`: the settings, the model and firmware the source resolves to, what the camera and its SD card hold, whether the resolved files exist, and ipud's status |
+| `GET ?a=status` | ipud's status file (`/run/ipud/status.json`) alone |
+| `GET ?a=stream` | server-sent events: one `data:` line per inference from `/run/ipud.sock` (through `ipucat`), and `{"running":false}` when ipud is not running or stops |
+| `POST {"ipud":{...}}` | merges the block into `/etc/thingino.json`, restarts ipud in the background, answers as `GET` |
+
 ## Where the model comes from
 
 `ipud.source` picks it; `ipud-paths` (installed in `/usr/libexec/`) resolves it
