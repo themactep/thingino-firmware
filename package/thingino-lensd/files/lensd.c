@@ -190,6 +190,19 @@ static void seg_close(void)
 	seg.c2 = 0;
 }
 
+/* -v: every Pelco-D frame sent, as rx logs the replies it does not parse */
+static void tx_log(const unsigned char *b, size_t n)
+{
+	char hex[3 * 32 + 1];
+	size_t k;
+
+	if (!verbose)
+		return;
+	for (k = 0; k < n && k < 32; k++)
+		sprintf(hex + 3 * k, " %02x", b[k]);
+	logm(LOG_DEBUG, "tx%s", hex);
+}
+
 /* -X/-Y and the reverse command: the head turns the other way on that axis,
  * for every caller (a camera mounted upside down) */
 static int rev_pan, rev_tilt;
@@ -220,6 +233,7 @@ static void pelco(int fd, unsigned char c1, unsigned char c2, unsigned char d1, 
 	unsigned char f[7] = {0xff, 0x01, c1, c2, d1, d2, 0};
 
 	f[6] = (unsigned char)(f[1] + f[2] + f[3] + f[4] + f[5]);
+	tx_log(f, sizeof(f));
 	put(fd, f, sizeof(f));
 }
 
@@ -234,6 +248,7 @@ static long query_sent;		/* when the last position query went out */
 
 static void send_query(int fd)
 {
+	tx_log(query9a, sizeof(query9a));
 	put(fd, query9a, sizeof(query9a));
 	query_sent = now_ms();
 }
@@ -1754,6 +1769,7 @@ static void command(int fd, char *line)
 			b[n++] = (unsigned char)strtoul(tok, NULL, 16);
 		at_preset = 0;	/* a raw frame may move the head */
 		trv.known = 0;
+		tx_log(b, n);
 		put(fd, b, n);
 	} else if (af_command(cmd)) {
 		/* the autofocus feed's own */
