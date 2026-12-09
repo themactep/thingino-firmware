@@ -121,6 +121,10 @@ It is also the backend the ONVIF server's ptz section runs
   lensctl left|right|up|down|up_left|up_right|down_left|down_right [speed] [ms=N]
   lensctl zoom_in|zoom_out|focus_near|focus_far [ms=N]
   lensctl stop
+  lensctl reverse <pan 0|1> <tilt 0|1>
+                       turn the head the other way on an axis, for every
+                       caller (a camera mounted upside down); until lensd
+                       restarts: the PTZ settings page keeps it
   lensctl pan <x> | tilt <y> | pantilt <x> <y>
                        ONVIF continuous moves: the sign picks the direction,
                        the size (0-1) the speed (stock's floor(10|v|) + 1)
@@ -219,7 +223,7 @@ EOF
 
 case "$1" in
 	left | right | up | down | up_left | up_right | down_left | down_right | \
-		zoom_in | zoom_out | focus_near | focus_far | query | raw | trace)
+		zoom_in | zoom_out | focus_near | focus_far | query | raw | trace | reverse)
 		send "$@"
 		;;
 	stop)

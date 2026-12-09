@@ -1,6 +1,8 @@
 {
   "lensd": {
     "preview_control_mode": "continuous",
+    "reverse_pan": false,
+    "reverse_tilt": false,
     "speed": 10
   }
 }

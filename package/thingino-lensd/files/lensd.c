@@ -190,8 +190,18 @@ static void seg_close(void)
 	seg.c2 = 0;
 }
 
+/* -X/-Y and the reverse command: the head turns the other way on that axis,
+ * for every caller (a camera mounted upside down) */
+static int rev_pan, rev_tilt;
+
 static void pelco(int fd, unsigned char c1, unsigned char c2, unsigned char d1, unsigned char d2)
 {
+	if (!(c2 & 0x01)) {	/* a move frame; c2 bit 0 marks an extended command */
+		if (rev_pan && (c2 & 0x06))
+			c2 ^= 0x06;
+		if (rev_tilt && (c2 & 0x18))
+			c2 ^= 0x18;
+	}
 	if (c1 || c2 || d1 || d2) {
 		stops_left = 0;	/* a new move: the last one's trailing stops are moot */
 		at_preset = 0;	/* and the head may leave the preset (any frame but a stop) */
@@ -388,9 +398,9 @@ static void status_write(void)
 	f = fopen(tmp, "w");
 	if (!f)
 		return;
-	fprintf(f, "moving=%d\nmotion=%s\nzoom=%ld\nzoom_step=%d\nlevel=%d\nmove_id=%s\n",
+	fprintf(f, "moving=%d\nmotion=%s\nzoom=%ld\nzoom_step=%d\nlevel=%d\nmove_id=%s\nreverse_pan=%d\nreverse_tilt=%d\n",
 		motion.verb || settle_until || board_moving, motion.verb ? motion.verb : "none", zoom_pos,
-		zoom_report, motion.verb ? motion.level : 0, move_id);
+		zoom_report, motion.verb ? motion.level : 0, move_id, rev_pan, rev_tilt);
 	fclose(f);
 	rename(tmp, status_path);
 }
@@ -1703,6 +1713,15 @@ static void command(int fd, char *line)
 			velocity_move(fd, 0, x);
 		else
 			velocity_move(fd, x, cmd[3] ? y : 0);
+	} else if (!strcmp(cmd, "reverse")) {
+		char *a = strtok(NULL, " \t\r\n"), *b = strtok(NULL, " \t\r\n");
+
+		if (a)
+			rev_pan = atoi(a) != 0;
+		if (b)
+			rev_tilt = atoi(b) != 0;
+		logm(LOG_INFO, "reverse: pan %d, tilt %d", rev_pan, rev_tilt);
+		status_write();
 	} else if (!strcmp(cmd, "move_rel")) {
 		move_rel(fd);
 	} else if (!strcmp(cmd, "noop")) {
@@ -1873,7 +1892,7 @@ int main(int argc, char **argv)
 	long period, next, last_check = 0;
 	int hz = 25, fd, ffd, opt, check = 0;
 
-	snprintf(opts, sizeof(opts), "p:f:s:r:H:cvP%s", af_opts);
+	snprintf(opts, sizeof(opts), "p:f:s:r:H:cXYvP%s", af_opts);
 	while ((opt = getopt(argc, argv, opts)) != -1) {
 		switch (opt) {
 		case 'p': port = optarg; break;
@@ -1884,10 +1903,12 @@ int main(int argc, char **argv)
 		case 'P': pelco_only = 1; break;
 		case 'H': head_path = optarg; break;
 		case 'c': check = 1; break;
+		case 'X': rev_pan = 1; break;
+		case 'Y': rev_tilt = 1; break;
 		default:
 			if (af_option(opt, optarg))
 				break;
-			fprintf(stderr, "usage: lensd [-p port] [-f fifo] [-s status] [-r hz] [-H head.conf] [-c] [-v] [-P]%s\n",
+			fprintf(stderr, "usage: lensd [-p port] [-f fifo] [-s status] [-r hz] [-H head.conf] [-c] [-X] [-Y] [-v] [-P]%s\n",
 				af_usage);
 			return 2;
 		}

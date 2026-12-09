@@ -46,7 +46,7 @@ url_decode() {
 	esac
 }
 
-a='' d='' s='' ms='' n='' name='' new_mode='' new_speed=''
+a='' d='' s='' ms='' n='' name='' new_mode='' new_speed='' new_rp='' new_rt=''
 set -f
 IFS='&'
 for kv in $QUERY_STRING; do
@@ -60,6 +60,8 @@ for kv in $QUERY_STRING; do
 		name=*) : "${name:=$v}" ;;
 		mode=*) : "${new_mode:=$v}" ;;
 		speed=*) : "${new_speed:=$v}" ;;
+		reverse_pan=*) : "${new_rp:=$v}" ;;
+		reverse_tilt=*) : "${new_rt:=$v}" ;;
 	esac
 done
 unset IFS
@@ -94,8 +96,26 @@ load_settings() {
 	mode=$(setting preview_control_mode continuous)
 }
 
+bool() {
+	[ "$1" = 1 ] && echo true || echo false
+}
+
+# R = lensd's reverse_pan and reverse_tilt, "P T"
+reverse_now() {
+	local k v p=0 t=0
+	if [ -r "$STATUS" ]; then
+		while IFS='=' read -r k v; do
+			case "$k" in
+				reverse_pan) p=$v ;;
+				reverse_tilt) t=$v ;;
+			esac
+		done <"$STATUS"
+	fi
+	R="$p $t"
+}
+
 emit_status() {
-	local k v moving='' motion='' zoom='' zoom_step=''
+	local k v moving='' motion='' zoom='' zoom_step='' rp=0 rt=0
 	if [ -r "$STATUS" ]; then
 		while IFS='=' read -r k v; do
 			case "$k" in
@@ -103,13 +123,15 @@ emit_status() {
 				motion) motion=$v ;;
 				zoom) zoom=$v ;;
 				zoom_step) zoom_step=$v ;;
+				reverse_pan) rp=$v ;;
+				reverse_tilt) rt=$v ;;
 			esac
 		done <"$STATUS"
 	fi
 	if [ -n "$speed" ]; then
-		json_ok "{\"moving\":${moving:-0},\"motion\":\"${motion:-none}\",\"zoom\":${zoom:--1},\"zoom_step\":${zoom_step:--1},\"speed\":$speed,\"preview_control_mode\":\"$mode\"}"
+		json_ok "{\"moving\":${moving:-0},\"motion\":\"${motion:-none}\",\"zoom\":${zoom:--1},\"zoom_step\":${zoom_step:--1},\"reverse_pan\":$(bool "$rp"),\"reverse_tilt\":$(bool "$rt"),\"speed\":$speed,\"preview_control_mode\":\"$mode\"}"
 	fi
-	json_ok "{\"moving\":${moving:-0},\"motion\":\"${motion:-none}\",\"zoom\":${zoom:--1},\"zoom_step\":${zoom_step:--1}}"
+	json_ok "{\"moving\":${moving:-0},\"motion\":\"${motion:-none}\",\"zoom\":${zoom:--1},\"zoom_step\":${zoom_step:--1},\"reverse_pan\":$(bool "$rp"),\"reverse_tilt\":$(bool "$rt")}"
 }
 
 emit_presets() {
@@ -222,6 +244,20 @@ case "$a" in
 			number "$new_speed" && [ "$new_speed" -ge 1 ] && [ "$new_speed" -le 10 ] || json_error "bad-speed"
 			jct "$CONFIG" set lensd.speed "$new_speed" >/dev/null 2>&1
 			speed=$new_speed
+		fi
+		if [ -n "$new_rp$new_rt" ]; then
+			case "$new_rp$new_rt" in *[!01]*) json_error "bad-reverse" ;; esac
+			reverse_now
+			rp=${new_rp:-${R% *}}
+			rt=${new_rt:-${R#* }}
+			jct "$CONFIG" set lensd.reverse_pan "$(bool "$rp")" >/dev/null 2>&1
+			jct "$CONFIG" set lensd.reverse_tilt "$(bool "$rt")" >/dev/null 2>&1
+			lensd_send reverse "$rp" "$rt"
+			i=0
+			while reverse_now && [ "$R" != "$rp $rt" ] && [ $i -lt 15 ]; do
+				usleep 20000
+				i=$((i + 1))
+			done
 		fi
 		emit_status
 		;;
