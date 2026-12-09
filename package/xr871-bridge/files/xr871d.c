@@ -101,7 +101,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define VERSION "0.9"
+#define VERSION "0.10"
 #define WIFI_OP_FILE "/run/xr871d.wifiop"
 #define WIFI_MODE_FILE "/run/xr871d.wifimode"
 #define SCAN_FILE "/run/xr871d.scan"
@@ -387,7 +387,7 @@ static void handle_frame(const uint8_t *b, int len)
 		first_reply_ms = now_ms();
 		logk("XR871 answered (first cmd 0x%02x)", cmd);
 		/* marker the XR871 logs as an unknown command: proves we booted */
-		send_frame(0xf1, 0, "thingino xr871d " VERSION, 20);
+		send_frame(0xf1, 0, "thingino xr871d " VERSION, sizeof("thingino xr871d " VERSION));
 	}
 	if (verbose)
 		logk("rx cmd 0x%02x len %u param %u", cmd, plen, param);

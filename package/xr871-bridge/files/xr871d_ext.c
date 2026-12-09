@@ -914,9 +914,12 @@ static int ext_command(char *c)
 
 /* ---- debug channel over the UART link (XR871 service console) ----------
  *
- * Opt-in: requests are refused unless DBG_ENABLE exists (a root shell for
- * whoever reaches the XR871 debug pads otherwise), e.g.
+ * The shell and the full kernel log are opt-in: refused unless DBG_ENABLE
+ * exists (a root shell for whoever reaches the XR871 debug pads otherwise),
  *   touch /etc/xr871d.debug        (persists in the overlay)
+ * or the build enables them (BR2_PACKAGE_XR871_BRIDGE_DEBUG_SHELL, survives
+ * a lost overlay). Warnings (param 3), off (2), abort (5) and recover (6)
+ * always work: they give no shell.
  * Idle unless the XR871 asks: no cost at boot. The XR871
  * service console (debug pads TX/RX) sends 0xdd requests; output comes back
  * as 0xde frames, which the XR871 prints on its console. Works without the
@@ -926,6 +929,8 @@ static int ext_command(char *c)
  *   0xdd param 3: forward new kernel messages of level <= 4 (warning)
  *   0xdd param 4: forward the whole kernel log from boot, then all new lines
  *   0xdd param 5: abort the running command
+ *   0xdd param 6: recover: reset the overlay (firstboot -e -f: data and
+ *                 config backup erased, U-Boot env kept) and reboot
  *   0xde param: bits 0-13 sequence, 0x4000 = kernel log line,
  *               0x8000 = last chunk of a command (payload "exit N")
  */
@@ -981,6 +986,17 @@ static void dbg_finish(int killed)
 	dbg_send(0x8000, b, n);
 }
 
+/*
+ * Fast boot: xr871d is started from the initramfs and keeps its root there
+ * after the switch to the root file system (only mounts like /etc reach the
+ * real system). Run console commands in init's root, the real system.
+ */
+static void dbg_enter_root(void)
+{
+	if (chroot("/proc/1/root") == 0 && chdir("/") != 0)
+		_exit(126);
+}
+
 static void dbg_exec(const char *cmd, size_t len)
 {
 	char c[MAX_RX_PAYLOAD + 1];
@@ -1004,6 +1020,7 @@ static void dbg_exec(const char *cmd, size_t len)
 		int nul = open("/dev/null", O_RDONLY);
 
 		setsid();
+		dbg_enter_root();
 		if (nul >= 0)
 			dup2(nul, 0);
 		dup2(pfd[1], 1);
@@ -1041,9 +1058,50 @@ static void dbg_kmsg(int mode)
 		lseek(kmsg_fd, 0, SEEK_END);	/* only what comes from now on */
 }
 
+static int dbg_enabled(void)
+{
+#ifdef XR871D_DEBUG_SHELL
+	return 1;
+#else
+	return access(DBG_ENABLE, F_OK) == 0;
+#endif
+}
+
+/*
+ * Fixed action, no shell: the camera comes back with defaults (setup portal).
+ * Detached from the channel: the erase takes longer than its 30 s limit.
+ */
+static void dbg_recover(void)
+{
+	static const char started[] = "exit 0 (recover started, the T30 reboots)";
+	pid_t pid;
+
+	if (dbg_pid > 0)
+		dbg_finish(1);
+	logk("debug channel: recover requested, resetting the overlay");
+	pid = fork();
+	if (pid == 0) {
+		int nul = open("/dev/null", O_RDWR);
+
+		setsid();
+		dbg_enter_root();
+		if (nul >= 0) {
+			dup2(nul, 0);
+			dup2(nul, 1);
+			dup2(nul, 2);
+		}
+		execl("/bin/sh", "sh", "-c", "firstboot -e -f", (char *)NULL);
+		_exit(127);
+	}
+	if (pid < 0)
+		dbg_send(0x8000, "exit fork", 9);
+	else
+		dbg_send(0x8000, started, sizeof(started) - 1);
+}
+
 static void dbg_request(uint16_t param, const uint8_t *p, uint16_t plen)
 {
-	if (access(DBG_ENABLE, F_OK) != 0) {
+	if ((param == 1 || param == 4) && !dbg_enabled()) {
 		static const char off[] = "exit disabled (no " DBG_ENABLE ")";
 
 		logk("debug channel: request refused (no " DBG_ENABLE ")");
@@ -1055,6 +1113,7 @@ static void dbg_request(uint16_t param, const uint8_t *p, uint16_t plen)
 	case 1: dbg_exec((const char *)p, plen); break;
 	case 2: case 3: case 4: dbg_kmsg(param); break;
 	case 5: if (dbg_pid > 0) dbg_finish(1); break;
+	case 6: dbg_recover(); break;
 	}
 }
 
