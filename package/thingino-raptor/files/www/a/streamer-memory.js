@@ -24,11 +24,22 @@
     ["-", "Unnamed"],
   ];
 
+  // exact name, else the longest key the name starts with at a word boundary
+  // ("ncubuf-0", "ref + rec + mv"; not "VBMPool10" or "streaming")
   function label(name) {
-    const hit = LABELS.find(
-      ([key]) => name === key || (name.startsWith(key) && key !== "-"),
-    );
-    return hit ? hit[1] : "";
+    let best = null;
+    for (const [key, text] of LABELS) {
+      if (name === key) return text;
+      if (
+        key !== "-" &&
+        name.startsWith(key) &&
+        !/[A-Za-z0-9]/.test(name.charAt(key.length)) &&
+        (!best || key.length > best[0].length)
+      ) {
+        best = [key, text];
+      }
+    }
+    return best ? best[1] : "";
   }
 
   function mib(kib) {
@@ -71,8 +82,8 @@
     } else {
       text.textContent = `${mib(vm.used_kib)} of ${mib(vm.total_kib)} MiB used`;
       bar.style.width = `${Math.min(100, (vm.used_kib / vm.total_kib) * 100)}%`;
-      bar.setAttribute("aria-valuenow", String(vm.used_kib));
-      bar.setAttribute("aria-valuemax", String(vm.total_kib));
+      bar.parentElement.setAttribute("aria-valuenow", String(vm.used_kib));
+      bar.parentElement.setAttribute("aria-valuemax", String(vm.total_kib));
       let msg = `${mib(vm.free_kib)} MiB free`;
       if (mma) {
         msg +=
@@ -80,6 +91,10 @@
       } else if (vm.updated) {
         const when = new Date(vm.updated * 1000).toLocaleTimeString();
         msg += ` of the kernel's rmem reservation, as the video library counted it when the stream started at ${when}.`;
+      }
+      const held = (vm.holders || []).reduce((sum, h) => sum + h.kib, 0);
+      if (held > vm.used_kib + (vm.holders || []).length) {
+        msg += ` The holders below add up to ${mib(held)} MiB, more than the ${mib(vm.used_kib)} MiB the pool reports used: their figures include memory outside it, and the bar follows the pool.`;
       }
       note.textContent = msg;
     }
