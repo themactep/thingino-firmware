@@ -433,11 +433,15 @@ regardless of the toggle, so nobody can miss that the camera is sending a
 synthetic picture and that day/night is held in day. Below 768 px the four
 stages become a 2 x 2 grid and the arrows are dropped.
 
-### Remote share link (`#wt-panel`, `a/preview-webtorrent.js`)
+### Remote share link (`#ms-wt-toggle`, `#wt-panel`, `a/preview-webtorrent.js`)
 
 Experimental; only in a timps built with `BR2_PACKAGE_TIMPS_WEBTORRENT`.
-Without it `caps.webtorrent` is absent and the card stays hidden (the
-script stops polling). With it the card is always shown:
+Without it `caps.webtorrent` is absent: no button, and the script stops
+polling. With it a share button sits next to the stats toggle and opens the
+`#wt-panel` card the way the stats toggle opens its card (open state in
+`sessionStorage` key `ms.wt`). While sharing is on, a dot on the button shows
+green (all trackers announced) or yellow (partial, connecting or error). The
+panel:
 
 - Switch: POST `{"webtorrent":{"enabled":1|0}}`, live. No `persist:false`, so
   the value goes to `/etc/timps.conf` (rate-limited, within ~3 s) and survives
@@ -456,8 +460,10 @@ script stops polling). With it the card is always shown:
 - Status line from GET `webtorrent`: `trackers[]` in state `announced` out of
   all ("Connected to 1 of 2 trackers"), the first non-announced tracker's
   `last_error`, `state = error` with its 6xx code (texts in
-  `a/timps-errors.js`), and remote `sessions`. Polls every 5 s while on, 15 s
-  while off, paused while the tab is hidden.
+  `a/timps-errors.js`), and remote `sessions`. Polls every 5 s while open and
+  on, 15 s while open and off or closed and on (for the button dot), not at
+  all while closed and off; paused while the tab is hidden. Closing the panel
+  forgets the shown link.
 
 ## a/config-photosensing.js
 
