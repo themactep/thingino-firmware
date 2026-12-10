@@ -164,6 +164,11 @@ check_free_space() {
 }
 
 available_free_space() {
+	# a ramfs /tmp (a kernel without CONFIG_SHMEM) has no size: RAM is the limit
+	if [ "0" = "$(df -m $dl_dir | awk 'NR==2{print $2}')" ]; then
+		echo $(($(awk '/^MemAvailable:/{print $2}' /proc/meminfo) * 1024))
+		return
+	fi
 	echo $(($(df -m $dl_dir | awk 'NR==2{print $4}') * 1024 * 1024))
 }
 
