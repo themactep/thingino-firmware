@@ -47,6 +47,20 @@ set_config_pin() {
 	jct /etc/thingino.json set "gpio.$type.pin" "$pin" 2>/dev/null
 }
 
+get_white_enable_pin() {
+	local val
+	val=$(jct /etc/thingino.json get gpio.white_light_en.pin 2>/dev/null) ||
+		val=$(jct /etc/thingino.json get gpio.white_light_en 2>/dev/null) || return 1
+	[ -n "$val" ] || return 1
+	printf '%s\n' "$(printf '%s' "$val" | tr -d '\r\n"')"
+}
+
+set_white_enable() {
+	local en_pin
+	en_pin=$(get_white_enable_pin) || return 0
+	gpio set "$en_pin" "$1"
+}
+
 dt_read_u32() {
 	local prop="$1" path="/proc/device-tree/thingino_ir/$prop" bytes
 	[ -r "$path" ] || return 1
@@ -147,12 +161,18 @@ case "$mode" in
 			:
 		else
 			gpio set "$pin" "$pin_off"
+			case "$type" in
+				white | flood) set_white_enable 0 ;;
+			esac
 		fi
 		;;
 	1 | on)
 		if [ -n "$ric_bank" ] && ric_ir "$ric_bank" on; then
 			:
 		else
+			case "$type" in
+				white | flood) set_white_enable 1 ;;
+			esac
 			gpio set "$pin" "$pin_on"
 		fi
 		;;
@@ -165,7 +185,20 @@ case "$mode" in
 		if [ -n "$ric_bank" ] && ric_ir "$ric_bank" "$want"; then
 			:
 		else
-			gpio toggle "$pin"
+			case "$type" in
+				white | flood)
+					if [ "$want" = "on" ]; then
+						set_white_enable 1
+						gpio set "$pin" "$pin_on"
+					else
+						gpio set "$pin" "$pin_off"
+						set_white_enable 0
+					fi
+					;;
+				*)
+					gpio toggle "$pin"
+					;;
+			esac
 		fi
 		;;
 	\? | read | status)

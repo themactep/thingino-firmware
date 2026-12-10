@@ -4,6 +4,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- wyze cam4: describe the red/blue status LEDs in the device tree so the
+  stock `led` tool finds them, and drive the white flood enable (GPIO 47)
+  with `gpio.white` (48) from `light`.
+
 - sc5336 (T41) sensor: deterministic chip-revision timing set at stream on
   (ingenic-sdk patch 0011). `sensor_s_stream` read 0x3040 right after stream on,
   before the sensor answers reliably, so the revision-dependent timing set
