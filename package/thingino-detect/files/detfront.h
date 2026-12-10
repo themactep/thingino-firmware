@@ -77,7 +77,8 @@ df_t *df_open(df_cfg *c);
 /* Call often (each loop): keeps MQTT connected. */
 void df_service(df_t *f, double now);
 /* One inference: objs are the reported ones (n of them), pts the frame's
- * time stamp, ms what the inference took. */
+ * time stamp, ms what the inference took. An object whose class is not one
+ * of the labels is left out. */
 void df_update(df_t *f, double now, const df_obj *objs, int n, unsigned long long pts, double ms);
 /* 1 when the status file is due; then df_status() with the detector's own
  * members (a JSON fragment without braces, "" for none). */

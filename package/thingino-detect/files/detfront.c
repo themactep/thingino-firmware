@@ -388,6 +388,7 @@ static size_t objects_json(char *b, size_t cap, const df_cfg *c, const df_obj *d
     }
     b[0] = '[';
     for (int i = 0; i < n; i++) {
+        if (d[i].cls < 0 || d[i].cls >= c->nlabels) continue;
         int l = snprintf(one, sizeof one, "%s{\"label\":\"%s\",\"score\":%.3f,\"box\":[%.4f,%.4f,%.4f,%.4f]}",
                          o > 1 ? "," : "", c->labels[d[i].cls], unit(d[i].score),
                          unit(d[i].x0), unit(d[i].y0), unit(d[i].x1), unit(d[i].y1));
@@ -438,7 +439,8 @@ void df_update(df_t *f, double now, const df_obj *rep, int nr, unsigned long lon
     if (c->print) fputs(f->line, stdout), fflush(stdout);
 
     /* presence per label, with a hold so a missed frame does not flap */
-    for (int i = 0; i < nr; i++) f->seen[rep[i].cls] = now;
+    for (int i = 0; i < nr; i++)
+        if (rep[i].cls >= 0 && rep[i].cls < c->nlabels) f->seen[rep[i].cls] = now;
     for (int k = 0; k < c->nlabels; k++) {
         int on = f->seen[k] > 0 && now - f->seen[k] < c->hold_ms;
         if (on != f->present[k]) {
