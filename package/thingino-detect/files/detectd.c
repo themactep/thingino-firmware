@@ -18,19 +18,13 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <signal.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
 #include <unistd.h>
+#include <rss_ipc.h>        /* raptor-ipc: rss_ctrl_send_command*() on a control socket */
 #include "detfront.h"
-
-/* raptor-ipc (librss_ipc): one request and its reply on a control socket */
-int rss_ctrl_send_command(const char *sock_path, const char *cmd_json, char *resp_buf,
-                          int resp_buf_size, uint32_t timeout_ms);
-int rss_ctrl_send_command_alloc(const char *sock_path, const char *cmd_json, char **resp_out,
-                                uint32_t timeout_ms);
 
 #define lg(...) df_log(NULL, __VA_ARGS__)
 
