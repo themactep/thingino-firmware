@@ -3,6 +3,7 @@
 
   const $ = (id) => document.getElementById(id);
   const panel = $("wt-panel"), toggle = $("ms-wt-toggle"), bdot = $("wt-bdot");
+  const badge = $("wt-badge"), badgeTxt = $("wt-badge-t");
   if (!panel || !toggle || !window.timpsApiReady) return;
   const sw = $("wt-on"), field = $("wt-url"), showBtn = $("wt-show"), copyBtn = $("wt-copy");
   const openA = $("wt-open"), rotBtn = $("wt-rotate"), dot = $("wt-dot"), stateEl = $("wt-state"), note = $("wt-note");
@@ -13,7 +14,7 @@
   const HINT_NA = "Needs WebRTC on this camera: webrtc.enabled in /etc/timps.conf, then restart the streamer.";
 
   // link stays in this closure only: never logged, never stored
-  let link = "", on = false, avail = false, busy = false, gone = false;
+  let link = "", on = false, avail = false, busy = false, gone = false, viewers = 0, status = "";
   let timer = null, msg = "", msgErr = false, msgTimer = null, open = false;
   try { open = sessionStorage.getItem("ms.wt") === "1"; } catch (e) { /* no storage */ }
 
@@ -54,6 +55,12 @@
     openA.setAttribute("aria-disabled", !live || !link ? "true" : "false");
     openA.tabIndex = !live || !link ? -1 : 0;
     rotBtn.disabled = !live;
+    toggle.classList.toggle("wt-live", on && !gone);
+    if (badge) {
+      badge.hidden = !on || gone;
+      badgeTxt.textContent = "Sharing" + (viewers > 0 ? " - " + plural(viewers, "viewer") : "");
+      badge.title = "Remote sharing is on: " + status;
+    }
     note.textContent = msg || (!on ? (avail ? HINT_OFF : HINT_NA) : HINT_ON);
     note.classList.toggle("text-danger", !!msg && msgErr);
     note.classList.toggle("text-secondary", !msg || !msgErr);
@@ -92,6 +99,8 @@
     bdot.hidden = !on;
     toggle.title = "Remote share link: " + txt;
     stateEl.textContent = txt;
+    status = txt;
+    viewers = on ? w.sessions | 0 : 0;
     paint();
     return true;
   }

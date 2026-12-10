@@ -111,6 +111,10 @@
     @media (max-width: 768px) { .st-tiles { grid-template-columns: 1fr 1fr; } }
     @media (max-width: 500px) { .st-metrics { grid-template-columns: 1fr 1fr; } }
     .wt-bdot { position: absolute; top: 3px; right: 3px; width: .45rem; height: .45rem; box-shadow: none !important; }
+    .wt-badge { display: inline-flex; align-items: center; gap: .3rem; font-weight: 500; }
+    #ms-wt-toggle.wt-live { border-color: rgb(220 53 69 / .6); background-color: rgb(220 53 69 / .1); animation: wt-blink 2s ease-in-out infinite; }
+    @keyframes wt-blink { 50% { background-color: rgb(220 53 69 / .3); } }
+    @media (prefers-reduced-motion: reduce) { #ms-wt-toggle.wt-live { animation: none; background-color: rgb(220 53 69 / .2); } }
     .tp-banner { border-color: rgb(255 136 0 / .35); }
     .tp-head { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; margin-bottom: .45rem; }
     .tp-head > i { color: darkorange; font-size: 1.05rem; }
@@ -166,7 +170,10 @@
       <div class="card mb-3">
         <div class="card-header d-flex flex-wrap justify-content-between gap-2">
           <div style="flex:1 1 0%; min-width:0;">
-            <h2 class="tv-ct">timps Live View</h2>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <h2 class="tv-ct">timps Live View</h2>
+              <span class="badge text-bg-danger wt-badge" id="wt-badge" hidden><svg width="1em" height="1em" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true" style="vertical-align:-.125em"><path d="M13.5 1a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M11 2.5a2.5 2.5 0 1 1 .603 1.628l-6.718 3.12a2.5 2.5 0 0 1 0 1.504l6.718 3.12a2.5 2.5 0 1 1-.488.876l-6.718-3.12a2.5 2.5 0 1 1 0-3.256l6.718-3.12A2.5 2.5 0 0 1 11 2.5m-8.5 4a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3m11 5.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3"/></svg><span id="wt-badge-t">Sharing</span></span>
+            </div>
             <small id="ms-format-desc">Native fMP4 player (no iframe), stream from port 8880</small>
           </div>
           
@@ -2090,6 +2097,30 @@
 <script src="/a/preview-motion.js"></script>
 <script src="/a/preview-testpattern.js"></script>
 <script src="/a/preview-talk.js"></script>
+<script>
+  (function () {
+    const PANELS = { "ms-stats-toggle": "stats-card", "ms-tp-toggle": "tp-panel", "ms-wt-toggle": "wt-panel" };
+    const shown = (el) => !!el && el.getClientRects().length > 0;
+    let pending = null;
+    // capture runs before the toggle's own handler, bubble after it
+    document.addEventListener("click", (ev) => {
+      const b = ev.target.closest && ev.target.closest("button[id]");
+      const el = b && PANELS[b.id] ? document.getElementById(PANELS[b.id]) : null;
+      pending = el ? { el: el, was: shown(el) } : null;
+    }, true);
+    document.addEventListener("click", () => {
+      const p = pending;
+      pending = null;
+      if (!p || p.was || !shown(p.el)) return;
+      const nav = document.querySelector("nav.sticky-top");
+      const top = Math.max(0, nav ? nav.getBoundingClientRect().bottom : 0) + 8;
+      const r = p.el.getBoundingClientRect();
+      if (r.top >= top && r.bottom <= window.innerHeight) return;
+      const calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: window.scrollY + r.top - top, behavior: calm ? "auto" : "smooth" });
+    });
+  })();
+</script>
 <script src="/a/timps-errors.js"></script>
 <script src="/a/preview-webtorrent.js"></script>
 </body>

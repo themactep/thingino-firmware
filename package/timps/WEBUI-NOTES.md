@@ -440,8 +440,10 @@ Without it `caps.webtorrent` is absent: no button, and the script stops
 polling. With it a share button sits next to the stats toggle and opens the
 `#wt-panel` card the way the stats toggle opens its card (open state in
 `sessionStorage` key `ms.wt`). While sharing is on, a dot on the button shows
-green (all trackers announced) or yellow (partial, connecting or error). The
-panel:
+green (all trackers announced) or yellow (partial, connecting or error), the
+button background pulses red (static with `prefers-reduced-motion`), and a red
+"Sharing" badge with the remote viewer count sits next to the "timps Live
+View" title (tooltip: tracker status). The panel:
 
 - Switch: POST `{"webtorrent":{"enabled":1|0}}`, live. No `persist:false`, so
   the value goes to `/etc/timps.conf` (rate-limited, within ~3 s) and survives
@@ -464,6 +466,12 @@ panel:
   on, 15 s while open and off or closed and on (for the button dot), not at
   all while closed and off; paused while the tab is hidden. Closing the panel
   forgets the shown link.
+
+Opening a panel from the toolbar (stats, test pattern, share) scrolls it into
+view below the sticky navbar when it is not fully visible: a small inline
+script at the end of `preview.html` maps button id to panel id and compares
+the panel's visibility before (capture) and after (bubble) the click, so the
+toggles' own code stays as it is. Smooth unless `prefers-reduced-motion`.
 
 ## a/config-photosensing.js
 
