@@ -161,12 +161,12 @@ config BR2_PACKAGE_TIMPS_WEBRTC
 	  restart-required), so enabling this is not a one-way door.
 
 config BR2_PACKAGE_TIMPS_WEBTORRENT
-	bool "WebTorrent remote viewing (experimental)"
+	bool "WebTorrent remote viewing"
 	default n
 	depends on BR2_PACKAGE_TIMPS_WEBRTC
 	select BR2_PACKAGE_CA_CERTIFICATES
 	help
-	  Experimental. Remote viewing without port forwarding: a share
+	  Remote viewing without port forwarding: a share
 	  link opens viewer.thingino.com, which meets the camera on public
 	  WebTorrent trackers and plays it over WebRTC. Same protocol and
 	  link format as raptor's WebTorrent sharing.
