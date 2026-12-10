@@ -577,6 +577,11 @@
   });
 
   playerModalEl.addEventListener("hidden.bs.modal", () => {
+    // Stop a streaming playback so a slow fetch cannot come back after the
+    // modal is gone and take over the element.
+    if (window.ThinginoFmp4FilePlayer && window.ThinginoFmp4FilePlayer.cancel) {
+      window.ThinginoFmp4FilePlayer.cancel();
+    }
     playerEl.pause();
     playerEl.removeAttribute("src");
     playerEl.load();
