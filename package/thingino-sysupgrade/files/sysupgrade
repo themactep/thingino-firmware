@@ -761,12 +761,6 @@ if [ "full" = "$upgrade" ]; then
 	echo -e "\n\n"
 fi
 
-trap cleanup 2 6 15
-
-case "$upgrade" in
-	full | part | local | boot | rootfs | kernel) handle_payload "$@" ;;
-esac
-
 # Shared helper: parse squashfs superblock and split rootfs + data from a
 # file that starts with ROOTFS_MAGIC.  Sets $workdir/rootfs.bin (and
 # optionally $workdir/data.bin) relative to the caller's $rsz.
@@ -873,6 +867,12 @@ dump_config_backup() {
 	echo "Config backup saved to $backup_file"
 }
 # --- end helpers ---
+
+trap cleanup 2 6 15
+
+case "$upgrade" in
+	full | part | local | boot | rootfs | kernel) handle_payload "$@" ;;
+esac
 
 # upgrade bootloader only
 if [ "boot" = "$upgrade" ]; then
