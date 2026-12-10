@@ -182,6 +182,12 @@ handle_post() {
 	[ -n "$state_interval" ] || state_interval="15"
 	[ -n "$discovery_interval" ] || discovery_interval="3600"
 	[ -n "$availability_interval" ] || availability_interval="60"
+	case "$availability_interval" in
+		'' | *[!0-9]*) availability_interval="60" ;;
+	esac
+	if [ "$availability_interval" -lt 60 ]; then
+		availability_interval="60"
+	fi
 	[ -n "$ota_check_interval" ] || ota_check_interval="21600"
 
 	if [ "$enabled" = "true" ] && [ -z "$mqtt_host" ]; then

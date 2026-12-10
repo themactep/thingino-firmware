@@ -159,7 +159,7 @@
       state_interval: parseInt(sanitizeValue(stateInterval.value), 10) || 15,
       camera_interval: parseInt(sanitizeValue(cameraInterval.value), 10) || 60,
       discovery_interval: parseInt(sanitizeValue(discoveryInterval.value), 10) || 3600,
-      availability_interval: parseInt(sanitizeValue(availabilityInterval.value), 10) || 60,
+      availability_interval: Math.max(60, parseInt(sanitizeValue(availabilityInterval.value), 10) || 60),
       ota_check_interval: parseInt(sanitizeValue(otaCheckInterval.value), 10) || 21600,
       mqtt: {
         host: sanitizeValue(mqttHost.value) || '',
