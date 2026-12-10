@@ -555,7 +555,7 @@ for arg in "$@"; do
 done
 
 ORIGINAL_ARG="$@"
-while getopts "b:Bd:fhkrpxt:" flag; do
+while getopts "bBd:fhkrpxt:" flag; do
 	case "$flag" in
 		b)
 			upgrade="boot"
