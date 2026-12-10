@@ -7,6 +7,7 @@ AGENT_PRIVACY_STATE="${AGENT_PRIVACY_STATE:-/run/agent/raptor-privacy}"
 AGENT_CMDLINE="${AGENT_CMDLINE:-/proc/cmdline}"
 AGENT_RMEM_INFO="${AGENT_RMEM_INFO:-/tmp/alloc_manager_info}"
 AGENT_MMA_DIR="${AGENT_MMA_DIR:-/proc/mi_modules/mi_sys_mma}"
+AGENT_UPTIME="${AGENT_UPTIME:-/proc/uptime}"
 
 # Per-invocation temp files are keyed by AGENT_TMP_ID (see agent_cache_refresh).
 AGENT_TMP_ID=$$
@@ -1628,6 +1629,14 @@ agent_rmem_json() {
 	}' "$AGENT_RMEM_INFO" 2>/dev/null
 }
 
+# the dump's time, unless the clock was not yet set when it was written:
+# libimp writes it at the stream's start, which can come before NTP
+agent_rmem_updated() {
+	_vm_at=$(date -r "$AGENT_RMEM_INFO" +%s 2>/dev/null) || return 0
+	read -r _vm_up _ <"$AGENT_UPTIME" 2>/dev/null || return 0
+	[ "$_vm_at" -ge $(($(date +%s) - ${_vm_up%.*})) ] && printf '%s' "$_vm_at"
+}
+
 agent_print_video_memory() {
 	_vm=$(agent_cmdline_mem_kib)
 	_vm_rmem=${_vm%% *}
@@ -1641,7 +1650,7 @@ agent_print_video_memory() {
 	elif [ -n "$_vm_rmem" ] && [ -r "$AGENT_RMEM_INFO" ]; then
 		printf '{"pool":"rmem","total_kib":%s,' "$_vm_rmem"
 		agent_rmem_json "$_vm_rmem"
-		printf ',"updated":%s' "$(agent_json_value_or "$(date -r "$AGENT_RMEM_INFO" +%s 2>/dev/null)" null)"
+		printf ',"updated":%s' "$(agent_json_value_or "$(agent_rmem_updated)" null)"
 	elif [ -n "$_vm_rmem" ]; then
 		printf '{"pool":"rmem","total_kib":%s,"used_kib":null,"free_kib":null,"holders":[],"updated":null' "$_vm_rmem"
 	else

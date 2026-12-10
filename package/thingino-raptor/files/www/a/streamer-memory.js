@@ -88,9 +88,11 @@
       if (mma) {
         msg +=
           " of the MI heap, now; the live preview on this page holds part of it.";
-      } else if (vm.updated) {
-        const when = new Date(vm.updated * 1000).toLocaleTimeString();
-        msg += ` of the kernel's rmem reservation, as the video library counted it when the stream started at ${when}.`;
+      } else {
+        const when = vm.updated
+          ? ` at ${new Date(vm.updated * 1000).toLocaleTimeString()}`
+          : "";
+        msg += ` of the kernel's rmem reservation, as the video library counted it when the stream started${when}.`;
       }
       const held = (vm.holders || []).reduce((sum, h) => sum + h.kib, 0);
       if (held > vm.used_kib + (vm.holders || []).length) {
