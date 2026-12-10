@@ -42,6 +42,8 @@
 
 		clocks = <&cgu T31_CLK_CIM>;
 		clock-names = "xclk";
+		pinctrl-names = "default";
+		pinctrl-0 = <&t31_cim_mclk_pins>;
 		assigned-clocks = <&cgu T31_CLK_CIM>;
 		assigned-clock-rates = <37125000>;
 

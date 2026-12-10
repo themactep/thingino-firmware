@@ -10,6 +10,9 @@ touched the MSK bit on PA14/15/16/17. PA15 stayed in GPIO mode, the
 CIM clock never reached the pad, and the sensor NACKed every I2C
 access.
 
+The "cim-mclk" group is shared: T31 uses it too (PA15, function 1) for
+its sensor MCLK, claimed from the T31 sensor device tree fragments.
+
 Signed-off-by: Paul Philippov <paul@themactep.com>
 ---
 --- a/drivers/pinctrl/pinctrl-ingenic.c
