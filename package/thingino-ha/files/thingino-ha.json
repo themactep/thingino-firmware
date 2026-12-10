@@ -1,5 +1,6 @@
 {
   "ha": {
+    "availability_interval": 60,
     "device_model": "",
     "device_name": "",
     "discovery_interval": 3600,
