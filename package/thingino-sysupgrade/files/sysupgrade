@@ -21,6 +21,12 @@ stage2app="sysupgrade-stage2"
 
 SD_CARD_ROOT="/mnt/mmcblk0p1"
 
+# On a board that boots from its vendor's U-Boot (BR2_PACKAGE_THINGINO_SYSUPGRADE_OEM_UBOOT),
+# only a kernel or a rootfs is written, to the partition of that name.
+OEM_UBOOT_MARKER="/usr/share/sysupgrade/oem-uboot"
+oem_uboot=""
+[ -f "$OEM_UBOOT_MARKER" ] && oem_uboot="true"
+
 self=$(realpath $0)
 selfupdate="true"
 bbapplets="date dd echo flash_eraseall flashcp killall pidof reboot rm sh sleep sync tail watchdog wc"
@@ -76,6 +82,16 @@ die() {
 
 bye() {
 	die "\n\n\tMaybe next time..."
+}
+
+oem_uboot_refuse() {
+	echo_c 160 "$1"
+	echo "This camera boots from its vendor's U-Boot. sysupgrade writes a kernel"
+	echo "(uImage) or a rootfs (squashfs) here, from a file or a URL:"
+	echo "  sysupgrade -k <uImage | URL>"
+	echo "  sysupgrade -r <rootfs.squashfs | URL>"
+	echo "The bootloader, full images and GitHub releases are not written here."
+	cleanup 1
 }
 
 report_size() {
@@ -233,7 +249,9 @@ handle_payload() {
 		die "Cannot change directory to $dl_dir"
 	fi
 
-	if [ "local" = "$upgrade" ]; then
+	# On a board on its vendor's U-Boot every source is a provided file or
+	# URL: the GitHub release images are refused before this.
+	if [ "local" = "$upgrade" ] || [ -n "$oem_uboot" ]; then
 		echo_c 112 "\nUpgrade from a provided file"
 		case "$1" in
 			http://* | https://*)
@@ -407,6 +425,9 @@ Where:
   --backup|-B  create config backup before flashing
   -x      do not update the script
   -h      this help"
+	[ -n "$oem_uboot" ] && echo "
+This camera boots from its vendor's U-Boot: only -k and -r, and a kernel
+(uImage) or rootfs (squashfs) file or URL, are taken here."
 	exit 0
 }
 
@@ -628,6 +649,17 @@ fi
 # partitions from two different builds.
 if [ -n "$target_branch" ] && [ "full" != "$upgrade" ]; then
 	die "Target branch (-t) is only supported for full upgrades (-f)."
+fi
+
+# Vendor's U-Boot: no bootloader, full image or GitHub release (laid out for
+# Thingino's U-Boot), and no self-update.
+if [ -n "$oem_uboot" ]; then
+	case "$upgrade" in
+		boot) oem_uboot_refuse "No bootloader upgrade on this camera." ;;
+		full) oem_uboot_refuse "No full upgrade on this camera." ;;
+	esac
+	[ -n "$1" ] || oem_uboot_refuse "No upgrade from GitHub on this camera: name a file or a URL."
+	selfupdate="false"
 fi
 
 # For all modes that receive a local file, move it into the workdir.
@@ -861,8 +893,35 @@ fi
 # Pre-validate input magic for flagged modes that extract from full image
 img_magic=$(xxd -l 4 -p "$fw_file")
 
+# Vendor's U-Boot: a kernel or a rootfs, written whole by stage 2 to the
+# partition of that name; -k and -r check that the file is what they name.
+if [ -n "$oem_uboot" ]; then
+	case "$img_magic" in
+		"$KERNEL_MAGIC") oem_part="kernel" ;;
+		"$ROOTFS_MAGIC") oem_part="rootfs" ;;
+		*)
+			image_starts_with_bootloader "$fw_file" &&
+				oem_uboot_refuse "$1 starts with a bootloader: a full image is not written on this camera."
+			oem_uboot_refuse "$1 is neither a kernel (uImage) nor a rootfs (squashfs)."
+			;;
+	esac
+	case "$upgrade" in
+		kernel | rootfs)
+			[ "$upgrade" = "$oem_part" ] ||
+				oem_uboot_refuse "$1 is a $oem_part image, not a $upgrade image."
+			;;
+	esac
+	mtd_dev=$(get_mtd_dev $oem_part)
+	[ -n "$mtd_dev" ] || die "No $oem_part partition in /proc/mtd"
+	part_size=$(($(get_mtd_size $oem_part)))
+	file_size=$(stat -c%s "$fw_file")
+	[ "$file_size" -gt "$part_size" ] &&
+		die "File $fw_file ($file_size) is larger than $mtd_dev partition ($part_size)!"
+	echo "Writing $oem_part to /dev/$mtd_dev; the boot and data partitions are kept"
+fi
+
 # kernel-only: extract kernel partition from full image
-if [ "kernel" = "$upgrade" ]; then
+if [ "kernel" = "$upgrade" ] && [ -z "$oem_uboot" ]; then
 	echo_c 112 "\nUpgrading kernel"
 	kdev=$(get_mtd_dev kernel)
 	[ -z "$kdev" ] && die "Kernel partition not found in /proc/mtd"
@@ -882,7 +941,7 @@ if [ "kernel" = "$upgrade" ]; then
 fi
 
 # rootfs-only: extract rootfs + data from full image, or flash pre-trimmed / standalone squashfs
-if [ "rootfs" = "$upgrade" ]; then
+if [ "rootfs" = "$upgrade" ] && [ -z "$oem_uboot" ]; then
 	clone_app /bin/busybox
 	if [ -c /dev/watchdog ]; then
 		if pidof watchdog >/dev/null 2>&1; then

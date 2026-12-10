@@ -13,6 +13,10 @@ define THINGINO_SYSUPGRADE_INSTALL_TARGET_CMDS
 
 	$(INSTALL) -D -m 0755 $(BR2_EXTERNAL_THINGINO_PATH)/scripts/cfg-backup.sh \
 		$(TARGET_DIR)/usr/sbin/cfg-backup
+
+	$(if $(BR2_PACKAGE_THINGINO_SYSUPGRADE_OEM_UBOOT),\
+		$(INSTALL) -D -m 0644 $(THINGINO_SYSUPGRADE_PKGDIR)/files/oem-uboot \
+			$(TARGET_DIR)/usr/share/sysupgrade/oem-uboot)
 endef
 
 $(eval $(generic-package))
