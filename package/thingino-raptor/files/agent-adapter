@@ -1540,21 +1540,27 @@ agent_print_runtime_system() {
 	printf '}'
 }
 
-# KiB of <name>=<size>[KMG][@<base>] on the kernel command line
-agent_cmdline_kib() {
-	awk -v k="$1" '{
+# KiB of rmem= and nmem= (<size>[KMG][@<base>]) on the kernel command line, "-" for one not set
+agent_cmdline_mem_kib() {
+	awk '
+	function kib(v,  u, n) {
+		sub(/@.*/, "", v)
+		u = toupper(substr(v, length(v)))
+		n = v + 0
+		if (u == "M") n *= 1024
+		else if (u == "G") n *= 1048576
+		else if (u != "K") n /= 1024
+		return n > 0 ? sprintf("%d", n) : "-"
+	}
+	{
+		r = "-"
+		m = "-"
 		for (i = 1; i <= NF; i++) {
-			if (index($i, k "=") != 1) continue
-			v = substr($i, length(k) + 2)
-			sub(/@.*/, "", v)
-			u = toupper(substr(v, length(v)))
-			n = v + 0
-			if (u == "M") n *= 1024
-			else if (u == "G") n *= 1048576
-			else if (u != "K") n /= 1024
-			if (n > 0) printf "%d", n
-			exit
+			if (index($i, "rmem=") == 1 && r == "-") r = kib(substr($i, 6))
+			else if (index($i, "nmem=") == 1 && m == "-") m = kib(substr($i, 6))
 		}
+		print r, m
+		exit
 	}' "$AGENT_CMDLINE" 2>/dev/null
 }
 
@@ -1616,14 +1622,18 @@ agent_rmem_json() {
 	END {
 		u = int(used / 1024 + 0.5)
 		f = total - u
-		printf "\"used_kib\":%d,\"free_kib\":%d,", u, (f > 0 ? f : 0)
+		if (u > 0) printf "\"used_kib\":%d,\"free_kib\":%d,", u, (f > 0 ? f : 0)
+		else printf "\"used_kib\":null,\"free_kib\":null,"
 		holders(h)
 	}' "$AGENT_RMEM_INFO" 2>/dev/null
 }
 
 agent_print_video_memory() {
-	_vm_nna=$(agent_cmdline_kib nmem)
-	_vm_rmem=$(agent_cmdline_kib rmem)
+	_vm=$(agent_cmdline_mem_kib)
+	_vm_rmem=${_vm%% *}
+	_vm_nna=${_vm#* }
+	[ "$_vm_rmem" = "-" ] && _vm_rmem=
+	[ "$_vm_nna" = "-" ] && _vm_nna=
 	if [ -r "$AGENT_MMA_DIR/mma_heap_name0" ]; then
 		printf '{"pool":"mma",'
 		agent_mma_json
