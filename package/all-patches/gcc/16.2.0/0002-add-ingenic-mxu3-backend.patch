@@ -6735,7 +6735,7 @@ index befc181fe..0dbd39f0e 100644
  				    rtx (*) (rtx, rtx, rtx), bool);
  
 diff --git a/gcc/config/mips/mips.cc b/gcc/config/mips/mips.cc
-index 40f9dbf6b..d1e389b30 100644
+index f54b44293..558b50508 100644
 --- a/gcc/config/mips/mips.cc
 +++ b/gcc/config/mips/mips.cc
 @@ -215,6 +215,8 @@ enum mips_ucbranch_type
@@ -6772,7 +6772,7 @@ index 40f9dbf6b..d1e389b30 100644
  };
  
  static tree mips_handle_code_readable_attr (tree *, tree, tree, int, bool *);
-@@ -2546,7 +2557,8 @@ mips_symbol_insns (enum mips_symbol_type type, machine_mode mode)
+@@ -2555,7 +2566,8 @@ mips_symbol_insns (enum mips_symbol_type type, machine_mode mode)
    /* MSA LD.* and ST.* cannot support loading symbols via an immediate
       operand.  */
    if (mode != MAX_MACHINE_MODE
@@ -6782,7 +6782,7 @@ index 40f9dbf6b..d1e389b30 100644
      return 0;
  
    return mips_symbol_insns_1 (type, mode) * (TARGET_MIPS16 ? 2 : 1);
-@@ -2672,6 +2684,19 @@ mips_valid_offset_p (rtx x, machine_mode mode)
+@@ -2681,6 +2693,19 @@ mips_valid_offset_p (rtx x, machine_mode mode)
        && !SMALL_OPERAND (INTVAL (x) + GET_MODE_SIZE (mode) - UNITS_PER_WORD))
      return false;
  
@@ -6802,7 +6802,7 @@ index 40f9dbf6b..d1e389b30 100644
    /* MSA LD.* and ST.* supports 10-bit signed offsets.  */
    if ((MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode))
        && !mips_signed_immediate_p (INTVAL (x), 10,
-@@ -2709,6 +2734,10 @@ mips_valid_lo_sum_p (enum mips_symbol_type symbol_type, machine_mode mode)
+@@ -2718,6 +2743,10 @@ mips_valid_lo_sum_p (enum mips_symbol_type symbol_type, machine_mode mode)
    if (MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode))
      return false;
  
@@ -6813,7 +6813,7 @@ index 40f9dbf6b..d1e389b30 100644
    return true;
  }
  
-@@ -2881,6 +2910,9 @@ mips_address_insns (rtx x, machine_mode mode, bool might_split_p)
+@@ -2890,6 +2919,9 @@ mips_address_insns (rtx x, machine_mode mode, bool might_split_p)
    int factor;
    bool msa_p = (!might_split_p && MSA_SUPPORTED_MODE_P (mode));
    bool mxu2_p = (!might_split_p && MXU2_SUPPORTED_MODE_P (mode));
@@ -6823,7 +6823,7 @@ index 40f9dbf6b..d1e389b30 100644
  
    /* BLKmode is used for single unaligned loads and stores and should
       not count as a multiword mode.  (GET_MODE_SIZE (BLKmode) is pretty
-@@ -2904,6 +2936,9 @@ mips_address_insns (rtx x, machine_mode mode, bool might_split_p)
+@@ -2913,6 +2945,9 @@ mips_address_insns (rtx x, machine_mode mode, bool might_split_p)
  	    else
  	      return 0;
  	  }
@@ -6833,7 +6833,7 @@ index 40f9dbf6b..d1e389b30 100644
  	if (TARGET_MIPS16
  	    && !mips16_unextended_reference_p (mode, addr.reg,
  					       UINTVAL (addr.offset)))
-@@ -2911,13 +2946,14 @@ mips_address_insns (rtx x, machine_mode mode, bool might_split_p)
+@@ -2920,13 +2955,14 @@ mips_address_insns (rtx x, machine_mode mode, bool might_split_p)
  	return factor;
  
        case ADDRESS_LO_SUM:
@@ -6851,7 +6851,7 @@ index 40f9dbf6b..d1e389b30 100644
        }
    return 0;
  }
-@@ -2946,7 +2982,16 @@ mips_signed_immediate_p (unsigned HOST_WIDE_INT x, int bits, int shift = 0)
+@@ -2955,7 +2991,16 @@ mips_signed_immediate_p (unsigned HOST_WIDE_INT x, int bits, int shift = 0)
  int
  mips_ldst_scaled_shift (machine_mode mode)
  {
@@ -6869,7 +6869,7 @@ index 40f9dbf6b..d1e389b30 100644
  
    if (shift < 0 || shift > 8)
      gcc_unreachable ();
-@@ -3063,6 +3108,7 @@ mips_const_insns (rtx x)
+@@ -3072,6 +3117,7 @@ mips_const_insns (rtx x)
  	return 1;
        /* Fall through.  */
      case CONST_DOUBLE:
@@ -6877,7 +6877,7 @@ index 40f9dbf6b..d1e389b30 100644
        /* Allow zeros for normal mode, where we can use $0.  */
        return !TARGET_MIPS16 && x == CONST0_RTX (GET_MODE (x)) ? 1 : 0;
  
-@@ -3915,6 +3961,40 @@ mips_legitimize_const_move (machine_mode mode, rtx dest, rtx src)
+@@ -3924,6 +3970,40 @@ mips_legitimize_const_move (machine_mode mode, rtx dest, rtx src)
  bool
  mips_legitimize_move (machine_mode mode, rtx dest, rtx src)
  {
@@ -6918,7 +6918,7 @@ index 40f9dbf6b..d1e389b30 100644
    /* Both src and dest are non-registers;  one special case is supported where
       the source is (const_int 0) and the store can source the zero register.
       MIPS16 and MSA are never able to source the zero register directly in
-@@ -3922,7 +4002,8 @@ mips_legitimize_move (machine_mode mode, rtx dest, rtx src)
+@@ -3931,7 +4011,8 @@ mips_legitimize_move (machine_mode mode, rtx dest, rtx src)
    if (!register_operand (dest, mode)
        && !register_operand (src, mode)
        && (TARGET_MIPS16 || !const_0_operand (src, mode)
@@ -6928,7 +6928,7 @@ index 40f9dbf6b..d1e389b30 100644
      {
        mips_emit_move (dest, force_reg (mode, src));
        return true;
-@@ -4414,6 +4495,7 @@ mips_rtx_costs (rtx x, machine_mode mode, int outer_code,
+@@ -4423,6 +4504,7 @@ mips_rtx_costs (rtx x, machine_mode mode, int outer_code,
      case SYMBOL_REF:
      case LABEL_REF:
      case CONST_DOUBLE:
@@ -6936,7 +6936,7 @@ index 40f9dbf6b..d1e389b30 100644
        if (force_to_mem_operand (x, VOIDmode))
  	{
  	  *total = COSTS_N_INSNS (1);
-@@ -5067,6 +5149,10 @@ mips_split_move_p (rtx dest, rtx src, enum mips_split_type split_type)
+@@ -5081,6 +5163,10 @@ mips_split_move_p (rtx dest, rtx src, enum mips_split_type split_type)
  	return false;
      }
  
@@ -6947,7 +6947,7 @@ index 40f9dbf6b..d1e389b30 100644
    /* Check if MSA moves need splitting.  */
    if (MSA_SUPPORTED_MODE_P (GET_MODE (dest))
        || MXU2_SUPPORTED_MODE_P (GET_MODE (dest)))
-@@ -5505,6 +5591,86 @@ mips_expand_mxu2_branch (rtx *operands, rtx (*gen_fn)(rtx, rtx, rtx))
+@@ -5519,6 +5605,86 @@ mips_expand_mxu2_branch (rtx *operands, rtx (*gen_fn)(rtx, rtx, rtx))
    LABEL_NUSES (labelE) = 1;
  }
  
@@ -7034,7 +7034,7 @@ index 40f9dbf6b..d1e389b30 100644
  /* Return true if a move from SRC to DEST in INSN should be split.  */
  
  bool
-@@ -5522,6 +5688,76 @@ mips_split_move_insn (rtx dest, rtx src, rtx insn)
+@@ -5536,6 +5702,76 @@ mips_split_move_insn (rtx dest, rtx src, rtx insn)
    mips_split_move (dest, src, mips_insn_split_type (insn), insn);
  }
  
@@ -7111,7 +7111,7 @@ index 40f9dbf6b..d1e389b30 100644
  /* Return the appropriate instructions to move SRC into DEST.  Assume
     that SRC is operand 1 and DEST is operand 0.  */
  
-@@ -5539,6 +5775,10 @@ mips_output_move (rtx dest, rtx src)
+@@ -5553,6 +5789,10 @@ mips_output_move (rtx dest, rtx src)
    if (mips_split_move_p (dest, src, SPLIT_IF_NECESSARY))
      return "#";
  
@@ -7122,7 +7122,7 @@ index 40f9dbf6b..d1e389b30 100644
    if (msa_p
        && dest_code == REG && FP_REG_P (REGNO (dest))
        && src_code == CONST_VECTOR
-@@ -6367,7 +6607,8 @@ mips_init_cumulative_args (CUMULATIVE_ARGS *cum, tree fntype)
+@@ -6381,7 +6621,8 @@ mips_init_cumulative_args (CUMULATIVE_ARGS *cum, tree fntype)
  {
    memset (cum, 0, sizeof (*cum));
    cum->prototype = (fntype && prototype_p (fntype));
@@ -7132,7 +7132,7 @@ index 40f9dbf6b..d1e389b30 100644
  }
  
  /* Fill INFO with information about a single argument.  CUM is the
-@@ -6460,6 +6701,31 @@ mips_get_arg_info (struct mips_arg_info *info, const CUMULATIVE_ARGS *cum,
+@@ -6474,6 +6715,31 @@ mips_get_arg_info (struct mips_arg_info *info, const CUMULATIVE_ARGS *cum,
        gcc_unreachable ();
      }
  
@@ -7164,7 +7164,7 @@ index 40f9dbf6b..d1e389b30 100644
    /* See whether the argument has doubleword alignment.  */
    doubleword_aligned_p = (mips_function_arg_boundary (mode, type)
  			  > BITS_PER_WORD);
-@@ -6494,6 +6760,12 @@ mips_get_arg_info (struct mips_arg_info *info, const CUMULATIVE_ARGS *cum,
+@@ -6508,6 +6774,12 @@ mips_get_arg_info (struct mips_arg_info *info, const CUMULATIVE_ARGS *cum,
  static unsigned int
  mips_arg_regno (const struct mips_arg_info *info, bool hard_float_p)
  {
@@ -7177,7 +7177,7 @@ index 40f9dbf6b..d1e389b30 100644
    if (!info->fpr_p || !hard_float_p)
      return GP_ARG_FIRST + info->reg_offset;
    else if (mips_abi == ABI_32 && TARGET_DOUBLE_FLOAT && info->reg_offset > 0)
-@@ -6533,6 +6805,10 @@ mips_function_arg (cumulative_args_t cum_v, const function_arg_info &arg)
+@@ -6547,6 +6819,10 @@ mips_function_arg (cumulative_args_t cum_v, const function_arg_info &arg)
  	return NULL;
      }
  
@@ -7188,7 +7188,7 @@ index 40f9dbf6b..d1e389b30 100644
    mips_get_arg_info (&info, cum, arg.mode, arg.type, arg.named);
  
    /* Return straight away if the whole argument is passed on the stack.  */
-@@ -6689,7 +6965,7 @@ mips_function_arg_advance (cumulative_args_t cum_v,
+@@ -6703,7 +6979,7 @@ mips_function_arg_advance (cumulative_args_t cum_v,
  
    mips_get_arg_info (&info, cum, arg.mode, arg.type, arg.named);
  
@@ -7197,7 +7197,7 @@ index 40f9dbf6b..d1e389b30 100644
      cum->gp_reg_found = true;
  
    /* See the comment above the CUMULATIVE_ARGS structure in mips.h for
-@@ -6703,7 +6979,9 @@ mips_function_arg_advance (cumulative_args_t cum_v,
+@@ -6717,7 +6993,9 @@ mips_function_arg_advance (cumulative_args_t cum_v,
       num_gprs to MAX_ARGS_IN_REGISTERS if a doubleword-aligned
       argument required us to skip the final GPR and pass the whole
       argument on the stack.  */
@@ -7208,7 +7208,7 @@ index 40f9dbf6b..d1e389b30 100644
      cum->num_gprs = info.reg_offset + info.reg_words;
    else if (info.reg_words > 0)
      cum->num_fprs += MAX_FPRS_PER_FMT;
-@@ -6754,6 +7032,12 @@ mips_function_arg_boundary (machine_mode mode, const_tree type)
+@@ -6768,6 +7046,12 @@ mips_function_arg_boundary (machine_mode mode, const_tree type)
    unsigned int alignment;
    alignment = mips_function_arg_alignment (mode, type);
  
@@ -7221,7 +7221,7 @@ index 40f9dbf6b..d1e389b30 100644
    if (alignment < PARM_BOUNDARY)
      alignment = PARM_BOUNDARY;
    if (alignment > STACK_BOUNDARY)
-@@ -7020,6 +7304,84 @@ mips_return_fpr_pair (machine_mode mode,
+@@ -7034,6 +7318,84 @@ mips_return_fpr_pair (machine_mode mode,
  
  }
  
@@ -7306,7 +7306,7 @@ index 40f9dbf6b..d1e389b30 100644
  /* Implement TARGET_FUNCTION_VALUE and TARGET_LIBCALL_VALUE.
     For normal calls, VALTYPE is the return type and MODE is VOIDmode.
     For libcalls, VALTYPE is null and MODE is the mode of the return value.  */
-@@ -7116,6 +7478,15 @@ mips_function_value_1 (const_tree valtype, const_tree fn_decl_or_type,
+@@ -7130,6 +7492,15 @@ mips_function_value_1 (const_tree valtype, const_tree fn_decl_or_type,
  				       int_byte_position (fields[1]));
  	}
  
@@ -7322,7 +7322,7 @@ index 40f9dbf6b..d1e389b30 100644
        /* If a value is passed in the most significant part of a register, see
  	 whether we have to round the mode up to a whole number of words.  */
        if (mips_return_in_msb (valtype))
-@@ -7132,7 +7503,8 @@ mips_function_value_1 (const_tree valtype, const_tree fn_decl_or_type,
+@@ -7146,7 +7517,8 @@ mips_function_value_1 (const_tree valtype, const_tree fn_decl_or_type,
  	 For example, "struct { some_type x; }" and "union { some_type x; }"
  	 are returned in the same way as a bare "some_type" would be.
  	 Other ABIs only use FPRs for scalar, complex or vector types.  */
@@ -7332,7 +7332,7 @@ index 40f9dbf6b..d1e389b30 100644
  	return gen_rtx_REG (mode, GP_RETURN);
      }
  
-@@ -7156,6 +7528,10 @@ mips_function_value_1 (const_tree valtype, const_tree fn_decl_or_type,
+@@ -7170,6 +7542,10 @@ mips_function_value_1 (const_tree valtype, const_tree fn_decl_or_type,
  	}
      }
  
@@ -7343,7 +7343,7 @@ index 40f9dbf6b..d1e389b30 100644
    return gen_rtx_REG (mode, GP_RETURN);
  }
  
-@@ -7203,6 +7579,11 @@ mips_function_value_regno_p (const unsigned int regno)
+@@ -7217,6 +7593,11 @@ mips_function_value_regno_p (const unsigned int regno)
  	  || regno == FP_RETURN + 3))
      return true;
  
@@ -7355,7 +7355,7 @@ index 40f9dbf6b..d1e389b30 100644
    return false;
  }
  
-@@ -7215,6 +7596,20 @@ mips_function_value_regno_p (const unsigned int regno)
+@@ -7229,6 +7610,20 @@ mips_function_value_regno_p (const unsigned int regno)
  static bool
  mips_return_in_memory (const_tree type, const_tree fndecl ATTRIBUTE_UNUSED)
  {
@@ -7376,7 +7376,7 @@ index 40f9dbf6b..d1e389b30 100644
    if (TARGET_OLDABI)
      /* Ensure that any floating point vector types are returned via memory
         even if they are supported through a vector mode with some ASEs.  */
-@@ -8522,9 +8917,42 @@ mips_expand_call (enum mips_call_type type, rtx result, rtx addr,
+@@ -8536,9 +8931,42 @@ mips_expand_call (enum mips_call_type type, rtx result, rtx addr,
  
        pattern = fn (addr, args_size);
      }
@@ -7420,7 +7420,7 @@ index 40f9dbf6b..d1e389b30 100644
        rtx (*fn) (rtx, rtx, rtx, rtx);
        rtx reg1, reg2;
  
-@@ -9890,6 +10318,43 @@ mips_print_operand (FILE *file, rtx op, int letter)
+@@ -9904,6 +10332,43 @@ mips_print_operand (FILE *file, rtx op, int letter)
  	fprintf (file, "$w%s", &reg_names[REGNO (op)][2]);
        else if (code == REG && MXU2_REG_P (REGNO (op)))
  	fprintf (file, "$v%s", &reg_names[REGNO (op)][2]);
@@ -7464,7 +7464,7 @@ index 40f9dbf6b..d1e389b30 100644
        else
  	output_operand_lossage ("invalid use of '%%%c'", letter);
        break;
-@@ -10616,6 +11081,9 @@ mips_file_start (void)
+@@ -10630,6 +11095,9 @@ mips_file_start (void)
    else
      fputs ("\t.module\tnooddspreg\n", asm_out_file);
  
@@ -7474,7 +7474,7 @@ index 40f9dbf6b..d1e389b30 100644
    fprintf (asm_out_file, "\t.module\tarch=%s\n", mips_arch_info->name);
    /* FIXME: DSPR3 is not supported by GCC? gas does support it */
    if (TARGET_DSPR2)
-@@ -11840,6 +12308,37 @@ mips_compute_frame_info (void)
+@@ -11854,6 +12322,37 @@ mips_compute_frame_info (void)
        frame->fp_sp_offset = offset - UNITS_PER_HWFPVALUE;
      }
  
@@ -7512,7 +7512,7 @@ index 40f9dbf6b..d1e389b30 100644
    /* Add in space for the interrupt context information.  */
    if (cfun->machine->interrupt_handler_p)
      {
-@@ -11896,6 +12395,8 @@ mips_compute_frame_info (void)
+@@ -11910,6 +12409,8 @@ mips_compute_frame_info (void)
        && frame->num_acc == 0
        && frame->num_cop0_regs == 0
        && frame->num_fp == 0
@@ -7521,7 +7521,7 @@ index 40f9dbf6b..d1e389b30 100644
        && frame->num_gp > 0
        && frame->num_gp <= MAX_ARGS_IN_REGISTERS
        && !GENERATE_MIPS16E_SAVE_RESTORE
-@@ -11927,6 +12428,10 @@ mips_compute_frame_info (void)
+@@ -11941,6 +12442,10 @@ mips_compute_frame_info (void)
      frame->acc_save_offset = frame->acc_sp_offset - offset;
    if (frame->num_cop0_regs > 0)
      frame->cop0_save_offset = frame->cop0_sp_offset - offset;
@@ -7532,7 +7532,7 @@ index 40f9dbf6b..d1e389b30 100644
  }
  
  /* Return the style of GP load sequence that is being used for the
-@@ -12411,6 +12916,36 @@ mips_for_each_saved_gpr_and_fpr (HOST_WIDE_INT sp_offset,
+@@ -12425,6 +12930,36 @@ mips_for_each_saved_gpr_and_fpr (HOST_WIDE_INT sp_offset,
        }
  }
  
@@ -7569,7 +7569,7 @@ index 40f9dbf6b..d1e389b30 100644
  /* Return true if a move between register REGNO and its save slot (MEM)
     can be done in a single move.  LOAD_P is true if we are loading
     from the slot, false if we are storing to it.  */
-@@ -12482,6 +13017,29 @@ mips_emit_save_slot_move (rtx dest, rtx src, rtx temp)
+@@ -12496,6 +13031,29 @@ mips_emit_save_slot_move (rtx dest, rtx src, rtx temp)
  	  mips_emit_move (dest, temp);
  	}
      }
@@ -7599,7 +7599,7 @@ index 40f9dbf6b..d1e389b30 100644
    else if (mips_direct_save_slot_move_p (regno, mem, mem == src))
      mips_emit_move (dest, src);
    else
-@@ -12894,7 +13452,8 @@ mips_expand_prologue (void)
+@@ -12908,7 +13466,8 @@ mips_expand_prologue (void)
       bytes beforehand; this is enough to cover the register save area
       without going out of range.  */
    if (((frame->mask | frame->fmask | frame->acc_mask) != 0)
@@ -7609,7 +7609,7 @@ index 40f9dbf6b..d1e389b30 100644
      {
        HOST_WIDE_INT step1;
  
-@@ -13052,6 +13611,8 @@ mips_expand_prologue (void)
+@@ -13066,6 +13625,8 @@ mips_expand_prologue (void)
  	    }
  	  mips_for_each_saved_acc (size, mips_save_reg);
  	  mips_for_each_saved_gpr_and_fpr (size, mips_save_reg);
@@ -7618,7 +7618,7 @@ index 40f9dbf6b..d1e389b30 100644
  	}
      }
  
-@@ -13326,7 +13887,8 @@ mips_expand_epilogue (bool sibcall_p)
+@@ -13340,7 +13901,8 @@ mips_expand_epilogue (bool sibcall_p)
    /* If we need to restore registers, deallocate as much stack as
       possible in the second step without going out of range.  */
    if ((frame->mask | frame->fmask | frame->acc_mask) != 0
@@ -7628,7 +7628,7 @@ index 40f9dbf6b..d1e389b30 100644
      {
        step2 = MIN (step1, MIPS_MAX_FIRST_STACK_STEP);
        step1 -= step2;
-@@ -13378,6 +13940,9 @@ mips_expand_epilogue (bool sibcall_p)
+@@ -13392,6 +13954,9 @@ mips_expand_epilogue (bool sibcall_p)
        mips_for_each_saved_acc (frame->total_size - step2, mips_restore_reg);
        mips_for_each_saved_gpr_and_fpr (frame->total_size - step2,
  				       mips_restore_reg);
@@ -7638,7 +7638,7 @@ index 40f9dbf6b..d1e389b30 100644
  
        if (cfun->machine->interrupt_handler_p)
  	{
-@@ -13556,11 +14121,18 @@ mips_hard_regno_mode_ok_uncached (unsigned int regno, machine_mode mode)
+@@ -13570,11 +14135,18 @@ mips_hard_regno_mode_ok_uncached (unsigned int regno, machine_mode mode)
    if (mode == CCmode || mode == CCEmode)
      return ISA_HAS_8CC ? ST_REG_P (regno) : regno == FPSW_REGNUM;
  
@@ -7658,7 +7658,7 @@ index 40f9dbf6b..d1e389b30 100644
      return ((regno - GP_REG_FIRST) & 1) == 0 || size <= UNITS_PER_WORD;
  
    /* For MSA, allow TImode and 128-bit vector modes in all FPR.  */
-@@ -13647,6 +14219,18 @@ mips_hard_regno_mode_ok_uncached (unsigned int regno, machine_mode mode)
+@@ -13661,6 +14233,18 @@ mips_hard_regno_mode_ok_uncached (unsigned int regno, machine_mode mode)
        return false;
      }
  
@@ -7677,7 +7677,7 @@ index 40f9dbf6b..d1e389b30 100644
    if (ALL_COP_REG_P (regno))
      return mclass == MODE_INT && size <= UNITS_PER_WORD;
  
-@@ -13726,6 +14310,10 @@ mips_hard_regno_nregs (unsigned int regno, machine_mode mode)
+@@ -13740,6 +14324,10 @@ mips_hard_regno_nregs (unsigned int regno, machine_mode mode)
    if (MXU2_REG_P (regno) && MXU2_SUPPORTED_MODE_P (mode))
      return 1;
  
@@ -7688,7 +7688,7 @@ index 40f9dbf6b..d1e389b30 100644
    if (FP_REG_P (regno))
      {
        if (MSA_SUPPORTED_MODE_P (mode))
-@@ -13765,6 +14353,25 @@ mips_class_max_nregs (enum reg_class rclass, machine_mode mode)
+@@ -13779,6 +14367,25 @@ mips_class_max_nregs (enum reg_class rclass, machine_mode mode)
  	  size = MIN (size, GET_MODE_SIZE (mode));
  	  left &= ~reg_class_contents[(int) COP2_REGS];
  	}
@@ -7714,7 +7714,7 @@ index 40f9dbf6b..d1e389b30 100644
      }
    if (hard_reg_set_intersect_p (left, reg_class_contents[(int) FP_REGS]))
      {
-@@ -13803,6 +14410,10 @@ mips_can_change_mode_class (machine_mode from,
+@@ -13817,6 +14424,10 @@ mips_can_change_mode_class (machine_mode from,
    if (MXU2_SUPPORTED_MODE_P (from) && MXU2_SUPPORTED_MODE_P (to))
      return true;
  
@@ -7725,7 +7725,7 @@ index 40f9dbf6b..d1e389b30 100644
    /* Otherwise, there are several problems with changing the modes of
       values in floating-point registers:
  
-@@ -13867,7 +14478,8 @@ mips_mode_ok_for_mov_fmt_p (machine_mode mode)
+@@ -13881,7 +14492,8 @@ mips_mode_ok_for_mov_fmt_p (machine_mode mode)
        return TARGET_HARD_FLOAT && TARGET_PAIRED_SINGLE_FLOAT;
  
      default:
@@ -7735,7 +7735,7 @@ index 40f9dbf6b..d1e389b30 100644
      }
  }
  
-@@ -13908,6 +14520,23 @@ mips_preferred_reload_class (rtx x, reg_class_t rclass)
+@@ -13922,6 +14534,23 @@ mips_preferred_reload_class (rtx x, reg_class_t rclass)
  	return NO_REGS;
      }
  
@@ -7759,7 +7759,7 @@ index 40f9dbf6b..d1e389b30 100644
    if (reg_class_subset_p (GR_REGS, rclass))
      rclass = GR_REGS;
  
-@@ -14037,6 +14666,22 @@ mips_register_move_cost (machine_mode mode,
+@@ -14051,6 +14680,22 @@ mips_register_move_cost (machine_mode mode,
  	return 16;
      }
  
@@ -7782,7 +7782,7 @@ index 40f9dbf6b..d1e389b30 100644
    /* Handle cases in which only one class deviates from the ideal.  */
    dregs = TARGET_MIPS16 ? M16_REGS : GENERAL_REGS;
    if (from == dregs)
-@@ -14104,6 +14749,14 @@ mips_secondary_memory_needed (machine_mode mode, reg_class_t class1,
+@@ -14118,6 +14763,14 @@ mips_secondary_memory_needed (machine_mode mode, reg_class_t class1,
        && GET_MODE_SIZE (mode) >= 8)
      return true;
  
@@ -7797,7 +7797,7 @@ index 40f9dbf6b..d1e389b30 100644
    return false;
  }
  
-@@ -14171,6 +14824,21 @@ mips_secondary_reload_class (enum reg_class rclass,
+@@ -14185,6 +14838,21 @@ mips_secondary_reload_class (enum reg_class rclass,
        /* Otherwise, we need to reload through an integer register.  */
        return GR_REGS;
      }
@@ -7819,7 +7819,7 @@ index 40f9dbf6b..d1e389b30 100644
    if (reg_class_subset_p (rclass, COP2_REGS))
      {
        /* An unallocated pseudo ends up in memory, which lu1q/su1q reach
-@@ -14238,7 +14906,8 @@ mips_vector_mode_supported_p (machine_mode mode)
+@@ -14252,7 +14920,8 @@ mips_vector_mode_supported_p (machine_mode mode)
        return TARGET_LOONGSON_MMI;
  
      default:
@@ -7829,13 +7829,12 @@ index 40f9dbf6b..d1e389b30 100644
      }
  }
  
-@@ -14263,9 +14932,26 @@ mips_preferred_simd_mode (scalar_mode mode)
+@@ -14277,8 +14946,25 @@ mips_preferred_simd_mode (scalar_mode mode)
        && mode == SFmode)
      return V2SFmode;
  
--  if (!ISA_HAS_MSA)
+-  if (!ISA_HAS_MSA && !ISA_HAS_MXU2)
 -    return word_mode;
--
 +  if (ISA_HAS_MXU3)
 +    switch (mode)
 +      {
@@ -7853,22 +7852,21 @@ index 40f9dbf6b..d1e389b30 100644
 +	return word_mode;
 +      }
 +
-+  if (!ISA_HAS_MSA)
++  if (!ISA_HAS_MSA && !ISA_HAS_MXU2)
 +    return word_mode;
-+
+ 
    switch (mode)
      {
-     case E_QImode:
-@@ -14296,6 +14982,8 @@ mips_autovectorize_vector_modes (vector_modes *modes, bool)
+@@ -14340,6 +15026,8 @@ mips_autovectorize_vector_modes (vector_modes *modes, bool)
  {
-   if (ISA_HAS_MSA)
+   if (ISA_HAS_MSA || ISA_HAS_MXU2)
      modes->safe_push (V16QImode);
 +  if (ISA_HAS_MXU3)
 +    modes->safe_push (V64QImode);
    return 0;
  }
  
-@@ -16133,6 +16821,9 @@ AVAIL_NON_MIPS16 (loongson, TARGET_LOONGSON_MMI)
+@@ -16177,6 +16865,9 @@ AVAIL_NON_MIPS16 (loongson, TARGET_LOONGSON_MMI)
  AVAIL_MIPS16E2_OR_NON_MIPS16 (cache, TARGET_CACHE_BUILTIN)
  AVAIL_NON_MIPS16 (msa, TARGET_MSA)
  AVAIL_NON_MIPS16 (mxu2, TARGET_MXU2)
@@ -7878,7 +7876,7 @@ index 40f9dbf6b..d1e389b30 100644
  AVAIL_NON_MIPS16 (r6, mips_isa_rev >= 6)
  
  /* Construct a mips_builtin_description from the given arguments.
-@@ -17374,6 +18065,8 @@ static const struct mips_builtin_description mips_builtins[] = {
+@@ -17418,6 +18109,8 @@ static const struct mips_builtin_description mips_builtins[] = {
    MSA_BUILTIN_PURE (move_v, MIPS_V16QI_FTYPE_V16QI),
  
  #include "ingenic-mxu2.def"
@@ -7887,7 +7885,7 @@ index 40f9dbf6b..d1e389b30 100644
  
    /* Built-in functions for MIPSr6.  */
    MIPSR6_BUILTIN_PURE (min_a_s, MIPS_SF_FTYPE_SF_SF),
-@@ -17410,6 +18103,18 @@ mips_builtin_vector_type (tree type, machine_mode mode)
+@@ -17454,6 +18147,18 @@ mips_builtin_vector_type (tree type, machine_mode mode)
    return types[mode_index];
  }
  
@@ -7906,7 +7904,7 @@ index 40f9dbf6b..d1e389b30 100644
  /* Return a type for 'const volatile void *'.  */
  
  static tree
-@@ -17473,6 +18178,29 @@ mips_build_cvpointer_type (void)
+@@ -17517,6 +18222,29 @@ mips_build_cvpointer_type (void)
  #define MIPS_ATYPE_UV8QI					\
    mips_builtin_vector_type (unsigned_intQI_type_node, V8QImode)
  
@@ -7936,7 +7934,7 @@ index 40f9dbf6b..d1e389b30 100644
  /* MIPS_FTYPE_ATYPESN takes N MIPS_FTYPES-like type codes and lists
     their associated MIPS_ATYPEs.  */
  #define MIPS_FTYPE_ATYPES1(A, B) \
-@@ -17488,6 +18216,10 @@ mips_build_cvpointer_type (void)
+@@ -17532,6 +18260,10 @@ mips_build_cvpointer_type (void)
    MIPS_ATYPE_##A, MIPS_ATYPE_##B, MIPS_ATYPE_##C, MIPS_ATYPE_##D, \
    MIPS_ATYPE_##E
  
@@ -7947,7 +7945,7 @@ index 40f9dbf6b..d1e389b30 100644
  /* Return the function type associated with function prototype TYPE.  */
  
  static tree
-@@ -17537,6 +18269,24 @@ mips_init_builtins (void)
+@@ -17581,6 +18313,24 @@ mips_init_builtins (void)
  	  mips_get_builtin_decl_index[d->icode] = i;
  	}
      }
@@ -7972,7 +7970,7 @@ index 40f9dbf6b..d1e389b30 100644
  }
  
  /* Implement TARGET_BUILTIN_DECL.  */
-@@ -17620,9 +18370,388 @@ mips_expand_builtin_insn (enum insn_code icode, unsigned int nops,
+@@ -17664,9 +18414,388 @@ mips_expand_builtin_insn (enum insn_code icode, unsigned int nops,
    machine_mode imode;
    int rangelo = 0, rangehi = 0, error_opno = 0;
    rtx sireg;
@@ -8361,7 +8359,7 @@ index 40f9dbf6b..d1e389b30 100644
      /* The third operand of these instructions is in SImode, so we need to
         bring the corresponding builtin argument from QImode into SImode.  */
      case CODE_FOR_loongson_pshufh:
-@@ -17797,6 +18926,15 @@ mips_expand_builtin_insn (enum insn_code icode, unsigned int nops,
+@@ -17841,6 +18970,15 @@ mips_expand_builtin_insn (enum insn_code icode, unsigned int nops,
        std::swap (ops[1], ops[3]);
        break;
  
@@ -8377,7 +8375,7 @@ index 40f9dbf6b..d1e389b30 100644
      case CODE_FOR_msa_slli_b:
      case CODE_FOR_msa_slli_h:
      case CODE_FOR_msa_slli_w:
-@@ -19186,6 +20324,18 @@ mips_annotate_pic_calls (void)
+@@ -19230,6 +20368,18 @@ mips_annotate_pic_calls (void)
  	  mips_annotate_pic_call_expr (call, symbol);
  	  if (second_call)
  	    mips_annotate_pic_call_expr (second_call, symbol);
@@ -8396,7 +8394,7 @@ index 40f9dbf6b..d1e389b30 100644
  	}
      }
  }
-@@ -20002,6 +21152,8 @@ mips_reorg_process_insns (void)
+@@ -20046,6 +21196,8 @@ mips_reorg_process_insns (void)
    /* Force all instructions to be split into their final form.  */
    split_all_insns_noflow ();
  
@@ -8405,7 +8403,7 @@ index 40f9dbf6b..d1e389b30 100644
    /* Recalculate instruction lengths without taking nops into account.  */
    cfun->machine->ignore_hazard_length_p = true;
    shorten_branches (get_insns ());
-@@ -20721,6 +21873,9 @@ mips_set_compression_mode (unsigned int compression_mode)
+@@ -20765,6 +21917,9 @@ mips_set_compression_mode (unsigned int compression_mode)
        if (TARGET_MXU2)
  	sorry ("MXU2 MIPS16 code");
  
@@ -8415,7 +8413,7 @@ index 40f9dbf6b..d1e389b30 100644
        if (!TARGET_EXPLICIT_RELOCS)
  	sorry ("MIPS16 requires %<-mexplicit-relocs%>");
      }
-@@ -20920,6 +22075,23 @@ mips_option_override (void)
+@@ -20974,6 +22129,23 @@ mips_option_override (void)
    if (ISA_HAS_MSA && TARGET_PAIRED_SINGLE_FLOAT)
      error ("unsupported combination: %s", "-mmsa -mpaired-single");
  
@@ -8439,7 +8437,7 @@ index 40f9dbf6b..d1e389b30 100644
    /* Save the base compression state and process flags as though we
       were generating uncompressed code.  */
    mips_base_compression_flags = TARGET_COMPRESSION;
-@@ -21084,7 +22256,7 @@ mips_option_override (void)
+@@ -21138,7 +22310,7 @@ mips_option_override (void)
  	target_flags &= ~MASK_LONG64;
      }
  
@@ -8448,9 +8446,9 @@ index 40f9dbf6b..d1e389b30 100644
      flag_pcc_struct_return = 0;
  
    /* Decide which rtx_costs structure to use.  */
-@@ -21622,6 +22794,30 @@ mips_conditional_register_usage (void)
+@@ -21676,6 +22848,30 @@ mips_conditional_register_usage (void)
+ 	  call_used_regs[regno] = 1;
  	}
-       fixed_regs[COP2_REG_LAST] = 1;
      }
 +  if (ISA_HAS_MXU3)
 +    {
@@ -8479,7 +8477,7 @@ index 40f9dbf6b..d1e389b30 100644
  }
  
  /* Implement EH_USES.  */
-@@ -22390,7 +23586,8 @@ mips_prepare_pch_save (void)
+@@ -22444,7 +23640,8 @@ mips_prepare_pch_save (void)
  
  /* Generate or test for an insn that supports a constant permutation.  */
  
@@ -8489,7 +8487,7 @@ index 40f9dbf6b..d1e389b30 100644
  
  struct expand_vec_perm_d
  {
-@@ -22676,12 +23873,555 @@ mips_expand_mxu2_shuffle (struct expand_vec_perm_d *d)
+@@ -22730,12 +23927,555 @@ mips_expand_mxu2_shuffle (struct expand_vec_perm_d *d)
    return true;
  }
  
@@ -9045,7 +9043,7 @@ index 40f9dbf6b..d1e389b30 100644
    if (d->one_vector_p)
      {
        /* Try interleave with alternating operands.  */
-@@ -23079,7 +24819,7 @@ mips_msa_shf_i8 (rtx *operands)
+@@ -23204,7 +24944,7 @@ mips_msa_shf_i8 (rtx *operands)
  static inline bool
  mips_constant_elt_p (rtx x)
  {
@@ -9054,7 +9052,7 @@ index 40f9dbf6b..d1e389b30 100644
  }
  
  /* A subroutine of mips_expand_vec_init, expand via broadcast.  */
-@@ -23226,6 +24966,49 @@ mips_expand_vector_init (rtx target, rtx vals)
+@@ -23351,6 +25091,49 @@ mips_expand_vector_init (rtx target, rtx vals)
  	all_same = false;
      }
  
@@ -9104,7 +9102,7 @@ index 40f9dbf6b..d1e389b30 100644
    if (MXU2_SUPPORTED_MODE_P (vmode) && ISA_HAS_MXU2)
      {
        if (all_same)
-@@ -23761,7 +25544,7 @@ mips_spill_class (reg_class_t rclass ATTRIBUTE_UNUSED,
+@@ -23886,7 +25669,7 @@ mips_spill_class (reg_class_t rclass ATTRIBUTE_UNUSED,
  
  static reg_class_t
  mips_ira_change_pseudo_allocno_class (int regno, reg_class_t allocno_class,
@@ -9113,7 +9111,7 @@ index 40f9dbf6b..d1e389b30 100644
  {
    /* MXU2 128-bit vector pseudos live in COP2 registers (or memory).
       Checked before the integer rule below, which also matches integer
-@@ -23774,6 +25557,18 @@ mips_ira_change_pseudo_allocno_class (int regno, reg_class_t allocno_class,
+@@ -23899,6 +25682,18 @@ mips_ira_change_pseudo_allocno_class (int regno, reg_class_t allocno_class,
    if (ISA_HAS_MXU2 && MXU2_SUPPORTED_MODE_P (PSEUDO_REGNO_MODE (regno)))
      return COP2_REGS;
  
@@ -9132,7 +9130,7 @@ index 40f9dbf6b..d1e389b30 100644
    /* LRA will allocate an FPR for an integer mode pseudo instead of spilling
       to memory if an FPR is present in the allocno class.  It is rare that
       we actually need to place an integer mode value in an FPR so where
-@@ -23794,7 +25589,6 @@ mips_ira_change_pseudo_allocno_class (int regno, reg_class_t allocno_class,
+@@ -23919,7 +25714,6 @@ mips_ira_change_pseudo_allocno_class (int regno, reg_class_t allocno_class,
    if (INTEGRAL_MODE_P (PSEUDO_REGNO_MODE (regno)) && allocno_class == ALL_REGS)
      return GR_REGS;
  
@@ -9141,10 +9139,10 @@ index 40f9dbf6b..d1e389b30 100644
  }
  
 diff --git a/gcc/config/mips/mips.h b/gcc/config/mips/mips.h
-index 6de341fb4..8ce7da397 100644
+index f19aa2621..cc4554e1d 100644
 --- a/gcc/config/mips/mips.h
 +++ b/gcc/config/mips/mips.h
-@@ -527,6 +527,18 @@ struct mips_cpu_info {
+@@ -528,6 +528,18 @@ struct mips_cpu_info {
  	  builtin_define ("__mips_mxu2_width=128");		\
  	}							\
  									\
@@ -9163,7 +9161,7 @@ index 6de341fb4..8ce7da397 100644
        MIPS_CPP_SET_PROCESSOR ("_MIPS_ARCH", mips_arch_info);		\
        MIPS_CPP_SET_PROCESSOR ("_MIPS_TUNE", mips_tune_info);		\
  									\
-@@ -1342,6 +1354,10 @@ struct mips_cpu_info {
+@@ -1343,6 +1355,10 @@ struct mips_cpu_info {
  
  #define ISA_HAS_MXU2		(TARGET_MXU2 && !TARGET_MIPS16)
  
@@ -9174,7 +9172,7 @@ index 6de341fb4..8ce7da397 100644
  /* The MIPS16e V2 instructions are available.  */
  #define ISA_HAS_MIPS16E2       (TARGET_MIPS16 && TARGET_MIPS16E2 \
  				&& !TARGET_64BIT)
-@@ -1494,6 +1510,8 @@ struct mips_cpu_info {
+@@ -1495,6 +1511,8 @@ struct mips_cpu_info {
  %{mginv} %{mno-ginv} \
  %{mmsa} %{mno-msa} \
  %{mmxu2} %{mno-mxu2} \
@@ -9183,7 +9181,7 @@ index 6de341fb4..8ce7da397 100644
  %{mloongson-mmi} %{mno-loongson-mmi} \
  %{mloongson-ext} %{mno-loongson-ext} \
  %{mloongson-ext2} %{mno-loongson-ext2} \
-@@ -1741,6 +1759,7 @@ FP_ASM_SPEC "\
+@@ -1742,6 +1760,7 @@ FP_ASM_SPEC "\
     BITS_PER_MSA_REG.  */
  #define BIGGEST_ALIGNMENT \
    ((ISA_HAS_MSA || ISA_HAS_MXU2) ? BITS_PER_MSA_REG \
@@ -9191,7 +9189,7 @@ index 6de341fb4..8ce7da397 100644
     : MIPS_LONG_DOUBLE_TYPE_SIZE)
  
  /* All accesses must be aligned.  */
-@@ -1850,9 +1869,11 @@ FP_ASM_SPEC "\
+@@ -1851,9 +1870,11 @@ FP_ASM_SPEC "\
  	- CPRESTORE_SLOT_REGNUM
     - 2 dummy entries that were used at various times in the past.
     - 6 DSP accumulator registers (3 hi-lo pairs) for MIPS DSP ASE
@@ -9205,7 +9203,7 @@ index 6de341fb4..8ce7da397 100644
  
  /* By default, fix the kernel registers ($26 and $27), the global
     pointer ($28) and the stack pointer ($29).  This can change
-@@ -1881,7 +1902,11 @@ FP_ASM_SPEC "\
+@@ -1882,7 +1903,11 @@ FP_ASM_SPEC "\
    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,			\
    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,			\
    /* 6 DSP accumulator registers & 6 control registers */		\
@@ -9218,7 +9216,7 @@ index 6de341fb4..8ce7da397 100644
  }
  
  
-@@ -1915,7 +1940,11 @@ FP_ASM_SPEC "\
+@@ -1916,7 +1941,11 @@ FP_ASM_SPEC "\
    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,			\
    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,			\
    /* 6 DSP accumulator registers & 6 control registers */		\
@@ -9231,7 +9229,7 @@ index 6de341fb4..8ce7da397 100644
  }
  
  /* Internal macros to classify a register number as to whether it's a
-@@ -1945,6 +1974,10 @@ FP_ASM_SPEC "\
+@@ -1946,6 +1975,10 @@ FP_ASM_SPEC "\
  #define MXU2_REG_LAST  COP2_REG_LAST
  #define MXU2_REG_NUM   COP2_REG_NUM
  
@@ -9242,7 +9240,7 @@ index 6de341fb4..8ce7da397 100644
  /* The DWARF 2 CFA column which tracks the return address from a
     signal handler context.  This means that to maintain backwards
     compatibility, no hard register can be assigned this column if it
-@@ -1973,6 +2006,14 @@ FP_ASM_SPEC "\
+@@ -1974,6 +2007,14 @@ FP_ASM_SPEC "\
  #define COP3_REG_LAST 175
  #define COP3_REG_NUM (COP3_REG_LAST - COP3_REG_FIRST + 1)
  
@@ -9257,7 +9255,7 @@ index 6de341fb4..8ce7da397 100644
  /* These definitions assume that COP0, 2 and 3 are numbered consecutively.  */
  #define ALL_COP_REG_FIRST COP0_REG_FIRST
  #define ALL_COP_REG_LAST COP3_REG_LAST
-@@ -2037,10 +2078,19 @@ FP_ASM_SPEC "\
+@@ -2038,10 +2079,19 @@ FP_ASM_SPEC "\
    ((unsigned int) ((int) (REGNO) - MSA_REG_FIRST) < MSA_REG_NUM)
  #define MXU2_REG_P(REGNO) \
    ((unsigned int) ((int) (REGNO) - MXU2_REG_FIRST) < MXU2_REG_NUM)
@@ -9277,7 +9275,7 @@ index 6de341fb4..8ce7da397 100644
  
  /* True if X is (const (unspec [(const_int 0)] UNSPEC_GP)).  This is used
     to initialize the mips16 gp pseudo register.  */
-@@ -2181,6 +2231,8 @@ enum reg_class
+@@ -2182,6 +2232,8 @@ enum reg_class
    COP3_REGS,
    ST_REGS,			/* status registers (fp status) */
    DSP_ACC_REGS,			/* DSP accumulator registers */
@@ -9286,7 +9284,7 @@ index 6de341fb4..8ce7da397 100644
    ACC_REGS,			/* Hi/Lo and DSP accumulator registers */
    FRAME_REGS,			/* $arg and $frame */
    GR_AND_MD0_REGS,		/* union classes */
-@@ -2222,6 +2274,8 @@ enum reg_class
+@@ -2223,6 +2275,8 @@ enum reg_class
    "COP3_REGS",								\
    "ST_REGS",								\
    "DSP_ACC_REGS",							\
@@ -9295,7 +9293,7 @@ index 6de341fb4..8ce7da397 100644
    "ACC_REGS",								\
    "FRAME_REGS",								\
    "GR_AND_MD0_REGS",							\
-@@ -2244,33 +2298,35 @@ enum reg_class
+@@ -2245,33 +2299,35 @@ enum reg_class
  
  #define REG_CLASS_CONTENTS						                                \
  {									                                \
@@ -9358,7 +9356,7 @@ index 6de341fb4..8ce7da397 100644
  }
  
  
-@@ -2338,7 +2394,9 @@ enum reg_class
+@@ -2339,7 +2395,9 @@ enum reg_class
    128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,	\
    144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159,	\
    160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175,	\
@@ -9369,7 +9367,7 @@ index 6de341fb4..8ce7da397 100644
  }
  
  /* True if VALUE is an unsigned 6-bit number.  */
-@@ -2486,7 +2544,8 @@ enum reg_class
+@@ -2487,7 +2545,8 @@ enum reg_class
     `crtl->outgoing_args_size'.  */
  #define OUTGOING_REG_PARM_STACK_SPACE(FNTYPE) 1
  
@@ -9379,7 +9377,7 @@ index 6de341fb4..8ce7da397 100644
  
  /* Symbolic macros for the registers used to return integer and floating
     point values.  */
-@@ -2494,6 +2553,9 @@ enum reg_class
+@@ -2495,6 +2554,9 @@ enum reg_class
  #define GP_RETURN (GP_REG_FIRST + 2)
  #define FP_RETURN ((TARGET_SOFT_FLOAT) ? GP_RETURN : (FP_REG_FIRST + 0))
  
@@ -9389,7 +9387,7 @@ index 6de341fb4..8ce7da397 100644
  #define MAX_ARGS_IN_REGISTERS (TARGET_OLDABI ? 4 : 8)
  
  /* Symbolic macros for the first/last argument registers.  */
-@@ -2503,6 +2565,9 @@ enum reg_class
+@@ -2504,6 +2566,9 @@ enum reg_class
  #define FP_ARG_FIRST (FP_REG_FIRST + 12)
  #define FP_ARG_LAST  (FP_ARG_FIRST + MAX_ARGS_IN_REGISTERS - 1)
  
@@ -9399,7 +9397,7 @@ index 6de341fb4..8ce7da397 100644
  /* True if MODE is vector and supported in a MSA vector register.  */
  #define MSA_SUPPORTED_MODE_P(MODE)			\
    (ISA_HAS_MSA						\
-@@ -2516,6 +2581,24 @@ enum reg_class
+@@ -2517,6 +2582,24 @@ enum reg_class
     && (GET_MODE_CLASS (MODE) == MODE_VECTOR_INT		\
         || GET_MODE_CLASS (MODE) == MODE_VECTOR_FLOAT))
  
@@ -9424,7 +9422,7 @@ index 6de341fb4..8ce7da397 100644
  /* Temporary register that is used when restoring $gp after a call.  $4 and $5
     are used for returning complex double values in soft-float code, so $6 is the
     first suitable candidate for TARGET_MIPS16.  For !TARGET_MIPS16 we can use
-@@ -2577,6 +2660,9 @@ typedef struct mips_args {
+@@ -2578,6 +2661,9 @@ typedef struct mips_args {
    /* For EABI, the number of floating-point registers used so far.  */
    unsigned int num_fprs;
  
@@ -9434,7 +9432,7 @@ index 6de341fb4..8ce7da397 100644
    /* The number of words passed on the stack.  */
    unsigned int stack_words;
  
-@@ -2595,6 +2681,9 @@ typedef struct mips_args {
+@@ -2596,6 +2682,9 @@ typedef struct mips_args {
  
    /* True if the function has a prototype.  */
    int prototype;
@@ -9444,7 +9442,7 @@ index 6de341fb4..8ce7da397 100644
  } CUMULATIVE_ARGS;
  
  /* Initialize a variable CUM of type CUMULATIVE_ARGS
-@@ -2859,7 +2948,10 @@ typedef struct mips_args {
+@@ -2860,7 +2949,10 @@ typedef struct mips_args {
    "$c3r16","$c3r17","$c3r18","$c3r19","$c3r20","$c3r21","$c3r22","$c3r23", \
    "$c3r24","$c3r25","$c3r26","$c3r27","$c3r28","$c3r29","$c3r30","$c3r31", \
    "$ac1hi","$ac1lo","$ac2hi","$ac2lo","$ac3hi","$ac3lo","$dsp_po","$dsp_sc", \
@@ -9456,7 +9454,7 @@ index 6de341fb4..8ce7da397 100644
  
  /* List the "software" names for each register.  Also list the numerical
     names for $fp and $sp.  */
-@@ -3332,6 +3424,10 @@ struct GTY(())  mips_frame_info {
+@@ -3333,6 +3425,10 @@ struct GTY(())  mips_frame_info {
    /* Likewise doubleword accumulator X ($acX).  */
    unsigned int acc_mask;
  
@@ -9467,7 +9465,7 @@ index 6de341fb4..8ce7da397 100644
    /* The number of GPRs, FPRs, doubleword accumulators and COP0
       registers saved.  */
    unsigned int num_gp;
-@@ -3339,6 +3435,10 @@ struct GTY(())  mips_frame_info {
+@@ -3340,6 +3436,10 @@ struct GTY(())  mips_frame_info {
    unsigned int num_acc;
    unsigned int num_cop0_regs;
  
@@ -9478,7 +9476,7 @@ index 6de341fb4..8ce7da397 100644
    /* The offset of the topmost GPR, FPR, accumulator and COP0-register
       save slots from the top of the frame, or zero if no such slots are
       needed.  */
-@@ -3347,11 +3447,18 @@ struct GTY(())  mips_frame_info {
+@@ -3348,11 +3448,18 @@ struct GTY(())  mips_frame_info {
    HOST_WIDE_INT acc_save_offset;
    HOST_WIDE_INT cop0_save_offset;
  
@@ -9497,7 +9495,7 @@ index 6de341fb4..8ce7da397 100644
  
    /* Similar, but the value passed to _mcount.  */
    HOST_WIDE_INT ra_fp_offset;
-@@ -3418,6 +3525,10 @@ struct GTY(())  machine_function {
+@@ -3419,6 +3526,10 @@ struct GTY(())  machine_function {
       .set nomacro.  */
    bool all_noreorder_p;
  
@@ -9508,7 +9506,7 @@ index 6de341fb4..8ce7da397 100644
    /* True if the function has "inflexible" and "flexible" references
       to the global pointer.  See mips_cfun_has_inflexible_gp_ref_p
       and mips_cfun_has_flexible_gp_ref_p for details.  */
-@@ -3538,3 +3649,7 @@ struct GTY(())  machine_function {
+@@ -3539,3 +3650,7 @@ struct GTY(())  machine_function {
     && !TARGET_MICROMIPS && !TARGET_FIX_24K)
  
  #define NEED_INDICATE_EXEC_STACK 0
@@ -9517,10 +9515,10 @@ index 6de341fb4..8ce7da397 100644
 +   MXU3 v2u256 type) need CONST_WIDE_INT.  */
 +#define TARGET_SUPPORTS_WIDE_INT 1
 diff --git a/gcc/config/mips/mips.md b/gcc/config/mips/mips.md
-index e5b6e9ee2..bd0a0a4db 100644
+index 4b943684b..0e4b94989 100644
 --- a/gcc/config/mips/mips.md
 +++ b/gcc/config/mips/mips.md
-@@ -947,12 +947,15 @@
+@@ -953,12 +953,15 @@
  ;; floating-point mode or vector mode.
  (define_mode_attr UNITMODE [(SF "SF") (DF "DF") (V2SF "SF") (V4SF "SF")
  			    (V16QI "QI") (V8HI "HI") (V4SI "SI") (V2DI "DI")
@@ -9538,7 +9536,7 @@ index e5b6e9ee2..bd0a0a4db 100644
  
  ;; This attribute gives the integer mode that has the same size as a
  ;; fixed-point mode.
-@@ -1185,6 +1188,7 @@
+@@ -1191,6 +1194,7 @@
    (eq_attr "type" "ghost")
    "nothing")
  
@@ -9546,7 +9544,7 @@ index e5b6e9ee2..bd0a0a4db 100644
  (include "i6400.md")
  (include "p5600.md")
  (include "m5100.md")
-@@ -8171,6 +8175,8 @@
+@@ -8212,6 +8216,8 @@
  
  (include "mips-mxu2.md")
  

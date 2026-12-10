@@ -9,7 +9,7 @@ readelf printing. Applies on top of 0001-add-ingenic-mxu2-support.patch.
 
 ---
 diff --git a/bfd/elfxx-mips.c b/bfd/elfxx-mips.c
-index 3c38f51a..ba040bc9 100644
+index 3c38f51..ba040bc 100644
 --- a/bfd/elfxx-mips.c
 +++ b/bfd/elfxx-mips.c
 @@ -15722,12 +15722,34 @@ mips_elf_merge_obj_e_flags (bfd *ibfd, struct bfd_link_info *info)
@@ -62,7 +62,7 @@ index 3c38f51a..ba040bc9 100644
      fprintf (file, " [nan2008]");
  
 diff --git a/binutils/readelf.c b/binutils/readelf.c
-index 8f188e8c..39d3fd43 100644
+index 8f188e8..39d3fd4 100644
 --- a/binutils/readelf.c
 +++ b/binutils/readelf.c
 @@ -4096,6 +4096,12 @@ decode_MIPS_machine_flags (char *out, unsigned int e_flags)
@@ -79,7 +79,7 @@ index 8f188e8c..39d3fd43 100644
      {
      case EF_MIPS_MACH_3900:
 diff --git a/gas/config/tc-mips.c b/gas/config/tc-mips.c
-index 62c65c55..f68ec76c 100644
+index 138d79f..0f5c9f8 100644
 --- a/gas/config/tc-mips.c
 +++ b/gas/config/tc-mips.c
 @@ -271,6 +271,9 @@ struct mips_set_options
@@ -451,7 +451,7 @@ index 62c65c55..f68ec76c 100644
    /* 32 bit code with 64 bit FP registers.  */
    fpabi = bfd_elf_get_obj_attr_int (stdoutput, OBJ_ATTR_GNU,
  				    Tag_GNU_MIPS_ABI_FP);
-@@ -20523,6 +20697,13 @@ MIPS options:\n\
+@@ -20527,6 +20701,13 @@ MIPS options:\n\
  -mmxu2			generate Ingenic MXU2 128-bit SIMD instructions\n\
  -mno-mxu2		do not generate Ingenic MXU2 instructions\n"));
    fprintf (stream, _("\
@@ -466,7 +466,7 @@ index 62c65c55..f68ec76c 100644
  -mno-insn32		generate all microMIPS instructions\n"));
  #if DEFAULT_MIPS_FIX_LOONGSON3_LLSC
 diff --git a/include/elf/mips.h b/include/elf/mips.h
-index 4fc190f4..4060ac18 100644
+index 4fc190f..4060ac1 100644
 --- a/include/elf/mips.h
 +++ b/include/elf/mips.h
 @@ -219,6 +219,12 @@ END_RELOC_NUMBERS (R_MIPS_maxext)
@@ -483,7 +483,7 @@ index 4fc190f4..4060ac18 100644
  #define EF_MIPS_ARCH		0xf0000000
  
 diff --git a/include/opcode/mips.h b/include/opcode/mips.h
-index 1681dd69..0ae8276b 100644
+index 1681dd6..0ae8276 100644
 --- a/include/opcode/mips.h
 +++ b/include/opcode/mips.h
 @@ -87,6 +87,10 @@ enum mips_operand_type {
@@ -565,7 +565,7 @@ index 1681dd69..0ae8276b 100644
  
  #define       ISA_UNKNOWN     0               /* Gas internal use.  */
 diff --git a/opcodes/mips-dis.c b/opcodes/mips-dis.c
-index dbe91f18..fff5e950 100644
+index dbe91f1..fff5e95 100644
 --- a/opcodes/mips-dis.c
 +++ b/opcodes/mips-dis.c
 @@ -1042,6 +1042,22 @@ parse_mips_ase_option (const char *option)
@@ -677,7 +677,7 @@ index dbe91f18..fff5e950 100644
  	  if (*s == 'm' || *s == '+' || *s == '-' || *s == '=')
  	    ++s;
 diff --git a/opcodes/mips-formats.h b/opcodes/mips-formats.h
-index 4fca8bec..bfc2c684 100644
+index 4fca8be..bfc2c68 100644
 --- a/opcodes/mips-formats.h
 +++ b/opcodes/mips-formats.h
 @@ -38,6 +38,35 @@
@@ -717,7 +717,7 @@ index 4fca8bec..bfc2c684 100644
    { \
      static const struct mips_int_operand op = { \
 diff --git a/opcodes/mips-opc.c b/opcodes/mips-opc.c
-index 891b9695..72831e94 100644
+index 891b969..72831e9 100644
 --- a/opcodes/mips-opc.c
 +++ b/opcodes/mips-opc.c
 @@ -56,6 +56,74 @@ decode_mips_operand (const char *p)

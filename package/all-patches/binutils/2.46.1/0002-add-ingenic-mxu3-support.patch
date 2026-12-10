@@ -79,7 +79,7 @@ index f50d928..4210ff5 100644
      {
      case EF_MIPS_MACH_3900:
 diff --git a/gas/config/tc-mips.c b/gas/config/tc-mips.c
-index 39ab10a..edee2d6 100644
+index 0b8b2cf..0f3d26b 100644
 --- a/gas/config/tc-mips.c
 +++ b/gas/config/tc-mips.c
 @@ -271,6 +271,9 @@ struct mips_set_options
@@ -451,7 +451,7 @@ index 39ab10a..edee2d6 100644
    /* 32 bit code with 64 bit FP registers.  */
    fpabi = bfd_elf_get_obj_attr_int (stdoutput, OBJ_ATTR_GNU,
  				    Tag_GNU_MIPS_ABI_FP);
-@@ -20835,6 +21009,13 @@ MIPS options:\n\
+@@ -20839,6 +21013,13 @@ MIPS options:\n\
  -mmxu2			generate Ingenic MXU2 128-bit SIMD instructions\n\
  -mno-mxu2		do not generate Ingenic MXU2 instructions\n"));
    fprintf (stream, _("\

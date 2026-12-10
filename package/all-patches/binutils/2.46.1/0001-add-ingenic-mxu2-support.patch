@@ -22,10 +22,292 @@ binutils 2.45.1. The opcode table block is placed ahead of the UDI
 rows so SPECIAL2-encoded MXU2 instructions (lu1q/su1q/shufv/bselv)
 disassemble as themselves instead of udiN when -M mxu2 is active;
 the rows are ASE-gated so plain MIPS disassembly is unchanged.
+
+Also accept -march=xburst and -march=xburst1 / -mtune=xburst1, which
+GCC passes for XBurst1 (based on a change by Cees-Bart Breunesse in
+github.com/ceesb/binutils-gdb 83ab529154).
 ---
+diff --git a/gas/config/tc-mips.c b/gas/config/tc-mips.c
+index 4440fb7..0b8b2cf 100644
+--- a/gas/config/tc-mips.c
++++ b/gas/config/tc-mips.c
+@@ -1585,6 +1585,8 @@ enum options
+     OPTION_NO_LOONGSON_EXT,
+     OPTION_LOONGSON_EXT2,
+     OPTION_NO_LOONGSON_EXT2,
++    OPTION_MXU128,
++    OPTION_NO_MXU128,
+     OPTION_END_OF_ENUM
+   };
+ 
+@@ -1653,6 +1655,8 @@ const struct option md_longopts[] =
+   {"mno-loongson-ext", no_argument, NULL, OPTION_NO_LOONGSON_EXT},
+   {"mloongson-ext2", no_argument, NULL, OPTION_LOONGSON_EXT2},
+   {"mno-loongson-ext2", no_argument, NULL, OPTION_NO_LOONGSON_EXT2},
++  {"mmxu2", no_argument, NULL, OPTION_MXU128},
++  {"mno-mxu2", no_argument, NULL, OPTION_NO_MXU128},
+ 
+   /* Old-style architecture options.  Don't add more of these.  */
+   {"m4650", no_argument, NULL, OPTION_M4650},
+@@ -1874,6 +1878,11 @@ static const struct mips_ase mips_ases[] = {
+     OPTION_LOONGSON_EXT2, OPTION_NO_LOONGSON_EXT2,
+     0, 0, -1, -1,
+     -1 },
++
++  { "mxu2", ASE_MXU128, 0,
++    OPTION_MXU128, OPTION_NO_MXU128,
++    0, 0, -1, -1,
++    -1 },
+ };
+ 
+ /* The set of ASEs that require -mfp64.  */
+@@ -2707,6 +2716,7 @@ struct regname {
+ #define RTYPE_R5900_R	0x0200000
+ #define RTYPE_R5900_ACC	0x0400000
+ #define RTYPE_MSA	0x0800000
++#define RTYPE_MXU128	0x1000000
+ #define RWARN		0x8000000
+ 
+ #define GENERIC_REGISTER_NUMBERS \
+@@ -3828,7 +3838,8 @@ validate_mips_insn (const struct mips_opcode *opcode,
+ 	      used_bits &= ~0x6000;
+ 	  }
+ 	/* Skip prefix characters.  */
+-	if (decode_operand && (*s == '+' || *s == 'm' || *s == '-'))
++	if (decode_operand && (*s == '+' || *s == 'm' || *s == '-'
++	    || *s == '='))
+ 	  ++s;
+ 	opno += 1;
+ 	break;
+@@ -4087,6 +4098,11 @@ md_begin (void)
+       sprintf (regname, "$w%d", i);
+       symbol_table_insert (symbol_new (regname, reg_section,
+ 				       &zero_address_frag, RTYPE_MSA | i));
++
++      /* MXU2 register.  */
++      sprintf (regname, "$vr%d", i);
++      symbol_table_insert (symbol_new (regname, reg_section,
++				       &zero_address_frag, RTYPE_MXU128 | i));
+     }
+ 
+   obstack_init (&mips_operand_tokens);
+@@ -5375,6 +5391,8 @@ convert_reg_type (const struct mips_opcode *opcode,
+     case OP_REG_CONTROL:
+       if (opcode->name[strlen (opcode->name) - 1] == '0')
+ 	return RTYPE_NUM | RTYPE_CP0;
++      if (opcode->name[strlen (opcode->name) - 1] == '2')
++	return RTYPE_NUM | RTYPE_MXU128;
+       return RTYPE_NUM;
+ 
+     case OP_REG_HW:
+@@ -5403,6 +5421,12 @@ convert_reg_type (const struct mips_opcode *opcode,
+ 
+     case OP_REG_MSA_CTRL:
+       return RTYPE_NUM;
++
++    case OP_REG_MXU128:
++      return RTYPE_MXU128;
++
++    case OP_REG_MXU128_CR:
++      return RTYPE_NUM;
+     }
+   abort ();
+ }
+@@ -7872,12 +7896,26 @@ append_insn (struct mips_cl_insn *ip, expressionS *address_expr,
+ 		      (unsigned long) address_expr->X_add_number);
+ 	    if (!mips_relax_branch)
+ 	      {
+-		if ((address_expr->X_add_number + (1 << (shift + 15)))
+-		    & ~((1 << (shift + 16)) - 1))
+-		  as_bad (_("branch address range overflow (0x%lx)"),
+-			  (unsigned long) address_expr->X_add_number);
+-		ip->insn_opcode |= ((address_expr->X_add_number >> shift)
+-				    & 0xffff);
++		/* MXU2 branch: 10-bit offset at bit position 6.  */
++		if ((ip->insn_mo->ase & ASE_MXU128)
++		    && (ip->insn_mo->pinfo & INSN_COND_BRANCH_DELAY))
++		  {
++		    if ((address_expr->X_add_number + (1 << 11))
++			& ~((1 << 12) - 1))
++		      as_bad (_("branch address range overflow (0x%lx)"),
++			      (unsigned long) address_expr->X_add_number);
++		    ip->insn_opcode |= ((address_expr->X_add_number >> 2)
++					& 0x3ff) << 6;
++		  }
++		else
++		  {
++		    if ((address_expr->X_add_number + (1 << (shift + 15)))
++			& ~((1 << (shift + 16)) - 1))
++		      as_bad (_("branch address range overflow (0x%lx)"),
++			      (unsigned long) address_expr->X_add_number);
++		    ip->insn_opcode |= ((address_expr->X_add_number >> shift)
++					& 0xffff);
++		  }
+ 	      }
+ 	  }
+ 	  break;
+@@ -8034,8 +8072,10 @@ append_insn (struct mips_cl_insn *ip, expressionS *address_expr,
+ 	     && !mips_opts.warn_about_macros
+ 	     && (mips_opts.at || mips_pic == NO_PIC)
+ 	     /* Don't relax BPOSGE32/64 or BC1ANY2T/F and BC1ANY4T/F
+-	        as they have no complementing branches.  */
+-	     && !(ip->insn_mo->ase & (ASE_MIPS3D | ASE_DSP64 | ASE_DSP)));
++	        as they have no complementing branches.
++	        Don't relax MXU2 branches (non-standard encoding).  */
++	     && !(ip->insn_mo->ase & (ASE_MIPS3D | ASE_DSP64 | ASE_DSP
++				      | ASE_MXU128)));
+ 
+   if (!HAVE_CODE_COMPRESSION
+       && address_expr
+@@ -8691,6 +8731,15 @@ match_insn (struct mips_cl_insn *insn, const struct mips_opcode *opcode,
+ 	    }
+ 	  break;
+ 
++	case '=':
++	  switch (args[1])
++	    {
++	    case 'g':
++	      *offset_reloc = BFD_RELOC_16_PCREL_S2;
++	      break;
++	    }
++	  break;
++
+ 	case 'I':
+ 	  if (!match_const_int (&arg, &imm_expr.X_add_number))
+ 	    return false;
+@@ -8773,7 +8822,7 @@ match_insn (struct mips_cl_insn *insn, const struct mips_opcode *opcode,
+ 	abort ();
+ 
+       /* Skip prefixes.  */
+-      if (*args == '+' || *args == 'm' || *args == '-')
++      if (*args == '+' || *args == 'm' || *args == '-' || *args == '=')
+ 	args++;
+ 
+       if (mips_optional_operand_p (operand)
+@@ -9486,7 +9535,7 @@ macro_build (expressionS *ep, const char *name, const char *fmt, ...)
+ 	    uval |= (uval << 5);
+ 	  insn_insert_operand (&insn, operand, uval);
+ 
+-	  if (*fmt == '+' || *fmt == 'm' || *fmt == '-')
++	  if (*fmt == '+' || *fmt == 'm' || *fmt == '-' || *fmt == '=')
+ 	    ++fmt;
+ 	  break;
+ 	}
+@@ -16476,7 +16525,22 @@ md_apply_fix (fixS *fixP, valueT *valP, segT seg ATTRIBUTE_UNUSED)
+       /* Update old instruction data.  */
+       insn = read_insn (buf);
+ 
+-      if (*valP + 0x20000 <= 0x3ffff)
++      /* MXU2 branch: 10-bit offset at bit position 6, shift 2.
++	 Detect by opcode 0x1C (bits 31:26) and func 0x28/0x29 (bits 5:0).  */
++      if (((insn >> 26) == 0x1c)
++	  && ((insn & 0x3f) == 0x28 || (insn & 0x3f) == 0x29))
++	{
++	  if (*valP + 0x800 <= 0xfff)
++	    {
++	      insn |= ((*valP >> 2) & 0x3ff) << 6;
++	      write_insn (buf, insn);
++	    }
++	  else
++	    as_bad_where (fixP->fx_file, fixP->fx_line,
++			  _("MXU2 branch address range overflow (%lx)"),
++			  (long) *valP);
++	}
++      else if (*valP + 0x20000 <= 0x3ffff)
+ 	{
+ 	  insn |= (*valP >> 2) & 0xffff;
+ 	  write_insn (buf, insn);
+@@ -20402,6 +20466,10 @@ static const struct mips_cpu_info mips_cpu_info_table[] =
+   { "4kem",           0, 0,			ISA_MIPS32R2, CPU_MIPS32R2 },
+   { "4kep",           0, 0,			ISA_MIPS32R2, CPU_MIPS32R2 },
+   { "4ksd",           0, ASE_SMARTMIPS,		ISA_MIPS32R2, CPU_MIPS32R2 },
++  /* Ingenic XBurst1 implements the base MIPS32r2 ISA.  MXU2 remains an
++     explicitly selected ASE rather than an implication of the CPU name.  */
++  { "xburst",         0, 0,			ISA_MIPS32R2, CPU_MIPS32R2 },
++  { "xburst1",        0, 0,			ISA_MIPS32R2, CPU_MIPS32R2 },
+   { "m4k",            0, 0,			ISA_MIPS32R2, CPU_MIPS32R2 },
+   { "m4kp",           0, 0,			ISA_MIPS32R2, CPU_MIPS32R2 },
+   { "m14k",           0, ASE_MCU,		ISA_MIPS32R2, CPU_MIPS32R2 },
+@@ -20768,6 +20836,9 @@ MIPS options:\n\
+ -mloongson-ext2		generate Loongson EXTensions R2 (EXT2) instructions\n\
+ -mno-loongson-ext2	do not generate Loongson EXTensions R2 Instructions\n"));
+   fprintf (stream, _("\
++-mmxu2			generate Ingenic MXU2 128-bit SIMD instructions\n\
++-mno-mxu2		do not generate Ingenic MXU2 instructions\n"));
++  fprintf (stream, _("\
+ -minsn32		only generate 32-bit microMIPS instructions\n\
+ -mno-insn32		generate all microMIPS instructions\n"));
+ #if DEFAULT_MIPS_FIX_LOONGSON3_LLSC
+diff --git a/gas/testsuite/gas/mips/elf_arch_xburst.d b/gas/testsuite/gas/mips/elf_arch_xburst.d
+new file mode 100644
+index 0000000..2801ac9
+--- /dev/null
++++ b/gas/testsuite/gas/mips/elf_arch_xburst.d
+@@ -0,0 +1,20 @@
++# name: ELF XBurst1 markings (xburst spelling)
++# source: empty.s
++# objdump: -p
++# as: -32 -march=xburst -mtune=xburst1
++
++.*:.*file format.*elf.*mips.*
++private flags = 7.......: .*\[mips32r2\].*
++
++MIPS ABI Flags Version: 0
++
++ISA: MIPS32r2
++GPR size: 32
++CPR1 size: 32
++CPR2 size: 0
++FP ABI: Hard float \(double precision\)
++ISA Extension: None
++ASEs:
++	None
++FLAGS 1: 0000000.
++FLAGS 2: 00000000
+diff --git a/gas/testsuite/gas/mips/elf_arch_xburst1.d b/gas/testsuite/gas/mips/elf_arch_xburst1.d
+new file mode 100644
+index 0000000..f8f23be
+--- /dev/null
++++ b/gas/testsuite/gas/mips/elf_arch_xburst1.d
+@@ -0,0 +1,20 @@
++# name: ELF XBurst1 markings (xburst1 spelling)
++# source: empty.s
++# objdump: -p
++# as: -32 -march=xburst1 -mtune=xburst
++
++.*:.*file format.*elf.*mips.*
++private flags = 7.......: .*\[mips32r2\].*
++
++MIPS ABI Flags Version: 0
++
++ISA: MIPS32r2
++GPR size: 32
++CPR1 size: 32
++CPR2 size: 0
++FP ABI: Hard float \(double precision\)
++ISA Extension: None
++ASEs:
++	None
++FLAGS 1: 0000000.
++FLAGS 2: 00000000
+diff --git a/gas/testsuite/gas/mips/mips.exp b/gas/testsuite/gas/mips/mips.exp
+index 4ae4a48..d3a53a2 100644
+--- a/gas/testsuite/gas/mips/mips.exp
++++ b/gas/testsuite/gas/mips/mips.exp
+@@ -1179,6 +1179,8 @@ if { [istarget mips*-*-vxworks*] } {
+     run_dump_test "elf_arch_mips5"
+     run_dump_test "elf_arch_mips32"
+     run_dump_test "elf_arch_mips32r2"
++    run_dump_test "elf_arch_xburst"
++    run_dump_test "elf_arch_xburst1"
+     run_dump_test "elf_arch_mips32r3"
+     run_dump_test "elf_arch_mips32r5"
+     run_dump_test "elf_arch_mips32r6"
+diff --git a/include/opcode/mips.h b/include/opcode/mips.h
+index 1edacd8..0bcd6d8 100644
 --- a/include/opcode/mips.h
 +++ b/include/opcode/mips.h
-@@ -233,7 +233,13 @@
+@@ -233,7 +233,13 @@ enum mips_reg_operand_type {
    OP_REG_MSA,
  
    /* MSA control registers $0-$31.  */
@@ -40,7 +322,7 @@ the rows are ASE-gated so plain MIPS disassembly is unchanged.
  };
  
  /* Base class for all operands.  */
-@@ -1065,6 +1071,8 @@
+@@ -1065,6 +1071,8 @@ static const unsigned int mips_isa_table[] = {
  /* The Enhanced VA Scheme (EVA) extension has instructions which are
     only valid for the R6 ISA.  */
  #define ASE_EVA_R6		0x02000000
@@ -49,9 +331,63 @@ the rows are ASE-gated so plain MIPS disassembly is unchanged.
  
  /* MIPS ISA defines, use instead of hardcoding ISA level.  */
  
+diff --git a/opcodes/mips-dis.c b/opcodes/mips-dis.c
+index c0e3509..48dd0a1 100644
+--- a/opcodes/mips-dis.c
++++ b/opcodes/mips-dis.c
+@@ -1036,6 +1036,12 @@ parse_mips_ase_option (const char *option)
+       return true;
+     }
+ 
++  if (startswith (option, "mxu2"))
++    {
++      mips_ase |= ASE_MXU128;
++      return true;
++    }
++
+   return false;
+ }
+ 
+@@ -1286,6 +1292,14 @@ print_reg (struct disassemble_info *info, const struct mips_opcode *opcode,
+ 		 msa_control_names[regno]);
+       break;
+ 
++    case OP_REG_MXU128:
++      infprintf (info->stream, dis_style_register, "$vr%d", regno);
++      break;
++
++    case OP_REG_MXU128_CR:
++      infprintf (info->stream, dis_style_register, "$%d", regno);
++      break;
++
+     }
+ }
+ 
+@@ -2001,7 +2015,7 @@ print_insn_args (struct disassemble_info *info,
+ 	      print_insn_arg (info, &state, opcode, operand, base_pc,
+ 			      mips_extract_operand (operand, insn));
+ 	    }
+-	  if (*s == 'm' || *s == '+' || *s == '-')
++	  if (*s == 'm' || *s == '+' || *s == '-' || *s == '=')
+ 	    ++s;
+ 	  break;
+ 	}
+@@ -2797,6 +2811,10 @@ static struct
+ 		  N_("Recognize the Loongson EXTensions R2 (EXT2) "
+ 		     " instructions.\n"),
+ 		  MIPS_OPTION_ARG_NONE },
++  { "mxu2",
++		  N_("Recognize Ingenic MXU2 128-bit SIMD"
++		     " instructions.\n"),
++		  MIPS_OPTION_ARG_NONE },
+   { "gpr-names=", N_("Print GPR names according to specified ABI.\n\
+                   Default: based on binary being disassembled.\n"),
+ 		  MIPS_OPTION_ARG_ABI },
+diff --git a/opcodes/mips-opc.c b/opcodes/mips-opc.c
+index 1d7d72a..ae3cd7e 100644
 --- a/opcodes/mips-opc.c
 +++ b/opcodes/mips-opc.c
-@@ -211,6 +211,25 @@
+@@ -211,6 +211,25 @@ decode_mips_operand (const char *p)
      case 'x': REG (0, 0, GP);
      case 'y': REG (5, 16, CONTROL);
      case 'z': MAPPED_REG (0, 0, GP, reg_0_map);
@@ -77,7 +413,7 @@ the rows are ASE-gated so plain MIPS disassembly is unchanged.
      }
    return 0;
  }
-@@ -429,6 +448,9 @@
+@@ -429,6 +448,9 @@ decode_mips_operand (const char *p)
  /* Loongson EXTensions R2 (EXT2) instructions support.  */
  #define LEXT2	ASE_LOONGSON_EXT2
  
@@ -87,7 +423,7 @@ the rows are ASE-gated so plain MIPS disassembly is unchanged.
  /* The order of overloaded instructions matters.  Label arguments and
     register arguments look the same. Instructions that can have either
     for arguments must apear in the correct order in this table for the
-@@ -3151,6 +3173,372 @@
+@@ -3151,6 +3173,372 @@ const struct mips_opcode mips_builtin_opcodes[] =
  {"save",		"-m",		0x7000201f, 0xfc00603f, NODS,			RD_31|MOD_SP,	IAMR2,		0,	0 },
  
  /* User Defined Instruction.  */
@@ -460,251 +796,3 @@ the rows are ASE-gated so plain MIPS disassembly is unchanged.
  {"udi0",		"s,t,d,+1",	0x70000010, 0xfc00003f,	UDI,			0,		I33,		0,	0 },
  {"udi0",		"s,t,+2",	0x70000010, 0xfc00003f,	UDI,			0,		I33,		0,	0 },
  {"udi0",		"s,+3",		0x70000010, 0xfc00003f,	UDI,			0,		I33,		0,	0 },
---- a/opcodes/mips-dis.c
-+++ b/opcodes/mips-dis.c
-@@ -1036,6 +1036,12 @@
-       return true;
-     }
- 
-+  if (startswith (option, "mxu2"))
-+    {
-+      mips_ase |= ASE_MXU128;
-+      return true;
-+    }
-+
-   return false;
- }
- 
-@@ -1286,6 +1292,14 @@
- 		 msa_control_names[regno]);
-       break;
- 
-+    case OP_REG_MXU128:
-+      infprintf (info->stream, dis_style_register, "$vr%d", regno);
-+      break;
-+
-+    case OP_REG_MXU128_CR:
-+      infprintf (info->stream, dis_style_register, "$%d", regno);
-+      break;
-+
-     }
- }
- 
-@@ -2001,7 +2015,7 @@
- 	      print_insn_arg (info, &state, opcode, operand, base_pc,
- 			      mips_extract_operand (operand, insn));
- 	    }
--	  if (*s == 'm' || *s == '+' || *s == '-')
-+	  if (*s == 'm' || *s == '+' || *s == '-' || *s == '=')
- 	    ++s;
- 	  break;
- 	}
-@@ -2797,6 +2811,10 @@
- 		  N_("Recognize the Loongson EXTensions R2 (EXT2) "
- 		     " instructions.\n"),
- 		  MIPS_OPTION_ARG_NONE },
-+  { "mxu2",
-+		  N_("Recognize Ingenic MXU2 128-bit SIMD"
-+		     " instructions.\n"),
-+		  MIPS_OPTION_ARG_NONE },
-   { "gpr-names=", N_("Print GPR names according to specified ABI.\n\
-                   Default: based on binary being disassembled.\n"),
- 		  MIPS_OPTION_ARG_ABI },
---- a/gas/config/tc-mips.c
-+++ b/gas/config/tc-mips.c
-@@ -1581,6 +1581,8 @@
-     OPTION_NO_LOONGSON_EXT,
-     OPTION_LOONGSON_EXT2,
-     OPTION_NO_LOONGSON_EXT2,
-+    OPTION_MXU128,
-+    OPTION_NO_MXU128,
-     OPTION_END_OF_ENUM
-   };
- 
-@@ -1649,6 +1651,8 @@
-   {"mno-loongson-ext", no_argument, NULL, OPTION_NO_LOONGSON_EXT},
-   {"mloongson-ext2", no_argument, NULL, OPTION_LOONGSON_EXT2},
-   {"mno-loongson-ext2", no_argument, NULL, OPTION_NO_LOONGSON_EXT2},
-+  {"mmxu2", no_argument, NULL, OPTION_MXU128},
-+  {"mno-mxu2", no_argument, NULL, OPTION_NO_MXU128},
- 
-   /* Old-style architecture options.  Don't add more of these.  */
-   {"m4650", no_argument, NULL, OPTION_M4650},
-@@ -1870,6 +1874,11 @@
-     OPTION_LOONGSON_EXT2, OPTION_NO_LOONGSON_EXT2,
-     0, 0, -1, -1,
-     -1 },
-+
-+  { "mxu2", ASE_MXU128, 0,
-+    OPTION_MXU128, OPTION_NO_MXU128,
-+    0, 0, -1, -1,
-+    -1 },
- };
- 
- /* The set of ASEs that require -mfp64.  */
-@@ -2703,6 +2712,7 @@
- #define RTYPE_R5900_R	0x0200000
- #define RTYPE_R5900_ACC	0x0400000
- #define RTYPE_MSA	0x0800000
-+#define RTYPE_MXU128	0x1000000
- #define RWARN		0x8000000
- 
- #define GENERIC_REGISTER_NUMBERS \
-@@ -3593,7 +3603,8 @@
- 	      used_bits &= ~0x6000;
- 	  }
- 	/* Skip prefix characters.  */
--	if (decode_operand && (*s == '+' || *s == 'm' || *s == '-'))
-+	if (decode_operand && (*s == '+' || *s == 'm' || *s == '-'
-+	    || *s == '='))
- 	  ++s;
- 	opno += 1;
- 	break;
-@@ -3832,6 +3843,11 @@
-       sprintf (regname, "$w%d", i);
-       symbol_table_insert (symbol_new (regname, reg_section,
- 				       &zero_address_frag, RTYPE_MSA | i));
-+
-+      /* MXU2 register.  */
-+      sprintf (regname, "$vr%d", i);
-+      symbol_table_insert (symbol_new (regname, reg_section,
-+				       &zero_address_frag, RTYPE_MXU128 | i));
-     }
- 
-   obstack_init (&mips_operand_tokens);
-@@ -5066,6 +5082,8 @@
-     case OP_REG_CONTROL:
-       if (opcode->name[strlen (opcode->name) - 1] == '0')
- 	return RTYPE_NUM | RTYPE_CP0;
-+      if (opcode->name[strlen (opcode->name) - 1] == '2')
-+	return RTYPE_NUM | RTYPE_MXU128;
-       return RTYPE_NUM;
- 
-     case OP_REG_HW:
-@@ -5094,6 +5112,12 @@
- 
-     case OP_REG_MSA_CTRL:
-       return RTYPE_NUM;
-+
-+    case OP_REG_MXU128:
-+      return RTYPE_MXU128;
-+
-+    case OP_REG_MXU128_CR:
-+      return RTYPE_NUM;
-     }
-   abort ();
- }
-@@ -7563,12 +7587,26 @@
- 		      (unsigned long) address_expr->X_add_number);
- 	    if (!mips_relax_branch)
- 	      {
--		if ((address_expr->X_add_number + (1 << (shift + 15)))
--		    & ~((1 << (shift + 16)) - 1))
--		  as_bad (_("branch address range overflow (0x%lx)"),
--			  (unsigned long) address_expr->X_add_number);
--		ip->insn_opcode |= ((address_expr->X_add_number >> shift)
--				    & 0xffff);
-+		/* MXU2 branch: 10-bit offset at bit position 6.  */
-+		if ((ip->insn_mo->ase & ASE_MXU128)
-+		    && (ip->insn_mo->pinfo & INSN_COND_BRANCH_DELAY))
-+		  {
-+		    if ((address_expr->X_add_number + (1 << 11))
-+			& ~((1 << 12) - 1))
-+		      as_bad (_("branch address range overflow (0x%lx)"),
-+			      (unsigned long) address_expr->X_add_number);
-+		    ip->insn_opcode |= ((address_expr->X_add_number >> 2)
-+					& 0x3ff) << 6;
-+		  }
-+		else
-+		  {
-+		    if ((address_expr->X_add_number + (1 << (shift + 15)))
-+			& ~((1 << (shift + 16)) - 1))
-+		      as_bad (_("branch address range overflow (0x%lx)"),
-+			      (unsigned long) address_expr->X_add_number);
-+		    ip->insn_opcode |= ((address_expr->X_add_number >> shift)
-+					& 0xffff);
-+		  }
- 	      }
- 	  }
- 	  break;
-@@ -7725,8 +7763,10 @@
- 	     && !mips_opts.warn_about_macros
- 	     && (mips_opts.at || mips_pic == NO_PIC)
- 	     /* Don't relax BPOSGE32/64 or BC1ANY2T/F and BC1ANY4T/F
--	        as they have no complementing branches.  */
--	     && !(ip->insn_mo->ase & (ASE_MIPS3D | ASE_DSP64 | ASE_DSP)));
-+	        as they have no complementing branches.
-+	        Don't relax MXU2 branches (non-standard encoding).  */
-+	     && !(ip->insn_mo->ase & (ASE_MIPS3D | ASE_DSP64 | ASE_DSP
-+				      | ASE_MXU128)));
- 
-   if (!HAVE_CODE_COMPRESSION
-       && address_expr
-@@ -8379,6 +8419,15 @@
- 	    }
- 	  break;
- 
-+	case '=':
-+	  switch (args[1])
-+	    {
-+	    case 'g':
-+	      *offset_reloc = BFD_RELOC_16_PCREL_S2;
-+	      break;
-+	    }
-+	  break;
-+
- 	case 'I':
- 	  if (!match_const_int (&arg, &imm_expr.X_add_number))
- 	    return false;
-@@ -8461,7 +8510,7 @@
- 	abort ();
- 
-       /* Skip prefixes.  */
--      if (*args == '+' || *args == 'm' || *args == '-')
-+      if (*args == '+' || *args == 'm' || *args == '-' || *args == '=')
- 	args++;
- 
-       if (mips_optional_operand_p (operand)
-@@ -9174,7 +9223,7 @@
- 	    uval |= (uval << 5);
- 	  insn_insert_operand (&insn, operand, uval);
- 
--	  if (*fmt == '+' || *fmt == 'm' || *fmt == '-')
-+	  if (*fmt == '+' || *fmt == 'm' || *fmt == '-' || *fmt == '=')
- 	    ++fmt;
- 	  break;
- 	}
-@@ -16163,7 +16212,22 @@
-       /* Update old instruction data.  */
-       insn = read_insn (buf);
- 
--      if (*valP + 0x20000 <= 0x3ffff)
-+      /* MXU2 branch: 10-bit offset at bit position 6, shift 2.
-+	 Detect by opcode 0x1C (bits 31:26) and func 0x28/0x29 (bits 5:0).  */
-+      if (((insn >> 26) == 0x1c)
-+	  && ((insn & 0x3f) == 0x28 || (insn & 0x3f) == 0x29))
-+	{
-+	  if (*valP + 0x800 <= 0xfff)
-+	    {
-+	      insn |= ((*valP >> 2) & 0x3ff) << 6;
-+	      write_insn (buf, insn);
-+	    }
-+	  else
-+	    as_bad_where (fixP->fx_file, fixP->fx_line,
-+			  _("MXU2 branch address range overflow (%lx)"),
-+			  (long) *valP);
-+	}
-+      else if (*valP + 0x20000 <= 0x3ffff)
- 	{
- 	  insn |= (*valP >> 2) & 0xffff;
- 	  write_insn (buf, insn);
-@@ -20456,6 +20520,9 @@
- -mloongson-ext2		generate Loongson EXTensions R2 (EXT2) instructions\n\
- -mno-loongson-ext2	do not generate Loongson EXTensions R2 Instructions\n"));
-   fprintf (stream, _("\
-+-mmxu2			generate Ingenic MXU2 128-bit SIMD instructions\n\
-+-mno-mxu2		do not generate Ingenic MXU2 instructions\n"));
-+  fprintf (stream, _("\
- -minsn32		only generate 32-bit microMIPS instructions\n\
- -mno-insn32		generate all microMIPS instructions\n"));
- #if DEFAULT_MIPS_FIX_LOONGSON3_LLSC
