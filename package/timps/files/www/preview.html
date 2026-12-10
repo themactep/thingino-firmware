@@ -111,7 +111,7 @@
     @media (max-width: 768px) { .st-tiles { grid-template-columns: 1fr 1fr; } }
     @media (max-width: 500px) { .st-metrics { grid-template-columns: 1fr 1fr; } }
     .wt-bdot { position: absolute; top: 3px; right: 3px; width: .45rem; height: .45rem; box-shadow: none !important; }
-    .wt-badge { display: inline-flex; align-items: center; gap: .3rem; font-weight: 500; }
+    .wt-badge { position: absolute; top: .5rem; right: .75rem; display: inline-flex; align-items: center; gap: .3rem; font-weight: 500; }
     #ms-wt-toggle.wt-live { border-color: rgb(220 53 69 / .6); background-color: rgb(220 53 69 / .1); animation: wt-blink 2s ease-in-out infinite; }
     @keyframes wt-blink { 50% { background-color: rgb(220 53 69 / .3); } }
     @media (prefers-reduced-motion: reduce) { #ms-wt-toggle.wt-live { animation: none; background-color: rgb(220 53 69 / .2); } }
@@ -168,7 +168,7 @@
 
     <section>
       <div class="card mb-3">
-        <div class="card-header d-flex flex-wrap justify-content-between gap-2">
+        <div class="card-header position-relative d-flex flex-wrap justify-content-between gap-2">
           <div style="flex:1 1 0%; min-width:0;">
             <div class="d-flex flex-wrap align-items-center gap-2">
               <h2 class="tv-ct">timps Live View</h2>
