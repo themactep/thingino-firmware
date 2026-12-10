@@ -760,12 +760,6 @@ if [ "full" = "$upgrade" ]; then
 	echo -e "\n\n"
 fi
 
-trap cleanup 2 6 15
-
-case "$upgrade" in
-	full | part | local | boot | rootfs | kernel) handle_payload "$@" ;;
-esac
-
 # Read the little-endian u32 at byte offset $2 of file $1 as decimal.
 # BusyBox od without DESKTOP has no -A/-t, so read the raw bytes with xxd
 # and swap them into big-endian order by hand.
@@ -856,6 +850,12 @@ create_config_backup() {
 	fi
 }
 # --- end helpers ---
+
+trap cleanup 2 6 15
+
+case "$upgrade" in
+	full | part | local | boot | rootfs | kernel) handle_payload "$@" ;;
+esac
 
 # upgrade bootloader only
 if [ "boot" = "$upgrade" ]; then
