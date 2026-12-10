@@ -160,6 +160,34 @@ config BR2_PACKAGE_TIMPS_WEBRTC
 	  Gated at runtime by webrtc.enabled in timps.conf (default 2,
 	  restart-required), so enabling this is not a one-way door.
 
+config BR2_PACKAGE_TIMPS_WEBTORRENT
+	bool "WebTorrent remote viewing"
+	default n
+	depends on BR2_PACKAGE_TIMPS_WEBRTC
+	select BR2_PACKAGE_CA_CERTIFICATES
+	help
+	  Remote viewing without port forwarding: a share
+	  link opens viewer.thingino.com, which meets the camera on public
+	  WebTorrent trackers and plays it over WebRTC. Same protocol and
+	  link format as raptor's WebTorrent sharing.
+
+	  Off at runtime until webtorrent.enabled = 1 (live, via /control
+	  or the WebUI preview page). While on, the camera keeps outbound
+	  wss:// connections to public trackers and asks a public STUN
+	  server for its address; both see the camera's public IP. The
+	  share link is the only access control: anyone who has it can
+	  watch. A new link (rotate) ends the current remote viewers and
+	  the old link stops working.
+
+	  Needs outbound TCP 443 and UDP from the camera's network. No
+	  TURN relay: a symmetric NAT on either side can prevent the
+	  connection. H.264 video only; remote audio is G.711 from
+	  audio.codec2.
+
+	  Selects ca-certificates for the tracker certificate check.
+	  Measured timpsd cost: about +32 KB on T31/T23 (the CA bundle
+	  file comes on top).
+
 config BR2_PACKAGE_TIMPS_SRT
 	bool "SRT output (libsrt)"
 	select BR2_PACKAGE_LIBSRT

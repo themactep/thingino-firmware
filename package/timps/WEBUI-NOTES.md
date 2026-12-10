@@ -433,6 +433,46 @@ regardless of the toggle, so nobody can miss that the camera is sending a
 synthetic picture and that day/night is held in day. Below 768 px the four
 stages become a 2 x 2 grid and the arrows are dropped.
 
+### Remote share link (`#ms-wt-toggle`, `#wt-panel`, `a/preview-webtorrent.js`)
+
+Only in a timps built with `BR2_PACKAGE_TIMPS_WEBTORRENT`.
+Without it `caps.webtorrent` is absent: no button, and the script stops
+polling. With it a share button sits next to the stats toggle and opens the
+`#wt-panel` card the way the stats toggle opens its card (open state in
+`sessionStorage` key `ms.wt`). While sharing is on, a dot on the button shows
+green (all trackers announced) or yellow (partial, connecting or error), the
+button background pulses red (static with `prefers-reduced-motion`), and a red
+"Sharing" badge with the remote viewer count sits next to the "timps Live
+View" title (tooltip: tracker status). The panel:
+
+- Switch: POST `{"webtorrent":{"enabled":1|0}}`, live. No `persist:false`, so
+  the value goes to `/etc/timps.conf` (rate-limited, within ~3 s) and survives
+  a restart; a reply with `not_persisted > 0` is shown as a warning. Turning
+  it off asks first (remote viewers end; the link stays the same). The off
+  state says what turning it on does (public trackers and STUN see the public
+  IP; the link is the only access control).
+- `caps.webtorrent.available = 0` (WebRTC not running): switch disabled
+  while off, with the hint to enable WebRTC and restart.
+- Link: hidden until the eye button POSTs `{"action":"share"}`; copy (Clipboard
+  API, `execCommand` fallback on plain http) and open act on the shown link.
+  "New link" POSTs `{"action":"rotate"}` after a confirm (ends remote viewers,
+  the old link stops working) and shows the new link. The link lives only in
+  the script's closure: no console output, no `localStorage`, cleared when the
+  switch goes off.
+- Status line from GET `webtorrent`: `trackers[]` in state `announced` out of
+  all ("Connected to 1 of 2 trackers"), the first non-announced tracker's
+  `last_error`, `state = error` with its 6xx code (texts in
+  `a/timps-errors.js`), and remote `sessions`. Polls every 5 s while open and
+  on, 15 s while open and off or closed and on (for the button dot), not at
+  all while closed and off; paused while the tab is hidden. Closing the panel
+  forgets the shown link.
+
+Opening a panel from the toolbar (stats, test pattern, share) scrolls it into
+view below the sticky navbar when it is not fully visible: a small inline
+script at the end of `preview.html` maps button id to panel id and compares
+the panel's visibility before (capture) and after (bubble) the click, so the
+toggles' own code stays as it is. Smooth unless `prefers-reduced-motion`.
+
 ## a/config-photosensing.js
 
 ### File header: field mapping and the removed "Time Schedule" column

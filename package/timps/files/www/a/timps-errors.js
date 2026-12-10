@@ -32,6 +32,13 @@
     206: "the installed libimp cannot rotate (needs an OpenIMP that rotates on this SoC)",
     207: "the streamer's libimp refused the rotation at start (see the log)",
     208: "the height must be at least 256 for rotation",
+    601: "WebRTC is not running (webrtc.enabled, DTLS certificate or http off; needs a streamer restart)",
+    602: "tracker unreachable (DNS or outbound TCP 443)",
+    603: "tracker certificate did not verify (camera clock? CA bundle?)",
+    604: "CA bundle /etc/ssl/certs/ca-certificates.crt is missing",
+    605: "STUN server not reachable (outbound UDP): viewers behind NAT cannot connect",
+    606: "share key is not valid: make a new link",
+    607: "the tracker refused the connection (reason in the log)",
   };
 
   function text(code) {
