@@ -21,9 +21,11 @@ raptor_get() {
 	raptorctl config get "$1" "$2" 2>/dev/null | tr -d '\r\n"'
 }
 
+# the reason as a JSON string: it may carry the camera's method name
 not_running() {
 	mkdir -p "${STATUS%/*}"
-	printf '{"running":false,"reason":"%s"}\n' "$1" >"$STATUS"
+	_r=$(printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g')
+	printf '{"running":false,"reason":"%s"}\n' "$_r" >"$STATUS"
 }
 
 num() {
