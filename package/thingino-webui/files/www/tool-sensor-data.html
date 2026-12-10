@@ -161,7 +161,20 @@
 <script src="/a/navigation.js"></script>
 <script src="/a/footer.js"></script>
 <script>
-// Skip CDN chart.js load in paranoid mode (uses sync XHR to check config)
+// Chart.js: use the copy bundled on the camera when there is one, and the CDN
+// otherwise. Decided synchronously, so the tag is written before the parser
+// moves on; a late document.write from an error handler would replace the page.
+function chartSrc(){
+  if(window.__paranoid) return "/a/vendor/chart.umd.min.js";
+  try{
+    var x=new XMLHttpRequest();
+    x.open("HEAD","/a/vendor/chart.umd.min.js",false);
+    x.send(null);
+    if(x.status===200) return "/a/vendor/chart.umd.min.js";
+  }catch(_){}
+  return "https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js";
+}
+// Paranoid mode (user setting) forces the bundled copy.
 if(!window.__paranoidChecked){
   window.__paranoidChecked=true;
   var xhr=new XMLHttpRequest();
@@ -169,11 +182,7 @@ if(!window.__paranoidChecked){
   try{xhr.send();var cfg=JSON.parse(xhr.responseText);if(cfg.paranoid===true)window.__paranoid=true}
   catch(_){}
 }
-if(!window.__paranoid){
-  document.write('<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"><\/script>');
-} else {
-  document.write('<script src="/a/vendor/chart.umd.min.js"><\/script>');
-}
+document.write('<script src="'+chartSrc()+'"><\/script>');
 </script>
 <script src="/a/tool-sensor-data.js"></script>
 </body>
