@@ -3,6 +3,9 @@
 # upgrade, then remove itself from the overlay to free space; the next
 # flashed image ships a fresh copy. See docs/sysupgrade.md.
 
+# rcK runs every S* script with "stop" on shutdown: run only at start.
+[ "$1" = "start" ] || exit 0
+
 [ -x /usr/sbin/cfg-backup ] || exit 0
 
 if output=$(cfg-backup restore 2>&1); then

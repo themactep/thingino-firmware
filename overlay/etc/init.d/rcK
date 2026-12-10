@@ -12,6 +12,30 @@ done
 
 sync
 
+# Let jffs2 finish its flash work before the reset. Its garbage collector
+# erases blocks in the background after writes (heavy on a fresh overlay
+# after an upgrade). A reset while the NOR is mid-erase can leave the boot
+# ROM unable to load U-Boot, and the watchdog is off after a reset, so the
+# camera hangs until a power cycle. The GC thread takes SIGSTOP only between
+# flash operations, so state T means no erase is running.
+gcd=""
+for d in /proc/[0-9]*; do
+	case "$(cat "$d/comm" 2>/dev/null)" in
+		jffs2_gcd_mtd*)
+			kill -STOP "${d#/proc/}" 2>/dev/null && gcd="$gcd ${d#/proc/}"
+			;;
+	esac
+done
+for p in $gcd; do
+	i=0
+	while [ "$i" -lt 50 ] && [ "$(cut -d' ' -f3 "/proc/$p/stat" 2>/dev/null)" != "T" ]; do
+		usleep 100000
+		i=$((i + 1))
+	done
+	[ "$(cut -d' ' -f3 "/proc/$p/stat" 2>/dev/null)" = "T" ] ||
+		echo "rcK: jffs2 GC thread $p did not stop in 5 s; rebooting anyway"
+done
+
 # Kill watchdog with SIGKILL (NOT SIGTERM) so it cannot write the magic 'V'
 # that would disarm the hardware watchdog. The hardware timer then expires
 # within the configured timeout (default 60 s) and forces a hardware reset —
