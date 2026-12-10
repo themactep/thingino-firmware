@@ -44,12 +44,25 @@ double df_now_ms(void)
     return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
 }
 
+/* The labels come from the user's model: one too long is cut, and a quote,
+ * backslash or control character (which the JSON lines and the MQTT topics
+ * cannot carry as they are) becomes '_'; either is said, since the label is
+ * then not the model's own name for the class. */
 void df_parse_labels(df_cfg *c, const char *s)
 {
     c->nlabels = 0;
     while (*s && c->nlabels < DF_MAX_CLASSES) {
         size_t n = strcspn(s, ",");
-        snprintf(c->labels[c->nlabels++], sizeof c->labels[0], "%.*s", (int)n, s);
+        char *l = c->labels[c->nlabels++];
+        int bad = 0;
+        snprintf(l, sizeof c->labels[0], "%.*s", (int)n, s);
+        if (n >= sizeof c->labels[0])
+            df_log(c, LOG_WARNING, "label '%.*s' cut to '%s' (%d characters at most)",
+                   (int)n, s, l, DF_LABEL_LEN - 1);
+        for (char *p = l; *p; p++)
+            if (*p == '"' || *p == '\\' || (unsigned char)*p < 0x20) { *p = '_'; bad = 1; }
+        if (bad)
+            df_log(c, LOG_WARNING, "label '%.*s' has characters JSON cannot carry; now '%s'", (int)n, s, l);
         s += n + (s[n] == ',');
     }
 }

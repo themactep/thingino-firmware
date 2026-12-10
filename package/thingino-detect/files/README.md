@@ -53,7 +53,10 @@ missing or empty takes its default.
 `/etc/raptor.conf`, with `algorithm` `persondet` or `yolo`) and at least one of
 `mqtt`, `onvif`, `ha` or `frigate` is on. Otherwise `S36detectd` writes the
 reason to `/run/detectd/status.json` and starts nothing. The class names are
-`person` for `persondet`, else the agent's `motion/labels`.
+`person` for `persondet`, else the agent's `motion/labels`. A name is at most
+23 characters, and a quote, backslash or control character in it becomes `_`;
+`detectd` logs a warning for each name it changes, since its MQTT topics and
+events then carry the changed name.
 
 ## The event front end
 
