@@ -12,6 +12,8 @@
   const copyLog = $("#copyLog");
   const clearLog = $("#clearLog");
   const flashProgressModal = $("#flashProgressModal");
+  const otaSection = $("#otaSection");
+  const uploadHint = $("#uploadHint");
   let flashProgressModalInstance = null;
 
   let metadata = null;
@@ -81,10 +83,23 @@
     partitionButton.disabled = false;
   }
 
+  // A camera on its vendor's U-Boot takes an uploaded kernel or rootfs
+  // only: no GitHub update, no full image, no bootloader.
+  function applyOemUboot(oemUboot) {
+    if (!oemUboot) return;
+    if (otaSection) otaSection.classList.add("d-none");
+    if (uploadHint) {
+      uploadHint.textContent =
+        "Upload and flash a kernel (uImage) or a rootfs (squashfs). This camera boots from its vendor's U-Boot: full images and the bootloader are not written.";
+    }
+    if (firmwareInput) firmwareInput.removeAttribute("accept");
+  }
+
   function applyState(data = {}) {
     metadata = data;
     const partitions = getNested(data, ["mtd", "partitions"], []);
     populatePartitions(Array.isArray(partitions) ? partitions : []);
+    applyOemUboot(getNested(data, ["oem_uboot"], false) === true);
   }
 
   async function loadState() {
