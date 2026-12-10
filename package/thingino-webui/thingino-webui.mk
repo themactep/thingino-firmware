@@ -167,6 +167,10 @@ define THINGINO_WEBUI_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/var/www/a/control-bar.js
 	$(INSTALL) -D -m 0644 $(THINGINO_WEBUI_PKGDIR)/files/www/a/firmware-reset.js \
 		$(TARGET_DIR)/var/www/a/firmware-reset.js
+	$(INSTALL) -D -m 0644 $(THINGINO_WEBUI_PKGDIR)/files/www/a/fmp4-codec.js \
+		$(TARGET_DIR)/var/www/a/fmp4-codec.js
+	$(INSTALL) -D -m 0644 $(THINGINO_WEBUI_PKGDIR)/files/www/a/fmp4-file-player.js \
+		$(TARGET_DIR)/var/www/a/fmp4-file-player.js
 	$(INSTALL) -D -m 0644 $(THINGINO_WEBUI_PKGDIR)/files/www/a/footer.js \
 		$(TARGET_DIR)/var/www/a/footer.js
 	$(INSTALL) -D -m 0644 $(THINGINO_WEBUI_PKGDIR)/files/www/a/gphotos-auth-callback.js \
