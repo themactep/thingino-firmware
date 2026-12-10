@@ -1,0 +1,250 @@
+#!/bin/sh
+
+set -u
+
+usage() {
+	cat <<'EOF'
+Usage: thingino-update [-n] [-y] [--force] <image.bin | URL>
+
+Update or revert a camera that boots from its vendor's U-Boot from one image
+in the vendor's upgrade format, ANJOY888, Thingino's or the vendor's own: its
+kernel and rootfs are written together, to the partitions of those names in
+/proc/mtd, and the camera reboots. The boot partition (U-Boot and this unit's
+MAC) and the data partition (settings) are kept. A Thingino kernel or rootfs
+on its own is written with sysupgrade -k or -r.
+
+The N803-HS5X's OEM container, ABUF, is taken too: its fwd_kernel and
+fwd_rootfs members are written, and a fwd_data member, a whole image of the
+data partition (the unit's own, for a revert), replaces that partition.
+
+  -n       dry run: fetch, check and extract the image, write nothing
+  -y       do not ask for confirmation
+  --force  skip the SoC and model checks
+  -h       this help
+
+The image's SoC must match the hardware (soc), and its model the unit's
+factory model code (version_rootfs in the U-Boot environment). An ABUF
+carries neither, so it needs --force.
+The header and section sizes are checked; the payload has no checksum check.
+EOF
+}
+
+KERNEL_RAM_MAX=0x200000 # OEM bootcmd copies exactly this from 0x30000
+DRY=0
+YES=0
+FORCE=0
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-n)
+			DRY=1
+			shift
+			;;
+		-y)
+			YES=1
+			shift
+			;;
+		--force)
+			FORCE=1
+			shift
+			;;
+		-h | --help)
+			usage
+			exit 0
+			;;
+		--)
+			shift
+			break
+			;;
+		-*)
+			echo "unknown option: $1" >&2
+			exit 2
+			;;
+		*) break ;;
+	esac
+done
+[ $# -eq 1 ] || {
+	echo "usage: thingino-update [-n] [-y] [--force] <image.bin|URL>" >&2
+	exit 2
+}
+SRC="$1"
+
+die() {
+	echo "thingino-update: $*" >&2
+	exit 1
+}
+
+IMG=/tmp/thingino-update.bin
+case "$SRC" in
+	http://* | https://*)
+		echo "[*] fetching $SRC"
+		if command -v curl >/dev/null; then
+			curl -fsSL -o "$IMG" "$SRC" || die "download failed"
+		elif command -v wget >/dev/null; then
+			wget -q -O "$IMG" "$SRC" || die "download failed"
+		else die "no curl/wget on this unit -- copy the image to /tmp and pass its path"; fi
+		;;
+	*)
+		[ -f "$SRC" ] || die "no such file: $SRC"
+		IMG="$SRC"
+		;;
+esac
+IMGSZ=$(wc -c <"$IMG")
+IMGSZ=${IMGSZ##* }
+[ "$IMGSZ" -ge 1556 ] || die "too small to be an ANJOY888 ($IMGSZ bytes)"
+
+le32() {
+	# busybox od has no -A/-t/-j/-N; od -x prints <addr> <lo16> <hi16>
+	# shellcheck disable=SC2046 # the split into words is the point
+	set -- $(dd if="$1" bs=1 skip="$2" count=4 2>/dev/null | od -x | head -n1)
+	[ $# -ge 3 ] || {
+		echo 0
+		return
+	}
+	echo $((0x$3 * 65536 + 0x$2))
+}
+
+DSIZE=0
+if [ "$(dd if="$IMG" bs=1 count=4 2>/dev/null)" = ABUF ]; then
+	# members from 0x30 to the trailing ABEF: a 0xb0 header (the name, the
+	# payload length at 0x84), then the payload
+	[ "$(tail -c 4 "$IMG")" = ABEF ] || die "ABUF without its ABEF trailer"
+	KVER=
+	IMG_FVER=
+	KSIZE=0
+	FSIZE=0
+	off=48
+	while [ "$off" -lt $((IMGSZ - 4)) ]; do
+		len=$(le32 "$IMG" $((off + 132)))
+		name=$(dd if="$IMG" bs=1 skip="$off" count=128 2>/dev/null | tr '\0' '\n' | head -n1)
+		case "${name##*/}" in
+			fwd_kernel) KSTART=$((off + 176)) KSIZE=$len ;;
+			fwd_rootfs) FSTART=$((off + 176)) FSIZE=$len ;;
+			fwd_data) DSTART=$((off + 176)) DSIZE=$len ;;
+		esac
+		off=$((off + 176 + len))
+	done
+	[ "$off" -eq $((IMGSZ - 4)) ] || die "ABUF members do not end at its trailer"
+	[ "$KSIZE" -gt 0 ] && [ "$FSIZE" -gt 0 ] || die "ABUF without fwd_kernel and fwd_rootfs"
+else
+	MAGIC=$(dd if="$IMG" bs=1 count=8 2>/dev/null)
+	[ "$MAGIC" = "ANJOY888" ] || die "bad magic (not an ANJOY888 or ABUF image)"
+	KSTART=$(le32 "$IMG" 20)  # 0x014 - always 0x614
+	KSIZE=$(le32 "$IMG" 24)   # 0x018
+	FSTART=$(le32 "$IMG" 288) # 0x120
+	FSIZE=$(le32 "$IMG" 292)  # 0x124
+	KVER=$(dd if="$IMG" bs=1 skip=32 count=64 2>/dev/null | tr -d '\0')
+	IMG_FVER=$(dd if="$IMG" bs=1 skip=296 count=64 2>/dev/null | tr -d '\0')
+	[ "$KSTART" = 1556 ] || die "unexpected kernel_start=$KSTART (want 1556/0x614)"
+	[ "$KSIZE" -gt 0 ] && [ "$FSIZE" -gt 0 ] || die "zero section size in header"
+	[ $((FSTART + FSIZE)) -le "$IMGSZ" ] || die "fs section runs past end of file"
+fi
+
+# names match without case: the N803-HS5X's are BOOT, ENV, kernel, rootfs
+mtd_of() { awk -v n="\"$1\"" 'tolower($NF)==tolower(n){sub(/:/,"",$1);print "/dev/"$1;exit}' /proc/mtd; }
+mtd_sz() {
+	_h=$(awk -v n="\"$1\"" 'tolower($NF)==tolower(n){print $2;exit}' /proc/mtd)
+	[ -n "$_h" ] && echo $((0x$_h))
+}
+KMTD=$(mtd_of kernel)
+KMTDSZ=$(mtd_sz kernel)
+RMTD=$(mtd_of rootfs)
+RMTDSZ=$(mtd_sz rootfs)
+[ -n "$KMTD" ] && [ -n "$RMTD" ] || die "no kernel/rootfs partition in /proc/mtd"
+[ "$KSIZE" -le "$KMTDSZ" ] || die "kernel $KSIZE > $KMTD ($KMTDSZ)"
+[ "$FSIZE" -le "$RMTDSZ" ] || die "rootfs $FSIZE > $RMTD ($RMTDSZ)"
+[ "$KSIZE" -le $((KERNEL_RAM_MAX)) ] || die "kernel $KSIZE > $KERNEL_RAM_MAX that OEM U-Boot loads"
+
+DMTD=
+if [ "$DSIZE" -gt 0 ]; then
+	DMTD=$(mtd_of data)
+	[ -n "$DMTD" ] || die "no data partition in /proc/mtd"
+	[ "$DSIZE" = "$(mtd_sz data)" ] || die "data $DSIZE bytes is not a whole $DMTD"
+fi
+
+BMTD=$(mtd_of BOOT)
+[ -z "$BMTD" ] || { [ "$KMTD" != "$BMTD" ] && [ "$RMTD" != "$BMTD" ] && [ "$DMTD" != "$BMTD" ]; } ||
+	die "refusing: a target maps to BOOT/mtd0"
+
+IMG_MODEL=$(printf %s "$IMG_FVER" | cut -d_ -f1 | tr '[:upper:]' '[:lower:]')
+IMG_SOC=$(printf %s "$KVER" | sed 's/.*_//' | tr '[:upper:]' '[:lower:]')
+UNIT_SOC=$(soc 2>/dev/null | tr '[:upper:]' '[:lower:]')
+# the U-Boot environment: its own partition where there is one (the N803-HS5X's
+# ENV), else a sector of the boot partition
+ENVMTD=$(mtd_of env)
+ENVMTD=${ENVMTD:-/dev/mtd0}
+UNIT_KVER=$(grep -ao 'version_kernel=[A-Za-z0-9_.-]*' "$ENVMTD" 2>/dev/null | head -n1 | cut -d= -f2)
+# version_rootfs is the factory model code; a flash never restamps it
+UNIT_RVER=$(grep -ao 'version_rootfs=[A-Za-z0-9_.-]*' "$ENVMTD" 2>/dev/null | head -n1 | cut -d= -f2)
+UNIT_MODEL=$(printf %s "$UNIT_RVER" | cut -d_ -f1 | tr '[:upper:]' '[:lower:]')
+[ -n "$UNIT_MODEL" ] || UNIT_MODEL=$(hostname | cut -d- -f2) # fallback: ing-<model>-<soc>-<id>
+if [ "$FORCE" != 1 ]; then
+	if [ -n "$UNIT_SOC" ]; then
+		case "$UNIT_SOC" in *"$IMG_SOC"*) : ;; *) die "SoC mismatch: image '$IMG_SOC' vs hardware '$UNIT_SOC' (--force to override)" ;; esac
+	elif [ -n "$UNIT_KVER" ] && [ "$KVER" != "$UNIT_KVER" ]; then
+		die "SoC/kernel mismatch: image '$KVER' vs unit '$UNIT_KVER' (--force to override)"
+	fi
+	[ -n "$IMG_MODEL" ] || die "image has no fs model token (vinfo); --force to flash anyway"
+	[ -n "$UNIT_MODEL" ] || die "cannot read this unit's model; --force to flash anyway"
+	[ "$IMG_MODEL" = "$UNIT_MODEL" ] || die "MODEL mismatch: image '$IMG_MODEL' vs unit '$UNIT_MODEL' (--force to override)"
+fi
+
+dd_k=/tmp/tu-kernel.bin
+dd_r=/tmp/tu-rootfs.bin
+tail -c +$((KSTART + 1)) "$IMG" | head -c "$KSIZE" >"$dd_k"
+tail -c +$((FSTART + 1)) "$IMG" | head -c "$FSIZE" >"$dd_r"
+[ "$(wc -c <"$dd_k")" -eq "$KSIZE" ] || die "kernel extract short"
+[ "$(wc -c <"$dd_r")" -eq "$FSIZE" ] || die "rootfs extract short"
+dd_d=/tmp/tu-data.bin
+if [ -n "$DMTD" ]; then
+	tail -c +$((DSTART + 1)) "$IMG" | head -c "$DSIZE" >"$dd_d"
+	[ "$(wc -c <"$dd_d")" -eq "$DSIZE" ] || die "data extract short"
+fi
+
+echo "image : $SRC ($IMGSZ bytes)"
+echo "kernel: $KSIZE bytes -> $KMTD ($KMTDSZ)   [$KVER]"
+echo "rootfs: $FSIZE bytes -> $RMTD ($RMTDSZ)"
+echo "model : image $IMG_MODEL ($IMG_SOC)   unit $UNIT_MODEL (${UNIT_SOC:-${UNIT_KVER:-?}})"
+[ "$FORCE" = 1 ] && echo "        (--force: model/SoC checks skipped)"
+if [ -n "$DMTD" ]; then
+	echo "data  : $DSIZE bytes -> $DMTD (replaces the data/overlay partition)"
+	echo "kept  : BOOT/mtd0 (U-Boot + MAC) is untouched"
+	echo "md5   : data $(md5sum "$dd_d" | cut -d' ' -f1)"
+else
+	echo "kept  : BOOT/mtd0 (U-Boot + MAC) and the data/overlay partition are untouched"
+fi
+echo "md5   : kernel $(md5sum "$dd_k" | cut -d' ' -f1)  rootfs $(md5sum "$dd_r" | cut -d' ' -f1)"
+
+if [ "$DRY" = 1 ]; then
+	rm -f "$dd_k" "$dd_r" "$dd_d"
+	[ "$IMG" = "$SRC" ] || rm -f "$IMG"
+	echo "[dry run] parsed + extracted + size-checked OK. Nothing written. Re-run without -n to flash."
+	exit 0
+fi
+
+if [ "$YES" != 1 ]; then
+	printf "About to flash %s + %s%s and reboot. Type yes to proceed: " "$KMTD" "$RMTD" "${DMTD:+ + $DMTD}"
+	read -r ans
+	[ "$ans" = yes ] || die "aborted"
+fi
+
+# stop writers so nothing execs from the rootfs once it is overwritten
+/etc/init.d/S31raptor stop 2>/dev/null
+killall watchdog 2>/dev/null
+sync
+# the overlay lives on the data partition: no writes to it once it is replaced
+if [ -n "$DMTD" ]; then
+	DMNT=$(awk -v d="/dev/mtdblock${DMTD#/dev/mtd}" '$1==d{print $2;exit}' /proc/mounts)
+	[ -z "$DMNT" ] || mount -o remount,ro "$DMNT" || die "cannot remount $DMNT read-only; nothing written"
+fi
+
+echo "[*] flashcp kernel -> $KMTD"
+flashcp -v "$dd_k" "$KMTD" || die "kernel flash FAILED (rootfs untouched; reflash kernel before reboot)"
+if [ -n "$DMTD" ]; then
+	echo "[*] flashcp data -> $DMTD"
+	flashcp -v "$dd_d" "$DMTD" || die "data flash FAILED (rootfs untouched)"
+fi
+
+# one resident shell: if reboot cannot exec from the new rootfs, the watchdog resets
+echo "[*] flashcp rootfs -> $RMTD, then reboot"
+exec sh -c "flashcp -v '$dd_r' '$RMTD' && sync && echo FLASH_OK && \
+	{ reboot -f; exec 3>/dev/watchdog; while :; do :; done; }"

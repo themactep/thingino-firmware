@@ -165,6 +165,8 @@ oem_uboot_refuse() {
 	echo "  sysupgrade -k <uImage | URL>"
 	echo "  sysupgrade -r <rootfs.squashfs | URL>"
 	echo "The bootloader, full images and GitHub releases are not written here."
+	[ -x /usr/sbin/thingino-update ] &&
+		echo "A vendor upgrade image, or a revert to the vendor firmware: thingino-update -h"
 	cleanup 1
 }
 

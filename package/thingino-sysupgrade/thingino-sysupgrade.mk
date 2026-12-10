@@ -17,6 +17,10 @@ define THINGINO_SYSUPGRADE_INSTALL_TARGET_CMDS
 	$(if $(BR2_PACKAGE_THINGINO_SYSUPGRADE_OEM_UBOOT),\
 		$(INSTALL) -D -m 0644 $(THINGINO_SYSUPGRADE_PKGDIR)/files/oem-uboot \
 			$(TARGET_DIR)/usr/share/sysupgrade/oem-uboot)
+
+	$(if $(BR2_PACKAGE_THINGINO_SYSUPGRADE_OEM_UBOOT),$(if $(BR2_SOC_VENDOR_SIGMASTAR),\
+		$(INSTALL) -D -m 0755 $(THINGINO_SYSUPGRADE_PKGDIR)/files/thingino-update \
+			$(TARGET_DIR)/usr/sbin/thingino-update))
 endef
 
 $(eval $(generic-package))

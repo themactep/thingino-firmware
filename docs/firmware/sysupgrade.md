@@ -172,6 +172,11 @@ own (the MAC, on some). Their profiles set
   not.
 - The web UI's upgrade page hides the GitHub update and takes an uploaded
   kernel or rootfs.
+- On the SigmaStar cameras, `thingino-update` writes a kernel and a rootfs
+  together, before one reboot, from the vendor's upgrade image (ANJOY888, or
+  the N803-HS5X's ABUF): an update from the image the vendor's web uploader
+  takes, and the revert to the vendor's firmware, whose kernel and rootfs
+  must change together. `thingino-update -h` has its options.
 
 ## Config Backup (`--backup` / `-B`)
 
