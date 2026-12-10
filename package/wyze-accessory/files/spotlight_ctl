@@ -7,7 +7,9 @@
 # lit it dims down to 1 %. So a low start from off sends a short kick at
 # KICK_LEVEL first, then the wanted level.
 # The Spotlight sends no reply, so the last commanded state is kept in
-# /run/spotlight for status queries (Home Assistant reads it).
+# /run/spotlight for status queries (Home Assistant reads it). With
+# spotlight.boot_state "last" it is also saved to the config, and restore
+# (run at boot by S15spotlight) applies it.
 
 CONFIG_FILE="/etc/thingino.json"
 RUN_DIR="/run/spotlight"
@@ -26,11 +28,25 @@ usage() {
 		  toggle              switch by the last commanded state
 		  status              print on, off or unknown (last command)
 		  brightness          print the last brightness in percent
+		  restore             apply spotlight.boot_state (used at boot)
+		  device              print the detected serial device
 	EOF
 }
 
+cfg() {
+	jct "$CONFIG_FILE" get "spotlight.$1" 2>/dev/null | tr -d '"' | grep -v '^null$'
+}
+
+# Save the state for boot_state "last"; write only on a change.
+save_last() {
+	[ "$(cfg boot_state)" = "last" ] || return 0
+	[ "$(cfg last_state)" = "$1" ] || jct "$CONFIG_FILE" set spotlight.last_state "$1" >/dev/null 2>&1
+	[ -z "$2" ] || [ "$(cfg last_brightness)" = "$2" ] ||
+		jct "$CONFIG_FILE" set spotlight.last_brightness "$2" >/dev/null 2>&1
+}
+
 find_device() {
-	dev=$(jct "$CONFIG_FILE" get spotlight.device 2>/dev/null | tr -d '"' | grep -v '^null$')
+	dev=$(cfg device)
 	if [ -n "$dev" ]; then
 		[ -c "$dev" ] && echo "$dev"
 		return
@@ -84,12 +100,14 @@ set_on() {
 	send_level "$level" || exit 1
 	echo on >"$STATE_FILE"
 	echo "$pct" >"$BRIGHTNESS_FILE"
+	save_last on "$pct"
 	echo on
 }
 
 set_off() {
 	send_level 0 || exit 1
 	echo off >"$STATE_FILE"
+	save_last off
 	echo off
 }
 
@@ -119,6 +137,25 @@ case "$1" in
 		echo "${state:-unknown}"
 		;;
 	brightness) last_brightness ;;
+	restore)
+		b=$(cfg last_brightness)
+		case "$b" in '' | *[!0-9]*) ;; *) echo "$b" >"$BRIGHTNESS_FILE" ;; esac
+		case "$(cfg boot_state)" in
+			on) set_on ;;
+			off) set_off ;;
+			last)
+				case "$(cfg last_state)" in
+					on) set_on ;;
+					off) set_off ;;
+				esac
+				;;
+		esac
+		;;
+	device)
+		dev=$(find_device)
+		[ -n "$dev" ] || exit 1
+		echo "$dev"
+		;;
 	*)
 		usage
 		exit 1

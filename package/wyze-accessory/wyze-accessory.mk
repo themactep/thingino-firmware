@@ -45,6 +45,8 @@ endef
 define WYZE_ACCESSORY_INSTALL_TARGET_CMDS_SPOTLIGHT
 	$(INSTALL) -D -m 0755 $(WYZE_ACCESSORY_PKGDIR)/files/spotlight_ctl \
 		$(TARGET_DIR)/usr/sbin/spotlight_ctl
+	$(INSTALL) -D -m 0755 $(WYZE_ACCESSORY_PKGDIR)/files/S15spotlight \
+		$(TARGET_DIR)/etc/init.d/S15spotlight
 	$(INSTALL) -D -m 0644 $(WYZE_ACCESSORY_PKGDIR)/files/spotlight.json \
 		$(TARGET_DIR)/usr/share/thingino-defaults/56-spotlight.json
 endef
