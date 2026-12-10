@@ -32,6 +32,7 @@ for p in $gcd; do
 		usleep 100000
 		i=$((i + 1))
 	done
+	[ "$i" -lt 50 ] || echo "rcK: jffs2 GC thread $p did not stop in 5 s; rebooting anyway"
 done
 
 # Kill watchdog with SIGKILL (NOT SIGTERM) so it cannot write the magic 'V'
