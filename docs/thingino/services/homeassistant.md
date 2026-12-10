@@ -33,7 +33,7 @@ Within a few seconds HA will show a new device containing all enabled entities.
 | `discovery_prefix` | `"homeassistant"` | MQTT discovery prefix (match HA setting) |
 | `state_interval` | `15` | Seconds between state polls |
 | `discovery_interval` | `3600` | Re-publish discovery every N seconds (survives HA restarts) |
-| `availability_interval` | `60` | Re-assert retained availability every N seconds (checked once per state poll, so the effective cadence follows `state_interval`) |
+| `availability_interval` | `60` | Minimum 60. Re-assert retained availability every N seconds (checked once per state poll, so the effective cadence is the first state poll at or after this interval; `discovery_interval` is independent) |
 | `ota_check_interval` | `21600` | Seconds between GitHub firmware release checks (Firmware update entity) |
 | `device_name` | `""` | Override device name (defaults to hostname) |
 | `device_model` | `""` | Override device model string |
