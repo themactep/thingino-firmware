@@ -24,6 +24,12 @@ case "$1:$2" in
 		for f in "$DIR"/*; do
 			[ -f "$f" ] && end_event "$f"
 		done
+		# a reboot loses $DIR: end the ipud events Frigate still has open here
+		r=$(curl -s -m 5 "$URL/api/events?cameras=$CAM&sub_labels=ipud&in_progress=1&limit=50")
+		for id in $(printf '%s' "$r" | tr ',' '\n' | sed -n 's/.*"id": *"\([^"]*\)".*/\1/p'); do
+			curl -s -m 5 -X PUT -H 'Content-Type: application/json' -d '{}' \
+				"$URL/api/events/$id/end" >/dev/null || log "ending event $id failed"
+		done
 		;;
 	*:ON)
 		mkdir -p "$DIR"

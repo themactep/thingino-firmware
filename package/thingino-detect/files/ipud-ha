@@ -19,6 +19,21 @@ need_broker() {
 	return 1
 }
 
+# at boot this runs before ha-daemon, which owns the broker connection: wait
+# for its publisher; without ha-daemon, publish directly after the wait.
+wait_publisher() {
+	n=${IPUD_HA_WAIT:-180}
+	while [ ! -p "$HA_MQTT_PUB_FIFO" ] && [ "$n" -gt 0 ]; do
+		sleep 1
+		n=$((n - 1))
+	done
+	[ -p "$HA_MQTT_PUB_FIFO" ] && return 0
+	msg="no ha-daemon publisher after ${IPUD_HA_WAIT:-180} s, publishing directly"
+	echo "ipud-ha: $msg" >&2
+	logger -t ipud-ha "$msg" 2>/dev/null
+	return 0
+}
+
 in_list() {
 	case ",$1," in *,"$2",*) return 0 ;; esac
 	return 1
@@ -76,6 +91,7 @@ disc_off() {
 case "$1" in
 	on)
 		need_broker || exit 1
+		wait_publisher
 		disc_on "$2" "$3"
 		;;
 	off)
