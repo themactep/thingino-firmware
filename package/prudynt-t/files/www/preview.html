@@ -28,6 +28,18 @@
       inset: auto;
     }
 
+    /* Narrow screens: wrap the header so the badge and Main/Sub group drop to
+       their own line instead of overflowing the card. */
+    @media (max-width: 575.98px) {
+      #page-preview .card-header {
+        flex-wrap: wrap;
+      }
+      #page-preview .card-header > div:last-child {
+        flex-wrap: wrap;
+        margin-left: auto;
+      }
+    }
+
     #frame:fullscreen {
       display: flex;
       align-items: center;
