@@ -435,7 +435,7 @@ stages become a 2 x 2 grid and the arrows are dropped.
 
 ### Remote share link (`#ms-wt-toggle`, `#wt-panel`, `a/preview-webtorrent.js`)
 
-Experimental; only in a timps built with `BR2_PACKAGE_TIMPS_WEBTORRENT`.
+Only in a timps built with `BR2_PACKAGE_TIMPS_WEBTORRENT`.
 Without it `caps.webtorrent` is absent: no button, and the script stops
 polling. With it a share button sits next to the stats toggle and opens the
 `#wt-panel` card the way the stats toggle opens its card (open state in
