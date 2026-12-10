@@ -84,7 +84,10 @@ remote_uptime_seconds() {
 }
 
 select_remote_fw_path() {
-	if remote_run "mountpoint -q /mnt/mmcblk0p1 && [ -w /mnt/mmcblk0p1 ]" >/dev/null 2>&1; then
+	# Early canary: real write + fsync to the card. A read-only or failing
+	# card fails here and staging falls back to /tmp.
+	local p=/mnt/mmcblk0p1/.fw_ota_probe
+	if [ "${FORCE_TMP_STAGING:-0}" != 1 ] && remote_run "mountpoint -q /mnt/mmcblk0p1 && rm -f /mnt/mmcblk0p1/fw.bin $p && dd if=/dev/zero of=$p bs=512 count=1 conv=fsync 2>/dev/null && rm -f $p" >/dev/null 2>&1; then
 		REMOTE_FW_FILE="/mnt/mmcblk0p1/fw.bin"
 		echo "Using SD card staging area at /mnt/mmcblk0p1."
 	else
@@ -332,6 +335,7 @@ LOCAL_FLASH_OTA="$(dirname "$0")/../package/thingino-sysupgrade/files/flash-ota"
 
 REMOTE_FW_FILE="/tmp/fw.bin"
 REMOTE_FW_DIR="/tmp"
+FORCE_TMP_STAGING=0
 REMOTE_HOST="root@$CAMERA_IP_ADDRESS"
 REMOTE_SCRIPT="/tmp/sup"
 
@@ -461,8 +465,21 @@ if [ "$MODE" = "full" ]; then
 	fi
 
 	echo "Transferring firmware file to the device..."
-	remote_copy "$UPLOAD_FW_FILE" "$REMOTE_HOST:$REMOTE_FW_FILE" || \
-		die "The firmware transfer process timed out or failed."
+	if ! remote_copy "$UPLOAD_FW_FILE" "$REMOTE_HOST:$REMOTE_FW_FILE"; then
+		[ "$REMOTE_FW_DIR" != "/tmp" ] || die "The firmware transfer process timed out or failed."
+		# SD card may have gone read-only mid-upload: retry once via /tmp.
+		echo "Upload to ${REMOTE_FW_DIR} failed, retrying once via /tmp..."
+		remote_run "rm -f $REMOTE_FW_FILE" >/dev/null 2>&1 || true
+		FORCE_TMP_STAGING=1
+		if [ "$SKIP_SPACE_CHECK" -eq 1 ]; then
+			select_remote_fw_path
+			prepare_upload_memory
+		else
+			check_and_free_space
+		fi
+		remote_copy "$UPLOAD_FW_FILE" "$REMOTE_HOST:$REMOTE_FW_FILE" || \
+			die "The firmware transfer process timed out or failed."
+	fi
 
 	hash_l=$(sha256sum "$UPLOAD_FW_FILE" | cut -d' ' -f1)
 	hash_r=$(remote_run "sha256sum $REMOTE_FW_FILE | cut -d' ' -f1")
