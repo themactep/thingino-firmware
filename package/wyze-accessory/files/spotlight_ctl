@@ -8,8 +8,9 @@
 # KICK_LEVEL first, then the wanted level.
 # The Spotlight sends no reply, so the last commanded state is kept in
 # /run/spotlight for status queries (Home Assistant reads it). With
-# spotlight.boot_state "last" it is also saved to the config, and restore
-# (run at boot by S15spotlight) applies it.
+# spotlight.boot_state "last" the on/off state is also saved to the config
+# (the brightness only when it switches off, so dimming writes no flash), and
+# restore (run at boot by S15spotlight) applies it.
 
 CONFIG_FILE="/etc/thingino.json"
 RUN_DIR="/run/spotlight"
@@ -37,7 +38,8 @@ cfg() {
 	jct "$CONFIG_FILE" get "spotlight.$1" 2>/dev/null | tr -d '"' | grep -v '^null$'
 }
 
-# Save the state for boot_state "last"; write only on a change.
+# Save the state for boot_state "last"; write only on a change. $2: the
+# brightness, saved only with "off" so dimming writes no flash.
 save_last() {
 	[ "$(cfg boot_state)" = "last" ] || return 0
 	[ "$(cfg last_state)" = "$1" ] || jct "$CONFIG_FILE" set spotlight.last_state "$1" >/dev/null 2>&1
@@ -82,6 +84,7 @@ last_brightness() {
 
 set_on() {
 	pct=${1:-$(last_brightness)}
+	pct=${pct#"${pct%%[!0]*}"} # no leading zeros: ash reads 010 as octal
 	case "$pct" in
 		'' | *[!0-9]*)
 			echo "brightness must be 1-100" >&2
@@ -93,21 +96,23 @@ set_on() {
 		exit 1
 	}
 	level=$(((pct * 255 + 50) / 100))
-	if [ "$level" -lt "$KICK_LEVEL" ] && [ "$(cat "$STATE_FILE" 2>/dev/null)" != "on" ]; then
+	# Always kick a low level: the saved state can be stale (the Spotlight
+	# lost power), and 100 ms at 4 % on the way down is not visible.
+	if [ "$level" -lt "$KICK_LEVEL" ]; then
 		send_level "$KICK_LEVEL" || exit 1
 		usleep 100000
 	fi
 	send_level "$level" || exit 1
 	echo on >"$STATE_FILE"
 	echo "$pct" >"$BRIGHTNESS_FILE"
-	save_last on "$pct"
+	save_last on
 	echo on
 }
 
 set_off() {
 	send_level 0 || exit 1
 	echo off >"$STATE_FILE"
-	save_last off
+	save_last off "$(last_brightness)"
 	echo off
 }
 
@@ -138,6 +143,8 @@ case "$1" in
 		;;
 	brightness) last_brightness ;;
 	restore)
+		# A command that came in first (Home Assistant at boot) wins.
+		[ -f "$STATE_FILE" ] && exit 0
 		b=$(cfg last_brightness)
 		case "$b" in '' | *[!0-9]*) ;; *) echo "$b" >"$BRIGHTNESS_FILE" ;; esac
 		case "$(cfg boot_state)" in
