@@ -351,6 +351,26 @@ upload_flash_ota() {
 	echo "flash-ota utility installed."
 }
 
+# Upload the image to the staging area; if the SD card fails mid-transfer,
+# retry exactly once via /tmp.
+upload_firmware() {
+	if ! remote_copy "$UPLOAD_FW_FILE" "$REMOTE_HOST:$REMOTE_FW_FILE"; then
+		[ "$REMOTE_FW_DIR" != "/tmp" ] || die "The firmware transfer process timed out or failed."
+		# SD card may have gone read-only mid-upload: retry once via /tmp.
+		echo "Upload to ${REMOTE_FW_DIR} failed, retrying once via /tmp..."
+		remote_run "rm -f $REMOTE_FW_FILE" >/dev/null 2>&1 || true
+		FORCE_TMP_STAGING=1
+		if [ "$SKIP_SPACE_CHECK" -eq 1 ]; then
+			select_remote_fw_path
+			prepare_upload_memory
+		else
+			check_and_free_space
+		fi
+		remote_copy "$UPLOAD_FW_FILE" "$REMOTE_HOST:$REMOTE_FW_FILE" || \
+			die "The firmware transfer process timed out or failed."
+	fi
+}
+
 if [ "$MODE" = "full" ]; then
 	# Full firmware - use traditional sysupgrade
 	echo "Transferring sysupgrade utility to device..."
@@ -368,21 +388,7 @@ if [ "$MODE" = "full" ]; then
 	fi
 
 	echo "Transferring firmware file to the device..."
-	if ! remote_copy "$UPLOAD_FW_FILE" "$REMOTE_HOST:$REMOTE_FW_FILE"; then
-		[ "$REMOTE_FW_DIR" != "/tmp" ] || die "The firmware transfer process timed out or failed."
-		# SD card may have gone read-only mid-upload: retry once via /tmp.
-		echo "Upload to ${REMOTE_FW_DIR} failed, retrying once via /tmp..."
-		remote_run "rm -f $REMOTE_FW_FILE" >/dev/null 2>&1 || true
-		FORCE_TMP_STAGING=1
-		if [ "$SKIP_SPACE_CHECK" -eq 1 ]; then
-			select_remote_fw_path
-			prepare_upload_memory
-		else
-			check_and_free_space
-		fi
-		remote_copy "$UPLOAD_FW_FILE" "$REMOTE_HOST:$REMOTE_FW_FILE" || \
-			die "The firmware transfer process timed out or failed."
-	fi
+	upload_firmware
 
 	hash_l=$(sha256sum "$UPLOAD_FW_FILE" | cut -d' ' -f1)
 	hash_r=$(remote_run "sha256sum $REMOTE_FW_FILE | cut -d' ' -f1")
