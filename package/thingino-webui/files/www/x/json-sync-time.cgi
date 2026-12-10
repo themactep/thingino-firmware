@@ -47,24 +47,37 @@ json_ok() {
 	exit 0
 }
 
-wlanap_enabled="$(jct /etc/thingino.json get wlan_ap.enabled 2>/dev/null)"
-if [ "true" = "$wlanap_enabled" ]; then
-	[ -n "$QUERY_STRING" ] && eval $(echo "$QUERY_STRING" | sed "s/&/;/g")
-	now=$(date +%s)
-	ys=31557600
-
-	[ -z "$ts" ] && json_error "Missing required parameter 'ts'"
-	ts=$(((ts + 999) / 1000))
-
-	[ "$ts" -lt $now ] && json_error "Cannot go back in time: $ts"
-	[ "$ts" -gt $((now + ys)) ] && json_error "Time gap is more that a year. It's time to upgrade!"
-
-	date -s "@$ts"
-	json_ok "Camera time synchronized from the browser. Time is $(date)"
-else
-	if ntpd -n -q -N; then
-		json_ok "Camera time synchronized with NTP server. Time is $(date)"
-	else
-		json_error "Synchronization failed!"
-	fi
+# Browser time backs up NTP: AP/portal mode has no upstream to query.
+ap_mode=false
+if [ "true" = "$(jct /etc/thingino.json get wlan_ap.enabled 2>/dev/null)" ] ||
+	[ -e /run/portal_mode ] || [ -e /run/wlan_ap_mode ]; then
+	ap_mode=true
 fi
+
+ts=""
+old_ifs="$IFS"
+IFS='&'
+for pair in $QUERY_STRING; do
+	if [ "${pair%%=*}" = "ts" ]; then
+		ts="${pair#*=}"
+	fi
+done
+IFS="$old_ifs"
+
+if [ "$ap_mode" != true ] && ntpd -n -q -N; then
+	json_ok "Camera time synchronized with NTP server. Time is $(date)"
+fi
+
+case "$ts" in
+	'' | *[!0-9]*)
+		json_error "Synchronization failed: NTP is unreachable and no valid browser time was provided"
+		;;
+esac
+ts=$(((ts + 999) / 1000))
+
+# No RTC: the clock boots at the build date, so only reject garbage.
+[ "$ts" -lt 1577836800 ] && json_error "Browser time is implausible"
+[ "$ts" -gt 4102444800 ] && json_error "Browser time is implausible"
+
+date -s "@$ts"
+json_ok "Camera time synchronized from the browser. Time is $(date)"
