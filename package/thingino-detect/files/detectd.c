@@ -115,7 +115,7 @@ static void usage(const char *a0)
     fprintf(stderr,
         "usage: %s [options]\n"
         "  -L labels   class names in the model's order (person,bicycle,car,motorcycle,bus,truck)\n"
-        "  -k labels   report only these (default all)\n"
+        "  -k labels   report only these (" DF_REPORT_DEFAULT "; empty = all)\n"
         "  -P ms       how often rvd is asked (250)\n"
         "  -R path     rvd's control socket (/var/run/rss/rvd.sock)\n"
         "  -s path     status JSON (/run/detectd/status.json)  -S path  socket (/run/detectd.sock)\n"
@@ -131,7 +131,7 @@ static void usage(const char *a0)
 int main(int argc, char **argv)
 {
     df_cfg c;
-    const char *keep = NULL, *rvd = "/var/run/rss/rvd.sock";
+    const char *keep = DF_REPORT_DEFAULT, *rvd = "/var/run/rss/rvd.sock";
     int opt, poll_ms = 250, max_reads = 0;
 
     df_defaults(&c, "detectd");

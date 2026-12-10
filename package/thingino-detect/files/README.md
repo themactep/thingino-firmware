@@ -33,11 +33,12 @@ into `ipud` from this package's build folder.
 ## Settings
 
 The `detect` block (`detectd`) and the `ipud` block (`ipud`) take the same
-event keys. The `detect` defaults are in `46-detect.json`.
+event keys. The `detect` defaults are in `46-detect.json`; a key that is
+missing or empty takes its default.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `report` | `person,car` | the classes to report, comma-separated; empty reports every class of the model; a name the model lacks is skipped with a warning |
+| `report` | `person,car` | the classes to report, comma-separated; a name the model lacks is skipped with a warning, and when none matches every class is reported |
 | `hold_ms` | `3000` | how long a class stays present after its last detection |
 | `mqtt` | `false` | publish to the broker of `/etc/send2.json` (`mqtt.host`, `port`, `username`, `password`, `client_id`) |
 | `mqtt_topic` | empty | the MQTT base topic; empty is `thingino/<hostname>/ipud` |

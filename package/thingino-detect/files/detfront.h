@@ -23,6 +23,9 @@
 #define DF_MAX_OBJS    64
 #define DF_LABEL_LEN   24
 
+/* The classes reported without -k: the report key's default. */
+#define DF_REPORT_DEFAULT "person,car"
+
 typedef struct {
     int cls;                    /* index into the labels */
     float score;                /* 0-1 */
