@@ -6,12 +6,14 @@
 
 OPEN_TX_ISP_SITE_METHOD = git
 OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
-# Release candidate v2026.11.07-rc3.1 for the vendor kernels. The 7.x support
-# is on the next branch only.
+# Vendor kernels: the commit ciao ships, the module the vendor-kernel openimp
+# pin pairs with. The T31 sinfo bind/unbind exports that v2026.11.07-rc3.1
+# adds are here too: 98e7506d is in this pin, and 46e7acb5 is its cherry-pick
+# onto the release branch. 7.x support is on the next branch only.
 ifeq ($(KERNEL_VERSION_7),y)
 OPEN_TX_ISP_VERSION = 18601ae44c0a06dbc2e04005d2d1ad3bdcd41ba2
 else
-OPEN_TX_ISP_VERSION = v2026.11.07-rc3.1
+OPEN_TX_ISP_VERSION = 6bdd227ac74edf6834c67ebd0966d43ae929a831
 endif
 
 # Upstream identifies the project as GPLv3 but does not currently ship a
