@@ -1,0 +1,40 @@
+****************** ISP INFO **********************
+Software Version : H20241028a
+SENSOR NAME : gc2083
+SENSOR OUTPUT WIDTH : 1920
+SENSOR OUTPUT HEIGHT : 1080
+ISP OUTPUT FPS : 25 / 1
+SENSOR OUTPUT RAW PATTERN : RGGB
+ISP Top Value : 0xb575220d
+ISP Runing Mode : Night
+ISP WDR Mode : Disable
+SENSOR Integration Time : 281 lines
+SENSOR Max Integration Time : 1346 lines
+SENSOR analog gain : 23
+MAX SENSOR analog gain : 192
+SENSOR digital gain : 0
+MAX SENSOR digital gain : 0
+ISP digital gain : 2
+MAX ISP digital gain : 96
+ISP Tgain DB : 0
+ISP EV value: 497
+ISP EV value log2: 587160
+ISP EV value us: 8325
+ISP EV min int: 2
+ISP EV min again: 1024
+ISP WB weighted rgain: 284
+ISP WB weighted bgain: 315
+ISP WB color temperature: 3436
+ISP AWB Start rgain 175: bgain 181
+Saturation : 128
+Saturation : 128
+Sharpness : 128
+Contrast : 128
+Brightness : 128
+Antiflicker : 2
+Mirror: Enable, Flip: Enable
+Antiflicker nodes: 4: step : 281. 563. 844. 1125.
+debug : ch done 555464 15356 0,ip done 555649,0,0,0,0,0,0
+debug1 : 0,0,900
+****************** LIB ISP INFO **********************
+isp version  : isp_20250722a
