@@ -21,7 +21,9 @@
     return v === "" || Number.isNaN(Number(v)) ? null : Number(v);
   }
   function pct(f) {
-    return f === undefined || f === null || f === "" ? "" : Math.round(Number(f) * 100);
+    return f === undefined || f === null || f === ""
+      ? ""
+      : Math.round(Number(f) * 100);
   }
   function seen(objs) {
     return objs.length ? objs.join(", ") : "nothing";
@@ -41,13 +43,15 @@
     return o;
   }
   function eventsText(st) {
-    if (!st || !st.running) return st && st.reason ? `off (${st.reason})` : "off";
+    if (!st || !st.running)
+      return st && st.reason ? `off (${st.reason})` : "off";
     return st.mqtt ? "on, MQTT connected" : "on";
   }
 
   function show(backend) {
-    document.querySelectorAll("[data-only]").forEach((n) =>
-      n.classList.toggle("d-none", n.dataset.only !== backend));
+    document
+      .querySelectorAll("[data-only]")
+      .forEach((n) => n.classList.toggle("d-none", n.dataset.only !== backend));
     $id("det-form").classList.remove("d-none");
   }
 
@@ -65,27 +69,52 @@
 
     function status(s) {
       if (!s || !s.running) {
-        setText("det-state", s && s.reason ? `not running (${s.reason})` : "not running");
-        ["det-rate", "det-source", "det-objects"].forEach((id) => setText(id, "-"));
+        setText(
+          "det-state",
+          s && s.reason ? `not running (${s.reason})` : "not running",
+        );
+        ["det-rate", "det-source", "det-objects"].forEach((id) =>
+          setText(id, "-"),
+        );
         setText("det-events", "off");
         return;
       }
       setText("det-state", `running, ${s.inferences} inferences`);
-      setText("det-rate", `${s.fps} per second, ${s.invoke_ms} ms on the IPU, ${s.decode_ms} ms decode`);
-      setText("det-source", `the IPU; SCL port ${s.port}, ${s.input[0]}x${s.input[1]}${s.zero_copy ? ", zero-copy" : ""}; model ${s.model}`);
-      setText("det-events", s.mqtt ? "MQTT connected" : "as set below (MQTT off or not connected)");
-      setText("det-objects", seen((s.objects || []).map((o) => `${o.label} ${Math.round(o.score * 100)}%`)));
+      setText(
+        "det-rate",
+        `${s.fps} per second, ${s.invoke_ms} ms on the IPU, ${s.decode_ms} ms decode`,
+      );
+      setText(
+        "det-source",
+        `the IPU; SCL port ${s.port}, ${s.input[0]}x${s.input[1]}${s.zero_copy ? ", zero-copy" : ""}; model ${s.model}`,
+      );
+      setText(
+        "det-events",
+        s.mqtt ? "MQTT connected" : "as set below (MQTT off or not connected)",
+      );
+      setText(
+        "det-objects",
+        seen(
+          (s.objects || []).map(
+            (o) => `${o.label} ${Math.round(o.score * 100)}%`,
+          ),
+        ),
+      );
     }
 
     function sourceReady() {
       const a = (last && last.available) || {};
       const src = el("source").value;
       if (src === "builtin")
-        return a.builtin ? [true, ""] : [false, "This firmware has no built-in model"];
+        return a.builtin
+          ? [true, ""]
+          : [false, "This firmware has no built-in model"];
       if (src === "sdcard") {
         if (el("sd_dir").value.trim() !== (a.sd_dir || "")) return [true, ""]; // checked after the save
-        if (!a.sd_found) return [false, `The SD card folder ${a.sd_dir || ""} is not there`];
-        if (!(a.sd_models || []).length) return [false, `No model (.img) in ${a.sd_dir}`];
+        if (!a.sd_found)
+          return [false, `The SD card folder ${a.sd_dir || ""} is not there`];
+        if (!(a.sd_models || []).length)
+          return [false, `No model (.img) in ${a.sd_dir}`];
         return [true, ""];
       }
       return [true, ""]; // custom paths: checked when ipud starts
@@ -93,14 +122,20 @@
 
     function refresh() {
       const src = el("source").value;
-      document.querySelectorAll("[data-src]").forEach((n) =>
-        n.classList.toggle("d-none", n.dataset.src !== src));
+      document
+        .querySelectorAll("[data-src]")
+        .forEach((n) => n.classList.toggle("d-none", n.dataset.src !== src));
       const a = (last && last.available) || {};
       let note = "";
-      if (src === "builtin") note = a.builtin ? "The model in this firmware." : "This firmware carries no model.";
+      if (src === "builtin")
+        note = a.builtin
+          ? "The model in this firmware."
+          : "This firmware carries no model.";
       if (src === "sdcard") {
         const n = (a.sd_models || []).length;
-        note = a.sd_found ? `${n} model${n === 1 ? "" : "s"} on the card.` : "The card folder is not there (is a card in?).";
+        note = a.sd_found
+          ? `${n} model${n === 1 ? "" : "s"} on the card.`
+          : "The card folder is not there (is a card in?).";
       }
       if (src === "custom") note = "Any path on the camera.";
       setText("det-source-note", note);
@@ -132,9 +167,12 @@
       models.forEach((m) => sel.add(new Option(m, m)));
       sel.value = models.includes(c.sd_model) ? c.sd_model : models[0] || "";
       eventsFrom(c);
-      setText("det-labels-note", r.labels_file
-        ? `Now taken from ${r.model.replace(/\.[^.]*$/, "")}.labels: ${r.labels}`
-        : "A .labels file beside the model (one comma-separated line) takes precedence.");
+      setText(
+        "det-labels-note",
+        r.labels_file
+          ? `Now taken from ${r.model.replace(/\.[^.]*$/, "")}.labels: ${r.labels}`
+          : "A .labels file beside the model (one comma-separated line) takes precedence.",
+      );
       refresh();
       status(data.status);
     }
@@ -177,9 +215,16 @@
         body: JSON.stringify({ ipud }),
       });
       const data = await res.json();
-      if (!res.ok || data.error) throw new Error((data.error && data.error.message) || `HTTP ${res.status}`);
+      if (!res.ok || data.error)
+        throw new Error(
+          (data.error && data.error.message) || `HTTP ${res.status}`,
+        );
       apply(data);
-      notify("success", "Saved; detection restarts with the new settings.", 3000);
+      notify(
+        "success",
+        "Saved; detection restarts with the new settings.",
+        3000,
+      );
     }
 
     function start() {
@@ -191,12 +236,20 @@
       timer = null;
     }
 
-    setText("det-engine", "This camera runs a YOLO model on its neural-network unit (the IPU).");
+    setText(
+      "det-engine",
+      "This camera runs a YOLO model on its neural-network unit (the IPU).",
+    );
     setText("det-rate-hint", "0 runs every frame (about 22 a second).");
-    setText("det-apply-note", "Saving restarts detection with the new settings.");
+    setText(
+      "det-apply-note",
+      "Saving restarts detection with the new settings.",
+    );
     el("source").addEventListener("change", refresh);
     el("sd_dir").addEventListener("input", refresh);
-    document.querySelectorAll("[data-model]").forEach((n) => n.classList.remove("d-none"));
+    document
+      .querySelectorAll("[data-model]")
+      .forEach((n) => n.classList.remove("d-none"));
     return { load, save, start, stop };
   }
 
@@ -218,12 +271,24 @@
       draw_boxes: ["draw-boxes", "draw_boxes"],
       enabled: ["enabled", "enabled"],
     };
-    const MODEL_FIELDS = ["model", "num_classes", "conf_threshold", "nms_threshold", "detect_interval_ms"];
+    const MODEL_FIELDS = [
+      "model",
+      "num_classes",
+      "conf_threshold",
+      "nms_threshold",
+      "detect_interval_ms",
+    ];
     const METHODS = {
-      move: ["Motion", "Any movement, on a grid over the picture. Motion has its own events (Services > Motion)."],
+      move: [
+        "Motion",
+        "Any movement, on a grid over the picture. Motion has its own events (Services > Motion).",
+      ],
       base_move: ["Motion (basic)", "The SDK's simpler movement check."],
       persondet: ["People", "The vendor's person detector."],
-      yolo: ["Objects (model)", "The classes of a model. Without a neural accelerator in the SoC this takes most of the CPU."],
+      yolo: [
+        "Objects (model)",
+        "The classes of a model. Without a neural accelerator in the SoC this takes most of the CPU.",
+      ],
     };
     const loaded = {};
     let models = [];
@@ -251,7 +316,8 @@
     function put(k, v) {
       const n = el(FIELDS[k][1]);
       if (n.type === "checkbox") n.checked = v === true;
-      else if (k === "detect_interval_ms") n.value = v > 0 ? Number((1000 / v).toFixed(2)) : v === 0 ? 0 : "";
+      else if (k === "detect_interval_ms")
+        n.value = v > 0 ? Number((1000 / v).toFixed(2)) : v === 0 ? 0 : "";
       else n.value = v === null || v === undefined ? "" : v;
     }
 
@@ -263,15 +329,29 @@
     function refresh() {
       const a = el("algorithm").value;
       setText("det-algorithm-hint", (METHODS[a] || ["", ""])[1]);
-      document.querySelectorAll("[data-model]").forEach((n) => n.classList.toggle("d-none", a !== "yolo"));
-      $id("det-no-model").classList.toggle("d-none", a !== "yolo" || models.length > 0);
-      $id("det-model-missing").classList.toggle("d-none",
-        a !== "yolo" || !models.length || models.includes(el("model").value));
-      setText("det-labels-note", a === "persondet"
-        ? "The person detector has one class: person."
-        : "From a file beside the model (its name ending in .txt, one class a line), else the public models' names.");
-      setText("det-events-note", a === "yolo" || a === "persondet" ? ""
-        : "The motion methods find no objects, so they send none of these events.");
+      document
+        .querySelectorAll("[data-model]")
+        .forEach((n) => n.classList.toggle("d-none", a !== "yolo"));
+      $id("det-no-model").classList.toggle(
+        "d-none",
+        a !== "yolo" || models.length > 0,
+      );
+      $id("det-model-missing").classList.toggle(
+        "d-none",
+        a !== "yolo" || !models.length || models.includes(el("model").value),
+      );
+      setText(
+        "det-labels-note",
+        a === "persondet"
+          ? "The person detector has one class: person."
+          : "From a file beside the model (its name ending in .txt, one class a line), else the public models' names.",
+      );
+      setText(
+        "det-events-note",
+        a === "yolo" || a === "persondet"
+          ? ""
+          : "The motion methods find no objects, so they send none of these events.",
+      );
     }
 
     function shut() {
@@ -282,7 +362,13 @@
     function follow() {
       clearTimeout(timer);
       timer = null;
-      if (source || gone || document.hidden || typeof EventSource !== "function") return;
+      if (
+        source ||
+        gone ||
+        document.hidden ||
+        typeof EventSource !== "function"
+      )
+        return;
       source = new EventSource(FEED);
       source.onmessage = (msg) => {
         let ev = null;
@@ -301,9 +387,24 @@
         }
         const m = METHODS[loaded.algorithm];
         setText("det-state", "on");
-        setText("det-source", `the streamer (rvd), ${m ? m[0].toLowerCase() : loaded.algorithm}, on the sub stream (${ev.width}x${ev.height})`);
-        setText("det-objects", seen((ev.detections || []).map((o) =>
-          (o.class < 0 ? "motion" : labels[o.class] || "class " + o.class) + " " + Math.round(o.confidence * 100) + "%")));
+        setText(
+          "det-source",
+          `the streamer (rvd), ${m ? m[0].toLowerCase() : loaded.algorithm}, on the sub stream (${ev.width}x${ev.height})`,
+        );
+        setText(
+          "det-objects",
+          seen(
+            (ev.detections || []).map(
+              (o) =>
+                (o.class < 0
+                  ? "motion"
+                  : labels[o.class] || "class " + o.class) +
+                " " +
+                Math.round(o.confidence * 100) +
+                "%",
+            ),
+          ),
+        );
       };
       source.onerror = () => setText("det-state", "no answer from the camera");
     }
@@ -330,13 +431,22 @@
       }
       models = s.models || [];
       labels = s.labels || [];
-      fillSelect(el("algorithm"), s.algorithms || ["move"], (a) => (METHODS[a] ? METHODS[a][0] : a));
+      fillSelect(el("algorithm"), s.algorithms || ["move"], (a) =>
+        METHODS[a] ? METHODS[a][0] : a,
+      );
       fillSelect(el("model"), models, (m) => m.replace(/^.*\//, ""));
       for (const k of Object.keys(FIELDS)) {
         let v = s[k];
         // rvd loads a moved model from the file of its name in a models folder
-        if (k === "model" && v && !models.includes(v) && models.includes(s.model_found)) v = s.model_found;
-        if (k === "model" && v && !models.includes(v)) el("model").add(new Option(v.replace(/^.*\//, "") + " (missing)", v));
+        if (
+          k === "model" &&
+          v &&
+          !models.includes(v) &&
+          models.includes(s.model_found)
+        )
+          v = s.model_found;
+        if (k === "model" && v && !models.includes(v))
+          el("model").add(new Option(v.replace(/^.*\//, "") + " (missing)", v));
         put(k, v);
         loaded[k] = value(k);
       }
@@ -355,14 +465,20 @@
 
     async function save() {
       const method = el("algorithm").value;
-      if (method === "yolo" && !models.length) throw new Error("there is no model file on the camera for this method");
+      if (method === "yolo" && !models.length)
+        throw new Error("there is no model file on the camera for this method");
       let staged = false;
       for (const [k, [leaf]] of Object.entries(FIELDS)) {
         const now = value(k);
         if (now === null || now === loaded[k]) continue;
         if (MODEL_FIELDS.includes(k) && method !== "yolo") continue;
-        const res = await agentJsonRequest(SETTING + "/" + leaf, { method: "PATCH", body: { [k]: now }, cache: "no-store" });
-        if (!res || res.status !== "accepted") throw new Error(k.replace(/_/g, " ") + " was rejected by the camera");
+        const res = await agentJsonRequest(SETTING + "/" + leaf, {
+          method: "PATCH",
+          body: { [k]: now },
+          cache: "no-store",
+        });
+        if (!res || res.status !== "accepted")
+          throw new Error(k.replace(/_/g, " ") + " was rejected by the camera");
         if ((res.restart_required || []).length) staged = true;
         loaded[k] = now;
       }
@@ -372,13 +488,19 @@
         body: JSON.stringify({ detect: eventsTo({}) }),
       });
       const data = await res.json();
-      if (!res.ok || data.error) throw new Error((data.error && data.error.message) || `HTTP ${res.status}`);
+      if (!res.ok || data.error)
+        throw new Error(
+          (data.error && data.error.message) || `HTTP ${res.status}`,
+        );
       eventsFrom(data.config || {});
       clearTimeout(evSoon);
       evSoon = setTimeout(pollEvents, 1500);
       if (staged) {
         restartBtn.classList.remove("d-none");
-        notify("warning", "Saved. Restart the video to apply the new method or model.");
+        notify(
+          "warning",
+          "Saved. Restart the video to apply the new method or model.",
+        );
       } else {
         notify("success", "Detection settings saved.", 3000);
       }
@@ -388,7 +510,9 @@
       restartBtn.disabled = true;
       shut();
       try {
-        const res = await fetch("/x/restart-streamer.cgi", { cache: "no-store" });
+        const res = await fetch("/x/restart-streamer.cgi", {
+          cache: "no-store",
+        });
         const body = await res.json();
         if (!res.ok || body.error) throw new Error("the camera refused");
         restartBtn.classList.add("d-none");
@@ -420,11 +544,19 @@
       stop();
     }
 
-    setText("det-engine", "On this camera the streamer's video daemon (rvd) runs it on the sub stream.");
-    setText("det-rate-hint", "The model method only; 0 runs on every frame it can get.");
-    setText("det-apply-note",
+    setText(
+      "det-engine",
+      "On this camera the streamer's video daemon (rvd) runs it on the sub stream.",
+    );
+    setText(
+      "det-rate-hint",
+      "The model method only; 0 runs on every frame it can get.",
+    );
+    setText(
+      "det-apply-note",
       "Turning detection on or off, the sensitivity, the boxes and the events apply at once. " +
-      "The method, the model and its numbers are saved to /etc/raptor.conf and apply when the video restarts.");
+        "The method, the model and its numbers are saved to /etc/raptor.conf and apply when the video restarts.",
+    );
     el("labels").readOnly = true;
     el("algorithm").addEventListener("change", refresh);
     el("model").addEventListener("change", refresh);
@@ -432,7 +564,8 @@
     return { load, save, start, stop, leave };
   }
 
-  const device = (window.thinginoUIConfig && window.thinginoUIConfig.device) || {};
+  const device =
+    (window.thinginoUIConfig && window.thinginoUIConfig.device) || {};
   const name = device.ipud ? "ipud" : device.detect ? "rvd" : null;
   if (!name) {
     lock();
@@ -457,17 +590,27 @@
     }
   });
   $id("det-reload").addEventListener("click", () =>
-    backend.load().then(() => notify("info", "Reloaded.", 2000)).catch((e) => notify("danger", `Reload failed: ${e.message}`)));
+    backend
+      .load()
+      .then(() => notify("info", "Reloaded.", 2000))
+      .catch((e) => notify("danger", `Reload failed: ${e.message}`)),
+  );
   function onVisibility() {
     if (document.hidden) backend.stop();
     else backend.start();
   }
   document.addEventListener("visibilitychange", onVisibility);
-  document.addEventListener("thingino:page-leave", () => {
-    if (backend.leave) backend.leave();
-    else backend.stop();
-    document.removeEventListener("visibilitychange", onVisibility);
-  }, { once: true });
+  document.addEventListener(
+    "thingino:page-leave",
+    () => {
+      if (backend.leave) backend.leave();
+      else backend.stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    },
+    { once: true },
+  );
 
-  load().catch((e) => notify("danger", `Could not read the settings: ${e.message}`));
+  load().catch((e) =>
+    notify("danger", `Could not read the settings: ${e.message}`),
+  );
 })();
