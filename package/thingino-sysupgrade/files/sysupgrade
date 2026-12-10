@@ -326,9 +326,9 @@ handle_payload() {
 		die "Cannot change directory to $dl_dir"
 	fi
 
-	# On a board on its vendor's U-Boot every source is a provided file or
-	# URL: the GitHub release images are refused before this.
-	if [ "local" = "$upgrade" ] || [ -n "$oem_uboot" ]; then
+	# A URL given to -k or -r is the source, as with no flag; GitHub only
+	# when no file or URL was given.
+	if [ "local" = "$upgrade" ] || { [ -n "$url" ] && [ "$GITHUB_URL" != "$url" ]; }; then
 		echo_c 112 "\nUpgrade from a provided file"
 		case "$1" in
 			http://* | https://*)
