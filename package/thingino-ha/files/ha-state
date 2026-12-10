@@ -165,6 +165,16 @@ if ha_lamp_socket_ok; then
 	esac
 fi
 
+# Wyze Spotlight: last state commanded from this camera ("None" = unknown)
+if ha_spotlight_ok; then
+	case "$(spotlight_ctl status 2>/dev/null)" in
+		on) ha_pub_state spotlight ON "$FORCE" ;;
+		off) ha_pub_state spotlight OFF "$FORCE" ;;
+		*) ha_pub_state spotlight None "$FORCE" ;;
+	esac
+	ha_pub_state spotlight_brightness "$(spotlight_ctl brightness 2>/dev/null)" "$FORCE"
+fi
+
 # Camera config sensor (IMAGE_ID from os-release, always published)
 image_id=""
 for f in /etc/os-release /usr/lib/os-release; do
