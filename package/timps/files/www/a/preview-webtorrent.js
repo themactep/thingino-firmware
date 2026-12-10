@@ -2,7 +2,7 @@
   "use strict";
 
   const $ = (id) => document.getElementById(id);
-  const panel = $("wt-panel"), toggle = $("ms-wt-toggle"), bdot = $("wt-bdot");
+  const panel = $("wt-panel"), toggle = $("ms-wt-toggle");
   const badge = $("wt-badge"), badgeTxt = $("wt-badge-t");
   if (!panel || !toggle || !window.timpsApiReady) return;
   const sw = $("wt-on"), field = $("wt-url"), showBtn = $("wt-show"), copyBtn = $("wt-copy");
@@ -95,8 +95,6 @@
       if (w.sessions > 0) txt += " - " + plural(w.sessions, "remote viewer");
     }
     dot.className = "st-dot flex-shrink-0" + (cls ? " " + cls : "");
-    bdot.className = "st-dot wt-bdot" + (cls ? " " + cls : "");
-    bdot.hidden = !on;
     toggle.title = "Remote share link: " + txt;
     stateEl.textContent = txt;
     status = txt;
