@@ -353,7 +353,11 @@ static void run_hook(const df_cfg *c, const char *label, int on, const df_obj *d
                                   (int)(d[i].score * 100 + 0.5f));
         first = 0;
     }
-    if (o + 3 >= sizeof draw) o = (size_t)snprintf(draw, sizeof draw, "{\"boxes\":[");   /* too many: none */
+    if (o + 3 >= sizeof draw) {                     /* too many: none */
+        df_log(c, LOG_WARNING, "hook %s %s: the boxes do not fit IPUD_DRAW's %zu bytes; sent without boxes",
+               label, on ? "ON" : "OFF", sizeof draw);
+        o = (size_t)snprintf(draw, sizeof draw, "{\"boxes\":[");
+    }
     snprintf(draw + o, sizeof draw - o, "]}");
     snprintf(score, sizeof score, "%.3f", (double)best);
 

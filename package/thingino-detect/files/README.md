@@ -38,7 +38,7 @@ missing or empty takes its default.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `report` | `person,car` | the classes to report, comma-separated; a name the model lacks is skipped with a warning, and when none matches every class is reported |
+| `report` | `person,car` | the classes to report, comma-separated; a name the model lacks is skipped with a warning, and when none matches every class is reported. Empty takes the default, as for every key (`detectd -k ''`, which `S36detectd` never passes, reports every class) |
 | `hold_ms` | `3000` | how long a class stays present after its last detection |
 | `mqtt` | `false` | publish to the broker of `/etc/send2.json` (`mqtt.host`, `port`, `username`, `password`, `client_id`) |
 | `mqtt_topic` | empty | the MQTT base topic; empty is `thingino/<hostname>/ipud` |
