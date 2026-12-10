@@ -88,6 +88,16 @@
 #                   is left a GPIO, as is a channel the system timer owns. A
 #                   later GPIO write takes the pad back; pwm-ctrl returns it.
 #
+#   V4L2 sensor   - with BR2_SENSOR_1_V4L2, the node of the sensor's mainline
+#                   driver (BR2_SENSOR_1_NAME) on its I2C bus: compatible,
+#                   address, clock and bus (MIPI lanes and link frequency, or
+#                   the DVP bus) from a table per SoC and sensor, the reset and
+#                   power-down lines from reset_gpio= and pwdn_gpio= in
+#                   BR2_SENSOR_1_PARAMS (the table's default reset line when
+#                   absent). The node carries no pinctrl: the ISP node's
+#                   pinctrl owns the MCLK and DVP pads. A sensor the table
+#                   does not know on the SoC fails the build.
+#
 # Numeric gpio flags are emitted (ACTIVE_LOW=1) so the fragment needs no
 # dt-bindings include. What the generic board does not describe is skipped
 # with a message, never guessed: no &msc1 node with its pins, no gpio bank
@@ -510,6 +520,72 @@ if re.search(r"^BR2_THINGINO_PWM_ENABLE=y$", cfg, re.M) and g:
         out.append("&pinctrl {\n" + "\n".join(nodes) + "};\n")
         out.append("&pwm {\t/* BR2_THINGINO_PWM_ENABLE */\n\tpinctrl-names = \"default\";\n"
                    "\tpinctrl-0 = %s;\n\tstatus = \"okay\";\n};\n" % ", ".join("<%s>" % r for r in refs))
+
+# ---- the V4L2 sensor: BR2_SENSOR_1_V4L2 -------------------------------------
+# (soc, sensor) -> i2c bus, address, compatible, clock lines, default reset
+# pin, power-down pin, endpoint properties; the values of the boards' device
+# trees in the kernel (thingino-<soc>-<sensor>.dts)
+MIPI = lambda f: "data-lanes = <1 2>;\n\t\t\t\tlink-frequencies = /bits/ 64 <%d>;" % f
+DVP = ("bus-type = <5>;\n\t\t\t\tbus-width = <10>;\n\t\t\t\thsync-active = <1>;\n"
+       "\t\t\t\tvsync-active = <1>;\n\t\t\t\tpclk-sample = <1>;")
+CIM24 = "clocks = <&cgu %s_CLK_CIM>;\n\t\tassigned-clocks = <&cgu %s_CLK_CIM>;\n\t\tassigned-clock-rates = <24000000>;"
+V4L2_SENSORS = {
+    ("t31", "gc2053"): (0, 0x37, "galaxycore,gc2053", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(312000000)),
+    ("t31", "gc4653"): (0, 0x29, "galaxycore,gc4653",
+        "clocks = <&cgu T31_CLK_CIM>;\n\t\t/* 27 MHz is an integer divide of the 1080 MHz VPLL only */\n"
+        "\t\tassigned-clocks = <&cgu T31_CLK_VPLL>, <&cgu T31_CLK_CIM>;\n"
+        "\t\tassigned-clock-parents = <0>, <&cgu T31_CLK_VPLL>;\n"
+        "\t\tassigned-clock-rates = <1080000000>, <27000000>;", 18, None, MIPI(324000000)),
+    ("t10", "ov9712"): (0, 0x30, "ovti,ov9712", CIM24 % ("T20", "T20"), 18, 21, DVP),
+    ("t20", "jxf23"): (0, 0x40, "soi,jxf23", CIM24 % ("T20", "T20"), 18, None, DVP),
+    ("t21", "ov2735b"): (0, 0x3c, "ovti,ov2735b", CIM24 % ("T21", "T21"), 18, None, DVP),
+    ("t23", "sc2336"): (0, 0x30, "smartsens,sc2336", "clocks = <&cgu T23_CLK_CIM>;", 18, None, MIPI(202500000)),
+    ("t30", "sc4236"): (0, 0x30, "smartsens,sc4236", CIM24 % ("T30", "T30"), 18, None, MIPI(300000000)),
+    ("t32", "sc4336p"): (0, 0x30, "smartsens,sc4336p", "clocks = <&cgu T32_CLK_CIM>;", 20, None, MIPI(315000000)),
+    ("t33", "gc5613"): (0, 0x31, "galaxycore,gc5613", "clocks = <&cgu T32_CLK_CIM>;", 20, None, MIPI(424000000)),
+    ("t40", "gc4653"): (1, 0x29, "galaxycore,gc4653",
+        "clocks = <&cgu T40_CLK_CIM1>;\n\t\t/* 27 MHz is an integer divide of the 891 MHz EPLL */\n"
+        "\t\tassigned-clocks = <&cgu T40_CLK_EPLL>, <&cgu T40_CLK_CIM1>;\n"
+        "\t\tassigned-clock-parents = <0>, <&cgu T40_CLK_EPLL>;\n"
+        "\t\tassigned-clock-rates = <891000000>, <27000000>;", 91, None, MIPI(324000000)),
+    ("t41", "gc4023"): (0, 0x29, "galaxycore,gc4023",
+        "clocks = <&cgu T41_CLK_CIM>;\n\t\t/* 27 MHz divides the 1080 MHz VPLL the boot loader leaves running */\n"
+        "\t\tassigned-clocks = <&cgu T41_CLK_CIM>;\n"
+        "\t\tassigned-clock-parents = <&cgu T41_CLK_VPLL>;\n"
+        "\t\tassigned-clock-rates = <27000000>;", 91, None, MIPI(351000000)),
+}
+if re.search(r"^BR2_SENSOR_1_V4L2=y$", cfg, re.M):
+    def cfgval(key):
+        m = re.search(r'^%s="?([^"\n]*)"?$' % key, cfg, re.M)
+        return m.group(1) if m else ""
+    model = cfgval("BR2_SENSOR_1_NAME")
+    soc = cfgval("BR2_SOC_FAMILY")
+    params = cfgval("BR2_SENSOR_1_PARAMS")
+    ent = V4L2_SENSORS.get((soc, model))
+    if ent is None:
+        say("BR2_SENSOR_1_V4L2: no device tree node known for %s on %s" % (model or "?", soc or "?"))
+        sys.exit(1)
+    bus, addr, comp, clk, reset, pwdn, ep = ent
+    for key in ("reset_gpio", "pwdn_gpio"):
+        m = re.search(r"\b%s=(\d+)" % key, params)
+        if m and key == "reset_gpio":
+            reset = int(m.group(1))
+        elif m:
+            pwdn = int(m.group(1))
+    gpios = ""
+    for prop, pin, flag in (("reset-gpios", reset, 1), ("powerdown-gpios", pwdn, 0)):
+        if pin is None:
+            continue
+        if bank(pin) is None:
+            say("V4L2 sensor %s pin %d has no gpio bank label, skipped" % (prop, pin))
+            continue
+        gpios += "\t\t%s = <&%s %d %d>;\n" % (prop, bank(pin), pin % 32, flag)
+    out.append("&i2c%d {\t/* BR2_SENSOR_1_V4L2 */\n\tv4l2_sensor: camera@%x {\n\t\tcompatible = \"%s\";\n"
+               "\t\treg = <0x%x>;\n\n\t\t%s\n\n"
+               "\t\t/* no pinctrl: the MCLK pad is muxed by &isp's, which the vendor ISP module claims */\n\n"
+               "%s\n\t\tport {\n\t\t\tv4l2_sensor_out: endpoint {\n\t\t\t\t%s\n\t\t\t};\n\t\t};\n\t};\n};\n"
+               % (bus, addr, comp, addr, clk, gpios, ep))
+    say("V4L2 sensor %s (%s) on i2c%d at 0x%02x, reset gpio %s" % (model, comp, bus, addr, reset))
 
 if out:
     print("/* Generated by thingino-kopt from the board's profile. */\n")
