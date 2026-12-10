@@ -110,6 +110,7 @@
     @media (min-width: 992px) { .st-tiles { grid-template-columns: repeat(4, 1fr); } }
     @media (max-width: 768px) { .st-tiles { grid-template-columns: 1fr 1fr; } }
     @media (max-width: 500px) { .st-metrics { grid-template-columns: 1fr 1fr; } }
+    .wt-bdot { position: absolute; top: 3px; right: 3px; width: .45rem; height: .45rem; box-shadow: none !important; }
     .tp-banner { border-color: rgb(255 136 0 / .35); }
     .tp-head { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; margin-bottom: .45rem; }
     .tp-head > i { color: darkorange; font-size: 1.05rem; }
@@ -195,6 +196,9 @@
             <button type="button" class="btn btn-outline-secondary" id="ms-stats-toggle" title="Stream stats">
               <i class="bi bi-graph-up"></i>
             </button>
+            <button type="button" class="btn btn-outline-secondary position-relative" id="ms-wt-toggle" title="Remote share link" hidden>
+              <i class="bi bi-share"></i><span class="st-dot wt-bdot" id="wt-bdot" hidden></span>
+            </button>
             <button type="button" class="btn btn-outline-secondary" id="ms-tp-toggle" title="Test pattern" hidden>
               <i class="bi bi-easel"></i>
             </button>
@@ -224,15 +228,18 @@
 
     <section>
       <div class="card mb-3" id="wt-panel" hidden>
-        <div class="card-body py-2 px-3">
-          <div class="tp-head mb-0">
-            <i class="bi bi-globe2"></i><b>Remote share link</b><span class="st-chip">experimental</span>
-            <div class="form-check form-switch mb-0 ms-auto">
-              <input class="form-check-input" type="checkbox" role="switch" id="wt-on">
-              <label class="form-check-label small" for="wt-on">Enabled</label>
-            </div>
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div>
+            <h2 class="tv-ct">Remote share link</h2>
+            <small>Experimental: viewing over the internet through WebTorrent trackers</small>
           </div>
-          <div class="small text-secondary d-flex align-items-center gap-2 mt-1">
+          <div class="form-check form-switch mb-0">
+            <input class="form-check-input" type="checkbox" role="switch" id="wt-on">
+            <label class="form-check-label" for="wt-on">Enabled</label>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="small text-secondary d-flex align-items-center gap-2">
             <span class="st-dot off flex-shrink-0" id="wt-dot"></span><span id="wt-state">-</span>
           </div>
           <div class="input-group input-group-sm mt-2">

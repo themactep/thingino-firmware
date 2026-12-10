@@ -1,9 +1,9 @@
 (function () {
   "use strict";
 
-  const panel = document.getElementById("wt-panel");
-  if (!panel || !window.timpsApiReady) return;
   const $ = (id) => document.getElementById(id);
+  const panel = $("wt-panel"), toggle = $("ms-wt-toggle"), bdot = $("wt-bdot");
+  if (!panel || !toggle || !window.timpsApiReady) return;
   const sw = $("wt-on"), field = $("wt-url"), showBtn = $("wt-show"), copyBtn = $("wt-copy");
   const openA = $("wt-open"), rotBtn = $("wt-rotate"), dot = $("wt-dot"), stateEl = $("wt-state"), note = $("wt-note");
   const HINT_OFF = "Off. When on, the camera keeps connections to public WebTorrent trackers and asks a public " +
@@ -14,7 +14,8 @@
 
   // link stays in this closure only: never logged, never stored
   let link = "", on = false, avail = false, busy = false, gone = false;
-  let timer = null, msg = "", msgErr = false, msgTimer = null;
+  let timer = null, msg = "", msgErr = false, msgTimer = null, open = false;
+  try { open = sessionStorage.getItem("ms.wt") === "1"; } catch (e) { /* no storage */ }
 
   const api = () => window.timpsApiReady();
   const errText = (c) => (window.timpsErrors ? window.timpsErrors.text(c) : "error " + c);
@@ -60,7 +61,8 @@
 
   function render(j) {
     const caps = j && j.caps && j.caps.webtorrent;
-    panel.hidden = !caps;
+    toggle.hidden = !caps;
+    panel.hidden = !caps || !open;
     gone = !caps;
     if (!caps) return false;
     const w = j.webtorrent || {};
@@ -86,6 +88,9 @@
       if (w.sessions > 0) txt += " - " + plural(w.sessions, "remote viewer");
     }
     dot.className = "st-dot flex-shrink-0" + (cls ? " " + cls : "");
+    bdot.className = "st-dot wt-bdot" + (cls ? " " + cls : "");
+    bdot.hidden = !on;
+    toggle.title = "Remote share link: " + txt;
     stateEl.textContent = txt;
     paint();
     return true;
@@ -96,7 +101,7 @@
     timer = setTimeout(() => {
       if (document.hidden) return;
       api().then((a) => a.get()).then((j) => {
-        if (render(j)) poll(on ? 5000 : 15000);
+        if (render(j) && (open || on)) poll(open && on ? 5000 : 15000);
       }).catch(() => poll(15000));
     }, delay || 0);
   }
@@ -179,6 +184,20 @@
     say(ok ? "Link copied." : "Copy failed: select the link and copy it by hand.", !ok);
   });
 
+  function place() {
+    toggle.classList.toggle("active", open);
+    panel.hidden = toggle.hidden || !open;
+  }
+
+  toggle.addEventListener("click", () => {
+    open = !open;
+    try { sessionStorage.setItem("ms.wt", open ? "1" : "0"); } catch (e) { /* no storage */ }
+    if (!open) setLink("");
+    place();
+    poll(0);
+  });
+
   document.addEventListener("visibilitychange", () => { if (!document.hidden && !gone) poll(0); });
+  place();
   poll(0);
 })();
