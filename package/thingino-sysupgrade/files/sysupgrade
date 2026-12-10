@@ -888,6 +888,7 @@ if [ "boot" = "$upgrade" ]; then
 	# Extract boot partition; size from mtd0 (skip "all" if present)
 	boot_sz=$(get_mtd_size boot)
 	[ -z "$boot_sz" ] && die "Boot partition not found in /proc/mtd"
+	boot_sz=$((boot_sz))
 	boot_kb=$((boot_sz / 1024))
 	dd if="$fw_file" of="$workdir/boot.bin" bs=1024 count=$boot_kb 2>/dev/null
 	truncate -s ${boot_sz} "$workdir/boot.bin"
@@ -899,7 +900,7 @@ if [ "boot" = "$upgrade" ]; then
 	# If the file has data beyond the boot partition, flash it as env (mtd1)
 	fw_sz=$(stat -c%s "$fw_file")
 	if [ "$fw_sz" -gt "$boot_sz" ]; then
-		env_sz=$(get_mtd_size env)
+		env_sz=$(($(get_mtd_size env)))
 		env_kb=$((env_sz / 1024))
 		dd if="$fw_file" of="$workdir/env.bin" bs=1024 skip=$boot_kb count=$env_kb 2>/dev/null
 		truncate -s ${env_sz} "$workdir/env.bin"
