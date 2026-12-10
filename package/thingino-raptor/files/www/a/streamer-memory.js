@@ -111,17 +111,14 @@
     box.classList.remove("d-none");
   }
 
-  // after the page's own settings, which share the agent with this read
-  async function settled() {
-    const field = document.querySelector('[id^="stream"][id$="_width"]');
-    for (let i = 0; field && !field.value && i < 40; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    }
-  }
-
   async function load() {
     if (!window.agentJsonRequest) return;
-    await settled();
+    // after the page's own settings, which share the agent with this read
+    try {
+      await window.previewReady;
+    } catch (_) {
+      // the page's load failed; the read goes ahead
+    }
     try {
       show(await window.agentJsonRequest("/api/v1/runtime/video-memory"));
     } catch (_) {
