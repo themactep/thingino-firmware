@@ -433,6 +433,32 @@ regardless of the toggle, so nobody can miss that the camera is sending a
 synthetic picture and that day/night is held in day. Below 768 px the four
 stages become a 2 x 2 grid and the arrows are dropped.
 
+### Remote share link (`#wt-panel`, `a/preview-webtorrent.js`)
+
+Experimental; only in a timps built with `BR2_PACKAGE_TIMPS_WEBTORRENT`.
+Without it `caps.webtorrent` is absent and the card stays hidden (the
+script stops polling). With it the card is always shown:
+
+- Switch: POST `{"webtorrent":{"enabled":1|0}}`, live. No `persist:false`, so
+  the value goes to `/etc/timps.conf` (rate-limited, within ~3 s) and survives
+  a restart; a reply with `not_persisted > 0` is shown as a warning. Turning
+  it off asks first (remote viewers end; the link stays the same). The off
+  state says what turning it on does (public trackers and STUN see the public
+  IP; the link is the only access control).
+- `caps.webtorrent.available = 0` (WebRTC not running): switch disabled
+  while off, with the hint to enable WebRTC and restart.
+- Link: hidden until the eye button POSTs `{"action":"share"}`; copy (Clipboard
+  API, `execCommand` fallback on plain http) and open act on the shown link.
+  "New link" POSTs `{"action":"rotate"}` after a confirm (ends remote viewers,
+  the old link stops working) and shows the new link. The link lives only in
+  the script's closure: no console output, no `localStorage`, cleared when the
+  switch goes off.
+- Status line from GET `webtorrent`: `trackers[]` in state `announced` out of
+  all ("Connected to 1 of 2 trackers"), the first non-announced tracker's
+  `last_error`, `state = error` with its 6xx code (texts in
+  `a/timps-errors.js`), and remote `sessions`. Polls every 5 s while on, 15 s
+  while off, paused while the tab is hidden.
+
 ## a/config-photosensing.js
 
 ### File header: field mapping and the removed "Time Schedule" column

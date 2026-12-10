@@ -223,6 +223,28 @@
     </section>
 
     <section>
+      <div class="card mb-3" id="wt-panel" hidden>
+        <div class="card-body py-2 px-3">
+          <div class="tp-head mb-0">
+            <i class="bi bi-globe2"></i><b>Remote share link</b><span class="st-chip">experimental</span>
+            <div class="form-check form-switch mb-0 ms-auto">
+              <input class="form-check-input" type="checkbox" role="switch" id="wt-on">
+              <label class="form-check-label small" for="wt-on">Enabled</label>
+            </div>
+          </div>
+          <div class="small text-secondary d-flex align-items-center gap-2 mt-1">
+            <span class="st-dot off flex-shrink-0" id="wt-dot"></span><span id="wt-state">-</span>
+          </div>
+          <div class="input-group input-group-sm mt-2">
+            <input type="text" class="form-control font-monospace" id="wt-url" readonly autocomplete="off" spellcheck="false" aria-label="Remote share link">
+            <button type="button" class="btn btn-outline-secondary" id="wt-show" title="Show link"><i class="bi bi-eye"></i></button>
+            <button type="button" class="btn btn-outline-secondary" id="wt-copy" title="Copy link"><i class="bi bi-clipboard"></i></button>
+            <a class="btn btn-outline-secondary" id="wt-open" target="_blank" rel="noopener noreferrer" title="Open link"><i class="bi bi-box-arrow-up-right"></i></a>
+            <button type="button" class="btn btn-outline-secondary" id="wt-rotate" title="New link: ends current remote viewers, the old link stops working"><i class="bi bi-arrow-repeat"></i><span class="d-none d-sm-inline"> New link</span></button>
+          </div>
+          <div class="small text-secondary mt-1" id="wt-note"></div>
+        </div>
+      </div>
       <div class="card mb-3 tp-banner" id="tp-panel" hidden>
         <div class="card-body py-2 px-3">
           <div class="tp-head">
@@ -2061,5 +2083,7 @@
 <script src="/a/preview-motion.js"></script>
 <script src="/a/preview-testpattern.js"></script>
 <script src="/a/preview-talk.js"></script>
+<script src="/a/timps-errors.js"></script>
+<script src="/a/preview-webtorrent.js"></script>
 </body>
 </html>
