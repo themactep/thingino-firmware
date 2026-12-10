@@ -53,6 +53,17 @@ ric_state() {
 	raptorctl ric status 2>/dev/null | grep -o '"state":"[a-z]*"' | sed 's/.*:"//; s/"//'
 }
 
+# ric says "day" until its first decision, about 7 s after it starts; wait
+# for one until ric has run RIC_DECIDE_S, inside raptor's 10 s hook limit
+RIC_DECIDE_S=9
+ric_deciding() {
+	pid=$(pidof ric) || return 1
+	# ric's age: its start time against awk's own (field 22, in 1/100 s)
+	awk -v max="$RIC_DECIDE_S" 'NR == 1 { t = $22 } NR == 2 { exit !($22 - t < max * 100) }' \
+		"/proc/${pid%% *}/stat" /proc/self/stat 2>/dev/null || return 1
+	raptorctl ric status 2>/dev/null | grep -q '"mode":"auto"'
+}
+
 mode_args() {
 	MODE_ARGS=
 	case "$LENSD_MODE" in
@@ -60,6 +71,12 @@ mode_args() {
 			d=$(ric_pin gpio_ircut) && MODE_ARGS="-d $d"
 			n=$(ric_pin gpio_ircut2) && MODE_ARGS="$MODE_ARGS -n $n"
 			s=$(ric_state)
+			i=0
+			while [ "$s" = day ] && [ "$i" -lt 18 ] && ric_deciding; do
+				usleep 500000
+				i=$((i + 1))
+				s=$(ric_state)
+			done
 			case "$s" in
 				day | night) MODE_ARGS="$MODE_ARGS -m $s" ;;
 			esac
