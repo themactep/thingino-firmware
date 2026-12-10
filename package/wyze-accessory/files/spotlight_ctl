@@ -1,24 +1,126 @@
 #!/bin/sh
 # shellcheck disable=SC2059
+# Control the Wyze Spotlight over its CH34x USB serial link.
+# Frame: AA 55 43 05 16 <level> 07 <sum_hi> <sum_lo>, sum = 16-bit sum of the
+# bytes before it. <level> is the brightness, 0x00 (off) to 0xFF (full).
+# From off, the Spotlight does not light at 3 % (level 8) or less, but once
+# lit it dims down to 1 %. So a low start from off sends a short kick at
+# KICK_LEVEL first, then the wanted level.
+# The Spotlight sends no reply, so the last commanded state is kept in
+# /run/spotlight for status queries (Home Assistant reads it).
 
-PORT="/dev/ttyUSB0"
+CONFIG_FILE="/etc/thingino.json"
+RUN_DIR="/run/spotlight"
+STATE_FILE="$RUN_DIR/state"
+BRIGHTNESS_FILE="$RUN_DIR/brightness"
+LOCK_FILE="$RUN_DIR/lock"
+KICK_LEVEL=10 # 4 %, the lowest level that lights from off
 
-send_command() {
-	printf "\xaa\x55\x43\x05\x16$1" >$PORT
+usage() {
+	cat >&2 <<-EOF
+		usage: $0 <command>
+
+		  on [percent]        switch on (default: last brightness, else 100)
+		  off                 switch off
+		  high | low          switch on at 100 % or 20 %
+		  toggle              switch by the last commanded state
+		  status              print on, off or unknown (last command)
+		  brightness          print the last brightness in percent
+	EOF
 }
 
+find_device() {
+	dev=$(jct "$CONFIG_FILE" get spotlight.device 2>/dev/null | tr -d '"' | grep -v '^null$')
+	if [ -n "$dev" ]; then
+		[ -c "$dev" ] && echo "$dev"
+		return
+	fi
+	for dev in /dev/ttyUSB*; do
+		[ -c "$dev" ] && {
+			echo "$dev"
+			return
+		}
+	done
+}
+
+# Send one frame with brightness level $1 (0-255).
+send_level() {
+	device=$(find_device)
+	if [ -z "$device" ]; then
+		echo "Spotlight not detected (no USB serial device)" >&2
+		return 1
+	fi
+	level=$(($1 & 0xff))
+	sum=$((0xaa + 0x55 + 0x43 + 0x05 + 0x16 + level + 0x07))
+	stty -F "$device" raw -echo 2>/dev/null
+	printf "$(printf '\\%03o' 0xaa 0x55 0x43 0x05 0x16 "$level" 0x07 $(((sum >> 8) & 0xff)) $((sum & 0xff)))" >"$device"
+}
+
+last_brightness() {
+	b=$(cat "$BRIGHTNESS_FILE" 2>/dev/null)
+	case "$b" in
+		'' | *[!0-9]*) echo 100 ;;
+		*) [ "$b" -ge 1 ] && [ "$b" -le 100 ] && echo "$b" || echo 100 ;;
+	esac
+}
+
+set_on() {
+	pct=${1:-$(last_brightness)}
+	case "$pct" in
+		'' | *[!0-9]*)
+			echo "brightness must be 1-100" >&2
+			exit 1
+			;;
+	esac
+	[ "$pct" -ge 1 ] && [ "$pct" -le 100 ] || {
+		echo "brightness must be 1-100" >&2
+		exit 1
+	}
+	level=$(((pct * 255 + 50) / 100))
+	if [ "$level" -lt "$KICK_LEVEL" ] && [ "$(cat "$STATE_FILE" 2>/dev/null)" != "on" ]; then
+		send_level "$KICK_LEVEL" || exit 1
+		usleep 100000
+	fi
+	send_level "$level" || exit 1
+	echo on >"$STATE_FILE"
+	echo "$pct" >"$BRIGHTNESS_FILE"
+	echo on
+}
+
+set_off() {
+	send_level 0 || exit 1
+	echo off >"$STATE_FILE"
+	echo off
+}
+
+[ $# -eq 0 ] && {
+	usage
+	exit 1
+}
+
+mkdir -p "$RUN_DIR"
+exec 9>"$LOCK_FILE"
+flock 9
+
 case "$1" in
-	high | on_high)
-		send_command "\xff\x07\x02\x63"
+	on | ON) set_on "$2" ;;
+	high | on_high) set_on 100 ;;
+	low | on_low) set_on 20 ;;
+	off | OFF) set_off ;;
+	toggle)
+		if [ "$(cat "$STATE_FILE" 2>/dev/null)" = "on" ]; then
+			set_off
+		else
+			set_on
+		fi
 		;;
-	low | on_low)
-		send_command "\x33\x07\x01\x97"
+	status)
+		state=$(cat "$STATE_FILE" 2>/dev/null)
+		echo "${state:-unknown}"
 		;;
-	off)
-		send_command "\x00\x07\x01\x64"
-		;;
+	brightness) last_brightness ;;
 	*)
-		echo "Usage: $0 [high|low|off]"
+		usage
 		exit 1
 		;;
 esac
