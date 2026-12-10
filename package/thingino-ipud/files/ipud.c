@@ -116,9 +116,9 @@ static void usage(const char *a0)
         "usage: %s -m model.img [-f ipu_firmware.bin] [options]\n"
         "  -f file     IPU firmware for CreateDevice (optional: the Infinity6C runtime never reads it)\n"
         "  -L labels   class names in model order (person,bicycle,car,motorcycle,bus,truck)\n"
-        "  -k labels   report only these (default all)\n"
-        "  -c score    threshold (0.40)       -i iou      NMS IoU (0.45)\n"
-        "  -r fps      max inferences/s (0 = every frame)\n"
+        "  -k labels   report only these (" DF_REPORT_DEFAULT "; empty = all)\n"
+        "  -c score    threshold (0.4)        -i iou      NMS IoU (0.45)\n"
+        "  -r fps      max inferences/s (10; 0 = every frame)\n"
         "  -p port     SCL output port (-1 = highest free, default)\n"
         "  -D n        SCL port user depth; MI keeps n+1 frames of the model's size\n"
         "              (default 1 for a cap of 12/s or less, else 2)\n"
@@ -143,9 +143,9 @@ int main(int argc, char **argv)
 
     memset(&c, 0, sizeof c);
     df_defaults(&c.fe, "ipud");
-    c.conf = 0.40f; c.iou = 0.45f; c.port = -1;
+    c.conf = 0.4f; c.iou = 0.45f; c.max_fps = 10; c.port = -1;
     c.fe.status_path = "/run/ipud/status.json"; c.fe.sock_path = "/run/ipud.sock";
-    const char *keep = NULL;
+    const char *keep = DF_REPORT_DEFAULT;
 
     while ((opt = getopt(argc, argv, "f:m:L:k:c:i:r:p:D:s:S:I:q:H:M:O:x:Zn:to:Fvh")) != -1) {
         switch (opt) {
@@ -218,7 +218,7 @@ int main(int argc, char **argv)
     }
     for (int k = c.fe.nlabels; k < heads[0].nch - 5; k++) snprintf(c.fe.labels[k], sizeof c.fe.labels[0], "c%d", k);
     if (c.fe.nlabels < heads[0].nch - 5) c.fe.nlabels = heads[0].nch - 5;
-    if (keep) df_parse_keep(&c.fe, keep);
+    if (keep && *keep) df_parse_keep(&c.fe, keep);
     lg(LOG_INFO, "model %s: %ux%u NV12 in, %d heads, %d classes, variable buffer %u B; IPU firmware %s",
        c.model, in_w, in_h, nh, heads[0].nch - 5, rt.dynbuf, c.fw ? c.fw : "none");
     lg(LOG_DEBUG, "input tensor va %p/%p pa 0x%llx/0x%llx", rt.in.tensor[0].data[0], rt.in.tensor[0].data[1],
