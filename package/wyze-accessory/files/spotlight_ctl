@@ -112,7 +112,7 @@ set_on() {
 set_off() {
 	send_level 0 || exit 1
 	echo off >"$STATE_FILE"
-	save_last off "$(last_brightness)"
+	save_last off "$(cat "$BRIGHTNESS_FILE" 2>/dev/null)" # nothing set this boot: keep the saved one
 	echo off
 }
 
@@ -124,6 +124,13 @@ set_off() {
 mkdir -p "$RUN_DIR"
 exec 9>"$LOCK_FILE"
 flock 9
+
+# Seed the brightness from the config on the first command of a boot, so a
+# bare "on" before restore uses the saved level, not 100.
+if [ ! -f "$BRIGHTNESS_FILE" ]; then
+	b=$(cfg last_brightness)
+	case "$b" in '' | *[!0-9]*) ;; *) echo "$b" >"$BRIGHTNESS_FILE" ;; esac
+fi
 
 case "$1" in
 	on | ON) set_on "$2" ;;
@@ -146,7 +153,7 @@ case "$1" in
 		# A command that came in first (Home Assistant at boot) wins.
 		[ -f "$STATE_FILE" ] && exit 0
 		b=$(cfg last_brightness)
-		case "$b" in '' | *[!0-9]*) ;; *) echo "$b" >"$BRIGHTNESS_FILE" ;; esac
+		case "$b" in '' | *[!0-9]*) ;; *) [ -f "$BRIGHTNESS_FILE" ] || echo "$b" >"$BRIGHTNESS_FILE" ;; esac
 		case "$(cfg boot_state)" in
 			on) set_on ;;
 			off) set_off ;;
