@@ -23,6 +23,13 @@
 #define DF_MAX_OBJS    64
 #define DF_LABEL_LEN   24
 
+/* The objects of one inference as JSON: the longest object (a label of
+ * DF_LABEL_LEN - 1 characters, score and box at 1.0, which is their longest:
+ * they are written clamped to 0-1) and the room DF_MAX_OBJS of them take. */
+#define DF_OBJ_JSON_MAX \
+    (sizeof ",{\"label\":\"\",\"score\":0.000,\"box\":[0.0000,0.0000,0.0000,0.0000]}" - 1 + DF_LABEL_LEN - 1)
+#define DF_OBJS_JSON_MAX (DF_MAX_OBJS * DF_OBJ_JSON_MAX + sizeof "[]")
+
 /* The classes reported without -k: the report key's default. */
 #define DF_REPORT_DEFAULT "person,car"
 

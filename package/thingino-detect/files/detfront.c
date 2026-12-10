@@ -364,20 +364,40 @@ struct df_state {
     double seen[DF_MAX_CLASSES], last_mqtt, last_status;
     int present[DF_MAX_CLASSES], mq_had, mq_resync;
     long n;
-    char line[4096], objs[3500];
+    /* the line: {"n":..,"pts":..,"ms":..,"objects":<objs>}\n */
+    char line[DF_OBJS_JSON_MAX + 128], objs[DF_OBJS_JSON_MAX];
     size_t ol;
 };
 
+/* 0-1, and 0 for NaN: the room DF_OBJ_JSON_MAX allows */
+static double unit(float v)
+{
+    return v > 0 ? (v < 1 ? (double)v : 1.0) : 0.0;
+}
+
+/* The objects as a JSON array in b (cap bytes), its length returned. It holds
+ * DF_MAX_OBJS objects when cap is DF_OBJS_JSON_MAX; with less room it ends
+ * the array after the last object that fits, so it is always valid JSON. */
 static size_t objects_json(char *b, size_t cap, const df_cfg *c, const df_obj *d, int n)
 {
-    size_t o = 0;
-    o += (size_t)snprintf(b + o, cap - o, "[");
-    for (int i = 0; i < n && o < cap; i++)
-        o += (size_t)snprintf(b + o, cap - o, "%s{\"label\":\"%s\",\"score\":%.3f,\"box\":[%.4f,%.4f,%.4f,%.4f]}",
-                              i ? "," : "", c->labels[d[i].cls], (double)d[i].score,
-                              (double)d[i].x0, (double)d[i].y0, (double)d[i].x1, (double)d[i].y1);
-    if (o < cap) o += (size_t)snprintf(b + o, cap - o, "]");
-    return o < cap ? o : cap - 1;
+    char one[DF_OBJ_JSON_MAX + 1];
+    size_t o = 1;
+    if (cap < sizeof "[]") {
+        if (cap) b[0] = 0;
+        return 0;
+    }
+    b[0] = '[';
+    for (int i = 0; i < n; i++) {
+        int l = snprintf(one, sizeof one, "%s{\"label\":\"%s\",\"score\":%.3f,\"box\":[%.4f,%.4f,%.4f,%.4f]}",
+                         o > 1 ? "," : "", c->labels[d[i].cls], unit(d[i].score),
+                         unit(d[i].x0), unit(d[i].y0), unit(d[i].x1), unit(d[i].y1));
+        if (l < 0 || (size_t)l >= sizeof one || o + (size_t)l + sizeof "]" > cap) break;
+        memcpy(b + o, one, (size_t)l);
+        o += (size_t)l;
+    }
+    b[o++] = ']';
+    b[o] = 0;
+    return o;
 }
 
 df_t *df_open(df_cfg *c)
@@ -459,12 +479,13 @@ int df_status_due(df_t *f, double now)
 
 void df_status(df_t *f, const char *members)
 {
-    char st[4096];
+    char st[DF_OBJS_JSON_MAX + 1024];   /* the detector's members: ipud's take up to 511 */
     if (!f->c->status_path) return;
-    snprintf(st, sizeof st, "{\"running\":true,\"time\":%ld,%s%s\"mqtt\":%s,\"objects\":%.*s}\n",
-             (long)time(NULL), members ? members : "", members && *members ? "," : "",
-             f->mq.up ? "true" : "false", (int)f->ol, f->objs);
-    write_status(f->c->status_path, st);
+    int l = snprintf(st, sizeof st, "{\"running\":true,\"time\":%ld,%s%s\"mqtt\":%s,\"objects\":%.*s}\n",
+                     (long)time(NULL), members ? members : "", members && *members ? "," : "",
+                     f->mq.up ? "true" : "false", (int)f->ol, f->objs);
+    if (l > 0 && (size_t)l < sizeof st) write_status(f->c->status_path, st);
+    else df_log(f->c, LOG_WARNING, "status: %d bytes do not fit; not written", l);
 }
 
 int df_mqtt_up(const df_t *f) { return f->mq.up; }
