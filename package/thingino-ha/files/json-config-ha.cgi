@@ -103,6 +103,7 @@ handle_post() {
 	new_discovery_prefix=$(jct "$REQ_FILE" get discovery_prefix 2>/dev/null)
 	new_state_interval=$(jct "$REQ_FILE" get state_interval 2>/dev/null)
 	new_discovery_interval=$(jct "$REQ_FILE" get discovery_interval 2>/dev/null)
+	new_availability_interval=$(jct "$REQ_FILE" get availability_interval 2>/dev/null)
 	new_ota_check_interval=$(jct "$REQ_FILE" get ota_check_interval 2>/dev/null)
 
 	# MQTT nested fields
@@ -171,6 +172,7 @@ handle_post() {
 	mqtt_client_id=$(strip_json_string "$new_mqtt_client_id")
 	state_interval=$(strip_json_string "$new_state_interval")
 	discovery_interval=$(strip_json_string "$new_discovery_interval")
+	availability_interval=$(strip_json_string "$new_availability_interval")
 	ota_check_interval=$(strip_json_string "$new_ota_check_interval")
 
 	# Defaults
@@ -179,6 +181,13 @@ handle_post() {
 	[ -n "$mqtt_client_id" ] || mqtt_client_id="thingino-ha"
 	[ -n "$state_interval" ] || state_interval="15"
 	[ -n "$discovery_interval" ] || discovery_interval="3600"
+	[ -n "$availability_interval" ] || availability_interval="60"
+	case "$availability_interval" in
+		'' | *[!0-9]*) availability_interval="60" ;;
+	esac
+	if [ "$availability_interval" -lt 60 ]; then
+		availability_interval="60"
+	fi
 	[ -n "$ota_check_interval" ] || ota_check_interval="21600"
 
 	if [ "$enabled" = "true" ] && [ -z "$mqtt_host" ]; then
@@ -195,6 +204,7 @@ handle_post() {
 	jct "$TMP_FILE" set "${DOMAIN}.discovery_prefix" "$discovery_prefix" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.state_interval" "$state_interval" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.discovery_interval" "$discovery_interval" >/dev/null 2>&1
+	jct "$TMP_FILE" set "${DOMAIN}.availability_interval" "$availability_interval" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.ota_check_interval" "$ota_check_interval" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.mqtt.host" "$mqtt_host" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.mqtt.port" "$mqtt_port" >/dev/null 2>&1

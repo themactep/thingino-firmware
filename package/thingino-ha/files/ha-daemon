@@ -200,7 +200,14 @@ esac
 # mosquitto_sub reconnects in place, so the restart path above never runs
 # after a broker blip and the non-retained LWT 'offline' stays in HA. The
 # publish goes through ha-mqtt-pubd, so it adds no extra connection.
-AVAIL_INTERVAL=60
+# The check runs once per state poll, so the effective cadence is the
+# first state poll at or after this interval (a multiple of
+# state_interval); the discovery interval is independent.
+AVAIL_INTERVAL=$(ha_cfg availability_interval)
+case "$AVAIL_INTERVAL" in
+	'' | *[!0-9]*) AVAIL_INTERVAL=60 ;;
+esac
+[ "$AVAIL_INTERVAL" -lt 60 ] && AVAIL_INTERVAL=60
 
 elapsed=0
 avail_elapsed=0

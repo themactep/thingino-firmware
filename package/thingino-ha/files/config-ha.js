@@ -19,6 +19,7 @@
   const stateInterval    = $('#ha_state_interval');
   const cameraInterval   = $('#ha_camera_interval');
   const discoveryInterval = $('#ha_discovery_interval');
+  const availabilityInterval = $('#ha_availability_interval');
   const otaCheckInterval = $('#ha_ota_check_interval');
   const haEnabled        = $('#ha_enabled');
 
@@ -58,7 +59,7 @@
     submitButton.disabled = state;
     [mqttHost, mqttPort, mqttUsername, mqttPassword, mqttClientId, mqttSsl, mqttTlsSkipVerify,
      deviceName, deviceModel, discoveryPrefix, stateInterval, cameraInterval,
-     discoveryInterval,
+     discoveryInterval, availabilityInterval,
      otaCheckInterval,
      haEnabled].forEach(function (el) { el.disabled = state; });
     entities.forEach(function (e) {
@@ -101,6 +102,7 @@
       stateInterval.value     = sanitizeValue(String(d.state_interval || '')) || '15';
       cameraInterval.value    = sanitizeValue(String(d.camera_interval || '')) || '60';
       discoveryInterval.value = sanitizeValue(String(d.discovery_interval || '')) || '3600';
+      availabilityInterval.value = sanitizeValue(String(d.availability_interval || '')) || '60';
       otaCheckInterval.value  = sanitizeValue(String(d.ota_check_interval || '')) || '21600';
       haEnabled.checked       = d.enabled === true;
 
@@ -157,6 +159,7 @@
       state_interval: parseInt(sanitizeValue(stateInterval.value), 10) || 15,
       camera_interval: parseInt(sanitizeValue(cameraInterval.value), 10) || 60,
       discovery_interval: parseInt(sanitizeValue(discoveryInterval.value), 10) || 3600,
+      availability_interval: Math.max(60, parseInt(sanitizeValue(availabilityInterval.value), 10) || 60),
       ota_check_interval: parseInt(sanitizeValue(otaCheckInterval.value), 10) || 21600,
       mqtt: {
         host: sanitizeValue(mqttHost.value) || '',
