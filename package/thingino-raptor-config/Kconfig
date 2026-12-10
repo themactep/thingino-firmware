@@ -1606,6 +1606,20 @@ config RAPTOR_IRCUT_PULSE_MS
 	string "pulse_ms - dual-GPIO coil pulse width in ms (1-1000, default 10)"
 	default ""
 
+config RAPTOR_IRCUT_IR_LEVELS
+	string "ir_levels - IR brightness steps in %, ascending (PWM ir850 bank only)"
+	default ""
+	help
+	  e.g. "10,20,40,70,100". Night starts on the first level and steps up
+	  while the IR-lit gain stays above ir_step_gain; each level is that
+	  percent of the PWM period. Empty = the one level, pwm_irled_level.
+	  The bank is a PWM bank when /etc/thingino.json gives gpio.ir850 a
+	  pwm_channel and no pin, or raptor.conf sets pwm_irled.
+
+config RAPTOR_IRCUT_IR_STEP_GAIN
+	string "ir_step_gain - IR-lit gain above this steps the IR up (default 16000)"
+	default ""
+
 choice
 	prompt "ir850 - enable 850nm IR LED (default true)"
 	default RAPTOR_IRCUT_IR850_DEFAULT
