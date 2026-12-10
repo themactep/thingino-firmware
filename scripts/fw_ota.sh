@@ -401,19 +401,14 @@ echo "Firmware compatibility verified."
 echo "Current MTD layout on device:"
 remote_run "cat /proc/mtd"
 
-free_overlay_space() {
-	echo "Freeing overlay space on device..."
-	remote_run "rm -rf /overlay/var /overlay/usr 2>/dev/null; mount -o remount / 2>/dev/null; echo done" >/dev/null || \
-		echo "Warning: failed to free overlay space (non-fatal)"
-}
-
 upload_sysupgrade() {
 	remote_copy "$LOCAL_SCRIPT" "$REMOTE_HOST:$REMOTE_SCRIPT" || \
 		die "Failed to transfer sysupgrade utility"
-	# The device usually ships the same stage2 in /sbin already. After
-	# free_overlay_space() a write to /sbin can fail on 3.10 overlayfs, so
-	# skip the copy when the remote copy is identical, and only fail if the
-	# device has no stage2 at all.
+	remote_run "touch /sbin/.ota-write-test && rm -f /sbin/.ota-write-test" >/dev/null 2>&1 ||
+		die "/sbin is not writable on the device; reboot the camera and retry."
+	# The device usually ships the same stage2 in /sbin already. A write
+	# to /sbin can fail on an overlayfs, so skip the copy when the remote
+	# copy is identical, and only fail if the device has no stage2 at all.
 	_s2="/sbin/$(basename "$LOCAL_SCRIPT2")"
 	_s2_local=$(md5sum "$LOCAL_SCRIPT2" | cut -d' ' -f1)
 	_s2_remote=$(remote_run "md5sum $_s2 2>/dev/null | cut -d' ' -f1" 2>/dev/null)
@@ -445,8 +440,6 @@ upload_flash_ota() {
 		die "Failed to set execute permissions on flash-ota"
 	echo "flash-ota utility installed."
 }
-
-free_overlay_space
 
 if [ "$MODE" = "full" ]; then
 	# Full firmware - use traditional sysupgrade
