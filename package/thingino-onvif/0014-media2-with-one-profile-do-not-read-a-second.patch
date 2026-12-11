@@ -1,0 +1,195 @@
+From 380caaa46e78ad103484d7774d454ce86c22b7df Mon Sep 17 00:00:00 2001
+From: Andy <andylee77@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 02:49:10 -0500
+Subject: [PATCH] media2: with one profile, do not read a second
+
+The profiles array holds exactly profiles_num entries, but four Media2
+handlers compared the request's token with profiles[1].name without
+checking that a second profile exists:
+GetVideoSourceConfigurations, GetVideoSourceConfigurationOptions,
+GetAudioSourceConfigurations and GetAudioOutputConfigurations. With one
+profile in the config, a token that does not name the first profile
+made them read past the array (AddressSanitizer: heap-buffer-overflow).
+The other profiles[1] reads in media and media2 are already behind a
+profiles_num == 2 check; these four now are as well.
+
+The fix is poeggi's, from roleoroleo/onvif_simple_server#83 (37be8f2a,
+"Fix crashes with a single profile in Media and Media2"); its Media
+changes do not apply here, where those checks are already guarded.
+
+tests/test_single_profile_cgi.py runs the four calls against the built
+server as a CGI with the config cut to one profile: on master a second
+or unknown token kills each of them (SIGSEGV in a plain glibc build, a
+heap-buffer-overflow under AddressSanitizer); with this change each gets
+a fault, and the first profile's token an answer.
+
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
+ src/media2_service.c             |  12 ++--
+ tests/test_single_profile_cgi.py | 110 +++++++++++++++++++++++++++++++
+ 2 files changed, 118 insertions(+), 4 deletions(-)
+ create mode 100644 tests/test_single_profile_cgi.py
+
+diff --git a/src/media2_service.c b/src/media2_service.c
+index d13ea4e..bad6ea5 100644
+--- a/src/media2_service.c
++++ b/src/media2_service.c
+@@ -551,7 +551,8 @@ int media2_get_video_source_configurations()
+         strncpy(token, service_ctx.profiles[0].name, 9);
+     }
+ 
+-    if ((strcasecmp(service_ctx.profiles[0].name, token) == 0) || (strcasecmp(service_ctx.profiles[1].name, token) == 0)
++    if ((strcasecmp(service_ctx.profiles[0].name, token) == 0)
++        || ((service_ctx.profiles_num == 2) && (strcasecmp(service_ctx.profiles[1].name, token) == 0))
+         || (strcasecmp("VideoSourceConfigToken", token) == 0)) {
+         sprintf(profiles_num, "%d", service_ctx.profiles_num);
+         sprintf(stmp_w, "%d", service_ctx.profiles[0].width);
+@@ -605,7 +606,8 @@ int media2_get_video_source_configuration_options()
+         strncpy(token, service_ctx.profiles[0].name, 9);
+     }
+ 
+-    if ((strcasecmp(service_ctx.profiles[0].name, token) == 0) || (strcasecmp(service_ctx.profiles[1].name, token) == 0)
++    if ((strcasecmp(service_ctx.profiles[0].name, token) == 0)
++        || ((service_ctx.profiles_num == 2) && (strcasecmp(service_ctx.profiles[1].name, token) == 0))
+         || (strcasecmp("VideoSourceConfigToken", token) == 0)) {
+         sprintf(stmp_w, "%d", service_ctx.profiles[0].width);
+         sprintf(stmp_h, "%d", service_ctx.profiles[0].height);
+@@ -949,7 +951,8 @@ int media2_get_audio_source_configurations()
+         strncpy(token, service_ctx.profiles[0].name, 9);
+     }
+ 
+-    if ((strcasecmp(service_ctx.profiles[0].name, token) == 0) || (strcasecmp(service_ctx.profiles[1].name, token) == 0)
++    if ((strcasecmp(service_ctx.profiles[0].name, token) == 0)
++        || ((service_ctx.profiles_num == 2) && (strcasecmp(service_ctx.profiles[1].name, token) == 0))
+         || (strcasecmp("AudioSourceConfigToken", token) == 0)) {
+         profiles_num = service_ctx.profiles_num;
+ 
+@@ -1363,7 +1366,8 @@ int media2_get_audio_output_configurations()
+         strncpy(token, service_ctx.profiles[0].name, 9);
+     }
+ 
+-    if ((strcasecmp(service_ctx.profiles[0].name, token) == 0) || (strcasecmp(service_ctx.profiles[1].name, token) == 0)
++    if ((strcasecmp(service_ctx.profiles[0].name, token) == 0)
++        || ((service_ctx.profiles_num == 2) && (strcasecmp(service_ctx.profiles[1].name, token) == 0))
+         || (strcasecmp("AudioOutputConfigToken", token) == 0)) {
+         if (!media2_audio_output_supported())
+             return -1;
+diff --git a/tests/test_single_profile_cgi.py b/tests/test_single_profile_cgi.py
+new file mode 100644
+index 0000000..e0dc461
+--- /dev/null
++++ b/tests/test_single_profile_cgi.py
+@@ -0,0 +1,110 @@
++#!/usr/bin/env python3
++"""With one media profile, Media2 calls do not read a second one.
++
++The profiles array holds exactly profiles_num entries. Each case runs the
++built onvif_simple_server once as a CGI (the request body on stdin, the HTTP
++headers in the environment) with res/onvif.json cut to its first profile and
++Media2 on, and checks that the process exits normally: a token naming the
++missing second profile, or no profile at all, gets a fault, and the first
++profile's token an answer. A read past the array does not always crash a
++production build; an AddressSanitizer build (make debug) reports it every
++time. Build the server first; set ONVIF_SERVER to its path when it is not at
++the top of the tree. The host must have no streamer config (/run/prudynt.json,
++/etc/prudynt.json, /etc/streamer.d/rtsp.json, /etc/timps.conf,
++/etc/raptor.conf), whose login would take the place of the one set here; the
++cases are skipped when it does.
++"""
++
++from __future__ import annotations
++
++import base64
++import datetime
++import hashlib
++import json
++import os
++import secrets
++import subprocess
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++SERVER = Path(os.environ.get("ONVIF_SERVER", ROOT / "onvif_simple_server"))
++STREAMER_CONFIGS = ["/run/prudynt.json", "/etc/prudynt.json", "/etc/streamer.d/rtsp.json", "/etc/timps.conf", "/etc/raptor.conf"]
++USER, PASS = "tester", secrets.token_hex(8)
++MEDIA2_NS = "http://www.onvif.org/ver20/media/wsdl"
++CALLS = {
++    "GetVideoSourceConfigurations": "GetVideoSourceConfigurationsResponse",
++    "GetVideoSourceConfigurationOptions": "GetVideoSourceConfigurationOptionsResponse",
++    "GetAudioSourceConfigurations": "GetAudioSourceConfigurationsResponse",
++    "GetAudioOutputConfigurations": "GetAudioOutputConfigurationsResponse",
++}
++
++
++def wsse():
++    nonce = secrets.token_bytes(16)
++    created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++    digest = base64.b64encode(hashlib.sha1(nonce + created.encode() + PASS.encode()).digest()).decode()
++    return ('<wsse:Security xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" '
++            'xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"><wsse:UsernameToken>'
++            f'<wsse:Username>{USER}</wsse:Username><wsse:Password Type="http://docs.oasis-open.org/wss/2004/01/'
++            f'oasis-200401-wss-username-token-profile-1.0#PasswordDigest">{digest}</wsse:Password>'
++            f'<wsse:Nonce>{base64.b64encode(nonce).decode()}</wsse:Nonce><wsu:Created>{created}</wsu:Created>'
++            '</wsse:UsernameToken></wsse:Security>')
++
++
++def envelope(op, token):
++    return ('<?xml version="1.0" encoding="UTF-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">'
++            f'<s:Header>{wsse()}</s:Header><s:Body><{op} xmlns="{MEDIA2_NS}"><ProfileToken>{token}</ProfileToken>'
++            f'</{op}></s:Body></s:Envelope>')
++
++
++@unittest.skipUnless(SERVER.exists(), f"build the server first ({SERVER} not found)")
++@unittest.skipIf(any(os.path.exists(p) for p in STREAMER_CONFIGS), "a streamer config on this host sets the login")
++class SingleProfileTest(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.tmp = tempfile.TemporaryDirectory()
++        conf = json.loads((ROOT / "res" / "onvif.json").read_text())
++        conf.setdefault("server", {}).update({"username": USER, "password": PASS, "log_level": "FATAL"})
++        conf["adv_enable_media2"] = True
++        first = next(iter(conf["profiles"]))
++        conf["profiles"] = {first: conf["profiles"][first]}
++        cls.first = conf["profiles"][first]["name"]
++        cls.conf = Path(cls.tmp.name) / "onvif.json"
++        cls.conf.write_text(json.dumps(conf))
++
++    @classmethod
++    def tearDownClass(cls):
++        cls.tmp.cleanup()
++
++    def run_cgi(self, op, token):
++        body = envelope(op, token).encode()
++        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "REQUEST_METHOD": "POST",
++               "CONTENT_LENGTH": str(len(body)), "CONTENT_TYPE": "application/soap+xml",
++               "SCRIPT_NAME": "/onvif/media2_service", "REQUEST_URI": "/onvif/media2_service"}
++        for k in ("ASAN_OPTIONS", "UBSAN_OPTIONS"):
++            if k in os.environ:
++                env[k] = os.environ[k]
++        r = subprocess.run([str(SERVER), "-c", str(self.conf), "media2_service"], input=body, env=env,
++                           cwd=ROOT / "res", capture_output=True, timeout=20)
++        out, err = r.stdout.decode(errors="replace"), r.stderr.decode(errors="replace")
++        self.assertGreaterEqual(r.returncode, 0, f"{op} died on signal {-r.returncode}: {err[-800:]}")
++        for report in ("runtime error:", "ERROR: AddressSanitizer"):
++            self.assertNotIn(report, err, err[-1500:])
++        return out
++
++    def test_second_or_unknown_profile_token_gets_a_fault(self):
++        for op in CALLS:
++            for token in ("Profile_1", "NoSuchProfile"):
++                with self.subTest(op=op, token=token):
++                    self.assertIn("Fault", self.run_cgi(op, token))
++
++    def test_first_profile_token_is_answered(self):
++        for op, response in CALLS.items():
++            with self.subTest(op=op):
++                self.assertIn(response, self.run_cgi(op, self.first))
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.47.3
+
