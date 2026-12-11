@@ -177,6 +177,14 @@ power_off_slot() {
 		$sequence
 	EOF
 	sleep 1
+
+	# Hand the pins back: a host whose mmc-pwrseq claims the same pin fails
+	# its probe while the pin is still exported.
+	while IFS=" " read -r pin state; do
+		[ -n "$pin" ] && gpio unexport "$pin"
+	done <<-EOF
+		$sequence
+	EOF
 }
 
 load_module() {
