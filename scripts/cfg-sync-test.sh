@@ -3,7 +3,7 @@
 # on a host. Writes only under its work dir.
 #   scripts/cfg-sync-test.sh [path to S00cfg-sync] [work dir]
 
-S=${1:-$(dirname "$0")/../overlay/etc/init.d/S00cfg-sync}
+S=${1:-$(dirname "$0")/../package/thingino-raptor/files/S00cfg-sync}
 W=${2:-/tmp/cfg-sync-test}
 [ -r "$S" ] || {
 	echo "usage: $0 [S00cfg-sync] [work dir]"

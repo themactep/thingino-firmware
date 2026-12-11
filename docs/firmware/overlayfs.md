@@ -101,9 +101,11 @@ consumed as it.
 whole file lives on the overlay and hides `/rom/etc/raptor.conf`, and
 `cfg-backup` restores the saved file whole.
 
-At every boot, before raptor starts, `S00cfg-sync` adds to the saved file
-each `key = value` line the image's copy has and the saved one lacks, at the
-end of its section, and each missing section at the end of the file:
+On a raptor camera, at every boot before raptor starts, `S00cfg-sync`
+(installed by `thingino-raptor`) adds to the saved file each `key = value`
+line the image's copy has and the saved one lacks, at the end of its
+section, and each missing section at the end of the file. Builds with another
+streamer do not ship it.
 
 - A saved value is never changed and nothing is removed.
 - Only live lines of the image's copy count; its commented-out defaults are
