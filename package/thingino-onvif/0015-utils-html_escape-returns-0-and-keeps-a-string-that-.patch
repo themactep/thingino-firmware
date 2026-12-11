@@ -1,0 +1,168 @@
+From 742547a31cff51c083fd05536f0b6106d27c0457 Mon Sep 17 00:00:00 2001
+From: Andy <andylee77@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 02:49:59 -0500
+Subject: [PATCH] utils: html_escape returns 0 and keeps a string that fits
+
+html_escape() had no return statement on success (gcc: "control
+reaches end of non-void function"), so its value was undefined; and its
+loop stopped 10 bytes before max_len, so a string whose escaped form
+fits, as the length check at the top has already established, was cut.
+The callers (GetSnapshotUri and GetStreamUri, media and media2) pass
+MAX_LEN, 1024, so a URI whose escaped form is longer than 1014
+characters was cut to 1014.
+
+The function now returns 0 after escaping, and the loop runs to the end
+of the string. The length check at the top (roleo's, from the first
+commit) counts exactly what each escape writes, so it guarantees that
+the escaped string and its NUL fit in max_len; each escape's own bounds
+check (from 2e393b4) is therefore always true and stays, and the output
+still cannot pass max_len. The outer bound came in 2e393b4 with those
+checks, as defensive bounds beside that commit's change of s_tmp[] from
+int to char, which stays.
+
+The fix is poeggi's, from roleoroleo/onvif_simple_server#82
+(b6e8a2fc, "Fix out-of-bounds reads and html_escape in the helpers");
+that commit's rtrim() part is #17.
+
+tests/test_html_escape.py compiles the function from src/utils.c into a
+small harness with AddressSanitizer and UBSan: on master it returns a
+non-zero value and cuts the strings that fill the buffer; with this
+change it returns 0 and keeps them.
+
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
+ src/utils.c               |  4 +-
+ tests/test_html_escape.py | 99 +++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 102 insertions(+), 1 deletion(-)
+ create mode 100644 tests/test_html_escape.py
+
+diff --git a/src/utils.c b/src/utils.c
+index f96fb59..b76bb81 100644
+--- a/src/utils.c
++++ b/src/utils.c
+@@ -982,7 +982,7 @@ int html_escape(char *url, int max_len)
+ 
+     f = url;
+     t = (char *) &s_tmp[0];
+-    while (*f != '\0' && (t - s_tmp) < (max_len - 10)) { // Leave room for escape sequences
++    while (*f != '\0') {
+         switch (*f) {
+         case '\"':
+             if ((t - s_tmp) < (max_len - 6)) { // &quot; = 6 chars
+@@ -1066,6 +1066,8 @@ int html_escape(char *url, int max_len)
+     *t = '\0'; // Ensure null termination
+ 
+     strcpy(url, (char *) s_tmp);
++
++    return 0;
+ }
+ 
+ /**
+diff --git a/tests/test_html_escape.py b/tests/test_html_escape.py
+new file mode 100644
+index 0000000..002f9b2
+--- /dev/null
++++ b/tests/test_html_escape.py
+@@ -0,0 +1,99 @@
++#!/usr/bin/env python3
++"""html_escape() returns 0 when it escapes, and keeps a string that fits.
++
++The function is taken from src/utils.c as it is and compiled into a small
++harness with AddressSanitizer and UndefinedBehaviorSanitizer (a report of
++either ends the run with an error). The harness checks the return value and
++the result for an ordinary string, a string whose escaped form fills the
++buffer exactly, one that just fits without escapes, and one too long to
++escape (left as it was, -1).
++"""
++
++from __future__ import annotations
++
++import re
++import shutil
++import subprocess
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++
++
++def html_escape_source() -> str:
++    text = (ROOT / "src" / "utils.c").read_text()
++    m = re.search(r"^int html_escape\(char \*url, int max_len\)\n\{.*?^\}", text, re.S | re.M)
++    if not m:
++        raise AssertionError("html_escape() not found in src/utils.c")
++    return m.group(0)
++
++
++HARNESS = r'''
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++%s
++
++static int failures;
++
++static void check(const char *in, int max_len, int want_ret, const char *want)
++{
++    char *buf = malloc(max_len);
++    snprintf(buf, max_len, "%%s", in);
++    int ret = html_escape(buf, max_len);
++    if (ret != want_ret || strcmp(buf, want) != 0) {
++        fprintf(stderr, "html_escape(\"%%s\", %%d): returned %%d, gave \"%%s\"; want %%d, \"%%s\"\n",
++                in, max_len, ret, buf, want_ret, want);
++        failures++;
++    }
++    free(buf);
++}
++
++int main(void)
++{
++    /* ordinary */
++    check("rtsp://cam/ch0?a=1&b=2", 64, 0, "rtsp://cam/ch0?a=1&amp;b=2");
++    check("<\"'>", 64, 0, "&lt;&quot;&#39;&gt;");
++    /* 27 characters, no escape, in 28 bytes: fits exactly */
++    check("abcdefghijklmnopqrstuvwxyz0", 28, 0, "abcdefghijklmnopqrstuvwxyz0");
++    /* 20 characters plus "&" -> 24 characters in 25 bytes: fits exactly */
++    check("abcdefghijklmnopqrs&", 25, 0, "abcdefghijklmnopqrs&amp;");
++    /* one byte short: left as it was */
++    check("abcdefghijklmnopqrs&", 24, -1, "abcdefghijklmnopqrs&");
++    return failures != 0;
++}
++'''
++
++
++SANITIZE = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
++
++
++def sanitizers_available() -> bool:
++    """A compiler with the AddressSanitizer and UBSan runtimes (not every
++    toolchain has them, musl's gcc for one)."""
++    if not shutil.which("cc"):
++        return False
++    with tempfile.TemporaryDirectory() as d:
++        src = Path(d) / "probe.c"
++        src.write_text("int main(void) { return 0; }\n")
++        r = subprocess.run(["cc", *SANITIZE, str(src), "-o", str(Path(d) / "probe")], capture_output=True)
++        return r.returncode == 0
++
++
++@unittest.skipUnless(sanitizers_available(), "no C compiler with the AddressSanitizer and UBSan runtimes")
++class HtmlEscapeTest(unittest.TestCase):
++    def test_return_value_and_full_buffer(self):
++        with tempfile.TemporaryDirectory() as d:
++            src, exe = Path(d) / "t.c", Path(d) / "t"
++            src.write_text(HARNESS % html_escape_source())
++            flags = ["-std=c99", "-g", *SANITIZE, "-fno-omit-frame-pointer"]
++            subprocess.run(["cc", *flags, str(src), "-o", str(exe)], check=True)
++            r = subprocess.run([str(exe)], capture_output=True, text=True,
++                               env={"ASAN_OPTIONS": "detect_leaks=0", "PATH": "/usr/bin:/bin"})
++            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.47.3
+
