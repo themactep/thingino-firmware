@@ -1,0 +1,261 @@
+// Aqara Camera G100 (T31ZX, SPI NAND, AIC8800DC SDIO), from thingino-t31.dts
+// SPDX-License-Identifier: GPL-2.0
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include "t31.dtsi"
+
+/ {
+	compatible = "aqara,g100", "ingenic,t31";
+	model = "Aqara Camera G100";
+
+	aliases {
+		serial1 = &uart1;
+	};
+
+	chosen {
+		stdout-path = "serial1:115200n8";
+	};
+
+	/* T31ZX: 128 MiB; the boot loader passes mem=82M rmem=46M@0x5200000 */
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x8000000>;
+	};
+
+	/*
+	 * The media memory of the out-of-tree camera stack, where thingino's
+	 * U-Boot puts it with BR2_THINGINO_RMEM_MB=46 (the stock split); its
+	 * rmem= places and enables it
+	 */
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		/*
+		 * Kept across a warm reset to read back a panic. Clear of the kernel
+		 * and of the boot loader's load address, 32 MiB, inside every
+		 * board's RAM split
+		 */
+		ramoops@1fe0000 {
+			compatible = "ramoops";
+			reg = <0x1fe0000 0x20000>;
+			no-map;
+			record-size = <0x4000>;
+			console-size = <0x10000>;
+			pmsg-size = <0x4000>;
+			mem-type = <1>;
+		};
+
+		rmem: rmem@5200000 {
+			reg = <0x5200000 0x2e00000>;
+			no-map;
+			status = "disabled";
+		};
+	};
+};
+
+&exclk {
+	clock-frequency = <24000000>;
+};
+
+&uart1 {
+	status = "okay";
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&pins_uart1>;
+};
+
+&sfc {
+	status = "okay";
+
+	/*
+	 * W25N01GV SPI NAND. No partitions here: the boot loader passes them
+	 * as mtdparts=sfc_nand:..., thingino U-Boot its boot + ubi layout,
+	 * the stock Aqara U-Boot its A/B slots.
+	 */
+	flash@0 {
+		compatible = "spi-nand";
+		label = "sfc_nand";
+		reg = <0>;
+		spi-max-frequency = <25000000>;
+	};
+};
+
+&msc0 {
+	status = "okay";
+	bus-width = <4>;
+	max-frequency = <24000000>;
+	/* thingino's T31 default card detect, high with a card in */
+	cd-gpios = <&gpb 27 GPIO_ACTIVE_HIGH>;
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&pins_mmc0>;
+};
+
+&msc1 {
+	/* SDIO Wi-Fi on most boards: a board enables it with its power sequence */
+	status = "disabled";
+	bus-width = <4>;
+	non-removable;
+	cap-sdio-irq;
+	/*
+	 * The AIC8800 driver sets a 50 MHz bus clock itself, but jz4740-mmc
+	 * derives the host clock from max-frequency (24 MHz by default), so
+	 * without this the bus runs at 24 MHz.
+	 */
+	max-frequency = <50000000>;
+	cap-sd-highspeed;
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&pins_mmc1>, <&pins_mmc1_c_idle>;
+};
+
+&isp {
+	/* consumed by the out-of-tree ISP modules, not bound by a driver */
+	pinctrl-names = "default";
+	pinctrl-0 = <&pins_cim_mclk>;
+
+	memory-region = <&rmem>;
+};
+
+&i2c0 {
+	status = "okay";
+	clock-frequency = <100000>;
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&pins_i2c0>;
+};
+
+/*
+ * PB25/PB26 carry IR-cut or Wi-Fi power on most T31 cameras; a camera that
+ * uses I2C1 enables it in its own device tree.
+ */
+&i2c1 {
+	status = "disabled";
+	clock-frequency = <100000>;
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&pins_i2c1>;
+};
+
+&sadc {
+	status = "okay";
+};
+
+&dtrng {
+	status = "okay";
+};
+
+&efuse {
+	status = "okay";
+};
+
+/ {
+	vcc_3v3: regulator-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "vcc-3v3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+	};
+};
+
+&otg_phy {
+	status = "okay";
+
+	vcc-supply = <&vcc_3v3>;
+};
+
+&otg {
+	status = "okay";
+	disable-over-current;
+};
+
+/* no Ethernet on the G100: Wi-Fi only */
+&mac {
+	status = "disabled";
+
+	phy-mode = "rmii";
+	phy-handle = <&eth_phy>;
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&pins_mac>;
+};
+
+&aic {
+	status = "okay";
+};
+
+&codec {
+	status = "okay";
+};
+
+/* left disabled: a profile with a DMIC enables it, the pins may be GPIOs elsewhere */
+&dmic {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pins_dmic>;
+};
+
+&mdio {
+	eth_phy: ethernet-phy@0 {
+		reg = <0>;
+	};
+};
+
+&pinctrl {
+	pins_uart1: uart1 {
+		function = "uart1";
+		groups = "uart1-data-b";
+	};
+
+	pins_mac: mac {
+		function = "mac";
+		groups = "mac-rmii";
+	};
+
+	pins_mmc0: mmc0 {
+		function = "mmc0";
+		groups = "mmc0-1bit", "mmc0-4bit";
+	};
+
+	pins_mmc1: mmc1 {
+		function = "mmc1";
+		groups = "mmc1-1bit-b", "mmc1-4bit-b";
+	};
+
+	/*
+	 * MSC1 can also come out on PC2..PC7 in function 0, which is how the
+	 * pins may be left: as inputs they cannot take over CMD and DAT from
+	 * the group in use
+	 */
+	pins_mmc1_c_idle: mmc1-c-idle {
+		pins = "PC2", "PC3", "PC4", "PC5", "PC6", "PC7";
+		input-enable;
+	};
+
+	pins_cim_mclk: cim-mclk {
+		function = "cim";
+		groups = "cim-mclk";
+	};
+
+	pins_i2c0: i2c0 {
+		function = "i2c0";
+		groups = "i2c0-data";
+	};
+
+	pins_i2c1: i2c1 {
+		function = "i2c1";
+		groups = "i2c1-data-b";
+	};
+
+	pins_dmic: dmic {
+		function = "dmic";
+		groups = "dmic";
+	};
+};
+
+&ipu {
+	memory-region = <&rmem>;
+};
