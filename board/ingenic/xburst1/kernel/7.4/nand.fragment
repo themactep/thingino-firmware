@@ -1,0 +1,16 @@
+# SPI-NAND + UBI/UBIFS for XBurst1 on mainline 7.4.
+#
+# Merged on top of <soc>.generic.config ONLY for NAND builds, via
+# configs/fragments/flash-nand.fragment. The SFC is a spi-mem controller
+# (spi-ingenic-sfc), so the generic SPI NAND core drives the chip; the board
+# dts names it compatible = "spi-nand". Partitions come from the boot loader's
+# mtdparts= (cmdlinepart is in the generic config); the board dts labels the
+# flash node "sfc_nand" so that the MTD device carries that name.
+
+CONFIG_MTD_SPI_NAND=y
+CONFIG_MTD_UBI=y
+CONFIG_MTD_UBI_BLOCK=y
+CONFIG_MTD_UBI_FASTMAP=y
+CONFIG_UBIFS_FS=y
+CONFIG_UBIFS_FS_LZO=y
+CONFIG_UBIFS_FS_ZLIB=y
