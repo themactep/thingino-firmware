@@ -71,7 +71,9 @@ send_level() {
 	level=$(($1 & 0xff))
 	sum=$((0xaa + 0x55 + 0x43 + 0x05 + 0x16 + level + 0x07))
 	stty -F "$device" raw -echo 2>/dev/null
-	printf "$(printf '\\%03o' 0xaa 0x55 0x43 0x05 0x16 "$level" 0x07 $(((sum >> 8) & 0xff)) $((sum & 0xff)))" >"$device"
+	# The frame goes in as a %b argument, never as the format string: a 0x25 byte
+	# in it would otherwise read as a printf directive.
+	printf '%b' "$(printf '\\0%03o' 0xaa 0x55 0x43 0x05 0x16 "$level" 0x07 $(((sum >> 8) & 0xff)) $((sum & 0xff)))" >"$device"
 }
 
 last_brightness() {
