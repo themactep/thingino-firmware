@@ -1,0 +1,505 @@
+From e8bc22b4123c8f308937bb12e1a1282f5106c52a Mon Sep 17 00:00:00 2001
+From: Andy <andylee77@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 03:24:09 -0500
+Subject: [PATCH] scopes: complete the bare name and hardware entries from the
+ device
+
+The stock res/onvif.json lists "onvif://www.onvif.org/hardware" and
+"onvif://www.onvif.org/name" with no value after the category, and since
+9f40ab3 GetScopes and WS-Discovery both send the configured list as it
+is. Before 9f40ab3, discovery used its own template (hardware/<-n>, in
+Thingino's init scripts "thingino", and name/<model>); roleo's design
+never advertised the config list, whose bare entries came with the
+example config. Clients read the value after the category: Home
+Assistant's discovery (config_flow.py, async_discovery) takes the last
+path segment of the name and hardware scopes as the device's name and
+hardware, so every camera is listed as "name", hardware "hardware".
+ONVIF Core 7.3.2.2 asks for fixed hardware and name entries describing
+the device, and a probe on hardware/<model> cannot match a bare entry.
+
+An entry that stops at its category is now completed when the list is
+loaded, by both servers through one helper (src/scopes.c): name gets
+the host name, hardware the IMAGE_ID of /etc/os-release, which is also
+GetDeviceInformation's Model. Characters outside RFC 3986's unreserved
+set become '_'. An entry with a value, any other category, or a value
+the device does not have is left as it is, so a config that names its
+own scopes is unchanged. The host name can change while the discovery
+daemon runs (the WebUI sets it live); the daemon checks it each pass of
+its one-second loop and reloads, as on SIGHUP, so its Hello and
+ProbeMatches follow GetScopes. The docs say so.
+
+tests/test_scopes.py compiles the helper into a small harness (with
+AddressSanitizer and UBSan where available) and checks the bare and
+trailing-slash forms, entries that stay, a missing or empty IMAGE_ID,
+quoting and unsafe characters, and a short buffer.
+
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
+ Makefile                              |   3 +
+ docs/CHANGELOG.md                     |   1 +
+ docs/CONFIGURATION.md                 |   5 +-
+ docs/HOME_ASSISTANT_WSD_COMPLIANCE.md |   7 +-
+ docs/WS_DISCOVERY.md                  |   7 +-
+ src/conf.c                            |   5 ++
+ src/scopes.c                          | 108 +++++++++++++++++++++++++
+ src/scopes.h                          |  10 +++
+ src/wsd_simple_server.c               |  35 +++++++-
+ tests/test_scopes.py                  | 112 ++++++++++++++++++++++++++
+ 10 files changed, 287 insertions(+), 6 deletions(-)
+ create mode 100644 src/scopes.c
+ create mode 100644 src/scopes.h
+ create mode 100644 tests/test_scopes.py
+
+diff --git a/Makefile b/Makefile
+index 6981597..2fd684b 100644
+--- a/Makefile
++++ b/Makefile
+@@ -14,6 +14,7 @@ OBJECTS_O	 = $(SRC_DIR)/onvif_simple_server.o \
+ 		   $(SRC_DIR)/deviceio_service.o \
+ 		   $(SRC_DIR)/fault.o \
+ 		   $(SRC_DIR)/conf.o \
++		   $(SRC_DIR)/scopes.o \
+ 		   $(SRC_DIR)/utils.o \
+ 		   $(SRC_DIR)/log.o \
+ 		   $(SRC_DIR)/mxml_wrapper.o \
+@@ -23,12 +24,14 @@ OBJECTS_O	 = $(SRC_DIR)/onvif_simple_server.o \
+ 
+ OBJECTS_N	 = $(SRC_DIR)/onvif_notify_server.o \
+ 		   $(SRC_DIR)/conf.o \
++		   $(SRC_DIR)/scopes.o \
+ 		   $(SRC_DIR)/utils.o \
+ 		   $(SRC_DIR)/log.o \
+ 		   $(SRC_DIR)/mxml_wrapper.o \
+ 		   $(SRC_DIR)/xml_logger.o
+ 
+ OBJECTS_W	 = $(SRC_DIR)/wsd_simple_server.o \
++		   $(SRC_DIR)/scopes.o \
+ 		   $(SRC_DIR)/utils.o \
+ 		   $(SRC_DIR)/log.o \
+ 		   $(SRC_DIR)/mxml_wrapper.o
+diff --git a/docs/CHANGELOG.md b/docs/CHANGELOG.md
+index 9b6678a..a20acbb 100644
+--- a/docs/CHANGELOG.md
++++ b/docs/CHANGELOG.md
+@@ -1,6 +1,7 @@
+ # Changelog
+ 
+ ## Unreleased
++- Completed the stock config's bare `onvif://www.onvif.org/name` and `onvif://www.onvif.org/hardware` scopes with the host name and the `IMAGE_ID` of `/etc/os-release`, in `GetScopes` and WS-Discovery alike; the discovery daemon follows a host name change.
+ - Removed the bare `tns1:Device/HardwareFailure` placeholder from the default config and container templates; it had no producer.
+ - Added `tests/container_test_events.sh`, wired into `container_test.sh`, with PullPoint and conditional `StorageFailure`/`TemperatureCritical` failure coverage.
+ - Fixed the Imaging `GetImagingSettings` and `GetOptions` builders to use the ONVIF 20 element names and extension nesting, including the `NoiseReduction`/`NoiseReductionOptions` `Level` children.
+diff --git a/docs/CONFIGURATION.md b/docs/CONFIGURATION.md
+index 60536e9..81cc794 100644
+--- a/docs/CONFIGURATION.md
++++ b/docs/CONFIGURATION.md
+@@ -40,7 +40,10 @@ Notes:
+   when no default route exists.
+ - `scopes` is the fixed scope list returned by `GetScopes` and advertised in
+   WS-Discovery Hello/ProbeMatches/ResolveMatches. It should contain at least
+-  one Profile, hardware and name scope.
++  one Profile, hardware and name scope. A bare `onvif://www.onvif.org/name`
++  or `onvif://www.onvif.org/hardware` (the stock config's) is completed with
++  the host name or the `IMAGE_ID` of `/etc/os-release`; an entry with a value
++  is used as it is.
+ - WS-Discovery mode is changed at runtime with `SetDiscoveryMode`; the state
+   is kept in `/tmp/onvif_discovery_mode` and defaults to `Discoverable`.
+ - `server.username`/`server.password` are only a fallback: by default the
+diff --git a/docs/HOME_ASSISTANT_WSD_COMPLIANCE.md b/docs/HOME_ASSISTANT_WSD_COMPLIANCE.md
+index 4c680b2..d549040 100644
+--- a/docs/HOME_ASSISTANT_WSD_COMPLIANCE.md
++++ b/docs/HOME_ASSISTANT_WSD_COMPLIANCE.md
+@@ -9,8 +9,11 @@ Core 26.06 discovery requirements:
+ 
+ - Hello, ProbeMatches and ResolveMatches carry
+   `tdn:NetworkVideoTransmitter tds:Device`.
+-- The configured `scopes` list is advertised unchanged, so it matches
+-  `GetScopes`.
++- The configured `scopes` list is advertised as `GetScopes` returns it. A
++  bare `onvif://www.onvif.org/name` or `onvif://www.onvif.org/hardware`
++  entry is completed with the host name or the `IMAGE_ID` of
++  `/etc/os-release`: Home Assistant takes the last path segment of these
++  scopes as the device's name and hardware.
+ - The default fallback scope list includes `Profile/Streaming`, hardware,
+   name, MAC, serial number and location.
+ - Probe types and scopes are matched before a response is sent.
+diff --git a/docs/WS_DISCOVERY.md b/docs/WS_DISCOVERY.md
+index f662a03..d5af763 100644
+--- a/docs/WS_DISCOVERY.md
++++ b/docs/WS_DISCOVERY.md
+@@ -23,7 +23,12 @@ WS-Discovery 2005/04 specification it normatively references.
+ 
+ Types advertise both `tdn:NetworkVideoTransmitter` and the ONVIF-required
+ `tds:Device`. Scopes come from the `scopes` array in `/etc/onvif.json`, so
+-WS-Discovery matches `GetScopes` and `GetCapabilities`.
++WS-Discovery matches `GetScopes` and `GetCapabilities`. An entry that stops
++at its category, `onvif://www.onvif.org/name` or
++`onvif://www.onvif.org/hardware`, is completed with the host name or the
++`IMAGE_ID` of `/etc/os-release` (characters outside RFC 3986's unreserved
++set become `_`), in both servers. The daemon checks the host name every
++second and reloads, with an updated Hello, when it changes.
+ 
+ ## Message size
+ 
+diff --git a/src/conf.c b/src/conf.c
+index 1324954..5dbe61b 100644
+--- a/src/conf.c
++++ b/src/conf.c
+@@ -18,6 +18,7 @@
+ 
+ #include "log.h"
+ #include "onvif_simple_server.h"
++#include "scopes.h"
+ #include "utils.h"
+ 
+ #include <errno.h>
+@@ -959,9 +960,13 @@ int process_json_conf_file(char *file)
+         for (int i = 0; i < array_len; i++) {
+             item = get_array_item(value, i);
+             if (item && item->type == JSON_STRING) {
++                char filled[256];
+                 service_ctx.scopes_num++;
+                 service_ctx.scopes = (char **) realloc(service_ctx.scopes, service_ctx.scopes_num * sizeof(char *));
+                 const char *str_val = item->value.string;
++                // "onvif://www.onvif.org/name" and ".../hardware" get the device's value
++                if (scope_fill_bare(str_val, OS_RELEASE_FILE, filled, sizeof(filled)))
++                    str_val = filled;
+                 service_ctx.scopes[service_ctx.scopes_num - 1] = (char *) malloc((strlen(str_val) + 1) * sizeof(char));
+                 strcpy(service_ctx.scopes[service_ctx.scopes_num - 1], str_val);
+             }
+diff --git a/src/scopes.c b/src/scopes.c
+new file mode 100644
+index 0000000..7eb77b5
+--- /dev/null
++++ b/src/scopes.c
+@@ -0,0 +1,108 @@
++/*
++ * Scope entries completed from the device.
++ *
++ * The configured scope list (the "scopes" array of onvif.json) is what
++ * GetScopes returns and WS-Discovery advertises. A device shall have at
++ * least one fixed hardware and one fixed name entry (ONVIF Core 7.3.2.2),
++ * and clients read the value after the category: Home Assistant's discovery
++ * takes the last path segment of the name and hardware scopes as the
++ * device's name and hardware. A config cannot know either value, so an entry
++ * that stops at its category ("onvif://www.onvif.org/name") is completed
++ * here:
++ *
++ *   onvif://www.onvif.org/name      -> name/<the host name>
++ *   onvif://www.onvif.org/hardware  -> hardware/<IMAGE_ID of os-release>
++ *
++ * Both values read the same in every process, so the device service and
++ * the discovery daemon advertise the same list. Characters outside RFC 3986's
++ * unreserved set become '_', which keeps the scope a valid URI and needs no
++ * XML escaping. An entry with a value, any other category, or a value the
++ * device does not have is left as it is.
++ */
++
++#include "scopes.h"
++
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++
++#define SCOPE_PREFIX "onvif://www.onvif.org/"
++#define VALUE_LEN 128
++
++// The value of KEY in an os-release file, quotes removed; 0 when found.
++static int os_release_value(const char *path, const char *key, char *out, size_t outlen)
++{
++    FILE *f = fopen(path, "r");
++    char line[256];
++    size_t klen = strlen(key);
++    int ret = -1;
++
++    if (f == NULL)
++        return -1;
++    while (fgets(line, sizeof(line), f)) {
++        char *v;
++        size_t len;
++
++        if (strncmp(line, key, klen) != 0 || line[klen] != '=')
++            continue;
++        v = line + klen + 1;
++        len = strcspn(v, "\r\n");
++        if (len >= 2 && (v[0] == '"' || v[0] == '\'') && v[len - 1] == v[0]) {
++            v++;
++            len -= 2;
++        }
++        if (len > 0 && len < outlen) {
++            memcpy(out, v, len);
++            out[len] = '\0';
++            ret = 0;
++        }
++        break;
++    }
++    fclose(f);
++    return ret;
++}
++
++static int unreserved(unsigned char c)
++{
++    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~';
++}
++
++/*
++ * Complete SCOPE when it stops at the name or hardware category. Returns 1
++ * with the completed scope in OUT, or 0 when SCOPE is to be used as it is.
++ */
++int scope_fill_bare(const char *scope, const char *os_release, char *out, size_t outlen)
++{
++    const size_t plen = strlen(SCOPE_PREFIX);
++    const char *category;
++    char value[VALUE_LEN];
++    size_t len, i;
++    int n;
++
++    if (scope == NULL || strncmp(scope, SCOPE_PREFIX, plen) != 0)
++        return 0;
++    category = scope + plen;
++    len = strlen(category);
++    if (len > 0 && category[len - 1] == '/')
++        len--;
++
++    if (len == 4 && strncmp(category, "name", 4) == 0) {
++        if (gethostname(value, sizeof(value)) != 0)
++            return 0;
++        value[sizeof(value) - 1] = '\0';
++    } else if (len == 8 && strncmp(category, "hardware", 8) == 0) {
++        if (os_release_value(os_release, "IMAGE_ID", value, sizeof(value)) != 0)
++            return 0;
++    } else {
++        return 0;
++    }
++    if (value[0] == '\0')
++        return 0;
++    for (i = 0; value[i]; i++) {
++        if (!unreserved((unsigned char) value[i]))
++            value[i] = '_';
++    }
++
++    n = snprintf(out, outlen, SCOPE_PREFIX "%.*s/%s", (int) len, category, value);
++    return n > 0 && (size_t) n < outlen;
++}
+diff --git a/src/scopes.h b/src/scopes.h
+new file mode 100644
+index 0000000..b1449b6
+--- /dev/null
++++ b/src/scopes.h
+@@ -0,0 +1,10 @@
++#ifndef SCOPES_H
++#define SCOPES_H
++
++#include <stddef.h>
++
++#define OS_RELEASE_FILE "/etc/os-release"
++
++int scope_fill_bare(const char *scope, const char *os_release, char *out, size_t outlen);
++
++#endif // SCOPES_H
+diff --git a/src/wsd_simple_server.c b/src/wsd_simple_server.c
+index 8a11f03..7032096 100644
+--- a/src/wsd_simple_server.c
++++ b/src/wsd_simple_server.c
+@@ -17,6 +17,7 @@
+ 
+ #include "log.h"
+ #include "mxml_wrapper.h"
++#include "scopes.h"
+ #include "utils.h"
+ 
+ #include <ctype.h>
+@@ -794,10 +795,14 @@ static void build_scopes_from_config(JsonValue *root)
+     for (i = 0; i < count; i++) {
+         JsonValue *item = get_array_item(array, i);
+         const char *value = json_object_get_string(item);
++        char filled[256];
+         int n;
+ 
+         if (value == NULL || value[0] == '\0')
+             continue;
++        // as GetScopes does: "onvif://www.onvif.org/name" and ".../hardware" get the device's value
++        if (scope_fill_bare(value, OS_RELEASE_FILE, filled, sizeof(filled)))
++            value = filled;
+         n = snprintf(scopes + used, sizeof(scopes) - used, "%s%s", used ? " " : "", value);
+         if (n < 0 || (size_t) n >= sizeof(scopes) - used)
+             break;
+@@ -1416,6 +1421,31 @@ static void reload_discovery(void)
+     }
+ }
+ 
++/*
++ * The name scope is the host name (scope_fill_bare()), which can change
++ * while the daemon runs (the WebUI sets it live). GetScopes reads it per
++ * request; this keeps discovery the same, through the reload a SIGHUP does.
++ * The first call only records the current name.
++ */
++static int host_name_changed(void)
++{
++    static char last[256];
++    static int known;
++    char now[sizeof(last)];
++
++    if (gethostname(now, sizeof(now)) != 0)
++        return 0;
++    now[sizeof(now) - 1] = '\0';
++    if (known && strcmp(now, last) == 0)
++        return 0;
++    snprintf(last, sizeof(last), "%s", now);
++    if (!known) {
++        known = 1;
++        return 0;
++    }
++    return 1;
++}
++
+ static void print_usage(char *progname)
+ {
+     fprintf(
+@@ -1641,6 +1671,7 @@ int main(int argc, char **argv)
+         log_info("Non-discoverable mode: not opening the discovery socket");
+     }
+ 
++    host_name_changed(); // the name the scope list was built with
+     while (!exit_main) {
+         if (non_discoverable) {
+             pause();
+@@ -1674,7 +1705,7 @@ int main(int argc, char **argv)
+                 break;
+             }
+             if (ready == 0) {
+-                if (reload_requested) {
++                if (reload_requested || host_name_changed()) {
+                     reload_requested = 0;
+                     reload_discovery();
+                 }
+@@ -1697,7 +1728,7 @@ int main(int argc, char **argv)
+             pause();
+         }
+ 
+-        if (reload_requested) {
++        if (reload_requested || host_name_changed()) {
+             reload_requested = 0;
+             reload_discovery();
+         }
+diff --git a/tests/test_scopes.py b/tests/test_scopes.py
+new file mode 100644
+index 0000000..549d343
+--- /dev/null
++++ b/tests/test_scopes.py
+@@ -0,0 +1,112 @@
++#!/usr/bin/env python3
++"""A scope entry that stops at its category is completed from the device.
++
++src/scopes.c is compiled into a small harness (with AddressSanitizer and
++UndefinedBehaviorSanitizer where the compiler has them) and run against an
++os-release file the test writes: "onvif://www.onvif.org/name" gets the host
++name, "onvif://www.onvif.org/hardware" the IMAGE_ID; every other entry, and a
++value the device does not have, is left as it is.
++"""
++
++from __future__ import annotations
++
++import re
++import shutil
++import socket
++import subprocess
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++SANITIZE = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
++
++HARNESS = r"""
++#include <stdio.h>
++#include "scopes.h"
++
++int main(int argc, char **argv)
++{
++    char out[256];
++    size_t outlen = argc > 3 ? (size_t) atoi(argv[3]) : sizeof(out);
++    if (scope_fill_bare(argv[1], argv[2], out, outlen))
++        printf("%s\n", out);
++    else
++        printf("=\n");
++    return 0;
++}
++"""
++
++
++def sanitizers_available() -> bool:
++    with tempfile.TemporaryDirectory() as d:
++        src = Path(d) / "probe.c"
++        src.write_text("int main(void) { return 0; }\n")
++        r = subprocess.run(["cc", *SANITIZE, str(src), "-o", str(Path(d) / "probe")], capture_output=True)
++        return r.returncode == 0
++
++
++def unreserved(s: str) -> str:
++    return re.sub(r"[^A-Za-z0-9._~-]", "_", s)
++
++
++@unittest.skipUnless(shutil.which("cc"), "no C compiler")
++class ScopeFillTest(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.dir = tempfile.TemporaryDirectory()
++        d = Path(cls.dir.name)
++        (d / "main.c").write_text("#include <stdlib.h>\n" + HARNESS)
++        flags = SANITIZE if sanitizers_available() else []
++        subprocess.run(["cc", *flags, "-Wall", "-Wextra", "-Werror", "-I", str(ROOT / "src"), str(d / "main.c"),
++                        str(ROOT / "src" / "scopes.c"), "-o", str(d / "fill")], check=True)
++        cls.fill = d / "fill"
++        cls.osr = d / "os-release"
++        cls.osr.write_text('NAME="Thingino"\nIMAGE_ID=wyze_cam4_t41nq_os04d10\nIMAGE_NAME="Wyze Cam 4"\n')
++
++    @classmethod
++    def tearDownClass(cls):
++        cls.dir.cleanup()
++
++    def run_fill(self, scope: str, osr: Path | None = None, outlen: int | None = None) -> str:
++        args = [str(self.fill), scope, str(osr or self.osr)] + ([str(outlen)] if outlen else [])
++        return subprocess.run(args, check=True, capture_output=True, text=True).stdout.strip()
++
++    def test_bare_name_gets_the_host_name(self):
++        want = "onvif://www.onvif.org/name/" + unreserved(socket.gethostname())
++        self.assertEqual(self.run_fill("onvif://www.onvif.org/name"), want)
++        self.assertEqual(self.run_fill("onvif://www.onvif.org/name/"), want)
++
++    def test_bare_hardware_gets_the_image_id(self):
++        self.assertEqual(self.run_fill("onvif://www.onvif.org/hardware"),
++                         "onvif://www.onvif.org/hardware/wyze_cam4_t41nq_os04d10")
++
++    def test_quoted_value_and_unsafe_characters(self):
++        with tempfile.TemporaryDirectory() as d:
++            osr = Path(d) / "os-release"
++            osr.write_text('IMAGE_ID="cam a/b&<c>"\n')
++            self.assertEqual(self.run_fill("onvif://www.onvif.org/hardware", osr),
++                             "onvif://www.onvif.org/hardware/cam_a_b__c_")
++
++    def test_entries_with_a_value_or_another_category_stay(self):
++        for scope in ("onvif://www.onvif.org/name/Front", "onvif://www.onvif.org/hardware/T31",
++                      "onvif://www.onvif.org/Profile/Streaming", "onvif://www.onvif.org/location",
++                      "onvif://www.onvif.org/names", "onvif://www.onvif.org/hardwarex",
++                      "onvif://www.onvif.org/", "http://example.com/name", ""):
++            self.assertEqual(self.run_fill(scope), "=", scope)
++
++    def test_a_value_the_device_lacks_leaves_the_entry(self):
++        with tempfile.TemporaryDirectory() as d:
++            osr = Path(d) / "os-release"
++            osr.write_text("IMAGE_NAME=x\nIMAGE_IDX=y\n")
++            self.assertEqual(self.run_fill("onvif://www.onvif.org/hardware", osr), "=")
++            self.assertEqual(self.run_fill("onvif://www.onvif.org/hardware", Path(d) / "missing"), "=")
++            osr.write_text('IMAGE_ID=""\n')
++            self.assertEqual(self.run_fill("onvif://www.onvif.org/hardware", osr), "=")
++
++    def test_too_small_a_buffer_leaves_the_entry(self):
++        self.assertEqual(self.run_fill("onvif://www.onvif.org/hardware", outlen=20), "=")
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.47.3
+
