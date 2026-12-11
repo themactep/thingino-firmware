@@ -116,7 +116,46 @@ Removes all stored Wi-Fi credentials.
 wlan reset
 ```
 
-Deletes `/overlay/etc/wpa_supplicant.conf`.
+Deletes `/overlay/etc/wpa_supplicant.conf` together with the
+`/etc/wpa_supplicant.unverified` and `/etc/wpa_supplicant.failed` marks described in
+[New networks are verified](#new-networks-are-verified).
+
+New networks are verified
+-------------------------
+
+A wrong password or a typo in the network name would otherwise leave the
+camera unreachable: it keeps retrying the client network and the
+configuration portal never comes back. To avoid that, a network the camera
+has not joined yet is put on probation.
+
+1. `wlan configure` (also used by the configuration portal) creates
+   `/etc/wpa_supplicant.unverified` when the new SSID or key differs
+   from the current configuration.
+2. On boot, `S38wpa_supplicant` sees the mark and gives the network
+   180 seconds to associate (`wpa_state=COMPLETED` in `wpa_cli status`).
+3. If it associates, the mark is removed and the network is kept for good.
+   A network that has worked once is never removed by this check, so a
+   later router outage is harmless.
+4. If it does not, the configuration is deleted, the SSID is written to
+   `/etc/wpa_supplicant.failed`, the "connection failed" sound plays
+   and the camera reboots into the configuration portal. The portal shows
+   which network could not be joined and fills in its name, so only the
+   password has to be entered again.
+
+Credentials from `uenv.txt` (`wlan_ssid`, `wlan_pass`) take part as well. An
+unchanged network keeps its state. Credentials that already failed are
+recognised by a checksum stored in `wpa_supplicant.failed` and are not
+applied again, so a wrong `uenv.txt` cannot cause a reboot loop; correct the
+file on the SD card, or enter the network in the portal.
+
+If a wired uplink is found and Wi-Fi is stopped on purpose, the check ends
+and resumes on the next start of Wi-Fi. If something else reboots the camera
+before the 180 seconds are up (netwatch, a crash, a power cut), the boots on
+probation are counted; from the fourth boot on the network gets only 30
+seconds, so this cannot become an endless reboot loop.
+
+Cameras configured before this check, and networks set without
+`wlan configure`, carry no mark and behave as before.
 
 Shortcut commands
 -----------------
