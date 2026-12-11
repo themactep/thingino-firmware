@@ -1,0 +1,73 @@
+#!/bin/sh
+
+CONF=/etc/onvif.json
+DIR=/run/motion
+MAX_EVENTS=8
+NOTIFY=/etc/init.d/S97onvif_notify
+
+topic() {
+	case "$1" in
+		person) echo "tns1:RuleEngine/MyRuleDetector/PeopleDetect" ;;
+		vehicle) echo "tns1:RuleEngine/MyRuleDetector/VehicleDetect" ;;
+		pet) echo "tns1:RuleEngine/MyRuleDetector/DogCatDetect" ;;
+	esac
+}
+
+# number of entries of a top-level array (jct prints ["$.x[0].k",...])
+count() {
+	jct "$CONF" path "\$.$1[*].$2" --mode paths 2>/dev/null | grep -o "\\\$\\.$1\\[" | wc -l
+}
+
+has() {
+	[ "$(jct "$CONF" path "\$.events[?(@.input_file == \"$DIR/ipud_$1\")]" --mode values 2>/dev/null)" != "[]" ]
+}
+
+drop() {
+	keep=$(jct "$CONF" path "\$.events[?(@.input_file != \"$DIR/ipud_$1\")]" --mode values) || return 1
+	tmp=/tmp/ipud-onvif.$$
+	printf '{"events":%s}\n' "$keep" >"$tmp" && jct "$CONF" import "$tmp" >/dev/null
+	rm -f "$tmp"
+}
+
+# relays count against the server's MAX_EVENTS too; past it the whole config is refused
+add() {
+	n=$(count events topic)
+	r=$(count relays token)
+	if [ $((n + r + 1)) -gt $MAX_EVENTS ]; then
+		echo "ipud-onvif: no room for the $1 event ($n events and $r relays of $MAX_EVENTS)" >&2
+		return 1
+	fi
+	jct "$CONF" set "events.$n.topic" "$(topic "$1")" >/dev/null &&
+		jct "$CONF" set "events.$n.input_file" "$DIR/ipud_$1" >/dev/null &&
+		jct "$CONF" set "events.$n.source_name" Source >/dev/null &&
+		jct "$CONF" set "events.$n.source_type" tt:ReferenceToken >/dev/null &&
+		jct "$CONF" set "events.$n.source_value" VideoSourceToken >/dev/null
+}
+
+[ -f "$CONF" ] || exit 0
+mode=$1
+[ $# -gt 0 ] && shift
+case "$mode" in
+	on | off) ;;
+	*)
+		echo "usage: $0 on GROUP... | off" >&2
+		exit 2
+		;;
+esac
+
+before=$(jct "$CONF" get events 2>/dev/null | md5sum)
+for g in person vehicle pet; do
+	want=
+	[ "$mode" = on ] && for w in "$@"; do [ "$w" = "$g" ] && want=1; done
+	if [ -n "$want" ]; then
+		has "$g" || add "$g"
+	else
+		has "$g" && drop "$g"
+	fi
+done
+after=$(jct "$CONF" get events 2>/dev/null | md5sum)
+
+if [ "$before" != "$after" ] && pidof onvif_notify_server >/dev/null && [ -x "$NOTIFY" ]; then
+	"$NOTIFY" restart >/dev/null 2>&1
+fi
+exit 0

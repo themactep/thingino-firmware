@@ -1,0 +1,25 @@
+{
+  "name": "detect",
+  "label": "On-camera detection",
+  "apiVersion": 1,
+  "nav": [
+    {
+      "section": "ddSettings",
+      "position": "after:Admin profile",
+      "items": [
+        {
+          "label": "Detection",
+          "href": "/config-detect.html"
+        }
+      ]
+    }
+  ],
+  "scripts": [],
+  "styles": [],
+  "pages": [
+    "/config-detect.html"
+  ],
+  "cgi": [
+    "/x/json-detectd.cgi"
+  ]
+}

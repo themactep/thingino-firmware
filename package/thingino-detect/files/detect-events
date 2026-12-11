@@ -1,0 +1,87 @@
+# shellcheck shell=sh disable=SC2034  # DE_DIR, DE_TOPIC, DE_HOOK are for the caller
+
+DE_SEND2=/etc/send2.json
+DE_ONVIF=/usr/libexec/ipud-onvif
+DE_HA=/usr/libexec/ipud-ha
+DE_FRIGATE=/usr/libexec/ipud-frigate
+DE_EVENT_DIR=/run/motion
+DE_DEFAULT_LABELS=person,bicycle,car,motorcycle,bus,truck
+
+de_onvif_groups() {
+	_list=",${1:-$2},"
+	_g=
+	case "$_list" in *,person,*) _g="$_g person" ;; esac
+	case "$_list" in *,bicycle,* | *,car,* | *,motorcycle,* | *,bus,* | *,truck,*) _g="$_g vehicle" ;; esac
+	case "$_list" in *,cat,* | *,dog,*) _g="$_g pet" ;; esac
+	echo "$_g"
+}
+
+detect_events_off() {
+	[ -x "$DE_ONVIF" ] && "$DE_ONVIF" off
+	if [ -x "$DE_HA" ]; then
+		"$DE_HA" off >/dev/null 2>&1 &
+	fi
+	return 0
+}
+
+detect_events() {
+	_name=$1
+	_report=$2
+	_labels=${3:-$DE_DEFAULT_LABELS}
+	DE_DIR=
+	DE_TOPIC=
+	DE_HOOK=
+
+	if [ -x "$DE_ONVIF" ]; then
+		if [ "$(get onvif)" = "true" ]; then
+			# shellcheck disable=SC2046
+			"$DE_ONVIF" on $(de_onvif_groups "$_report" "$_labels")
+			DE_DIR=$DE_EVENT_DIR
+		else
+			"$DE_ONVIF" off
+		fi
+	fi
+
+	# discovery in the background: at boot this runs before the network is up
+	_ha_on=
+	if [ -x "$DE_HA" ] && [ "$(get ha)" = "true" ]; then
+		if _ha_env=$("$DE_HA" env) && eval "$_ha_env"; then
+			export IPUD_MQTT_HOST IPUD_MQTT_PORT IPUD_MQTT_USER IPUD_MQTT_PASS IPUD_MQTT_CLIENT_ID
+			"$DE_HA" on "$_report" "$_labels" >/dev/null 2>&1 &
+			DE_TOPIC=$IPUD_HA_TOPIC
+			_ha_on=1
+		fi
+	elif [ -x "$DE_HA" ]; then
+		"$DE_HA" off >/dev/null 2>&1 &
+	fi
+
+	if [ -x "$DE_FRIGATE" ] && [ "$(get frigate)" = "true" ]; then
+		IPUD_FRIGATE_URL=$(get frigate_url)
+		IPUD_FRIGATE_CAMERA=$(get frigate_camera)
+		if [ -n "$IPUD_FRIGATE_URL" ] && [ -n "$IPUD_FRIGATE_CAMERA" ]; then
+			export IPUD_FRIGATE_URL IPUD_FRIGATE_CAMERA
+			# in the background: at boot it waits for the network
+			"$DE_FRIGATE" reset >/dev/null 2>&1 &
+			DE_HOOK=$DE_FRIGATE
+		else
+			echo "$_name: frigate is on, but frigate_url or frigate_camera is empty" >&2
+		fi
+	fi
+
+	if [ -z "$_ha_on" ] && [ "$(get mqtt)" = "true" ] && [ -f "$DE_SEND2" ]; then
+		IPUD_MQTT_HOST=$(jct "$DE_SEND2" get mqtt.host 2>/dev/null)
+		IPUD_MQTT_PORT=$(jct "$DE_SEND2" get mqtt.port 2>/dev/null)
+		IPUD_MQTT_USER=$(jct "$DE_SEND2" get mqtt.username 2>/dev/null)
+		IPUD_MQTT_PASS=$(jct "$DE_SEND2" get mqtt.password 2>/dev/null)
+		IPUD_MQTT_CLIENT_ID=$(jct "$DE_SEND2" get mqtt.client_id 2>/dev/null)
+		export IPUD_MQTT_HOST IPUD_MQTT_PORT IPUD_MQTT_USER IPUD_MQTT_PASS IPUD_MQTT_CLIENT_ID
+		_topic=$(get mqtt_topic)
+		[ -n "$_topic" ] || _topic="thingino/$(hostname)/ipud"
+		if [ -n "$IPUD_MQTT_HOST" ]; then
+			DE_TOPIC=$_topic
+		else
+			echo "$_name: mqtt is on but $DE_SEND2 names no broker" >&2
+		fi
+	fi
+	return 0
+}
