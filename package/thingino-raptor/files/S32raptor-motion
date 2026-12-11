@@ -20,7 +20,8 @@ start() {
 stop() {
 	echo "Stopping $NAME..."
 	if [ -f "$PIDFILE" ]; then
-		start-stop-daemon -K -p "$PIDFILE" -x "$DAEMON" 2>/dev/null || true
+		# The watcher is a script: its executable is /bin/sh, so -x never matches.
+		start-stop-daemon -K -p "$PIDFILE" 2>/dev/null || true
 		rm -f "$PIDFILE"
 	else
 		killall raptor-motion-watch 2>/dev/null || true
