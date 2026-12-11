@@ -1,0 +1,192 @@
+From c21dd6df6e14e404f0f9b43021552ce5460d249c Mon Sep 17 00:00:00 2001
+From: Andy <andylee77@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 02:50:54 -0500
+Subject: [PATCH] conf: skip a JSON event without topic or input_file
+
+The JSON config loader kept an event that had no "topic" or no
+"input_file". onvif_notify_server compares every event's input_file
+with the name of the file that changed in /run/motion, so an event
+without one made it call strcmp() with NULL, and the notify server
+died, as soon as the motion file appeared.
+
+Such an event is now skipped with an error. The relay events the loader
+adds itself always have both.
+
+The idea is poeggi's, from roleoroleo/onvif_simple_server#82 (da8f4788,
+"Skip incomplete JSON events and honour events enable 0"), written for
+this tree's loader (82a64e9, reworked in 72f7561); 72cd0cc1's loader and
+source_name fixes do not apply, as this tree reads the events from the
+top level and keeps a source only when it has a name. That commit's
+other part, loading no events when events are disabled, is left out:
+this tree loads them with events_enable 0 as well, which is a separate
+question.
+
+tests/test_incomplete_event.py runs the built notify server in a user
+and mount namespace with such an event and creates the motion file: on
+master the server dies (SIGSEGV in a plain build); with this change it
+keeps running, and GetEventProperties no longer lists the event.
+
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
+ src/conf.c                     |   7 ++
+ tests/test_incomplete_event.py | 130 +++++++++++++++++++++++++++++++++
+ 2 files changed, 137 insertions(+)
+ create mode 100644 tests/test_incomplete_event.py
+
+diff --git a/src/conf.c b/src/conf.c
+index 1324954..6ccb8a2 100644
+--- a/src/conf.c
++++ b/src/conf.c
+@@ -1395,6 +1395,13 @@ int process_json_conf_file(char *file)
+             }
+             get_string_from_json(&(ev->topic), item, "topic");
+             get_string_from_json(&(ev->input_file), item, "input_file");
++            if ((ev->topic == NULL) || (ev->input_file == NULL)) {
++                log_error("Ignore event %d: topic and input_file are required", i);
++                free(ev->topic);
++                free(ev->input_file);
++                service_ctx.events_num--;
++                continue;
++            }
+ 
+             // Event sources: the "sources" array (name/type/value each) is the
+             // spec-shaped form (CellMotionDetector carries three);
+diff --git a/tests/test_incomplete_event.py b/tests/test_incomplete_event.py
+new file mode 100644
+index 0000000..4500b13
+--- /dev/null
++++ b/tests/test_incomplete_event.py
+@@ -0,0 +1,130 @@
++#!/usr/bin/env python3
++"""A JSON event without topic or input_file is skipped when the config loads.
++
++onvif_notify_server compares every configured event's input_file with the
++name of a file that changed in /run/motion, so an event without one made it
++call strcmp() with NULL as soon as the motion file appeared. The first case
++runs the built notify server in a user and mount namespace (tmpfs over /run,
++/var and /dev/shm, the templates linked from res/), with res/onvif.json plus
++an event that has no input_file, creates the motion file and checks that the
++server is still running; it is skipped where unshare cannot make the
++namespace. The second runs onvif_simple_server as a CGI and checks that
++GetEventProperties lists the complete events and not the skipped one. Build
++the servers first (make, or make debug for AddressSanitizer); set
++ONVIF_SERVER and ONVIF_NOTIFY_SERVER to their paths when they are not at the
++top of the tree. The host must have no streamer config (/run/prudynt.json,
++/etc/prudynt.json, /etc/streamer.d/rtsp.json, /etc/timps.conf,
++/etc/raptor.conf), whose login would take the place of the one set here for
++the CGI case; that case is skipped when it does.
++"""
++
++from __future__ import annotations
++
++import base64
++import datetime
++import hashlib
++import json
++import os
++import secrets
++import shutil
++import subprocess
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++SERVER = Path(os.environ.get("ONVIF_SERVER", ROOT / "onvif_simple_server"))
++NOTIFY = Path(os.environ.get("ONVIF_NOTIFY_SERVER", ROOT / "onvif_notify_server"))
++USER, PASS = "tester", secrets.token_hex(8)
++EXTRA_TOPIC = "tns1:Device/Trigger/DigitalInput"
++STREAMER_CONFIGS = ["/run/prudynt.json", "/etc/prudynt.json", "/etc/streamer.d/rtsp.json", "/etc/timps.conf", "/etc/raptor.conf"]
++
++
++def namespace_available() -> bool:
++    if not shutil.which("unshare"):
++        return False
++    r = subprocess.run(["unshare", "-rmn", "sh", "-c", "mount -t tmpfs none /run && mount -t tmpfs none /var"],
++                       capture_output=True)
++    return r.returncode == 0
++
++
++def wsse():
++    nonce = secrets.token_bytes(16)
++    created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++    digest = base64.b64encode(hashlib.sha1(nonce + created.encode() + PASS.encode()).digest()).decode()
++    return ('<wsse:Security xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" '
++            'xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"><wsse:UsernameToken>'
++            f'<wsse:Username>{USER}</wsse:Username><wsse:Password Type="http://docs.oasis-open.org/wss/2004/01/'
++            f'oasis-200401-wss-username-token-profile-1.0#PasswordDigest">{digest}</wsse:Password>'
++            f'<wsse:Nonce>{base64.b64encode(nonce).decode()}</wsse:Nonce><wsu:Created>{created}</wsu:Created>'
++            '</wsse:UsernameToken></wsse:Security>')
++
++
++class IncompleteEventTest(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.tmp = tempfile.TemporaryDirectory()
++        conf = json.loads((ROOT / "res" / "onvif.json").read_text())
++        conf.setdefault("server", {}).update({"username": USER, "password": PASS, "log_level": "FATAL"})
++        events = conf.setdefault("events", [])
++        cls.topics = [e["topic"] for e in events]
++        events.append({"topic": EXTRA_TOPIC,
++                       "sources": [{"name": "InputToken", "type": "tt:ReferenceToken", "value": "DI_0"}]})
++        events.append({"input_file": "/run/motion/no_topic"})
++        cls.conf = Path(cls.tmp.name) / "onvif.json"
++        cls.conf.write_text(json.dumps(conf))
++
++    @classmethod
++    def tearDownClass(cls):
++        cls.tmp.cleanup()
++
++    @unittest.skipUnless(NOTIFY.exists(), f"build the notify server first ({NOTIFY} not found)")
++    @unittest.skipUnless(namespace_available(), "unshare cannot make a user and mount namespace here")
++    def test_notify_server_survives_a_motion_file(self):
++        script = f'''
++mount -t tmpfs none /run && mount -t tmpfs none /var && mount -t tmpfs none /dev/shm || exit 77
++mkdir -p /run/motion /var/www/onvif && ln -s "{ROOT}/res/notify_files" /var/www/onvif/notify_files
++"{NOTIFY}" -c "{self.conf}" -p "{self.tmp.name}/notify.pid" & pid=$!
++# the pid file is written before the watch is set up; then give it time to start watching
++i=0; while [ ! -s "{self.tmp.name}/notify.pid" ] && kill -0 $pid 2>/dev/null && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done
++sleep 1; touch /run/motion/motion_alarm
++i=0; while kill -0 $pid 2>/dev/null && [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done
++if kill -0 $pid 2>/dev/null; then kill $pid; wait $pid; exit 0; fi
++wait $pid; echo "notify server exited with $?" >&2; exit 1
++'''
++        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
++        for k in ("ASAN_OPTIONS", "UBSAN_OPTIONS"):
++            if k in os.environ:
++                env[k] = os.environ[k]
++        r = subprocess.run(["unshare", "-rmn", "sh", "-c", script], env=env, capture_output=True, timeout=30)
++        err = r.stderr.decode(errors="replace")
++        if r.returncode == 77:
++            self.skipTest("the namespace's tmpfs mounts failed")
++        self.assertEqual(r.returncode, 0, err[-1500:])
++        for report in ("runtime error:", "ERROR: AddressSanitizer"):
++            self.assertNotIn(report, err, err[-1500:])
++
++    @unittest.skipUnless(SERVER.exists(), f"build the server first ({SERVER} not found)")
++    @unittest.skipIf(any(os.path.exists(p) for p in STREAMER_CONFIGS), "a streamer config on this host sets the login")
++    def test_event_properties_list_only_complete_events(self):
++        body = ('<?xml version="1.0" encoding="UTF-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">'
++                f'<s:Header>{wsse()}</s:Header><s:Body><GetEventProperties xmlns="http://www.onvif.org/ver10/events/wsdl"/>'
++                '</s:Body></s:Envelope>').encode()
++        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "REQUEST_METHOD": "POST",
++               "CONTENT_LENGTH": str(len(body)), "CONTENT_TYPE": "application/soap+xml",
++               "SCRIPT_NAME": "/onvif/events_service", "REQUEST_URI": "/onvif/events_service"}
++        for k in ("ASAN_OPTIONS", "UBSAN_OPTIONS"):
++            if k in os.environ:
++                env[k] = os.environ[k]
++        r = subprocess.run([str(SERVER), "-c", str(self.conf), "events_service"], input=body, env=env,
++                           cwd=ROOT / "res", capture_output=True, timeout=20)
++        out, err = r.stdout.decode(errors="replace"), r.stderr.decode(errors="replace")
++        self.assertGreaterEqual(r.returncode, 0, err[-800:])
++        self.assertIn("GetEventPropertiesResponse", out, out[-400:])
++        self.assertNotIn("DigitalInput", out)
++        for topic in self.topics:
++            self.assertIn(topic.split("/")[-1], out)
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.47.3
+
