@@ -588,11 +588,43 @@ agent_event_append_path() {
 	fi
 }
 
+agent_urlencode() {
+	_value=$1
+	_out=
+	while [ -n "$_value" ]; do
+		_rest=${_value#?}
+		_c=${_value%"$_rest"}
+		case $_c in
+			[A-Za-z0-9._~-]) _out=$_out$_c ;;
+			*) _out=$_out$(printf '%%%02X' "'$_c") ;;
+		esac
+		_value=$_rest
+	done
+	printf '%s' "$_out"
+}
+
+agent_rtsp_userinfo() {
+	# prudynt enables auth when rtsp.auth_required is true (the default);
+	# mirror that so the URL carries credentials when the server wants them.
+	case "$(agent_text rtsp.auth_required)" in
+		false | 0 | no | off) return 0 ;;
+	esac
+	_user=$(agent_text rtsp.username)
+	[ -n "$_user" ] || return 0
+	printf '%s:%s' "$(agent_urlencode "$_user")" \
+		"$(agent_urlencode "$(agent_text rtsp.password)")"
+}
+
 agent_stream_rtsp_url() {
 	stream_id=$1
 	endpoint=$(agent_stream_text_field "$stream_id" rtsp_endpoint)
 	[ -n "$endpoint" ] || return 0
-	printf 'rtsp://127.0.0.1:%s/%s' "$(agent_rtsp_port)" "$endpoint"
+	_host=$(agent_network_ip)
+	[ -n "$_host" ] || _host=127.0.0.1
+	_userinfo=$(agent_rtsp_userinfo)
+	[ -n "$_userinfo" ] && _host="$_userinfo@$_host"
+	printf 'rtsp://%s:%s/%s' "$_host" \
+		"$(agent_rtsp_port)" "$endpoint"
 }
 
 agent_stream_osd_field() {

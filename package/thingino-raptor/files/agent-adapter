@@ -1126,15 +1126,41 @@ agent_rtsp_endpoint() {
 	printf '%s' "${ep#/}"
 }
 
+agent_urlencode() {
+	_value=$1
+	_out=
+	while [ -n "$_value" ]; do
+		_rest=${_value#?}
+		_c=${_value%"$_rest"}
+		case $_c in
+			[A-Za-z0-9._~-]) _out=$_out$_c ;;
+			*) _out=$_out$(printf '%%%02X' "'$_c") ;;
+		esac
+		_value=$_rest
+	done
+	printf '%s' "$_out"
+}
+
+agent_rtsp_userinfo() {
+	# rsd enables digest auth only when both are set; mirror that so the
+	# URL carries credentials exactly when the server requires them.
+	_user=$(agent_config_get rtsp username)
+	_pass=$(agent_config_get rtsp password)
+	[ -n "$_user" ] && [ -n "$_pass" ] || return 0
+	printf '%s:%s' "$(agent_urlencode "$_user")" "$(agent_urlencode "$_pass")"
+}
+
 agent_stream_rtsp_url() {
 	stream_id=$1
-	ip_addr=$(agent_network_ip)
-	[ -n "$ip_addr" ] || return 0
+	_host=$(agent_network_ip)
+	[ -n "$_host" ] || return 0
 	endpoint=$(agent_rtsp_endpoint "$stream_id")
 	[ -n "$endpoint" ] || return 0
+	_userinfo=$(agent_rtsp_userinfo)
+	[ -n "$_userinfo" ] && _host="$_userinfo@$_host"
 	printf '%s://%s:%s/%s' \
 		"$(agent_rtsp_scheme)" \
-		"$ip_addr" \
+		"$_host" \
 		"$(agent_rtsp_port)" \
 		"$endpoint"
 }
