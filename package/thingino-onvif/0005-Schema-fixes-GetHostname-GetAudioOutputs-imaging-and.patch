@@ -1,0 +1,191 @@
+From bd62518548ddb19a14f4f8c6b7a3a2358f5d37fb Mon Sep 17 00:00:00 2001
+From: Andy <andylee77@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:20:12 -0500
+Subject: [PATCH 05/10] Schema fixes: GetHostname, GetAudioOutputs, imaging and
+ event capabilities, GetProfile UseCount
+
+Answers that fail the ONVIF 26.06 schema, found with onvifcheck's XSD
+check:
+
+- GetHostname: tt:HostnameInformation is FromDHCP then Name; Name came
+  first, so XSD validation fails and a zeep client (onvif-zeep-async,
+  Frigate and Home Assistant) reads FromDHCP as None.
+- media GetAudioOutputs: trt:AudioOutputs is itself the tt:AudioOutput
+  (a DeviceEntity: a token attribute, no Name or OutputLevel); the
+  answer nested a second tt:AudioOutput inside a token-less
+  trt:AudioOutputs.
+- imaging GetServiceCapabilities: ImageStabilization, Presets and
+  AdaptablePreset are attributes of timg:Capabilities, not child
+  elements (and the element name is Presets, not ImagingPresets).
+- events GetServiceCapabilities, and the event capabilities in
+  GetServices: state MaxPullPoints, which Profiles T and G require to be
+  at least 2. The notify server keeps MAX_SUBSCRIPTIONS (32).
+- media GetProfile left %USE_COUNT% unreplaced in the PTZ
+  configuration's tt:UseCount (GetProfiles passes it); pass the profile
+  count, the configuration's users.
+
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
+ res/device_service_files/GetHostname.xml                  | 2 +-
+ .../GetServices_with_capabilities_no_ptz_media2.xml       | 3 ++-
+ .../GetServices_with_capabilities_no_ptz_no_media2.xml    | 3 ++-
+ .../GetServices_with_capabilities_ptz_media2.xml          | 3 ++-
+ .../GetServices_with_capabilities_ptz_no_media2.xml       | 3 ++-
+ res/events_service_files/GetServiceCapabilities.xml       | 3 ++-
+ res/imaging_service_files/GetServiceCapabilities.xml      | 8 +++-----
+ res/media_service_files/GetAudioOutputs.xml               | 7 +------
+ src/media_service.c                                       | 6 ++++--
+ 9 files changed, 19 insertions(+), 19 deletions(-)
+
+diff --git a/res/device_service_files/GetHostname.xml b/res/device_service_files/GetHostname.xml
+index 5ca0170..7f4c555 100644
+--- a/res/device_service_files/GetHostname.xml
++++ b/res/device_service_files/GetHostname.xml
+@@ -5,8 +5,8 @@
+     <SOAP-ENV:Body>
+         <tds:GetHostnameResponse>
+             <tds:HostnameInformation>
+-                <tt:Name>%HOSTNAME%</tt:Name>
+                 <tt:FromDHCP>%FROM_DHCP%</tt:FromDHCP>
++                <tt:Name>%HOSTNAME%</tt:Name>
+             </tds:HostnameInformation>
+         </tds:GetHostnameResponse>
+     </SOAP-ENV:Body>
+diff --git a/res/device_service_files/GetServices_with_capabilities_no_ptz_media2.xml b/res/device_service_files/GetServices_with_capabilities_no_ptz_media2.xml
+index 1d228cd..87f747d 100644
+--- a/res/device_service_files/GetServices_with_capabilities_no_ptz_media2.xml
++++ b/res/device_service_files/GetServices_with_capabilities_no_ptz_media2.xml
+@@ -63,7 +63,8 @@
+                 <tds:Capabilities>
+                     <tev:Capabilities WSSubscriptionPolicySupport="%EVENTS_BASESUBSCRIPTION%"
+                                       WSPullPointSupport="%EVENTS_PULLPOINT%"
+-                                      WSPausableSubscriptionManagerInterfaceSupport="false">
++                                      WSPausableSubscriptionManagerInterfaceSupport="false"
++                                      MaxPullPoints="32">
+                     </tev:Capabilities>
+                 </tds:Capabilities>
+                 <tds:Version>
+diff --git a/res/device_service_files/GetServices_with_capabilities_no_ptz_no_media2.xml b/res/device_service_files/GetServices_with_capabilities_no_ptz_no_media2.xml
+index 9d5ff50..5b696b3 100644
+--- a/res/device_service_files/GetServices_with_capabilities_no_ptz_no_media2.xml
++++ b/res/device_service_files/GetServices_with_capabilities_no_ptz_no_media2.xml
+@@ -62,7 +62,8 @@
+                 <tds:Capabilities>
+                     <tev:Capabilities WSSubscriptionPolicySupport="%EVENTS_BASESUBSCRIPTION%"
+                                       WSPullPointSupport="%EVENTS_PULLPOINT%"
+-                                      WSPausableSubscriptionManagerInterfaceSupport="false">
++                                      WSPausableSubscriptionManagerInterfaceSupport="false"
++                                      MaxPullPoints="32">
+                     </tev:Capabilities>
+                 </tds:Capabilities>
+                 <tds:Version>
+diff --git a/res/device_service_files/GetServices_with_capabilities_ptz_media2.xml b/res/device_service_files/GetServices_with_capabilities_ptz_media2.xml
+index bc09ef8..337856d 100644
+--- a/res/device_service_files/GetServices_with_capabilities_ptz_media2.xml
++++ b/res/device_service_files/GetServices_with_capabilities_ptz_media2.xml
+@@ -64,7 +64,8 @@
+                 <tds:Capabilities>
+                     <tev:Capabilities WSSubscriptionPolicySupport="%EVENTS_BASESUBSCRIPTION%"
+                                       WSPullPointSupport="%EVENTS_PULLPOINT%"
+-                                      WSPausableSubscriptionManagerInterfaceSupport="false">
++                                      WSPausableSubscriptionManagerInterfaceSupport="false"
++                                      MaxPullPoints="32">
+                     </tev:Capabilities>
+                 </tds:Capabilities>
+                 <tds:Version>
+diff --git a/res/device_service_files/GetServices_with_capabilities_ptz_no_media2.xml b/res/device_service_files/GetServices_with_capabilities_ptz_no_media2.xml
+index 829c796..e76dd7c 100644
+--- a/res/device_service_files/GetServices_with_capabilities_ptz_no_media2.xml
++++ b/res/device_service_files/GetServices_with_capabilities_ptz_no_media2.xml
+@@ -63,7 +63,8 @@
+                 <tds:Capabilities>
+                     <tev:Capabilities WSSubscriptionPolicySupport="%EVENTS_BASESUBSCRIPTION%"
+                                       WSPullPointSupport="%EVENTS_PULLPOINT%"
+-                                      WSPausableSubscriptionManagerInterfaceSupport="false">
++                                      WSPausableSubscriptionManagerInterfaceSupport="false"
++                                      MaxPullPoints="32">
+                     </tev:Capabilities>
+                 </tds:Capabilities>
+                 <tds:Version>
+diff --git a/res/events_service_files/GetServiceCapabilities.xml b/res/events_service_files/GetServiceCapabilities.xml
+index 1a81df3..b823fe5 100644
+--- a/res/events_service_files/GetServiceCapabilities.xml
++++ b/res/events_service_files/GetServiceCapabilities.xml
+@@ -46,7 +46,8 @@
+                                xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"
+                                WSSubscriptionPolicySupport="%EVENTS_BASESUBSCRIPTION%"
+                                WSPullPointSupport="%EVENTS_PULLPOINT%"
+-                               WSPausableSubscriptionManagerInterfaceSupport="false">
++                               WSPausableSubscriptionManagerInterfaceSupport="false"
++                               MaxPullPoints="32">
+             </tev:Capabilities>
+         </tev:GetServiceCapabilitiesResponse>
+     </SOAP-ENV:Body>
+diff --git a/res/imaging_service_files/GetServiceCapabilities.xml b/res/imaging_service_files/GetServiceCapabilities.xml
+index 29468be..b630a28 100644
+--- a/res/imaging_service_files/GetServiceCapabilities.xml
++++ b/res/imaging_service_files/GetServiceCapabilities.xml
+@@ -3,11 +3,9 @@
+                    xmlns:timg="http://www.onvif.org/ver20/imaging/wsdl">
+     <SOAP-ENV:Body>
+         <timg:GetServiceCapabilitiesResponse>
+-            <timg:Capabilities>
+-                <timg:ImageStabilization>%IMAGE_STABILIZATION%</timg:ImageStabilization>
+-                <timg:ImagingPresets>%IMAGING_PRESETS%</timg:ImagingPresets>
+-                <timg:AdaptablePreset>%ADAPTABLE_PRESET%</timg:AdaptablePreset>
+-            </timg:Capabilities>
++            <timg:Capabilities ImageStabilization="%IMAGE_STABILIZATION%"
++                               Presets="%IMAGING_PRESETS%"
++                               AdaptablePreset="%ADAPTABLE_PRESET%"/>
+         </timg:GetServiceCapabilitiesResponse>
+     </SOAP-ENV:Body>
+ </SOAP-ENV:Envelope>
+diff --git a/res/media_service_files/GetAudioOutputs.xml b/res/media_service_files/GetAudioOutputs.xml
+index dbff1e5..888783c 100644
+--- a/res/media_service_files/GetAudioOutputs.xml
++++ b/res/media_service_files/GetAudioOutputs.xml
+@@ -4,12 +4,7 @@
+                    xmlns:tt="http://www.onvif.org/ver10/schema">
+     <SOAP-ENV:Body>
+         <trt:GetAudioOutputsResponse>
+-            <trt:AudioOutputs>
+-                <tt:AudioOutput token="%AUDIO_OUTPUT_TOKEN%">
+-                    <tt:Name>%AUDIO_OUTPUT_NAME%</tt:Name>
+-                    <tt:OutputLevel>%AUDIO_OUTPUT_LEVEL%</tt:OutputLevel>
+-                </tt:AudioOutput>
+-            </trt:AudioOutputs>
++            <trt:AudioOutputs token="%AUDIO_OUTPUT_TOKEN%"/>
+         </trt:GetAudioOutputsResponse>
+     </SOAP-ENV:Body>
+ </SOAP-ENV:Envelope>
+diff --git a/src/media_service.c b/src/media_service.c
+index b18ab2a..771af47 100644
+--- a/src/media_service.c
++++ b/src/media_service.c
+@@ -582,9 +582,10 @@ int media_get_profile()
+                         const char *zoom_def_vel = ptz_supports_zoom() ? ZOOM_DEFAULT_VEL_XML : "";
+                         const char *zoom_spd = ptz_supports_zoom() ? ZOOM_SPEED_XML : "";
+                         const char *zoom_lim = ptz_supports_zoom() ? ZOOM_LIMITS_XML : "";
+-                size += cat(dest, "media_service_files/GetProfile_PTZ.xml", 12,
++                size += cat(dest, "media_service_files/GetProfile_PTZ.xml", 14,
+                         "%PANTILT_RELATIVE_DEFAULT_SPACE%",
+                         ptz_default_relative_pantilt_space(service_ctx.ptz_node.fov_pan, service_ctx.ptz_node.fov_tilt),
++                        "%USE_COUNT%", profiles_num,
+                         "%ZOOM_DEFAULT_ABS%", zoom_def_abs, "%ZOOM_DEFAULT_REL%", zoom_def_rel, "%ZOOM_DEFAULT_VEL%", zoom_def_vel,
+                         "%ZOOM_SPEED%", zoom_spd,
+                         "%ZOOM_LIMITS%", zoom_lim);
+@@ -662,9 +663,10 @@ int media_get_profile()
+                         const char *zoom_def_vel = ptz_supports_zoom() ? ZOOM_DEFAULT_VEL_XML : "";
+                         const char *zoom_spd = ptz_supports_zoom() ? ZOOM_SPEED_XML : "";
+                         const char *zoom_lim = ptz_supports_zoom() ? ZOOM_LIMITS_XML : "";
+-                size += cat(dest, "media_service_files/GetProfile_PTZ.xml", 12,
++                size += cat(dest, "media_service_files/GetProfile_PTZ.xml", 14,
+                         "%PANTILT_RELATIVE_DEFAULT_SPACE%",
+                         ptz_default_relative_pantilt_space(service_ctx.ptz_node.fov_pan, service_ctx.ptz_node.fov_tilt),
++                        "%USE_COUNT%", profiles_num,
+                         "%ZOOM_DEFAULT_ABS%", zoom_def_abs, "%ZOOM_DEFAULT_REL%", zoom_def_rel, "%ZOOM_DEFAULT_VEL%", zoom_def_vel,
+                         "%ZOOM_SPEED%", zoom_spd,
+                         "%ZOOM_LIMITS%", zoom_lim);
+-- 
+2.47.3
+
