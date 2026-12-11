@@ -103,6 +103,7 @@ handle_post() {
 	new_discovery_prefix=$(jct "$REQ_FILE" get discovery_prefix 2>/dev/null)
 	new_state_interval=$(jct "$REQ_FILE" get state_interval 2>/dev/null)
 	new_discovery_interval=$(jct "$REQ_FILE" get discovery_interval 2>/dev/null)
+	new_availability_interval=$(jct "$REQ_FILE" get availability_interval 2>/dev/null)
 	new_ota_check_interval=$(jct "$REQ_FILE" get ota_check_interval 2>/dev/null)
 
 	# MQTT nested fields
@@ -126,6 +127,7 @@ handle_post() {
 	new_en_white=$(jct "$REQ_FILE" get enable_white_light 2>/dev/null)
 	new_en_floodlight=$(jct "$REQ_FILE" get enable_floodlight 2>/dev/null)
 	new_en_lamp_socket=$(jct "$REQ_FILE" get enable_lamp_socket 2>/dev/null)
+	new_en_spotlight=$(jct "$REQ_FILE" get enable_spotlight 2>/dev/null)
 	new_en_gain=$(jct "$REQ_FILE" get enable_gain 2>/dev/null)
 	new_en_rssi=$(jct "$REQ_FILE" get enable_rssi 2>/dev/null)
 	new_en_snapshot=$(jct "$REQ_FILE" get enable_snapshot 2>/dev/null)
@@ -151,6 +153,7 @@ handle_post() {
 	en_white=$(normalize_bool "$new_en_white") || bad_bool
 	en_floodlight=$(normalize_bool "$new_en_floodlight") || bad_bool
 	en_lamp_socket=$(normalize_bool "$new_en_lamp_socket") || bad_bool
+	en_spotlight=$(normalize_bool "$new_en_spotlight") || bad_bool
 	en_gain=$(normalize_bool "$new_en_gain") || bad_bool
 	en_rssi=$(normalize_bool "$new_en_rssi") || bad_bool
 	en_snapshot=$(normalize_bool "$new_en_snapshot") || bad_bool
@@ -171,6 +174,7 @@ handle_post() {
 	mqtt_client_id=$(strip_json_string "$new_mqtt_client_id")
 	state_interval=$(strip_json_string "$new_state_interval")
 	discovery_interval=$(strip_json_string "$new_discovery_interval")
+	availability_interval=$(strip_json_string "$new_availability_interval")
 	ota_check_interval=$(strip_json_string "$new_ota_check_interval")
 
 	# Defaults
@@ -179,6 +183,13 @@ handle_post() {
 	[ -n "$mqtt_client_id" ] || mqtt_client_id="thingino-ha"
 	[ -n "$state_interval" ] || state_interval="15"
 	[ -n "$discovery_interval" ] || discovery_interval="3600"
+	[ -n "$availability_interval" ] || availability_interval="60"
+	case "$availability_interval" in
+		'' | *[!0-9]*) availability_interval="60" ;;
+	esac
+	if [ "$availability_interval" -lt 60 ]; then
+		availability_interval="60"
+	fi
 	[ -n "$ota_check_interval" ] || ota_check_interval="21600"
 
 	if [ "$enabled" = "true" ] && [ -z "$mqtt_host" ]; then
@@ -195,6 +206,7 @@ handle_post() {
 	jct "$TMP_FILE" set "${DOMAIN}.discovery_prefix" "$discovery_prefix" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.state_interval" "$state_interval" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.discovery_interval" "$discovery_interval" >/dev/null 2>&1
+	jct "$TMP_FILE" set "${DOMAIN}.availability_interval" "$availability_interval" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.ota_check_interval" "$ota_check_interval" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.mqtt.host" "$mqtt_host" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.mqtt.port" "$mqtt_port" >/dev/null 2>&1
@@ -214,6 +226,7 @@ handle_post() {
 	jct "$TMP_FILE" set "${DOMAIN}.enable_white_light" "$en_white" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_floodlight" "$en_floodlight" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_lamp_socket" "$en_lamp_socket" >/dev/null 2>&1
+	jct "$TMP_FILE" set "${DOMAIN}.enable_spotlight" "$en_spotlight" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_gain" "$en_gain" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_rssi" "$en_rssi" >/dev/null 2>&1
 	jct "$TMP_FILE" set "${DOMAIN}.enable_snapshot" "$en_snapshot" >/dev/null 2>&1

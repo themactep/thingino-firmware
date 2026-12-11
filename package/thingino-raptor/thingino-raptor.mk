@@ -234,6 +234,8 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/var/www/config-privacy.html
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/privacy-screen.js \
 		$(TARGET_DIR)/var/www/a/privacy-screen.js
+	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/S00cfg-sync \
+		$(TARGET_DIR)/etc/init.d/S00cfg-sync
 	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/S33raptor-privacy \
 		$(TARGET_DIR)/etc/init.d/S33raptor-privacy
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/streamer-image.html \
@@ -262,6 +264,8 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/var/www/a/streamer-choices.js
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer-preset.js \
 		$(TARGET_DIR)/var/www/a/streamer-preset.js
+	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer-memory.js \
+		$(TARGET_DIR)/var/www/a/streamer-memory.js
 	$(call THINGINO_RAPTOR_INSTALL_STREAM_CHOICES)
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer-osd.js \
 		$(TARGET_DIR)/var/www/a/streamer-osd.js

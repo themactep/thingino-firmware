@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /etc/init.d/S36detectd "$1"

@@ -9,7 +9,7 @@ from .suites.onvif import test_onvif
 from .suites.usb import test_usb_direct, test_usb_direct_client
 from .suites.webcam import test_usb_webcam
 from .suites.webui import test_host_http, test_host_webui_access, test_webui
-from .suites.wifi import portal_url, test_host_portal_access, test_provision_reboot_sta, test_slip_setup, test_wifi_bridge_setup, test_wifi_modules, test_wifi_portal
+from .suites.wifi import portal_url, test_host_portal_access, test_provision_reboot_sta, test_slip_setup, test_wifi_bridge_setup, test_wifi_late_attach, test_wifi_modules, test_wifi_portal
 
 
 #
@@ -96,6 +96,7 @@ SUITES = [
     Suite("wifi", test_wifi_modules, WIFI_ONLY, header="WiFi",
           optional=False),
     Suite("wifi", test_wifi_portal, WIFI_ONLY, optional=False),
+    Suite("wifi", test_wifi_late_attach, WIFI_ONLY, optional=False),
 
     Suite("ethernet", test_ethernet, WIRED, header="Ethernet",
           optional=False),

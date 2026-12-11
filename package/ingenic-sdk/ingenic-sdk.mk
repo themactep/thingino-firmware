@@ -1,7 +1,7 @@
 INGENIC_SDK_SITE_METHOD = git
 INGENIC_SDK_SITE = https://github.com/thingino/ingenic-sdk
 INGENIC_SDK_SITE_BRANCH = main
-INGENIC_SDK_VERSION = d8fa0ef154df81cca7a81bad02ed40ff158aa335
+INGENIC_SDK_VERSION = 5e5c88fa4a3af8683319e19623cf3d3f2de62310
 
 INGENIC_SDK_LICENSE = GPL-2.0+
 INGENIC_SDK_LICENSE_FILES = LICENSE
@@ -62,12 +62,21 @@ else
 INGENIC_SDK_KERNEL_VERSION = $(KERNEL_VERSION)
 endif
 
+# With BR2_SENSOR_1_V4L2 the SDK builds the V4L2 shim, sensor_v4l2_<soc>, in
+# place of the sensor's vendor module. SENSOR_1_MODEL stays the real sensor:
+# the IQ file name and the kernel driver follow it.
+ifeq ($(BR2_SENSOR_1_V4L2),y)
+SENSOR_1_MODULE = v4l2
+else
+SENSOR_1_MODULE = $(SENSOR_1_MODEL)
+endif
+
 INGENIC_SDK_MODULE_MAKE_OPTS = \
 	SOC_FAMILY=$(SOC_FAMILY) \
 	KERNEL_VERSION=$(INGENIC_SDK_KERNEL_VERSION) \
 	INSTALL_MOD_PATH=$(TARGET_DIR) \
 	INSTALL_MOD_DIR=ingenic \
-	SENSOR_1_MODEL=$(SENSOR_1_MODEL) \
+	SENSOR_1_MODEL=$(SENSOR_1_MODULE) \
 	$(INGENIC_SDK_COMPONENTS) \
 	$(MULTI_SENSOR_ENABLED) \
 	$(MULTI_SENSOR_1_ENABLED) \
@@ -308,7 +317,9 @@ define GENERATE_MODULE_LOADER
 		echo "jz-aes" >> $(TARGET_DIR)/etc/modules.d/05-jz-aes; \
 	fi
 
-	if [ -n "$(SENSOR_1_MODEL)" ] && [ "$(SENSOR_1_MODEL)" != "none" ]; then \
+	if [ "$(BR2_SENSOR_1_V4L2)" = "y" ]; then \
+		printf '%s\nsensor_v4l2_%s%s\n' "$(SENSOR_1_MODEL)" "$(SOC_FAMILY)" "$(if $(filter shvflip=%,$(SENSOR_1_PARAMS)), $(filter shvflip=%,$(SENSOR_1_PARAMS)))" > $(TARGET_DIR)/etc/modules.d/30-sensor; \
+	elif [ -n "$(SENSOR_1_MODEL)" ] && [ "$(SENSOR_1_MODEL)" != "none" ]; then \
 		if [ -n "$(SENSOR_2_MODEL)" ] && [ "$(SENSOR_2_MODEL)" != "none" ]; then \
 			echo "sensor_$(SENSOR_1_MODEL)_$(SOC_FAMILY) $(SENSOR_1_PARAMS)" > $(TARGET_DIR)/etc/modules.d/30-sensor_1; \
 		else \

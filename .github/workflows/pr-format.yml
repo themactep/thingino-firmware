@@ -6,7 +6,7 @@ name: pr-format
 #
 #   * do-not-edit manifest      scripts/check-do-not-edit.sh
 #   * /bin/sh formatting        shfmt -d -i 0 -ci  (files with #!/bin/sh)
-#   * shell lint                shellcheck -x      (files with #!/bin/sh|bash)
+#   * shell lint                shellcheck -x      (files whose shebang runs sh/bash)
 #   * webui JS formatting       prettier --check   (package/thingino-webui/files/www/a/*.js)
 #   * defconfig sort            scripts/sort_defconfig.py --check
 #   * webui plugin manifests    scripts/check-plugins.sh
@@ -142,7 +142,12 @@ jobs:
           failed=0
           while IFS= read -r file; do
             [ -f "$file" ] || continue
-            if head -1 "$file" | grep -qE '^#!.*/(ba)?sh'; then
+            # The interpreter is the last word of the shebang, so this also
+            # matches '#!/tmp/busybox sh' and '#!/usr/bin/env bash', which a
+            # fixed '.*/sh' pattern misses.
+            if head -1 "$file" | sed -e 's/^#![[:space:]]*//' \
+                -e 's/[[:space:]][-][^[:space:]]*$//' \
+                -e 's/.*[[:space:]]//' -e 's|.*/||' | grep -qE '^(ba)?sh$'; then
               if ! shellcheck -x "$file"; then
                 failed=1
               fi

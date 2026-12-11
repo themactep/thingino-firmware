@@ -154,6 +154,39 @@ set_power() {
 	EOF
 }
 
+# Hold the slot off for a second before the host driver loads, so a card
+# U-Boot left powered starts from a power-on reset; not if a host is up.
+power_off_slot() {
+	local sequence host pin state
+
+	for host in /sys/class/mmc_host/mmc*; do
+		[ -e "$host" ] && return
+	done
+
+	sequence="$(get_mmc_power_sequence)" || return
+
+	while IFS=' ' read -r pin state; do
+		case "$state" in
+			0) state=1 ;;
+			1) state=0 ;;
+			*) continue ;;
+		esac
+		echo "Set GPIO $pin to $state"
+		gpio set "$pin" "$state"
+	done <<-EOF
+		$sequence
+	EOF
+	sleep 1
+
+	# Hand the pins back: a host whose mmc-pwrseq claims the same pin fails
+	# its probe while the pin is still exported.
+	while IFS=" " read -r pin state; do
+		[ -n "$pin" ] && gpio unexport "$pin"
+	done <<-EOF
+		$sequence
+	EOF
+}
+
 load_module() {
 	if [ -z "$MMC_MODULE" ]; then
 		modprobe mmc_block 2>/dev/null || true
@@ -172,6 +205,8 @@ load_module() {
 			fi
 		fi
 	fi
+
+	power_off_slot
 
 	echo "Load $MMC_MODULE $MMC_PARAM"
 

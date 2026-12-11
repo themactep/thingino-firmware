@@ -12,6 +12,7 @@
       { "pin": 59, "active_low": true }
     ],
     "speaker": 63,
-    "white": 48
+    "white": 48,
+    "white_light_en": 47
   }
 }

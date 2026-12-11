@@ -1,0 +1,160 @@
+#!/bin/sh
+
+ROM=${CFG_SYNC_ROM:-/rom}
+ROOT=${CFG_SYNC_ROOT:-}
+LOG=${CFG_SYNC_LOG:-/tmp/cfg-sync.log}
+
+INI_FILES="/etc/raptor.conf"
+
+say() {
+	echo "cfg-sync: $*"
+	[ "$MODE" = check ] || echo "$*" >>"$LOG"
+}
+
+same() {
+	[ "$(md5sum <"$1")" = "$(md5sum <"$2")" ]
+}
+
+# cp -p keeps the mode and ownership; the mv keeps the old file on a power cut
+replace() {
+	cp -p "$2" "$2.cfg-sync" && cat "$1" >"$2.cfg-sync" && mv "$2.cfg-sync" "$2" && return 0
+	rm -f "$2.cfg-sync"
+	return 1
+}
+
+sync_ini() {
+	rom="$ROM$1"
+	cur="$ROOT$1"
+	[ -s "$rom" ] || return 0
+	[ -s "$cur" ] || return 0
+	same "$rom" "$cur" && return 0
+
+	awk -v added="$TMPD/added" '
+		function trim(s) {
+			sub(/^[ \t]+/, "", s)
+			sub(/[ \t\r]+$/, "", s)
+			return s
+		}
+		function section(line) {
+			if (line !~ /^[ \t]*\[[^]]+\]/) return ""
+			line = trim(line)
+			return substr(line, 1, index(line, "]"))
+		}
+		function key(line, p) {
+			if (line ~ /^[ \t]*[#;]/) return ""
+			p = index(line, "=")
+			return p ? trim(substr(line, 1, p - 1)) : ""
+		}
+
+		# the image: each section, its lines, and its keys in order
+		FILENAME == ARGV[1] {
+			s = section($0)
+			if (s != "") {
+				sec = s
+				if (!(sec in lines)) order[++sections] = sec
+			}
+			text[sec, ++lines[sec]] = $0
+			k = key($0)
+			if (s == "" && k != "") {
+				keys[sec, ++nkeys[sec]] = k
+				keyline[sec, nkeys[sec]] = $0
+				last[sec] = lines[sec]
+			}
+			next
+		}
+
+		# the saved file: which keys each section has, and where its last one is
+		FNR == 1 { sec = "" }
+		{
+			saved[++n] = $0
+			s = section($0)
+			if (s != "") {
+				sec = s
+				seen[sec] = 1
+				at[sec] = n
+			} else if ((k = key($0)) != "") {
+				have[sec, k] = 1
+				at[sec] = n
+			}
+		}
+
+		function note(sec, k) {
+			k = (sec == "" ? "" : sec " ") k
+			print k >added
+		}
+		function fill(sec, i) {
+			for (i = 1; i <= nkeys[sec]; i++) {
+				if ((sec, keys[sec, i]) in have) continue
+				print keyline[sec, i]
+				note(sec, keys[sec, i])
+			}
+		}
+
+		END {
+			seen[""] = 1
+			for (sec in seen) {
+				p = at[sec] + 0
+				where[p] = sec
+			}
+			for (i = 0; i <= n; i++) {
+				if (i) print saved[i]
+				if (i in where) fill(where[i])
+			}
+			blank = (n && saved[n] == "")
+			for (o = 1; o <= sections; o++) {
+				sec = order[o]
+				if (sec in seen || !nkeys[sec]) continue
+				if (!blank) print ""
+				for (i = 1; i <= last[sec]; i++) print text[sec, i]
+				for (i = 1; i <= nkeys[sec]; i++) note(sec, keys[sec, i])
+				blank = 0
+			}
+		}
+	' "$rom" "$cur" >"$TMPD/new" 2>/dev/null
+	# shellcheck disable=SC2181
+	if [ $? -ne 0 ]; then
+		say "$1: not merged"
+		return 1
+	fi
+	[ -s "$TMPD/added" ] || return 0
+	added=$(tr '\n' ',' <"$TMPD/added" | sed 's/,$//; s/,/, /g')
+	rm -f "$TMPD/added"
+
+	if [ "$MODE" = check ]; then
+		say "$1: would add $added"
+	elif replace "$TMPD/new" "$cur"; then
+		say "$1: added $added"
+	else
+		say "$1: not written"
+		return 1
+	fi
+}
+
+run() {
+	MODE=$1
+	TMPD=$(mktemp -d /tmp/cfg-sync.XXXXXX) || exit 0
+	ret=0
+	for f in $INI_FILES; do
+		sync_ini "$f" || ret=1
+	done
+	rm -rf "$TMPD"
+	return $ret
+}
+
+case "$1" in
+	start | restart)
+		run start
+		;;
+	check)
+		run check
+		;;
+	stop)
+		true
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart|check}"
+		exit 1
+		;;
+esac
+
+exit 0

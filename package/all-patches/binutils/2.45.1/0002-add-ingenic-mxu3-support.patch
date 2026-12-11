@@ -1,0 +1,1555 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Alfonso Gamboa <gtxent@gmail.com>
+Subject: [PATCH] mips: add Ingenic MXU3 512-bit SIMD support
+
+MXU3/MXU3.1 opcodes and operands, gas -mmxu3/-mmxu3.1/-mmxu3-ext-abi and
+.module mxu3extabi, disassembler -M mxu3/-M mxu3.1, ELF e_flags
+EF_MIPS_ARCH_MXU3 and EF_MIPS_ARCH_ASE_MXU3_EXT_ABI, ld flag merging and
+readelf printing. Applies on top of 0001-add-ingenic-mxu2-support.patch.
+
+---
+diff --git a/bfd/elfxx-mips.c b/bfd/elfxx-mips.c
+index 3c38f51..ba040bc 100644
+--- a/bfd/elfxx-mips.c
++++ b/bfd/elfxx-mips.c
+@@ -15722,12 +15722,34 @@ mips_elf_merge_obj_e_flags (bfd *ibfd, struct bfd_link_info *info)
+ 	  ok = false;
+ 	}
+ 
++      /* Linking MXU3 modules with and without the extended SIMD ABI is
++	 an error.  */
++      if ((old_flags & EF_MIPS_ARCH_MXU3) == (new_flags & EF_MIPS_ARCH_MXU3)
++	  && (old_flags & EF_MIPS_ARCH_ASE_MXU3_EXT_ABI)
++	     != (new_flags & EF_MIPS_ARCH_ASE_MXU3_EXT_ABI))
++	{
++	  _bfd_error_handler
++	    /* xgettext:c-format */
++	    (_("%pB: linking %s module with previous %s modules"),
++	     ibfd,
++	     (new_flags & EF_MIPS_ARCH_ASE_MXU3_EXT_ABI
++	      ? "-mmxu3-ext-abi" : "-mno-mxu3-ext-abi"),
++	     (old_flags & EF_MIPS_ARCH_ASE_MXU3_EXT_ABI
++	      ? "-mmxu3-ext-abi" : "-mno-mxu3-ext-abi"));
++	  ok = false;
++	}
++
+       elf_elfheader (obfd)->e_flags |= new_flags & EF_MIPS_ARCH_ASE;
+ 
+       new_flags &= ~ EF_MIPS_ARCH_ASE;
+       old_flags &= ~ EF_MIPS_ARCH_ASE;
+     }
+ 
++  if ((old_flags | new_flags) & EF_MIPS_ARCH_MXU3)
++    elf_elfheader (obfd)->e_flags |= EF_MIPS_ARCH_MXU3;
++  new_flags &= ~EF_MIPS_ARCH_MXU3;
++  old_flags &= ~EF_MIPS_ARCH_MXU3;
++
+   /* Compare NaN encodings.  */
+   if ((new_flags & EF_MIPS_NAN2008) != (old_flags & EF_MIPS_NAN2008))
+     {
+@@ -16502,6 +16524,13 @@ _bfd_mips_elf_print_private_bfd_data (bfd *abfd, void *ptr)
+   if (elf_elfheader (abfd)->e_flags & EF_MIPS_ARCH_ASE_MICROMIPS)
+     fprintf (file, " [micromips]");
+ 
++  if (elf_elfheader (abfd)->e_flags & EF_MIPS_ARCH_MXU3)
++    {
++      fprintf (file, " [mxu3]");
++      if (elf_elfheader (abfd)->e_flags & EF_MIPS_ARCH_ASE_MXU3_EXT_ABI)
++	fprintf (file, " [mxu3-ext-abi]");
++    }
++
+   if (elf_elfheader (abfd)->e_flags & EF_MIPS_NAN2008)
+     fprintf (file, " [nan2008]");
+ 
+diff --git a/binutils/readelf.c b/binutils/readelf.c
+index 8f188e8..39d3fd4 100644
+--- a/binutils/readelf.c
++++ b/binutils/readelf.c
+@@ -4096,6 +4096,12 @@ decode_MIPS_machine_flags (char *out, unsigned int e_flags)
+   if (e_flags & EF_MIPS_FP64)
+     out = stpcpy (out, ", fp64");
+ 
++  if (e_flags & EF_MIPS_ARCH_MXU3)
++    out = stpcpy (out, ", mxu3.x");
++
++  if (e_flags & EF_MIPS_ARCH_ASE_MXU3_EXT_ABI)
++    out = stpcpy (out, ", mxu3-ext-abi");
++
+   switch ((e_flags & EF_MIPS_MACH))
+     {
+     case EF_MIPS_MACH_3900:
+diff --git a/gas/config/tc-mips.c b/gas/config/tc-mips.c
+index 138d79f..0f5c9f8 100644
+--- a/gas/config/tc-mips.c
++++ b/gas/config/tc-mips.c
+@@ -271,6 +271,9 @@ struct mips_set_options
+      allowed.  */
+   int oddspreg;
+ 
++  /* True if the Ingenic MXU3 extended SIMD ABI is used.  */
++  bool mxu3_ext_abi;
++
+   /* The set of ASEs that should be enabled for the user specified
+      architecture.  This cannot be inferred from 'arch' for all cores
+      as processors only have a unique 'arch' if they add architecture
+@@ -298,7 +301,7 @@ static struct mips_set_options file_mips_opts =
+   /* nomove */ 0, /* nobopt */ 0, /* noautoextend */ 0, /* insn32 */ false,
+   /* gp */ -1, /* fp */ -1, /* arch */ CPU_UNKNOWN, /* sym32 */ false,
+   /* soft_float */ false, /* single_float */ false, /* oddspreg */ -1,
+-  /* init_ase */ 0
++  /* mxu3_ext_abi */ false, /* init_ase */ 0
+ };
+ 
+ /* This is similar to file_mips_opts, but for the current set of options.  */
+@@ -310,7 +313,7 @@ static struct mips_set_options mips_opts =
+   /* nomove */ 0, /* nobopt */ 0, /* noautoextend */ 0, /* insn32 */ false,
+   /* gp */ -1, /* fp */ -1, /* arch */ CPU_UNKNOWN, /* sym32 */ false,
+   /* soft_float */ false, /* single_float */ false, /* oddspreg */ -1,
+-  /* init_ase */ 0
++  /* mxu3_ext_abi */ false, /* init_ase */ 0
+ };
+ 
+ /* Which bits of file_ase were explicitly set or cleared by ASE options.  */
+@@ -1571,6 +1574,8 @@ enum options
+     OPTION_NAN,
+     OPTION_ODD_SPREG,
+     OPTION_NO_ODD_SPREG,
++    OPTION_MXU3_EXT_ABI,
++    OPTION_NO_MXU3_EXT_ABI,
+     OPTION_GINV,
+     OPTION_NO_GINV,
+     OPTION_LOONGSON_MMI,
+@@ -1583,6 +1588,10 @@ enum options
+     OPTION_NO_LOONGSON_EXT2,
+     OPTION_MXU128,
+     OPTION_NO_MXU128,
++    OPTION_MXU512,
++    OPTION_NO_MXU512,
++    OPTION_MXU512_1,
++    OPTION_NO_MXU512_1,
+     OPTION_END_OF_ENUM
+   };
+ 
+@@ -1653,6 +1662,10 @@ const struct option md_longopts[] =
+   {"mno-loongson-ext2", no_argument, NULL, OPTION_NO_LOONGSON_EXT2},
+   {"mmxu2", no_argument, NULL, OPTION_MXU128},
+   {"mno-mxu2", no_argument, NULL, OPTION_NO_MXU128},
++  {"mmxu3", no_argument, NULL, OPTION_MXU512},
++  {"mno-mxu3", no_argument, NULL, OPTION_NO_MXU512},
++  {"mmxu3.1", no_argument, NULL, OPTION_MXU512_1},
++  {"mno-mxu3.1", no_argument, NULL, OPTION_NO_MXU512_1},
+ 
+   /* Old-style architecture options.  Don't add more of these.  */
+   {"m4650", no_argument, NULL, OPTION_M4650},
+@@ -1717,6 +1730,8 @@ const struct option md_longopts[] =
+   {"mdouble-float", no_argument, NULL, OPTION_DOUBLE_FLOAT},
+   {"modd-spreg", no_argument, NULL, OPTION_ODD_SPREG},
+   {"mno-odd-spreg", no_argument, NULL, OPTION_NO_ODD_SPREG},
++  {"mmxu3-ext-abi", no_argument, NULL, OPTION_MXU3_EXT_ABI},
++  {"mno-mxu3-ext-abi", no_argument, NULL, OPTION_NO_MXU3_EXT_ABI},
+ 
+   /* Strictly speaking this next option is ELF specific,
+      but we allow it for other ports as well in order to
+@@ -1879,6 +1894,16 @@ static const struct mips_ase mips_ases[] = {
+     OPTION_MXU128, OPTION_NO_MXU128,
+     0, 0, -1, -1,
+     -1 },
++
++  { "mxu3", ASE_MXU512, 0,
++    OPTION_MXU512, OPTION_NO_MXU512,
++    0, 0, -1, -1,
++    -1 },
++
++  { "mxu3.1", ASE_MXU512_1, 0,
++    OPTION_MXU512_1, OPTION_NO_MXU512_1,
++    0, 0, -1, -1,
++    -1 },
+ };
+ 
+ /* The set of ASEs that require -mfp64.  */
+@@ -2713,7 +2738,11 @@ struct regname {
+ #define RTYPE_R5900_ACC	0x0400000
+ #define RTYPE_MSA	0x0800000
+ #define RTYPE_MXU128	0x1000000
++#define RTYPE_MXU512	0x2000000
++#define RTYPE_MXU512_VSR 0x4000000
+ #define RWARN		0x8000000
++#define RTYPE_MXU512_VWR 0x10000000
++#define RTYPE_MXU512_MCS 0x20000000
+ 
+ #define GENERIC_REGISTER_NUMBERS \
+     {"$0",	RTYPE_NUM | 0},  \
+@@ -3588,6 +3617,16 @@ validate_mips_insn (const struct mips_opcode *opcode,
+ 	    && operand->type == OP_INT && operand->lsb == 0
+ 	    && mips_opcode_32bit_p (opcode))
+ 	  used_bits |= mips16_immed_extend (-1, operand->size);
++	else if (operand && operand->type == OP_INT_MULTI)
++	  {
++	    const struct mips_int_multi_operand *mop
++	      = (const struct mips_int_multi_operand *) operand;
++	    unsigned int i;
++
++	    for (i = 0; i < mop->nseg; i++)
++	      used_bits = mips_insert_operand (&mop->seg[i].field,
++					       used_bits, -1);
++	  }
+ 	else if (operand && operand->type != OP_VU0_MATCH_SUFFIX)
+ 	  {
+ 	    used_bits = mips_insert_operand (operand, used_bits, -1);
+@@ -3844,10 +3883,39 @@ md_begin (void)
+       symbol_table_insert (symbol_new (regname, reg_section,
+ 				       &zero_address_frag, RTYPE_MSA | i));
+ 
+-      /* MXU2 register.  */
++      /* MXU2 register, also accepted as MXU3 vector register.  */
+       sprintf (regname, "$vr%d", i);
+       symbol_table_insert (symbol_new (regname, reg_section,
+-				       &zero_address_frag, RTYPE_MXU128 | i));
++				       &zero_address_frag,
++				       RTYPE_MXU128 | RTYPE_MXU512 | i));
++
++      /* MXU3 wide registers: only $vw0-$vw15 exist.  */
++      if (i < 16)
++	{
++	  sprintf (regname, "$vw%d", i);
++	  symbol_table_insert (symbol_new (regname, reg_section,
++					   &zero_address_frag,
++					   RTYPE_MXU512_VWR | i));
++	}
++
++      /* MXU3 vector scalar accumulators $vs0-$vs3.  */
++      if (i < 4)
++	{
++	  sprintf (regname, "$vs%d", i);
++	  symbol_table_insert (symbol_new (regname, reg_section,
++					   &zero_address_frag,
++					   RTYPE_MXU512_VSR | i));
++	}
++
++      /* MXU3 multiplier control/status registers: the vendor defines only
++	 $mcs0 and $mcs31.  */
++      if (i == 0 || i == 31)
++	{
++	  sprintf (regname, "$mcs%d", i);
++	  symbol_table_insert (symbol_new (regname, reg_section,
++					   &zero_address_frag,
++					   RTYPE_MXU512_MCS | i));
++	}
+     }
+ 
+   obstack_init (&mips_operand_tokens);
+@@ -4089,6 +4157,10 @@ mips_check_options (struct mips_set_options *opts, bool abi_checks)
+   if (ABI_NEEDS_64BIT_REGS (mips_abi) && !opts->oddspreg)
+     as_bad (_("`nooddspreg` cannot be used with a 64-bit ABI"));
+ 
++  if (opts->mxu3_ext_abi
++      && !(opts->ase & (ASE_MXU512 | ASE_MXU512_1)))
++    as_fatal (_("`-mmxu3-ext-abi' used without `-mmxu3' or `-mmxu3.1'"));
++
+   if (opts->micromips == 1 && opts->mips16 == 1)
+     as_bad (_("`%s' cannot be used with `%s'"), "mips16", "micromips");
+   else if (ISA_IS_R6 (opts->isa)
+@@ -4660,6 +4732,7 @@ operand_reg_mask (const struct mips_cl_insn *insn,
+   switch (operand->type)
+     {
+     case OP_INT:
++    case OP_INT_MULTI:
+     case OP_MAPPED_INT:
+     case OP_MSB:
+     case OP_PCREL:
+@@ -4672,6 +4745,7 @@ operand_reg_mask (const struct mips_cl_insn *insn,
+     case OP_VU0_SUFFIX:
+     case OP_VU0_MATCH_SUFFIX:
+     case OP_IMM_INDEX:
++    case OP_IMM0_INDEX:
+       abort ();
+ 
+     case OP_REG28:
+@@ -5118,6 +5192,18 @@ convert_reg_type (const struct mips_opcode *opcode,
+ 
+     case OP_REG_MXU128_CR:
+       return RTYPE_NUM;
++
++    case OP_REG_MXU512:
++      return RTYPE_MXU512;
++
++    case OP_REG_MXU512_VSR:
++      return RTYPE_MXU512_VSR;
++
++    case OP_REG_MXU512_VWR:
++      return RTYPE_MXU512_VWR;
++
++    case OP_REG_MXU512_MCS:
++      return RTYPE_MXU512_MCS;
+     }
+   abort ();
+ }
+@@ -5337,6 +5423,38 @@ match_int_operand (struct mips_arg_info *arg,
+   return true;
+ }
+ 
++/* OP_INT_MULTI matcher.  */
++
++static bool
++match_int_multi_operand (struct mips_arg_info *arg,
++			 const struct mips_operand *operand_base)
++{
++  const struct mips_int_multi_operand *operand
++    = (const struct mips_int_multi_operand *) operand_base;
++  unsigned int uval, i;
++  int min_val, max_val;
++  offsetT sval;
++
++  min_val = mips_int_operand_min (&operand->root);
++  max_val = mips_int_operand_max (&operand->root);
++
++  if (!match_const_int (arg, &sval))
++    return false;
++
++  arg->last_op_int = sval;
++  if (sval < min_val || sval > max_val)
++    {
++      match_out_of_range (arg);
++      return false;
++    }
++
++  uval = (unsigned int) sval;
++  for (i = 0; i < operand->nseg; i++)
++    insn_insert_operand (arg->insn, &operand->seg[i].field,
++			 uval >> operand->seg[i].shift);
++  return true;
++}
++
+ /* OP_MAPPED_INT matcher.  */
+ 
+ static bool
+@@ -5985,6 +6103,25 @@ match_imm_index_operand (struct mips_arg_info *arg,
+   return true;
+ }
+ 
++/* OP_IMM0_INDEX matcher.  Index field is hardwired to 0.  */
++
++static bool
++match_imm0_index_operand (struct mips_arg_info *arg,
++			  const struct mips_operand *operand)
++{
++  if (arg->token->type != OT_INTEGER_INDEX)
++    return false;
++
++  if (arg->token->u.index != 0)
++    {
++      match_out_of_range (arg);
++      return false;
++    }
++  insn_insert_operand (arg->insn, operand, 0);
++  ++arg->token;
++  return true;
++}
++
+ /* OP_REG_INDEX matcher.  */
+ 
+ static bool
+@@ -6275,6 +6412,9 @@ match_operand (struct mips_arg_info *arg,
+     case OP_INT:
+       return match_int_operand (arg, operand);
+ 
++    case OP_INT_MULTI:
++      return match_int_multi_operand (arg, operand);
++
+     case OP_MAPPED_INT:
+       return match_mapped_int_operand (arg, operand);
+ 
+@@ -6333,6 +6473,9 @@ match_operand (struct mips_arg_info *arg,
+     case OP_IMM_INDEX:
+       return match_imm_index_operand (arg, operand);
+ 
++    case OP_IMM0_INDEX:
++      return match_imm0_index_operand (arg, operand);
++
+     case OP_REG_INDEX:
+       return match_reg_index_operand (arg, operand);
+ 
+@@ -7587,8 +7730,8 @@ append_insn (struct mips_cl_insn *ip, expressionS *address_expr,
+ 		      (unsigned long) address_expr->X_add_number);
+ 	    if (!mips_relax_branch)
+ 	      {
+-		/* MXU2 branch: 10-bit offset at bit position 6.  */
+-		if ((ip->insn_mo->ase & ASE_MXU128)
++		/* MXU2/MXU3 branch: 10-bit offset at bit position 6.  */
++		if ((ip->insn_mo->ase & (ASE_MXU128 | ASE_MXU512 | ASE_MXU512_1))
+ 		    && (ip->insn_mo->pinfo & INSN_COND_BRANCH_DELAY))
+ 		  {
+ 		    if ((address_expr->X_add_number + (1 << 11))
+@@ -7764,9 +7907,10 @@ append_insn (struct mips_cl_insn *ip, expressionS *address_expr,
+ 	     && (mips_opts.at || mips_pic == NO_PIC)
+ 	     /* Don't relax BPOSGE32/64 or BC1ANY2T/F and BC1ANY4T/F
+ 	        as they have no complementing branches.
+-	        Don't relax MXU2 branches (non-standard encoding).  */
++	        Don't relax MXU2/MXU3 branches (non-standard encoding).  */
+ 	     && !(ip->insn_mo->ase & (ASE_MIPS3D | ASE_DSP64 | ASE_DSP
+-				      | ASE_MXU128)));
++				      | ASE_MXU128
++				      | ASE_MXU512 | ASE_MXU512_1)));
+ 
+   if (!HAVE_CODE_COMPRESSION
+       && address_expr
+@@ -15202,6 +15346,14 @@ md_parse_option (int c, const char *arg)
+       file_mips_opts.oddspreg = 0;
+       break;
+ 
++    case OPTION_MXU3_EXT_ABI:
++      file_mips_opts.mxu3_ext_abi = true;
++      break;
++
++    case OPTION_NO_MXU3_EXT_ABI:
++      file_mips_opts.mxu3_ext_abi = false;
++      break;
++
+     case OPTION_SINGLE_FLOAT:
+       file_mips_opts.single_float = 1;
+       break;
+@@ -16227,6 +16379,21 @@ md_apply_fix (fixS *fixP, valueT *valP, segT seg ATTRIBUTE_UNUSED)
+ 			  _("MXU2 branch address range overflow (%lx)"),
+ 			  (long) *valP);
+ 	}
++      /* MXU3 branch: 10-bit offset at bit position 6, shift 2.
++	 Detect by opcode 0x12 with bits 25:21 = 0x13 and func 0x10-0x17.
++	 Combined fixed bits mask: 0xffe00038 == 0x4a600010.  */
++      else if ((insn & 0xffe00038) == 0x4a600010)
++	{
++	  if (*valP + 0x800 <= 0xfff)
++	    {
++	      insn |= ((*valP >> 2) & 0x3ff) << 6;
++	      write_insn (buf, insn);
++	    }
++	  else
++	    as_bad_where (fixP->fx_file, fixP->fx_line,
++			  _("MXU3 branch address range overflow (%lx)"),
++			  (long) *valP);
++	}
+       else if (*valP + 0x20000 <= 0x3ffff)
+ 	{
+ 	  insn |= (*valP >> 2) & 0xffff;
+@@ -16758,6 +16925,8 @@ parse_code_option (char * name)
+     mips_opts.oddspreg = 0;
+   else if (strcmp (name, "oddspreg") == 0)
+     mips_opts.oddspreg = 1;
++  else if (strcmp (name, "mxu3extabi") == 0)
++    mips_opts.mxu3_ext_abi = true;
+   else if (strcmp (name, "mips16") == 0
+ 	   || strcmp (name, "MIPS-16") == 0)
+     mips_opts.mips16 = 1;
+@@ -19649,6 +19818,11 @@ mips_elf_final_processing (void)
+   if (mips_nan2008 == 1)
+     elf_elfheader (stdoutput)->e_flags |= EF_MIPS_NAN2008;
+ 
++  if (file_mips_opts.ase & ASE_MXU512)
++    elf_elfheader (stdoutput)->e_flags |= EF_MIPS_ARCH_MXU3;
++  if (file_mips_opts.mxu3_ext_abi)
++    elf_elfheader (stdoutput)->e_flags |= EF_MIPS_ARCH_ASE_MXU3_EXT_ABI;
++
+   /* 32 bit code with 64 bit FP registers.  */
+   fpabi = bfd_elf_get_obj_attr_int (stdoutput, OBJ_ATTR_GNU,
+ 				    Tag_GNU_MIPS_ABI_FP);
+@@ -20527,6 +20701,13 @@ MIPS options:\n\
+ -mmxu2			generate Ingenic MXU2 128-bit SIMD instructions\n\
+ -mno-mxu2		do not generate Ingenic MXU2 instructions\n"));
+   fprintf (stream, _("\
++-mmxu3			generate Ingenic MXU3 512-bit SIMD instructions\n\
++-mno-mxu3		do not generate Ingenic MXU3 instructions\n\
++-mmxu3.1		also generate Ingenic MXU3.1 instructions\n\
++-mno-mxu3.1		do not generate Ingenic MXU3.1 instructions\n\
++-mmxu3-ext-abi		use the Ingenic MXU3 extended SIMD ABI\n\
++-mno-mxu3-ext-abi	use the default MXU3 ABI\n"));
++  fprintf (stream, _("\
+ -minsn32		only generate 32-bit microMIPS instructions\n\
+ -mno-insn32		generate all microMIPS instructions\n"));
+ #if DEFAULT_MIPS_FIX_LOONGSON3_LLSC
+diff --git a/include/elf/mips.h b/include/elf/mips.h
+index 4fc190f..4060ac1 100644
+--- a/include/elf/mips.h
++++ b/include/elf/mips.h
+@@ -219,6 +219,12 @@ END_RELOC_NUMBERS (R_MIPS_maxext)
+ /* Use MICROMIPS ISA extensions.  */
+ #define EF_MIPS_ARCH_ASE_MICROMIPS	0x02000000
+ 
++/* Use MXU3 ISA extensions ABI.  */
++#define EF_MIPS_ARCH_ASE_MXU3_EXT_ABI	0x01000000
++
++/* Use MXU3 ISA extensions.  */
++#define EF_MIPS_ARCH_MXU3	0x00000800
++
+ /* Four bit MIPS architecture field.  */
+ #define EF_MIPS_ARCH		0xf0000000
+ 
+diff --git a/include/opcode/mips.h b/include/opcode/mips.h
+index 1681dd6..0ae8276 100644
+--- a/include/opcode/mips.h
++++ b/include/opcode/mips.h
+@@ -87,6 +87,10 @@ enum mips_operand_type {
+   /* Described by mips_int_operand.  */
+   OP_INT,
+ 
++  /* Described by mips_int_multi_operand: an integer whose bits are
++     spread over two to four separate instruction fields.  */
++  OP_INT_MULTI,
++
+   /* Described by mips_mapped_int_operand.  */
+   OP_MAPPED_INT,
+ 
+@@ -171,6 +175,10 @@ enum mips_operand_type {
+   /* An index selected by an integer, e.g. [1].  */
+   OP_IMM_INDEX,
+ 
++  /* An index that must always be literal 0, e.g. [0].  Used by some
++     Ingenic MXU3 store instructions where the index field is hardwired.  */
++  OP_IMM0_INDEX,
++
+   /* An index selected by a register, e.g. [$2].  */
+   OP_REG_INDEX,
+ 
+@@ -239,7 +247,19 @@ enum mips_reg_operand_type {
+   OP_REG_MXU128,
+ 
+   /* Ingenic MXU2 control registers.  */
+-  OP_REG_MXU128_CR
++  OP_REG_MXU128_CR,
++
++  /* Ingenic MXU3 vector pair registers $vr0-$vr31 (512-bit).  */
++  OP_REG_MXU512,
++
++  /* Ingenic MXU3 vector scalar registers $vsr0-$vsr3.  */
++  OP_REG_MXU512_VSR,
++
++  /* Ingenic MXU3 vector wide registers $vwr0-$vwr31.  */
++  OP_REG_MXU512_VWR,
++
++  /* Ingenic MXU3 multiplier control & status registers $mcs0-$mcs3.  */
++  OP_REG_MXU512_MCS
+ };
+ 
+ /* Base class for all operands.  */
+@@ -280,6 +300,21 @@ struct mips_int_operand
+   bool print_hex;
+ };
+ 
++/* An integer operand encoded in up to four disjoint instruction fields.
++   ROOT describes the whole value (its size is the total width); segment N
++   holds bits SEG[N].shift ... of the biased, unshifted value and lives in
++   the field SEG[N].field.  */
++struct mips_int_multi_operand
++{
++  struct mips_int_operand root;
++  unsigned int nseg;
++  struct
++  {
++    unsigned int shift;
++    struct mips_operand field;
++  } seg[4];
++};
++
+ /* Uses a lookup table to describe a small integer operand.  */
+ struct mips_mapped_int_operand
+ {
+@@ -1074,6 +1109,12 @@ static const unsigned int mips_isa_table[] = {
+ /* Ingenic MXU2 128-bit SIMD (XBurst1/XBurst2 COP2).  */
+ #define ASE_MXU128		0x04000000
+ 
++/* Ingenic XBurst2 MXU3 SIMD512 ASE.  */
++#define ASE_MXU512		0x08000000
++
++/* Ingenic XBurst2 MXU3.1 SIMD512 ASE additions.  */
++#define ASE_MXU512_1		0x10000000
++
+ /* MIPS ISA defines, use instead of hardcoding ISA level.  */
+ 
+ #define       ISA_UNKNOWN     0               /* Gas internal use.  */
+diff --git a/opcodes/mips-dis.c b/opcodes/mips-dis.c
+index dbe91f1..fff5e95 100644
+--- a/opcodes/mips-dis.c
++++ b/opcodes/mips-dis.c
+@@ -1042,6 +1042,22 @@ parse_mips_ase_option (const char *option)
+       return true;
+     }
+ 
++  if (startswith (option, "mxu3.1"))
++    {
++      /* Like the vendor, MXU3 and MXU3.1 are exclusive: MXU3.1 redefines
++	 some MXU3 encodings.  */
++      mips_ase = ((mips_ase & ~(ASE_MSA | ASE_MXU128 | ASE_MXU512))
++		  | ASE_MXU512_1);
++      return true;
++    }
++
++  if (startswith (option, "mxu3"))
++    {
++      mips_ase = ((mips_ase & ~(ASE_MSA | ASE_MXU128 | ASE_MXU512_1))
++		  | ASE_MXU512);
++      return true;
++    }
++
+   return false;
+ }
+ 
+@@ -1300,6 +1316,22 @@ print_reg (struct disassemble_info *info, const struct mips_opcode *opcode,
+       infprintf (info->stream, dis_style_register, "$%d", regno);
+       break;
+ 
++    case OP_REG_MXU512:
++      infprintf (info->stream, dis_style_register, "$vr%d", regno);
++      break;
++
++    case OP_REG_MXU512_VSR:
++      infprintf (info->stream, dis_style_register, "$vs%d", regno);
++      break;
++
++    case OP_REG_MXU512_VWR:
++      infprintf (info->stream, dis_style_register, "$vw%d", regno);
++      break;
++
++    case OP_REG_MXU512_MCS:
++      infprintf (info->stream, dis_style_register, "$mcs%d", regno);
++      break;
++
+     }
+ }
+ 
+@@ -1475,6 +1507,7 @@ print_insn_arg (struct disassemble_info *info,
+   switch (operand->type)
+     {
+     case OP_INT:
++    case OP_INT_MULTI:
+       {
+ 	const struct mips_int_operand *int_op;
+ 
+@@ -1780,6 +1813,7 @@ print_insn_arg (struct disassemble_info *info,
+       print_vu0_channel (info, operand, uval, dis_style_register);
+       break;
+ 
++    case OP_IMM0_INDEX:
+     case OP_IMM_INDEX:
+       infprintf (is, dis_style_text, "[");
+       infprintf (is, dis_style_immediate, "%d", uval);
+@@ -1877,6 +1911,7 @@ validate_insn_args (const struct mips_opcode *opcode,
+ 		break;
+ 
+ 		case OP_INT:
++		case OP_INT_MULTI:
+ 		case OP_MAPPED_INT:
+ 		case OP_MSB:
+ 		case OP_REG_PAIR:
+@@ -1894,12 +1929,13 @@ validate_insn_args (const struct mips_opcode *opcode,
+ 		case OP_VU0_SUFFIX:
+ 		case OP_VU0_MATCH_SUFFIX:
+ 		case OP_IMM_INDEX:
++		case OP_IMM0_INDEX:
+ 		case OP_REG_INDEX:
+ 		case OP_SAVE_RESTORE_LIST:
+ 		  break;
+ 		}
+ 	    }
+-	  if (*s == 'm' || *s == '+' || *s == '-')
++	  if (*s == 'm' || *s == '+' || *s == '-' || *s == '=')
+ 	    ++s;
+ 	}
+     }
+@@ -2012,8 +2048,20 @@ print_insn_args (struct disassemble_info *info,
+ 		    base_pc += length;
+ 		}
+ 
+-	      print_insn_arg (info, &state, opcode, operand, base_pc,
+-			      mips_extract_operand (operand, insn));
++	      if (operand->type == OP_INT_MULTI)
++		{
++		  const struct mips_int_multi_operand *mop
++		    = (const struct mips_int_multi_operand *) operand;
++		  unsigned int i, mval = 0;
++
++		  for (i = 0; i < mop->nseg; i++)
++		    mval |= (mips_extract_operand (&mop->seg[i].field, insn)
++			     << mop->seg[i].shift);
++		  print_insn_arg (info, &state, opcode, operand, base_pc, mval);
++		}
++	      else
++		print_insn_arg (info, &state, opcode, operand, base_pc,
++				mips_extract_operand (operand, insn));
+ 	    }
+ 	  if (*s == 'm' || *s == '+' || *s == '-' || *s == '=')
+ 	    ++s;
+diff --git a/opcodes/mips-formats.h b/opcodes/mips-formats.h
+index 4fca8be..bfc2c68 100644
+--- a/opcodes/mips-formats.h
++++ b/opcodes/mips-formats.h
+@@ -38,6 +38,35 @@
+ #define HINT(SIZE, LSB) \
+   INT_ADJ(SIZE, LSB, (1 << (SIZE)) - 1, 0, true)
+ 
++#define INT_MULTI(SIZE, MAX_VAL, NSEG, ...) \
++  { \
++    static const struct mips_int_multi_operand op = { \
++      { { OP_INT_MULTI, SIZE, 0 }, MAX_VAL, 0, 0, false }, \
++      NSEG, { __VA_ARGS__ } \
++    }; \
++    return &op.root.root; \
++  }
++
++/* Segments are (shift, size, lsb): field bits SIZE at LSB hold the value
++   bits starting at SHIFT.  */
++#define UINT_MULTI2(SIZE, SH0, SZ0, L0, SH1, SZ1, L1) \
++  INT_MULTI (SIZE, (1 << (SIZE)) - 1, 2, \
++	     { SH0, { OP_INT, SZ0, L0 } }, { SH1, { OP_INT, SZ1, L1 } })
++
++#define SINT_MULTI2(SIZE, SH0, SZ0, L0, SH1, SZ1, L1) \
++  INT_MULTI (SIZE, (1 << ((SIZE) - 1)) - 1, 2, \
++	     { SH0, { OP_INT, SZ0, L0 } }, { SH1, { OP_INT, SZ1, L1 } })
++
++#define UINT_MULTI3(SIZE, SH0, SZ0, L0, SH1, SZ1, L1, SH2, SZ2, L2) \
++  INT_MULTI (SIZE, (1 << (SIZE)) - 1, 3, \
++	     { SH0, { OP_INT, SZ0, L0 } }, { SH1, { OP_INT, SZ1, L1 } }, \
++	     { SH2, { OP_INT, SZ2, L2 } })
++
++#define SINT_MULTI3(SIZE, SH0, SZ0, L0, SH1, SZ1, L1, SH2, SZ2, L2) \
++  INT_MULTI (SIZE, (1 << ((SIZE) - 1)) - 1, 3, \
++	     { SH0, { OP_INT, SZ0, L0 } }, { SH1, { OP_INT, SZ1, L1 } }, \
++	     { SH2, { OP_INT, SZ2, L2 } })
++
+ #define BIT(SIZE, LSB, BIAS) \
+   { \
+     static const struct mips_int_operand op = { \
+diff --git a/opcodes/mips-opc.c b/opcodes/mips-opc.c
+index 891b969..72831e9 100644
+--- a/opcodes/mips-opc.c
++++ b/opcodes/mips-opc.c
+@@ -56,6 +56,74 @@ decode_mips_operand (const char *p)
+ 	case 'y': PREV_CHECK (5, 21, false, true, false, false);
+ 	case 'A': PCREL (19, 0, true, 2, 2, false, false);
+ 	case 'B': PCREL (18, 0, true, 3, 3, false, false);
++
++	/* Ingenic MXU3 register operands.  VSR uses '-c' instead of vendor's
++	   '-m' (which conflicts with MIPS16e2 SAVE_RESTORE_LIST).  */
++	case 'c':  REG (2, 6,  MXU512_VSR);
++	case 'e':  REG (5, 16, MXU512);
++	case 'f':  REG (5, 11, MXU512);
++	case 'g':  REG (5, 6,  MXU512);
++	case 'h':  REG (5, 11, MXU512_VWR);
++	case 'i':  REG (5, 6,  MXU512_VWR);
++	case 'j':  REG (5, 11, MXU512_MCS);
++	case 'n':  REG (2, 11, MXU512_VSR);
++
++	/* Ingenic MXU3 immediate operands.  */
++	case 'W':  INT_ADJ (5,  16, 0xf, 2, false); /* (-16 .. 15) << 2 */
++	case 'D':  INT_ADJ (5,  16, 0xf, 3, false); /* (-16 .. 15) << 3 */
++	case 'Q':  INT_ADJ (5,  16, 0xf, 4, false); /* (-16 .. 15) << 4 */
++	case 'O':  INT_ADJ (5,  16, 0xf, 5, false); /* (-16 .. 15) << 5 */
++	case '@':  SPECIAL (1, 10, IMM0_INDEX);
++	case '0':  SPECIAL (1, 16, IMM0_INDEX);
++	case '1':  SPECIAL (2, 14, IMM_INDEX);
++	case '2':  SPECIAL (3, 13, IMM_INDEX);
++	case '3':  SPECIAL (4, 12, IMM_INDEX);
++	case '4':  SPECIAL (5, 11, IMM_INDEX);
++	case '5':  SPECIAL (2, 9,  IMM_INDEX);
++	case '6':  SPECIAL (3, 8,  IMM_INDEX);
++	case '7':  SPECIAL (4, 7,  IMM_INDEX);
++	case '8':  SPECIAL (5, 6,  IMM_INDEX);
++	case '9':  UINT (1, 15);
++	case '<':  SPECIAL (4, 13, IMM_INDEX);
++	case '>':  SPECIAL (3, 14, IMM_INDEX);
++	case '?':  SPECIAL (2, 15, IMM_INDEX);
++	case '#':  UINT (1, 9);
++	case '$':  UINT (1, 12);
++	case '%':  UINT (2, 12);
++	case '&':  UINT (3, 12);
++	case '*':  UINT (4, 12);
++	case '^':  UINT (1, 13);
++	case '!':  UINT (2, 13);
++	case '|':  UINT (3, 13);
++	case '(':  UINT (1, 7);
++	case ')':  UINT (2, 7);
++	case '~':  UINT (3, 7);
++	case ':':  SINT_MULTI2 (8, 0, 3, 0, 3, 5, 16);
++	case 'X':  UINT (1, 14);
++	case 'Y':  UINT (2, 14);
++	case 'Z':  UINT (1, 8);
++	case 'V':  UINT (2, 8);
++	case 'M':  UINT_MULTI2 (10, 0, 5, 6, 5, 5, 16);
++	case 'N':  UINT (10, 11);
++	case 'L':  UINT (15, 6);
++	case 'U':  UINT_MULTI3 (16, 0, 5, 11, 5, 6, 0, 11, 5, 16);
++	case 'S':  SINT_MULTI3 (16, 0, 5, 11, 5, 6, 0, 11, 5, 16);
++	case 'T':  UINT (8, 11);
++	case 'R':  UINT (4, 21);
++	case 'P':  UINT (1, 21);
++	case 'I':  UINT (2, 21);
++	case 'K':  UINT (5, 11);
++	case 'E':  UINT_MULTI2 (8, 0, 5, 11, 5, 3, 0);
++	case 'C':  SPECIAL (1, 21, IMM_INDEX);
++	case 'F':  SPECIAL (2, 21, IMM_INDEX);
++	case 'G':  SPECIAL (3, 21, IMM_INDEX);
++	case 'H':  SPECIAL (4, 21, IMM_INDEX);
++	case 'J':  SPECIAL (6, 16, IMM_INDEX);
++	case 'o':  SPECIAL (4, 0,  IMM_INDEX);
++	case 'p':  SPECIAL (1, 4,  IMM_INDEX);
++	case 'q':  SPECIAL (2, 3,  IMM_INDEX);
++	case 'r':  SPECIAL (3, 2,  IMM_INDEX);
++	case 'z':  SPECIAL (4, 1,  IMM_INDEX);
+ 	}
+       break;
+ 
+@@ -132,6 +200,9 @@ decode_mips_operand (const char *p)
+ 	case '%': SINT (5, 16);			/* (-16 .. 15) */
+ 	case '^': SINT (10, 11);		/* (-512 .. 511) */
+ 	case '&': SPECIAL (0, 0, IMM_INDEX);
++	case '<': SPECIAL (2, 0, IMM_INDEX);
++	case '>': SPECIAL (1, 0, IMM_INDEX);
++	case ',': SPECIAL (3, 0, IMM_INDEX);
+ 	case '*': SPECIAL (5, 16, REG_INDEX);
+ 	case '|': BIT (8, 16, 0);		/* (0 .. 255) */
+ 	case ':': SINT (11, 0);
+@@ -228,6 +299,14 @@ decode_mips_operand (const char *p)
+ 	case 'y':  UINT (8, 16);
+ 	case 'g':  BRANCH (10, 6, 2);
+ 	case 'L':  INT_ADJ (10, 11, 0x1ff, 4, false);
++	case 'C':  SPECIAL (1, 5, IMM_INDEX);
++	case 'D':  SPECIAL (2, 4, IMM_INDEX);
++	case 'F':  SPECIAL (3, 3, IMM_INDEX);
++	case 'G':  SPECIAL (4, 2, IMM_INDEX);
++	case 'H':  SPECIAL (5, 0, IMM_INDEX);
++	case 'J':  SPECIAL (7, 16, IMM_INDEX);
++	case 'K':  SPECIAL (5, 21, IMM_INDEX);
++	case 'M':  UINT (7, 16);
+ 	}
+       break;
+     }
+@@ -451,6 +530,10 @@ decode_mips_operand (const char *p)
+ /* Ingenic MXU2 128-bit SIMD (XBurst1/XBurst2 COP2).  */
+ #define MXU128	ASE_MXU128
+ 
++/* Ingenic MXU3 512-bit SIMD (XBurst2 COP2).  */
++#define MXU512		ASE_MXU512
++#define MXU512_1	ASE_MXU512_1
++
+ /* The order of overloaded instructions matters.  Label arguments and
+    register arguments look the same. Instructions that can have either
+    for arguments must apear in the correct order in this table for the
+@@ -1271,12 +1354,14 @@ const struct mips_opcode mips_builtin_opcodes[] =
+ {"lac",			"d,(b)",	0x7000039f, 0xfc1f07ff, WR_1|RD_2|LM|SM,	0,		IOCT2,		0,	0 },
+ {"lacd",		"d,(b)",	0x700003df, 0xfc1f07ff, WR_1|RD_2|LM|SM,	0,		IOCT2,		0,	0 },
+ {"lad",			"d,(b)",	0x7000019f, 0xfc1f07ff, WR_1|RD_2|LM|SM,	0,		IOCT2,		0,	0 },
++{"lad",    "-g-3,-D(s)",  0x70000011,  0xfc00083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
+ {"ladd",		"d,(b)",	0x700001df, 0xfc1f07ff, WR_1|RD_2|LM|SM,	0,		IOCT2,		0,	0 },
+ {"lai",			"d,(b)",	0x7000009f, 0xfc1f07ff, WR_1|RD_2|LM|SM,	0,		IOCT2,		0,	0 },
+ {"laid",		"d,(b)",	0x700000df, 0xfc1f07ff, WR_1|RD_2|LM|SM,	0,		IOCT2,		0,	0 },
+ {"las",			"d,(b)",	0x7000029f, 0xfc1f07ff, WR_1|RD_2|LM|SM,	0,		IOCT2,		0,	0 },
+ {"lasd",		"d,(b)",	0x700002df, 0xfc1f07ff, WR_1|RD_2|LM|SM,	0,		IOCT2,		0,	0 },
+ {"law",			"d,(b),t",	0x7000059f, 0xfc0007ff, WR_1|RD_2|RD_3|LM|SM,	0,		IOCT2,		0,	0 },
++{"law",    "-g-4,-W(s)",  0x70000010,  0xfc00003f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
+ {"lawd",		"d,(b),t",	0x700005df, 0xfc0007ff, WR_1|RD_2|RD_3|LM|SM,	0,		IOCT2,		0,	0 },
+ {"lb",			"t,o(b)",	0x80000000, 0xfc000000,	WR_1|RD_3|LM,		0,		I1,		0,	0 },
+ {"lb",			"t,A(b)",	0,    (int) M_LB_AB,	INSN_MACRO,		0,		I1,		0,	0 },
+@@ -3185,44 +3270,68 @@ const struct mips_opcode mips_builtin_opcodes[] =
+ {"beqz2d",		"=s,=g",	0x73000028, 0xffe0003f,	RD_1|CBD, 		0,		0,		MXU128,	0 },
+ {"beqz1q",		"=s,=g",	0x70000029, 0xffe0003f,	RD_1|CBD, 		0,		0,		MXU128,	0 },
+ {"ceqb",		"=h,=j,=s",	0x4a000028, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"ceqb",     "-g,-e,-f", 0x4a000028,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"ceqh",		"=h,=j,=s",	0x4a000029, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"ceqh",     "-g,-e,-f", 0x4a000029,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"ceqw",		"=h,=j,=s",	0x4a00002a, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"ceqw",     "-g,-e,-f", 0x4a00002a,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"ceqd",		"=h,=j,=s",	0x4a00002b, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"cneb",		"=h,=j,=s",	0x4a00002c, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"cneh",		"=h,=j,=s",	0x4a00002d, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"cnew",		"=h,=j,=s",	0x4a00002e, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"cned",		"=h,=j,=s",	0x4a00002f, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"ceqzb",		"=h,=j",	0x4bc00000, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"ceqzb",    "-g,-e",    0x4a000020,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"ceqzh",		"=h,=j",	0x4bc00001, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"ceqzh",    "-g,-e",    0x4a000021,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"ceqzw",		"=h,=j",	0x4bc00002, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"ceqzw",    "-g,-e",    0x4a000022,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"ceqzd",		"=h,=j",	0x4bc00003, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"cnezb",		"=h,=j",	0x4bc00004, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"cnezh",		"=h,=j",	0x4bc00005, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"cnezw",		"=h,=j",	0x4bc00006, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"cnezd",		"=h,=j",	0x4bc00007, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"clesb",		"=h,=j,=s",	0x4a000038, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"clesb",    "-g,-e,-f", 0x4a00003c,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"clesh",		"=h,=j,=s",	0x4a000039, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"clesh",    "-g,-e,-f", 0x4a00003d,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"clesw",		"=h,=j,=s",	0x4a00003a, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"clesw",    "-g,-e,-f", 0x4a00003e,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"clesd",		"=h,=j,=s",	0x4a00003b, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"cleub",		"=h,=j,=s",	0x4a00003c, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"cleub",    "-g,-e,-f", 0x4a000038,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"cleuh",		"=h,=j,=s",	0x4a00003d, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"cleuh",    "-g,-e,-f", 0x4a000039,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"cleuw",		"=h,=j,=s",	0x4a00003e, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"cleuw",    "-g,-e,-f", 0x4a00003a,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"cleud",		"=h,=j,=s",	0x4a00003f, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"clezb",		"=h,=j",	0x4bc0000c, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"clezb",    "-g,-e",    0x4a00002c,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"clezh",		"=h,=j",	0x4bc0000d, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"clezh",    "-g,-e",    0x4a00002d,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"clezw",		"=h,=j",	0x4bc0000e, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"clezw",    "-g,-e",    0x4a00002e,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"clezd",		"=h,=j",	0x4bc0000f, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"cltsb",		"=h,=j,=s",	0x4a000030, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"cltsb",    "-g,-e,-f", 0x4a000034,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"cltsh",		"=h,=j,=s",	0x4a000031, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"cltsh",    "-g,-e,-f", 0x4a000035,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"cltsw",		"=h,=j,=s",	0x4a000032, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"cltsw",    "-g,-e,-f", 0x4a000036,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"cltsd",		"=h,=j,=s",	0x4a000033, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"cltub",		"=h,=j,=s",	0x4a000034, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"cltub",    "-g,-e,-f", 0x4a000030,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"cltuh",		"=h,=j,=s",	0x4a000035, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"cltuh",    "-g,-e,-f", 0x4a000031,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"cltuw",		"=h,=j,=s",	0x4a000036, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"cltuw",    "-g,-e,-f", 0x4a000032,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"cltud",		"=h,=j,=s",	0x4a000037, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"cltzb",		"=h,=j",	0x4bc00008, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"cltzb",    "-g,-e",    0x4a000024,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"cltzh",		"=h,=j",	0x4bc00009, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"cltzh",    "-g,-e",    0x4a000025,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"cltzw",		"=h,=j",	0x4bc0000a, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"cltzw",    "-g,-e",    0x4a000026,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"cltzd",		"=h,=j",	0x4bc0000b, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"addab",		"=h,=j,=s",	0x4a200000, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"addah",		"=h,=j,=s",	0x4a200001, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+@@ -3241,8 +3350,11 @@ const struct mips_opcode mips_builtin_opcodes[] =
+ {"adduuw",		"=h,=j,=s",	0x4a20001a, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"adduud",		"=h,=j,=s",	0x4a20001b, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"addb",		"=h,=j,=s",	0x4a200020, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"addb",     "-g,-e,-f", 0x4a800000,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"addh",		"=h,=j,=s",	0x4a200021, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"addh",     "-g,-e,-f", 0x4a800001,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"addw",		"=h,=j,=s",	0x4a200022, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"addw",     "-g,-e,-f", 0x4a800002,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"addd",		"=h,=j,=s",	0x4a200023, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"subsab",		"=h,=j,=s",	0x4a200004, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"subsah",		"=h,=j,=s",	0x4a200005, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+@@ -3265,8 +3377,11 @@ const struct mips_opcode mips_builtin_opcodes[] =
+ {"subusw",		"=h,=j,=s",	0x4a200026, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"subusd",		"=h,=j,=s",	0x4a200027, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"subb",		"=h,=j,=s",	0x4a20002c, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"subb",     "-g,-e,-f", 0x4a800008,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"subh",		"=h,=j,=s",	0x4a20002d, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"subh",     "-g,-e,-f", 0x4a800009,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"subw",		"=h,=j,=s",	0x4a20002e, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"subw",     "-g,-e,-f", 0x4a80000a,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"subd",		"=h,=j,=s",	0x4a20002f, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"avesb",		"=h,=j,=s",	0x4a200030, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"avesh",		"=h,=j,=s",	0x4a200031, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+@@ -3309,32 +3424,53 @@ const struct mips_opcode mips_builtin_opcodes[] =
+ {"msubw",		"=h,=j,=s",	0x4a400016, 0xffe0003f,	MOD_1|RD_2|RD_3,        0,		0,		MXU128,	0 },
+ {"msubd",		"=h,=j,=s",	0x4a400017, 0xffe0003f,	MOD_1|RD_2|RD_3,        0,		0,		MXU128,	0 },
+ {"mulb",		"=h,=j,=s",	0x4a400004, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"mulb",      "-g,-e,-f",     0x4a600020,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"mulh",		"=h,=j,=s",	0x4a400005, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"mulh",      "-g,-e,-f",     0x4a600021,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"mulw",		"=h,=j,=s",	0x4a400006, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"mulw",      "-g,-e,-f",     0x4a600022,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"muld",		"=h,=j,=s",	0x4a400007, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"maxab",		"=h,=j,=s",	0x4a000000, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"maxab",    "-g,-e,-f", 0x4a000018,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"maxah",		"=h,=j,=s",	0x4a000001, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"maxah",    "-g,-e,-f", 0x4a000019,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"maxaw",		"=h,=j,=s",	0x4a000002, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"maxaw",    "-g,-e,-f", 0x4a00001a,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"maxad",		"=h,=j,=s",	0x4a000003, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"maxsb",		"=h,=j,=s",	0x4a000008, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"maxsb",    "-g,-e,-f", 0x4a00001c,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"maxsh",		"=h,=j,=s",	0x4a000009, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"maxsh",    "-g,-e,-f", 0x4a00001d,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"maxsw",		"=h,=j,=s",	0x4a00000a, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"maxsw",    "-g,-e,-f", 0x4a00001e,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"maxsd",		"=h,=j,=s",	0x4a00000b, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"maxub",		"=h,=j,=s",	0x4a000010, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"maxub",    "-g,-e,-f", 0x4a000008,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"maxuh",		"=h,=j,=s",	0x4a000011, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"maxuh",    "-g,-e,-f", 0x4a000009,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"maxuw",		"=h,=j,=s",	0x4a000012, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"maxuw",    "-g,-e,-f", 0x4a00000a,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"maxud",		"=h,=j,=s",	0x4a000013, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"minab",		"=h,=j,=s",	0x4a000004, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"minab",    "-g,-e,-f", 0x4a000010,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"minah",		"=h,=j,=s",	0x4a000005, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"minah",    "-g,-e,-f", 0x4a000011,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"minaw",		"=h,=j,=s",	0x4a000006, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"minaw",    "-g,-e,-f", 0x4a000012,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"minad",		"=h,=j,=s",	0x4a000007, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"minsb",		"=h,=j,=s",	0x4a00000c, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"minsb",    "-g,-e,-f", 0x4a000014,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"minsh",		"=h,=j,=s",	0x4a00000d, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"minsh",    "-g,-e,-f", 0x4a000015,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"minsw",		"=h,=j,=s",	0x4a00000e, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"minsw",    "-g,-e,-f", 0x4a000016,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"minsd",		"=h,=j,=s",	0x4a00000f, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"minub",		"=h,=j,=s",	0x4a000014, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"minub",    "-g,-e,-f", 0x4a000000,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"minuh",		"=h,=j,=s",	0x4a000015, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"minuh",    "-g,-e,-f", 0x4a000001,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"minuw",		"=h,=j,=s",	0x4a000016, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"minuw",    "-g,-e,-f", 0x4a000002,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"minud",		"=h,=j,=s",	0x4a000017, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"dotpsh",		"=h,=j,=s",	0x4a400021, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"dotpsw",		"=h,=j,=s",	0x4a400022, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+@@ -3375,19 +3511,29 @@ const struct mips_opcode mips_builtin_opcodes[] =
+ {"satuw",		"=h,=j,=n",	0x72400038, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"satud",		"=h,=j,=n",	0x73400038, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"andv",		"=h,=j,=s",	0x4ac00038, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"andv",     "-g,-e,-f", 0x4a600002,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"andib",		"=h,=j,=y",	0x70000030, 0xff00003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"andib",    "-g,-e,-E", 0x4b600008,  0xffe00038,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"bselv",		"=h,=j,=s,=t",	0x70000019, 0xfc00003f,	WR_1|RD_2|RD_3|RD_4,	0,		0,		MXU128,	0 },
++{"bselv",    "-g,-e,-f", 0x4a60000e,  0xffe0003f,  WR_1|RD_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"norv",		"=h,=j,=s",	0x4ac00039, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"norib",		"=h,=j,=y",	0x71000030, 0xff00003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"orv", 		"=h,=j,=s",	0x4ac0003a, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"orv",      "-g,-e,-f", 0x4a600004,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"orib",		"=h,=j,=y",	0x72000030, 0xff00003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"orib",     "-g,-e,-E", 0x4b600010,  0xffe00038,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"xorv", 		"=h,=j,=s",	0x4ac0003b, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"xorv",     "-g,-e,-f", 0x4a600006,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"xorib",		"=h,=j,=y",	0x73000030, 0xff00003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"xorib",    "-g,-e,-E", 0x4b600018,  0xffe00038,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"faddw", 		"=h,=j,=s",	0x4b000000, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"faddw",    "-g,-e,-f", 0x4a800003,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"faddd", 		"=h,=j,=s",	0x4b000001, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"fsubw", 		"=h,=j,=s",	0x4b000002, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"fsubw",    "-g,-e,-f", 0x4a80000b,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"fsubd", 		"=h,=j,=s",	0x4b000003, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"fmulw", 		"=h,=j,=s",	0x4b000004, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"fmulw",    "-g,-e,-f", 0x4a600023,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"fmuld", 		"=h,=j,=s",	0x4b000005, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"fdivw", 		"=h,=j,=s",	0x4b000006, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"fdivd", 		"=h,=j,=s",	0x4b000007, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+@@ -3398,22 +3544,31 @@ const struct mips_opcode mips_builtin_opcodes[] =
+ {"fmsubw", 		"=h,=j,=s",	0x4b00000a, 0xffe0003f,	MOD_1|RD_2|RD_3,        0,		0,		MXU128,	0 },
+ {"fmsubd", 		"=h,=j,=s",	0x4b00000b, 0xffe0003f,	MOD_1|RD_2|RD_3,        0,		0,		MXU128,	0 },
+ {"fmaxw", 		"=h,=j,=s",	0x4b000018, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"fmaxw",    "-g,-e,-f", 0x4a00001f,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"fmaxd", 		"=h,=j,=s",	0x4b000019, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"fmaxaw", 		"=h,=j,=s",	0x4b00001a, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"fmaxaw",   "-g,-e,-f", 0x4a00001b,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"fmaxad", 		"=h,=j,=s",	0x4b00001b, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"fminw", 		"=h,=j,=s",	0x4b00001c, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"fminw",    "-g,-e,-f", 0x4a000017,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"fmind", 		"=h,=j,=s",	0x4b00001d, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"fminaw", 		"=h,=j,=s",	0x4b00001e, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"fminaw",   "-g,-e,-f", 0x4a000013,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"fminad", 		"=h,=j,=s",	0x4b00001f, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"fclassw", 		"=h,=j",	0x4bc10006, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"fclassw",  "-g,-e",    0x4900002e,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"fclassd", 		"=h,=j",	0x4bc10007, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"fceqw", 		"=h,=j,=s",	0x4b000012, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"fceqw",    "-g,-e,-f", 0x4a00002b,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"fceqd", 		"=h,=j,=s",	0x4b000013, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"fclew", 		"=h,=j,=s",	0x4b000016, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"fclew",    "-g,-e,-f", 0x4a00003f,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"fcled", 		"=h,=j,=s",	0x4b000017, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"fcltw", 		"=h,=j,=s",	0x4b000014, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"fcltw",    "-g,-e,-f", 0x4a000037,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"fcltd", 		"=h,=j,=s",	0x4b000015, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"fcorw", 		"=h,=j,=s",	0x4b000010, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"fcorw",    "-g,-e,-f", 0x4a000033,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"fcord", 		"=h,=j,=s",	0x4b000011, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"vcvths", 		"=h,=j,=s",	0x4b00000c, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"vcvtsd", 		"=h,=j,=s",	0x4b00000d, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+@@ -3454,44 +3609,74 @@ const struct mips_opcode mips_builtin_opcodes[] =
+ {"mulqrh",		"=h,=j,=s",	0x4b00002a, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"mulqrw", 		"=h,=j,=s",	0x4b00002b, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"sllb",		"=h,=j,=s",	0x4a200028, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"sllb",     "-g,-e,-f", 0x4a200020,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"sllh",		"=h,=j,=s",	0x4a200029, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"sllh",     "-g,-e,-f", 0x4a200021,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"sllw",		"=h,=j,=s",	0x4a20002a, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"sllw",     "-g,-e,-f", 0x4a200022,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"slld",		"=h,=j,=s",	0x4a20002b, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"sllib",		"=h,=j,=n",	0x70800038, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"sllib",    "-g,-e,-K", 0x4aa00020,  0xffe0003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"sllih",		"=h,=j,=n",	0x71800038, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"sllih",    "-g,-e,-K", 0x4aa00021,  0xffe0003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"slliw",		"=h,=j,=n",	0x72800038, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"slliw",    "-g,-e,-K", 0x4aa00022,  0xffe0003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"sllid",		"=h,=j,=n",	0x73800038, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"srab",		"=h,=j,=s",	0x4a000018, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"srab",     "-g,-e,-f", 0x4a200038,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"srah",		"=h,=j,=s",	0x4a000019, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"srah",     "-g,-e,-f", 0x4a200039,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"sraw",		"=h,=j,=s",	0x4a00001a, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"sraw",     "-g,-e,-f", 0x4a20003a,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"srad",		"=h,=j,=s",	0x4a00001b, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"sraib",		"=h,=j,=n",	0x70000039, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"sraib",    "-g,-e,-K", 0x4aa00038,  0xffe0003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"sraih",		"=h,=j,=n",	0x71000039, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"sraih",    "-g,-e,-K", 0x4aa00039,  0xffe0003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"sraiw",		"=h,=j,=n",	0x72000039, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"sraiw",    "-g,-e,-K", 0x4aa0003a,  0xffe0003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"sraid",		"=h,=j,=n",	0x73000039, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"srarb",		"=h,=j,=s",	0x4a000020, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"srarb",    "-g,-e,-f", 0x4a20003c,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"srarh",		"=h,=j,=s",	0x4a000021, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"srarh",    "-g,-e,-f", 0x4a20003d,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"srarw",		"=h,=j,=s",	0x4a000022, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"srarw",    "-g,-e,-f", 0x4a20003e,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"srard",		"=h,=j,=s",	0x4a000023, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"srarib",		"=h,=j,=n",	0x70400039, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"srarib",   "-g,-e,-K", 0x4aa0003c,  0xffe0003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"srarih",		"=h,=j,=n",	0x71400039, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"srarih",   "-g,-e,-K", 0x4aa0003d,  0xffe0003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"srariw",		"=h,=j,=n",	0x72400039, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"srariw",   "-g,-e,-K", 0x4aa0003e,  0xffe0003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"srarid",		"=h,=j,=n",	0x73400039, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"srlb",		"=h,=j,=s",	0x4a00001c, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"srlb",     "-g,-e,-f", 0x4a200030,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"srlh",		"=h,=j,=s",	0x4a00001d, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"srlh",     "-g,-e,-f", 0x4a200031,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"srlw",		"=h,=j,=s",	0x4a00001e, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"srlw",     "-g,-e,-f", 0x4a200032,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"srld",		"=h,=j,=s",	0x4a00001f, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"srlib",		"=h,=j,=n",	0x70800039, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"srlib",    "-g,-e,-K", 0x4aa00030,  0xffe0003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"srlih",		"=h,=j,=n",	0x71800039, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"srlih",    "-g,-e,-K", 0x4aa00031,  0xffe0003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"srliw",		"=h,=j,=n",	0x72800039, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"srliw",    "-g,-e,-K", 0x4aa00032,  0xffe0003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"srlid",		"=h,=j,=n",	0x73800039, 0xffc0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"srlrb",		"=h,=j,=s",	0x4a000024, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"srlrb",    "-g,-e,-f", 0x4a200034,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"srlrh",		"=h,=j,=s",	0x4a000025, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"srlrh",    "-g,-e,-f", 0x4a200035,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"srlrw",		"=h,=j,=s",	0x4a000026, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
++{"srlrw",    "-g,-e,-f", 0x4a200036,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
+ {"srlrd",		"=h,=j,=s",	0x4a000027, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"srlrib",		"=h,=j,=n",	0x70c00039, 0xffc0003f,	MOD_1|RD_2,	        0,		0,		MXU128,	0 },
++{"srlrib",   "-g,-e,-K", 0x4aa00034,  0xffe0003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"srlrih",		"=h,=j,=n",	0x71c00039, 0xffc0003f,	MOD_1|RD_2,	        0,		0,		MXU128,	0 },
++{"srlrih",   "-g,-e,-K", 0x4aa00035,  0xffe0003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"srlriw",		"=h,=j,=n",	0x72c00039, 0xffc0003f,	MOD_1|RD_2,	        0,		0,		MXU128,	0 },
++{"srlriw",   "-g,-e,-K", 0x4aa00036,  0xffe0003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
+ {"srlrid",		"=h,=j,=n",	0x73c00039, 0xffc0003f,	MOD_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"insfcpub",		"=h=w,d",	0x70000031, 0xff00003f,	MOD_1|RD_3,	        0,		0,		MXU128,	0 },
+ {"insfcpuh",		"=h=w,d",	0x71000031, 0xff00003f,	MOD_1|RD_3,	        0,		0,		MXU128,	0 },
+@@ -3507,13 +3692,19 @@ const struct mips_opcode mips_builtin_opcodes[] =
+ {"repxw",		"=h,=j+*",	0x4a40001e, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"repxd",		"=h,=j+*",	0x4a40001f, 0xffe0003f,	WR_1|RD_2|RD_3,	        0,		0,		MXU128,	0 },
+ {"repib",		"=h,=j=w",	0x70000035, 0xff00003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"repib",     "-g,-f=J",     0x70000030,  0xff80003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
+ {"repih",		"=h,=j=w",	0x71000035, 0xff00003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"repih",     "-g,-f-J",     0x70800030,  0xffc0003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
+ {"repiw",		"=h,=j=w",	0x72000035, 0xff00003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"repiw",     "-g,-f=v",     0x70c00030,  0xffe0003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
+ {"repid",		"=h,=j=w",	0x73000035, 0xff00003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"repid",     "-g,-f+o",     0x70e00030,  0xfff0003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
+ {"shufv",		"=h,=j,=s,=t",	0x70000018, 0xfc00003f,	WR_1|RD_2|RD_3|RD_4,    0,		0,		MXU128,	0 },
+ {"lib", 		"=h,=k",	0x7000000c, 0xfc00003f, WR_1,	        	0,		0,		MXU128,	0 },
+ {"lih", 	 	"=h,=k",	0x7000000d, 0xfc00003f, WR_1,	        	0,		0,		MXU128,	0 },
++{"lih",       "-g,-U",    0x4b000000,  0xffe00000,  WR_1,          0,  0,  MXU512 | MXU512_1,  0 },
+ {"liw", 		"=h,=k",	0x7000000e, 0xfc00003f,	WR_1,		        0,		0,		MXU128,	0 },
++{"liw",       "-g,-S",    0x4b200000,  0xffe00000,  WR_1,          0,  0,  MXU512 | MXU512_1,  0 },
+ {"lid", 		"=h,=k",	0x7000000f, 0xfc00003f,	WR_1,		        0,		0,		MXU128,	0 },
+ {"lu1q", 		"=h,=l(s)",	0x70000014, 0xfc00003f,	WR_1|RD_3|LM|NODS,      0,		0,		MXU128,	0 },
+ {"lu1qx", 		"=h,t(s)",	0x70000007, 0xfc00f83f,	WR_1|RD_2|RD_3|LM|NODS,      0,		0,		MXU128,	0 },
+@@ -3532,12 +3723,402 @@ const struct mips_opcode mips_builtin_opcodes[] =
+ {"mfcpub",		"=h,d", 	0x4bc0003c, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"mfcpuh",		"=h,d", 	0x4bc0003d, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"mfcpuw",		"=h,d", 	0x4bc0003e, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"mfcpuw",    "-i,s",     0x701b0003,  0xfc1ff83f,  WR_1|RD_2|CM,  0,  0,  MXU512 | MXU512_1,  0 },
+ {"mtfpuw",		"D,=j=v", 	0x4be00004, 0xffe0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"mtfpuw",    "D,-h",     0x7300002e,  0xffff003f,  WR_1|RD_2|CM,  0,  0,  MXU512 | MXU512_1,  0 },
+ {"mtfpud",		"D,=j=v", 	0x4be00005, 0xffe0003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"mffpuw",		"=h,S", 	0x4bc1003e, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
++{"mffpuw",    "-i,T",     0x7320002e,  0xffe0f83f,  WR_1|RD_2|CM,  0,  0,  MXU512 | MXU512_1,  0 },
+ {"mffpud",		"=h,S", 	0x4bc1003f, 0xffff003f,	WR_1|RD_2,	        0,		0,		MXU128,	0 },
+ {"ctcmxu",		"=x,d", 	0x4bc1003c, 0xffff003f,	RD_2|CM,	        0,		0,		MXU128,	0 },
++{"ctcmxu",    "-j,s",     0x70110003,  0xfc1f07ff,  WR_1|RD_2|CM,  0,  0,  MXU512 | MXU512_1,  0 },
+ {"cfcmxu",		"d,=x", 	0x4bc1003d, 0xffff003f,	WR_1|CM,	        0,		0,		MXU128,	0 },
++{"cfcmxu",    "+k,-j",    0x70100003,  0xffff003f,  WR_1|RD_2|CM,  0,  0,  MXU512 | MXU512_1,  0 },
++/* Begin Ingenic MXU R3 (MXU3 / MXU3.1) Instructions. */
++{"addiw",    "-i,-h,-:", 0x4b600020,  0xffe00038,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"sr1sum2bi", "-c+&,-e",      0x4ae00000,  0xffe0ff3f,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr2sum2bi", "-c+>,-e",      0x4ae00800,  0xffe0ff3e,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr4sum2bi", "-c+<,-e",      0x4ae01000,  0xffe0ff3c,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr8sum2bi", "-c+,,-e",      0x4ae01800,  0xffe0ff38,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr16sum2bi","-c-o,-e",      0x4ae02000,  0xffe0ff30,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr1sum4bi", "-c+&,-e",      0x4ae00100,  0xffe0ff3f,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr2sum4bi", "-c+>,-e",      0x4ae00900,  0xffe0ff3e,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr4sum4bi", "-c+<,-e",      0x4ae01100,  0xffe0ff3c,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr8sum4bi", "-c+,,-e",      0x4ae01900,  0xffe0ff38,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr16sum4bi","-c-o,-e",      0x4ae02100,  0xffe0ff30,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr1sumub",  "-c+&,-e",      0x4ae00200,  0xffe0ff3f,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr2sumub",  "-c+>,-e",      0x4ae00a00,  0xffe0ff3e,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr4sumub",  "-c+<,-e",      0x4ae01200,  0xffe0ff3c,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr8sumub",  "-c+,,-e",      0x4ae01a00,  0xffe0ff38,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr16sumub", "-c-o,-e",      0x4ae02200,  0xffe0ff30,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr1sumuh",  "-c+&,-e",      0x4ae00300,  0xffe0ff3f,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr2sumuh",  "-c+>,-e",      0x4ae00b00,  0xffe0ff3e,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr4sumuh",  "-c+<,-e",      0x4ae01300,  0xffe0ff3c,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr8sumuh",  "-c+,,-e",      0x4ae01b00,  0xffe0ff38,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr16sumuh", "-c-o,-e",      0x4ae02300,  0xffe0ff30,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr1sumsb",  "-c+&,-e",      0x4ae00400,  0xffe0ff3f,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr2sumsb",  "-c+>,-e",      0x4ae00c00,  0xffe0ff3e,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr4sumsb",  "-c+<,-e",      0x4ae01400,  0xffe0ff3c,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr8sumsb",  "-c+,,-e",      0x4ae01c00,  0xffe0ff38,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr16sumsb", "-c-o,-e",      0x4ae02400,  0xffe0ff30,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr1sumsh",  "-c+&,-e",      0x4ae00500,  0xffe0ff3f,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr2sumsh",  "-c+>,-e",      0x4ae00d00,  0xffe0ff3e,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr4sumsh",  "-c+<,-e",      0x4ae01500,  0xffe0ff3c,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr8sumsh",  "-c+,,-e",      0x4ae01d00,  0xffe0ff38,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr16sumsh", "-c-o,-e",      0x4ae02500,  0xffe0ff30,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr1sumw",   "-c+&,-e",      0x4ae00600,  0xffe0ff3f,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr2sumw",   "-c+>,-e",      0x4ae00e00,  0xffe0ff3e,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr4sumw",   "-c+<,-e",      0x4ae01600,  0xffe0ff3c,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr8sumw",   "-c+,,-e",      0x4ae01e00,  0xffe0ff38,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr16sumw",  "-c-o,-e",      0x4ae02600,  0xffe0ff30,  WR_1|RD_1|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr1mac2bi", "-c+&,-e,-f=H", 0x4b800000,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr2mac2bi", "-c-p,-e,-f-o", 0x4b800020,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr4mac2bi", "-c-q,-e,-f+,", 0x4ba00000,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr8mac2bi", "-c-r,-e,-f+<", 0x4ba00020,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr16mac2bi","-c-z,-e,-f+>", 0x4bc00000,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr1mac4bi", "-c+&,-e,-f=H", 0x4b800100,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr2mac4bi", "-c-p,-e,-f-o", 0x4b800120,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr4mac4bi", "-c-q,-e,-f+,", 0x4ba00100,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr8mac4bi", "-c-r,-e,-f+<", 0x4ba00120,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr16mac4bi","-c-z,-e,-f+>", 0x4bc00100,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr1macuub", "-c+&,-e,-f=H", 0x4b800200,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr2macuub", "-c-p,-e,-f-o", 0x4b800220,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr4macuub", "-c-q,-e,-f+,", 0x4ba00200,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr8macuub", "-c-r,-e,-f+<", 0x4ba00220,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr16macuub","-c-z,-e,-f+>", 0x4bc00200,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr1macsub", "-c+&,-e,-f=H", 0x4b800600,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr2macsub", "-c-p,-e,-f-o", 0x4b800620,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr4macsub", "-c-q,-e,-f+,", 0x4ba00600,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr8macsub", "-c-r,-e,-f+<", 0x4ba00620,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr16macsub","-c-z,-e,-f+>", 0x4bc00600,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr1macssb", "-c+&,-e,-f=H", 0x4b800400,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr2macssb", "-c-p,-e,-f-o", 0x4b800420,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr4macssb", "-c-q,-e,-f+,", 0x4ba00400,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr8macssb", "-c-r,-e,-f+<", 0x4ba00420,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr16macssb","-c-z,-e,-f+>", 0x4bc00400,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr1macssh", "-c+&,-e,-f=H", 0x4b800500,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr2macssh", "-c-p,-e,-f-o", 0x4b800520,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr4macssh", "-c-q,-e,-f+,", 0x4ba00500,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr8macssh", "-c-r,-e,-f+<", 0x4ba00520,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"sr16macssh","-c-z,-e,-f+>", 0x4bc00500,  0xffe00720,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s1macuub",  "-c+&,-e,-f",   0x4b800720,  0xffe0073f,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s2macuub",  "-c=C,-e,-f",   0x4b800710,  0xffe0071f,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s4macuub",  "-c=D,-e,-f",   0x4b800708,  0xffe0070f,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s8macuub",  "-c=F,-e,-f",   0x4b800704,  0xffe00707,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s16macuub", "-c=G,-e,-f",   0x4b800702,  0xffe00703,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s1macsub",  "-c+&,-e,-f",   0x4ba00720,  0xffe0073f,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s2macsub",  "-c=C,-e,-f",   0x4ba00710,  0xffe0071f,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s4macsub",  "-c=D,-e,-f",   0x4ba00708,  0xffe0070f,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s8macsub",  "-c=F,-e,-f",   0x4ba00704,  0xffe00707,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s16macsub", "-c=G,-e,-f",   0x4ba00702,  0xffe00703,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s1macssb",  "-c+&,-e,-f",   0x4bc00720,  0xffe0073f,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s2macssb",  "-c=C,-e,-f",   0x4bc00710,  0xffe0071f,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s4macssb",  "-c=D,-e,-f",   0x4bc00708,  0xffe0070f,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s8macssb",  "-c=F,-e,-f",   0x4bc00704,  0xffe00707,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s16macssb", "-c=G,-e,-f",   0x4bc00702,  0xffe00703,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s1macssh",  "-c+&,-e,-f",   0x4be00720,  0xffe0073f,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s2macssh",  "-c=C,-e,-f",   0x4be00710,  0xffe0071f,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s4macssh",  "-c=D,-e,-f",   0x4be00708,  0xffe0070f,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s8macssh",  "-c=F,-e,-f",   0x4be00704,  0xffe00707,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"s16macssh", "-c=G,-e,-f",   0x4be00702,  0xffe00703,  WR_1|RD_1|RD_3|RD_4, 0,  0,  MXU512 | MXU512_1,  0 },
++{"gt8w",     "-g+u,-f,%",    0x70080035,  0xff18003f,  WR_1|RD_3,     0,  0,  MXU512 | MXU512_1,  0 },
++{"movw",      "-g=K,-f=v",   0x70000036,  0xfc00003f,  WR_1|RD_1|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"bshli",     "-g,-f,=M",    0x70000039,  0xff80003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"bshri",     "-g,-f,=M",    0x71000039,  0xff80003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"liwh",      "-g,-U",    0x4b400000,  0xffe00000,  WR_1,          0,  0,  MXU512 | MXU512_1,  0 },
++{"liwr",      "-i,+^",    0x4a600000,  0xffe0003f,  WR_1,          0,  0,  MXU512 | MXU512_1,  0 },
++{"suq4w",  "-f-@,-V,s",   0x7004005f,  0xfc1f00ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"suq4d",  "-f-@,-V,s",   0x7014005f,  0xfc1f00ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"saq4w",  "-f-@,-V,s",   0x7004005d,  0xfc1f00ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"saq4d",  "-f-@,-V,s",   0x7014005d,  0xfc1f00ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"bnezb",    "-e,=g",    0x4a600014,  0xffe0003f,  RD_1|CBD,       0,  0,  MXU512 | MXU512_1,  0 },
++{"bnezh",    "-e,=g",    0x4a600015,  0xffe0003f,  RD_1|CBD,       0,  0,  MXU512 | MXU512_1,  0 },
++{"bnezw",    "-e,=g",    0x4a600016,  0xffe0003f,  RD_1|CBD,       0,  0,  MXU512 | MXU512_1,  0 },
++{"bnezv",    "-e,=g",    0x4a600017,  0xffe0003f,  RD_1|CBD,       0,  0,  MXU512 | MXU512_1,  0 },
++{"beqzb",    "-e,=g",    0x4a600010,  0xffe0003f,  RD_1|CBD,       0,  0,  MXU512 | MXU512_1,  0 },
++{"beqzh",    "-e,=g",    0x4a600011,  0xffe0003f,  RD_1|CBD,       0,  0,  MXU512 | MXU512_1,  0 },
++{"beqzw",    "-e,=g",    0x4a600012,  0xffe0003f,  RD_1|CBD,       0,  0,  MXU512 | MXU512_1,  0 },
++{"beqzv",    "-e,=g",    0x4a600013,  0xffe0003f,  RD_1|CBD,       0,  0,  MXU512 | MXU512_1,  0 },
++{"addrw",    "-i,-h",    0x4b600034,  0xffff003f,  WR_1|RD_1|RD_2, 0,  0,  MXU512 | MXU512_1,  0 },
++{"waddsbl",  "-g,-e,-f", 0x4a800024,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"waddsbh",  "-g,-e,-f", 0x4a800026,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"waddshl",  "-g,-e,-f", 0x4a800025,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"waddshh",  "-g,-e,-f", 0x4a800027,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"waddubl",  "-g,-e,-f", 0x4a800020,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"waddubh",  "-g,-e,-f", 0x4a800022,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wadduhl",  "-g,-e,-f", 0x4a800021,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wadduhh",  "-g,-e,-f", 0x4a800023,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsubsbl",  "-g,-e,-f", 0x4a80002c,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsubsbh",  "-g,-e,-f", 0x4a80002e,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsubshl",  "-g,-e,-f", 0x4a80002d,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsubshh",  "-g,-e,-f", 0x4a80002f,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsububl",  "-g,-e,-f", 0x4a800028,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsububh",  "-g,-e,-f", 0x4a80002a,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsubuhl",  "-g,-e,-f", 0x4a800029,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsubuhh",  "-g,-e,-f", 0x4a80002b,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"absb",      "-g,-e",        0x4a80000c,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"absh",      "-g,-e",        0x4a80000d,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"absw",      "-g,-e",        0x4a80000e,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"smulbe",    "-g,-e,-f",     0x4a60002c,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"smulbo",    "-g,-e,-f",     0x4a60002e,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"smulhe",    "-g,-e,-f",     0x4a60002d,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"smulho",    "-g,-e,-f",     0x4a60002f,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"umulbe",    "-g,-e,-f",     0x4a600028,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"umulbo",    "-g,-e,-f",     0x4a60002a,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"umulhe",    "-g,-e,-f",     0x4a600029,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"umulho",    "-g,-e,-f",     0x4a60002b,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsmulbl",   "-g,-e,-f",     0x4b60002c,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsmulbh",   "-g,-e,-f",     0x4b60002e,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsmulhl",   "-g,-e,-f",     0x4b60002d,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsmulhh",   "-g,-e,-f",     0x4b60002f,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wumulbl",   "-g,-e,-f",     0x4b600028,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wumulbh",   "-g,-e,-f",     0x4b60002a,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wumulhl",   "-g,-e,-f",     0x4b600029,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wumulhh",   "-g,-e,-f",     0x4b60002b,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"mlaw",      "-c,-e,-f",     0x4a600038,  0xffe0073f,  WR_1|RD_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"mlsw",      "-c,-e,-f",     0x4a60003c,  0xffe0073f,  WR_1|RD_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"smlahe",    "-c,-e,-f",     0x4a600039,  0xffe0073f,  WR_1|RD_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"smlaho",    "-c,-e,-f",     0x4a60003b,  0xffe0073f,  WR_1|RD_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"smlshe",    "-c,-e,-f",     0x4a60003d,  0xffe0073f,  WR_1|RD_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"smlsho",    "-c,-e,-f",     0x4a60003f,  0xffe0073f,  WR_1|RD_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsmlahl",   "-c,-e,-f",     0x4b600039,  0xffe0073f,  WR_1|RD_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsmlahh",   "-c,-e,-f",     0x4b60003b,  0xffe0073f,  WR_1|RD_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsmlshl",   "-c,-e,-f",     0x4b60003d,  0xffe0073f,  WR_1|RD_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"wsmlshh",   "-c,-e,-f",     0x4b60003f,  0xffe0073f,  WR_1|RD_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"maxu2bi",  "-g,-e,-f", 0x4a00000c,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"maxu4bi",  "-g,-e,-f", 0x4a00000d,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"minu2bi",  "-g,-e,-f", 0x4a000004,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"minu4bi",  "-g,-e,-f", 0x4a000005,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"satsshb",  "-g,-e",    0x7120002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satsswb",  "-g,-e",    0x7140002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satsswh",  "-g,-e",    0x71c0002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satsub2bi","-g,-e",    0x7200002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satsub4bi","-g,-e",    0x7280002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satsuh2bi","-g,-e",    0x7220002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satsuh4bi","-g,-e",    0x72a0002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satsuhb",  "-g,-e",    0x7320002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satsuw2bi","-g,-e",    0x7240002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satsuw4bi","-g,-e",    0x72c0002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satsuwb",  "-g,-e",    0x7340002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satsuwh",  "-g,-e",    0x73c0002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satuub2bi","-g,-e",    0x7000002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satuub4bi","-g,-e",    0x7020002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satuuh2bi","-g,-e",    0x7040002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satuuh4bi","-g,-e",    0x7060002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satuuhb",  "-g,-e",    0x7080002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satuuw4bi","-g,-e",    0x70a0002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satuuwb",  "-g,-e",    0x70c0002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"satuuwh",  "-g,-e",    0x70e0002f,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"tocb",     "-c,-e",    0x4a600018,  0xffe0ff3f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"toch",     "-c,-e",    0x4a600019,  0xffe0ff3f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"tocw",     "-c,-e",    0x4a60001a,  0xffe0ff3f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"andnv",    "-g,-e,-f", 0x4a600003,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"ornv",     "-g,-e,-f", 0x4a600005,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"xornv",    "-g,-e,-f", 0x4a600007,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"fcmulrw",  "-g,-e,-f", 0x4b600030,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"fcmuliw",  "-g,-e,-f", 0x4b600032,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"fcaddw",   "-g,-e,-f", 0x4a60003a,  0xffe0003f,  WR_1|RD_2|RD_3, 0,  0,  MXU512 | MXU512_1,  0 },
++{"fxas1w",   "-g,-f"   , 0x4a60003e,  0xffff003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"fxas2w",   "-g,-f"   , 0x4a61003e,  0xffff003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"fxas4w",   "-g,-f"   , 0x4a62003e,  0xffff003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"fxas8w",   "-g,-f"   , 0x4a63003e,  0xffff003f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"ffsiw",    "-g,-e",    0x7040002e,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"ffuiw",    "-g,-e",    0x7000002e,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"ftsiw",    "-g,-e",    0x70e0002e,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"ftuiw",    "-g,-e",    0x70a0002e,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"frintw",   "-g,-e",    0x7020002e,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"ftruncsw", "-g,-e",    0x70c0002e,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"ftruncuw", "-g,-e",    0x7080002e,  0xffe0f83f,  WR_1|RD_2,      0,  0,  MXU512 | MXU512_1,  0 },
++{"gt1bi",     "-g,-f",       0x71c40034,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"gt2bi",     "-g,-f",       0x71c50034,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"gt4bi",     "-g,-f",       0x71c60034,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"gtb",       "-g,-f",       0x71c00034,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"gth",       "-g,-f",       0x71c10034,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"gt2w",     "-g+w,-f,-P",   0x70000035,  0xffde003f,  WR_1|RD_3,     0,  0,  MXU512 | MXU512_1,  0 },
++{"gt4w",     "-g+v,-f,-I",   0x70040035,  0xff9c003f,  WR_1|RD_3,     0,  0,  MXU512 | MXU512_1,  0 },
++{"gt2d",     "-g+w,-f,-P",   0x72020035,  0xffde003f,  WR_1|RD_3,     0,  0,  MXU512 | MXU512_1,  0 },
++{"gt4d",     "-g+v,-f,-I",   0x72040035,  0xff9c003f,  WR_1|RD_3,     0,  0,  MXU512 | MXU512_1,  0 },
++{"gt2q",     "-g+w,-f,-P",   0x73020035,  0xffde003f,  WR_1|RD_3,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extuwll",   "-g,-f,-P",    0x72000031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extuwlh",   "-g,-f,-P",    0x72080031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extuwhl",   "-g,-f,-P",    0x72100031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extuwhh",   "-g,-f,-P",    0x72180031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extudll",   "-g,-f,-P",    0x72010031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extudlh",   "-g,-f,-P",    0x72090031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extudhl",   "-g,-f,-P",    0x72110031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extudhh",   "-g,-f,-P",    0x72190031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extuqll",   "-g,-f,-P",    0x72020031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extuqlh",   "-g,-f,-P",    0x720a0031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extuqhl",   "-g,-f,-P",    0x72120031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extuqhh",   "-g,-f,-P",    0x721a0031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extuoll",   "-g,-f,-P",    0x72030031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extuolh",   "-g,-f,-P",    0x720b0031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extuohl",   "-g,-f,-P",    0x72130031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extuohh",   "-g,-f,-P",    0x721b0031,  0xffdf003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extu1bil",  "-g,-f",       0x71a40031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extu2bil",  "-g,-f",       0x71a50031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extu4bil",  "-g,-f",       0x71a60031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extubl",    "-g,-f",       0x71a00031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extuhl",    "-g,-f",       0x71a10031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extu1bih",  "-g,-f",       0x71ac0031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extu2bih",  "-g,-f",       0x71ad0031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extu4bih",  "-g,-f",       0x71ae0031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extubh",    "-g,-f",       0x71a80031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extuhh",    "-g,-f",       0x71a90031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"exts1bil",  "-g,-f",       0x71b40031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"exts2bil",  "-g,-f",       0x71b50031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"exts4bil",  "-g,-f",       0x71b60031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extsbl",    "-g,-f",       0x71b00031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extshl",    "-g,-f",       0x71b10031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"exts1bih",  "-g,-f",       0x71bc0031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"exts2bih",  "-g,-f",       0x71bd0031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"exts4bih",  "-g,-f",       0x71be0031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extsbh",    "-g,-f",       0x71b80031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extshh",    "-g,-f",       0x71b90031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"extu3bw",   "-g,-f",       0x71800031,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"repiq",     "-g,-f+u",     0x70f00030,  0xfff8003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"repio",     "-g,-f+v",     0x70f80030,  0xfffc003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"movd",      "-g-H,-f+o",   0x70000037,  0xfe10003f,  WR_1|RD_1|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"movq",      "-g-H,-f+o",   0x70100037,  0xfe10003f,  WR_1|RD_1|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"movo",      "-g-H,-f+o",   0x72000037,  0xfe10003f,  WR_1|RD_1|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"shufw2",    "-g,-f",       0x70000033,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"shufw4",    "-g,-f",       0x70800033,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"shufw8",    "-g,-f",       0x71000033,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"shufd2",    "-g,-f",       0x70200033,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"shufd4",    "-g,-f",       0x70a00033,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"shufq2",    "-g,-f",       0x70400033,  0xffff003f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"gshufw",    "-g,-e,-f,-I", 0x7200003b,  0xff80003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"gshufwb",   "-g,-e,-f",    0x7300003b,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512,             0 },      // MXU3.1 remove
++{"gshufwb_1", "-g,-e,-f,-P", 0x7280003b,  0xffc0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512_1,           0 },      // MXU3.1 add
++{"gshufwb_2", "-g,-e,-f,-P", 0x7380003b,  0xffc0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512_1,           0 },      // MXU3.1 add
++{"gshufvb",   "-g,-e,-f",    0x7380002e,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512_1,           0 },      // MXU3.1 add
++{"gshufb",    "-g,-e,-f",    0x7020002b,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512,             0 },      // MXU3.1 remove
++{"gshufwh",   "-g,-e,-f",    0x7200002e,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512,             0 },      // MXU3.1 remove
++{"gshufh",    "-g,-e,-f",    0x7280002e,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512,             0 },      // MXU3.1 remove
++{"ilve2bi",   "-g,-e,-f",    0x70000038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"ilve4bi",   "-g,-e,-f",    0x70200038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"ilveb",     "-g,-e,-f",    0x70400038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"ilveh",     "-g,-e,-f",    0x70600038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"ilvew",     "-g,-e,-f",    0x70800038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"ilved",     "-g,-e,-f",    0x70a00038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"ilveq",     "-g,-e,-f",    0x70c00038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"ilveo",     "-g,-e,-f",    0x70e00038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"ilvo2bi",   "-g,-e,-f",    0x72000038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"ilvo4bi",   "-g,-e,-f",    0x72200038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"ilvob",     "-g,-e,-f",    0x72400038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"ilvoh",     "-g,-e,-f",    0x72600038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"ilvow",     "-g,-e,-f",    0x72800038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"ilvod",     "-g,-e,-f",    0x72a00038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"ilvoq",     "-g,-e,-f",    0x72c00038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"ilvoo",     "-g,-e,-f",    0x72e00038,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"bshl",      "-g,-e,-f",    0x70800039,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"bshr",      "-g,-e,-f",    0x71800039,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"mtcpuw",    "+k,-h",    0x7340002e,  0xffff003f,  WR_1|RD_2|CM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"sumz",      "-c",       0x4a60001c,  0xffffff3f,  WR_1,          0,  0,  MXU512 | MXU512_1,  0 },
++{"mfsum",     "-g,-n",    0x4a60000f,  0xffffe03f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"mfsumz",    "-g,-n",    0x4a60001e,  0xffffe03f,  WR_1|WR_2|RD_2,0,  0,  MXU512 | MXU512_1,  0 },
++{"mtsum",     "-c,-e",    0x4a60001d,  0xffe0ff3f,  WR_1|RD_2,     0,  0,  MXU512 | MXU512_1,  0 },
++{"mxsum",     "-g,-e,-n", 0x4a60001f,  0xffe0e03f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"cmvw",   "-g,-e,-f,-R", 0x70000032,  0xfe00003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"pmaph",     "-g,-e,-f", 0x4a600009,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"pmapw",     "-g,-e,-f", 0x4a60000a,  0xffe0003f,  WR_1|RD_2|RD_3,0,  0,  MXU512 | MXU512_1,  0 },
++{"luw",    "-g-4,s",      0x70000012,  0xfc1f003f,  WR_1|RD_3|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lud",    "-g-3,s",      0x70000013,  0xfc1f083f,  WR_1|RD_3|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luq",    "-g-2,s",      0x70000813,  0xfc1f183f,  WR_1|RD_3|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luo",    "-g-1,s",      0x70001813,  0xfc1f383f,  WR_1|RD_3|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"laq",    "-g-2,-Q(s)",  0x70000811,  0xfc00183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lao",    "-g-1,-O(s)",  0x70001811,  0xfc00383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"suw",    "-f-8,s",      0x70000016,  0xfc1f003f,  RD_1|RD_3|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"sud",    "-f-7,s",      0x70000017,  0xfc1f007f,  RD_1|RD_3|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"suq",    "-f-6,s",      0x70000057,  0xfc1f00ff,  RD_1|RD_3|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"suo",    "-f-5,s",      0x700000d7,  0xfc1f01ff,  RD_1|RD_3|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"saw",    "-f-8,-W(s)",  0x70000014,  0xfc00003f,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"sad",    "-f-7,-D(s)",  0x70000015,  0xfc00007f,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"saq",    "-f-6,-Q(s)",  0x70000055,  0xfc0000ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"sao",    "-f-5,-O(s)",  0x700000d5,  0xfc0001ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luo2b",  "-g+w,-9,s",   0x7000381b,  0xfc1e783f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luo2h",  "-g+w,-9,s",   0x7004381b,  0xfc1e783f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luo2w",  "-g+w,-9,s",   0x7008381b,  0xfc1e783f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luo2d",  "-g+w,-9,s",   0x700c381b,  0xfc1e783f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luo2q",  "-g+w,-9,s",   0x7010381b,  0xfc1e783f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lao2b",  "-g+w,-9,s",   0x70003819,  0xfc1e783f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lao2h",  "-g+w,-9,s",   0x70043819,  0xfc1e783f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lao2w",  "-g+w,-9,s",   0x70083819,  0xfc1e783f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lao2d",  "-g+w,-9,s",   0x700c3819,  0xfc1e783f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lao2q",  "-g+w,-9,s",   0x70103819,  0xfc1e783f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"suo2w",  "-f-@,-#,s",   0x700000df,  0xfc1f01ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"suo2d",  "-f-@,-#,s",   0x700800df,  0xfc1f01ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"suo2q",  "-f-@,-#,s",   0x701000df,  0xfc1f01ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"sao2w",  "-f-@,-#,s",   0x700000dd,  0xfc1f01ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"sao2d",  "-f-@,-#,s",   0x700800dd,  0xfc1f01ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"sao2q",  "-f-@,-#,s",   0x701000dd,  0xfc1f01ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luw2b",  "-g-<,-$,s",   0x7000001b,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luw2h",  "-g-<,-$,s",   0x7010001b,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luw4b",  "-g->,-%,s",   0x7002001b,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luw4h",  "-g->,-%,s",   0x7012001b,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luw8b",  "-g-?,-&,s",   0x7004001b,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luw8h",  "-g-?,-&,s",   0x7014001b,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luw16b", "-g+w,-*,s",   0x7006001b,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luw16h", "-g+w,-*,s",   0x7016001b,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"law2b",  "-g-<,-$,s",   0x70000019,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"law2h",  "-g-<,-$,s",   0x70100019,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"law4b",  "-g->,-%,s",   0x70020019,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"law4h",  "-g->,-%,s",   0x70120019,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"law8b",  "-g-?,-&,s",   0x70040019,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"law8h",  "-g-?,-&,s",   0x70140019,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"law16b", "-g+w,-*,s",   0x70060019,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"law16h", "-g+w,-*,s",   0x70160019,  0xfc1e083f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lud2b",  "-g->,-^,s",   0x7000081b,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lud2h",  "-g->,-^,s",   0x7008081b,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lud2w",  "-g->,-^,s",   0x7010081b,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lud4b",  "-g-?,-!,s",   0x7002081b,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lud4h",  "-g-?,-!,s",   0x700a081b,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lud4w",  "-g-?,-!,s",   0x7012081b,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lud8b",  "-g+w,-|,s",   0x7004081b,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lud8h",  "-g+w,-|,s",   0x700c081b,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lud8w",  "-g+w,-|,s",   0x7014081b,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lad2b",  "-g->,-^,s",   0x70000819,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lad2h",  "-g->,-^,s",   0x70080819,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lad2w",  "-g->,-^,s",   0x70100819,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lad4b",  "-g-?,-!,s",   0x70020819,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lad4h",  "-g-?,-!,s",   0x700a0819,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lad4w",  "-g-?,-!,s",   0x70120819,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lad8b",  "-g+w,-|,s",   0x70040819,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lad8h",  "-g+w,-|,s",   0x700c0819,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"lad8w",  "-g+w,-|,s",   0x70140819,  0xfc1e183f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"sud2w",  "-f-6,-(,s",   0x7000001f,  0xfc1f007f,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"sud4w",  "-f-5,-),s",   0x7008001f,  0xfc1f007f,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"sud8w",  "-f-@,-~,s",   0x7010001f,  0xfc1f007f,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"sad2w",  "-f-6,-(,s",   0x7000001d,  0xfc1f007f,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"sad4w",  "-f-5,-),s",   0x7008001d,  0xfc1f007f,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"sad8w",  "-f-@,-~,s",   0x7010001d,  0xfc1f007f,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luq2b",  "-g-?,-X,s",   0x7000181b,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luq2h",  "-g-?,-X,s",   0x7008181b,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luq2w",  "-g-?,-X,s",   0x7010181b,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luq2d",  "-g-?,-X,s",   0x7018181b,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luq4b",  "-g+w,-Y,s",   0x7002181b,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luq4h",  "-g+w,-Y,s",   0x700a181b,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luq4w",  "-g+w,-Y,s",   0x7012181b,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"luq4d",  "-g+w,-Y,s",   0x701a181b,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"laq2b",  "-g-?,-X,s",   0x70001819,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"laq2h",  "-g-?,-X,s",   0x70081819,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"laq2w",  "-g-?,-X,s",   0x70101819,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"laq2d",  "-g-?,-X,s",   0x70181819,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"laq4b",  "-g+w,-Y,s",   0x70021819,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"laq4h",  "-g+w,-Y,s",   0x700a1819,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"laq4w",  "-g+w,-Y,s",   0x70121819,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"laq4d",  "-g+w,-Y,s",   0x701a1819,  0xfc1e383f,  WR_1|RD_4|LM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"suq2w",  "-f-5,-Z,s",   0x7000005f,  0xfc1f00ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"suq2d",  "-f-5,-Z,s",   0x7010005f,  0xfc1f00ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"saq2w",  "-f-5,-Z,s",   0x7000005d,  0xfc1f00ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"saq2d",  "-f-5,-Z,s",   0x7010005d,  0xfc1f00ff,  RD_1|RD_4|SM,  0,  0,  MXU512 | MXU512_1,  0 },
++{"nnrwr",  "-h,-M",       0x7000003a,  0xffe0003f,  RD_1|CM,       0,  0,  MXU512 | MXU512_1,  0 },
++{"nnrrd",  "-g,-N",       0x7020003a,  0xffe0003f,  WR_1|CM,       0,  0,  MXU512 | MXU512_1,  0 },
++{"nndwr",  "-f,-M",       0x7040003a,  0xffe0003f,  RD_1|CM,       0,  0,  MXU512 | MXU512_1,  0 },
++{"nndrd",  "-g,-N",       0x7060003a,  0xffe0003f,  WR_1|CM,       0,  0,  MXU512 | MXU512_1,  0 },
++{"nncmd",  "-L",          0x70a0003a,  0xffe0003f,  CM,            0,  0,  MXU512 | MXU512_1,  0 },
++{"nnmac",  "-h,-M",       0x7080003a,  0xffe0003f,  RD_1|CM,       0,  0,  MXU512 | MXU512_1,  0 },
++/* End Ingenic MXU R3 Instructions */
+ 
+ {"udi0",		"s,t,d,+1",	0x70000010, 0xfc00003f,	UDI,			0,		I33,		0,	0 },
+ {"udi0",		"s,t,+2",	0x70000010, 0xfc00003f,	UDI,			0,		I33,		0,	0 },

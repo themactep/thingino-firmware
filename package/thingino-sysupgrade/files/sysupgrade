@@ -12,6 +12,7 @@ U_BOOT_MAGIC="06050403"
 ROOTFS_MAGIC="68737173"
 SSTAR_IPL_MAGIC="49504c5f" # "IPL_", at offset 4 rather than 0
 GITHUB_URL="https://github.com"
+GITHUB_API_URL="https://api.github.com"
 BRANCH="master"
 
 workdir="/tmp/sysupgrade"
@@ -265,10 +266,19 @@ handle_payload() {
 
 		gh_url="$GITHUB_URL/themactep/thingino-firmware/releases"
 		if [ -n "$release_date" ]; then
-			gh_url="$gh_url/download/firmware-$release_date"
+			gh_url="$gh_url/download/$RELEASE_PREFIX-$release_date"
 			echo "Requested release from $release_date"
-		else
+		elif [ "$RELEASE_PREFIX" = firmware ]; then
 			gh_url="$gh_url/latest/download"
+		else
+			release_tag=$(latest_release_tag "$RELEASE_PREFIX" "$profile")
+			if [ -n "$release_tag" ]; then
+				gh_url="$gh_url/download/$release_tag"
+				echo "Latest release of current channel: $release_tag"
+			else
+				gh_url="$gh_url/latest/download"
+				echo "No $RELEASE_PREFIX release with firmware assets, falling back to /latest"
+			fi
 		fi
 
 		bin_url="$gh_url/thingino-$profile.bin"
@@ -383,14 +393,15 @@ flush_memory() {
 }
 
 show_help() {
-	echo -e "Usage: $0 [-x] [-f|-k|-r|-b|-p|<file>|<URL>] [--backup|-B]
+	echo -e "Usage: $0 [-x] [-t BRANCH] [-f|-k|-r|-b|-p|<file>|<URL>] [--backup|-B]
 Where:
   -f      full upgrade with a binary from GitHub
   -k      kernel-only upgrade
   -r      rootfs-only upgrade
   -b      bootloader-only upgrade
   -p      partial upgrade (rootfs + data + backup)
-  -d      release date (the latest available, if omitted)
+  -d      release date (latest of the build channel, if omitted)
+  -t      target branch to download from (full upgrades only)
   <file>  full or partial upgrade from a local file
   <URL>   full or partial upgrade from a URL
   --backup|-B  create config backup before flashing
@@ -435,8 +446,83 @@ dl_dir="/tmp"
 fw_file="$workdir/fw.bin"
 download_dir_ready="false"
 do_backup="false"
+target_branch=""
 
 flush_memory
+
+# Print BUILD_CHANNEL from os-release ("master" or "firmware"), or
+# nothing when the image predates the stamp. OS_RELEASE_FILE is for tests.
+build_channel() {
+	local os_release
+	os_release="${OS_RELEASE_FILE:-/etc/os-release}"
+	sed -n 's/^BUILD_CHANNEL=//p' "$os_release" | head -n 1 | tr -d '"'
+}
+
+# Print the release series the running image belongs to. The build-time
+# channel wins; pre-stamp images fall back to the branch in BUILD_ID.
+release_channel() {
+	local channel branch os_release
+	os_release="${OS_RELEASE_FILE:-/etc/os-release}"
+	channel=$(build_channel)
+	case "$channel" in
+		master | firmware)
+			echo "$channel"
+			return 0
+			;;
+		"") ;;
+		*) return 0 ;;
+	esac
+	branch=$(sed -n 's/^BUILD_ID="\(.*\)+[0-9a-f]\{7\},.*/\1/p' "$os_release" | head -n 1)
+	case "$branch" in
+		"" | *[!A-Za-z0-9._/-]*) return 0 ;;
+	esac
+	echo "$branch"
+}
+
+# Only the master nightly series is published as prereleases, so /latest
+# skips it. Every other series resolves through the stable channel.
+release_series() {
+	case "$(release_channel)" in
+		master) echo master ;;
+		*) echo firmware ;;
+	esac
+}
+
+# Release series published by each branch's CI.  Keep this in sync with the
+# TAG_NAME of the branch's firmware workflow so a device updates to an image
+# built from the same branch it is running.  ciao publishes the main
+# firmware-YYYY-MM-DD series; every other branch publishes <branch>-YYYY-MM-DD.
+release_prefix_for_branch() {
+	case "$1" in
+		master) echo "master" ;;
+		ciao) echo "firmware" ;;
+		*) echo "$1" ;;
+	esac
+}
+
+# Print the newest release tag of <prefix> carrying both the image and
+# its checksum for <profile>. One API call; the asset list skips empty,
+# failed, still-building and per-profile-incomplete releases.
+latest_release_tag() {
+	local prefix profile
+	prefix="$1"
+	profile="$2"
+	[ -n "$prefix" ] || return 1
+	case "$prefix" in
+		*[!A-Za-z0-9._/-]*) return 1 ;;
+	esac
+	case "$profile" in
+		"" | *[!A-Za-z0-9._-]*) return 1 ;;
+	esac
+	prefix=$(printf '%s' "$prefix" | sed 's/\./\\./g')
+	profile=$(printf '%s' "$profile" | sed 's/\./\\./g')
+	curl -fsS --tls-max 1.2 --max-time 30 \
+		"$GITHUB_API_URL/repos/themactep/thingino-firmware/releases?per_page=100" |
+		sed -n \
+			-e "s#.*/releases/download/\($prefix-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\)/thingino-$profile\.bin\".*#\1 bin#p" \
+			-e "s#.*/releases/download/\($prefix-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\)/thingino-$profile\.bin\.sha256sum\".*#\1 sha256sum#p" |
+		awk '$2 == "bin" { has_bin[$1] = 1 } $2 == "sha256sum" { has_sum[$1] = 1 } !seen[$1] { seen[$1] = 1; order[++n] = $1 } END { for (i = 1; i <= n; i++) if (has_bin[order[i]] && has_sum[order[i]]) { print order[i]; exit } }'
+}
 
 # Parse long options before getopts
 for arg in "$@"; do
@@ -446,7 +532,7 @@ for arg in "$@"; do
 done
 
 ORIGINAL_ARG="$@"
-while getopts "b:Bd:fhkrpx" flag; do
+while getopts "b:Bd:fhkrpxt:" flag; do
 	case "$flag" in
 		b)
 			upgrade="boot"
@@ -472,6 +558,9 @@ while getopts "b:Bd:fhkrpx" flag; do
 			echo "Partial upgrades are not supported anymore."
 			exit 1
 			;;
+		t)
+			target_branch="$OPTARG"
+			;;
 		x)
 			selfupdate="false"
 			;;
@@ -481,6 +570,16 @@ while getopts "b:Bd:fhkrpx" flag; do
 	esac
 done
 shift "$((OPTIND - 1))"
+
+# -t switches which branch's release series is downloaded.  The upgrade
+# scripts themselves still self-update from the running branch.
+RELEASE_BRANCH="${target_branch:-$BRANCH}"
+if [ -n "$target_branch" ]; then
+	echo_c 112 "\nTarget branch: $RELEASE_BRANCH"
+	RELEASE_PREFIX=$(release_prefix_for_branch "$RELEASE_BRANCH")
+else
+	RELEASE_PREFIX=$(release_series)
+fi
 
 # When a positional argument is present and is not a URL, it is a local
 # file.  Override any default GitHub URL that a mode flag may have set
@@ -523,6 +622,12 @@ if [ -z "$upgrade" ]; then
 			url="$1"
 			;;
 	esac
+fi
+
+# Switching branches replaces the whole image; partial upgrades would mix
+# partitions from two different builds.
+if [ -n "$target_branch" ] && [ "full" != "$upgrade" ]; then
+	die "Target branch (-t) is only supported for full upgrades (-f)."
 fi
 
 # For all modes that receive a local file, move it into the workdir.

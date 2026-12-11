@@ -14,6 +14,25 @@ config BR2_SENSOR_1_NAME
 	help
 	  Select the sensor model for your device
 
+config BR2_SENSOR_1_V4L2
+	bool "Mainline V4L2 driver for Sensor 1 (experimental)"
+	depends on KERNEL_VERSION_7
+	depends on BR2_THINGINO_IMAGE_SENSOR_QTY = 1
+	depends on BR2_SOC_FAMILY = "t10" || BR2_SOC_FAMILY = "t20" || BR2_SOC_FAMILY = "t21" || BR2_SOC_FAMILY = "t23" || BR2_SOC_FAMILY = "t30" || BR2_SOC_FAMILY = "t31" || BR2_SOC_FAMILY = "t32" || BR2_SOC_FAMILY = "t33" || BR2_SOC_FAMILY = "t40" || BR2_SOC_FAMILY = "t41"
+	help
+	  Drive the sensor with the kernel's V4L2 sensor driver and the
+	  generic V4L2 shim (sensor_v4l2_<soc>) instead of the vendor sensor
+	  module. The sensor model above stays the real one: it selects the
+	  driver, the IQ file and the device tree node. The sensor's I2C
+	  address, clock and lanes come from a table in inject-kernel-dt.sh;
+	  reset_gpio= and pwdn_gpio= in the sensor parameters give its GPIOs,
+	  shvflip= is passed to the shim, every other vendor module parameter
+	  is dropped.
+
+	  Only for the sensors that have a mainline driver: gc2053, gc4653,
+	  gc4023, gc5613, sc2336, sc4336p, sc4236, jxf23, ov9712, ov2735b.
+	  The shim binds one sensor, hence a single-sensor image.
+
 config BR2_SENSOR_ISP_FW
 	string "ISP firmware version for sensor IQ"
 	default "2.20" if BR2_SOC_FAMILY = "t23"

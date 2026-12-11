@@ -25,12 +25,12 @@
 # A numeric gpio flag is emitted (ACTIVE_LOW=1) so the fragment needs no
 # dt-bindings include - not every SoC .dts pulls in gpio.h.
 #
-# Usage: inject-uboot-audio-dt.sh <thingino.json> <leaf.dts> <dt-name>
+# Usage: inject-uboot-audio-dt.sh <thingino.json> <leaf.dts> [<dt-name>]
+# <dt-name> is accepted for symmetry with inject-uboot-gpio-dt.sh and unused.
 set -e
 
 JSON="$1"
 DTS="$2"
-DT="$3"
 [ -f "$JSON" ] && [ -f "$DTS" ] || exit 0
 
 # Already injected on a previous incremental build?

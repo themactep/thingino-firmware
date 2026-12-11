@@ -44,10 +44,14 @@
       }
     ],
     "preview_control_mode": "step",
-    "speed_pan": 700,
-    "speed_tilt": 700,
+    "speed_pan": 400,
+    "speed_tilt": 250,
     "steps_pan": 5300,
-    "steps_tilt": 1100
+    "steps_tilt": 1100,
+    "homing_speed_pan": 800,
+    "homing_speed_tilt": 800,
+    "timeout_pan": 30,
+    "timeout_tilt": 30
   },
   "sensor": {
     "i2c_adapter": 0,

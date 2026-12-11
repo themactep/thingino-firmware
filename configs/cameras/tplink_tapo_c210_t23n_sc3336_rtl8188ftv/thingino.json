@@ -21,5 +21,28 @@
       "state": 1,
       "boot_state": 0
     }
+  },
+  "motors": {
+    "gpio_invert": false,
+    "gpio_pan": "",
+    "gpio_power": 38,
+    "gpio_switch": -1,
+    "gpio_tilt": "",
+    "homing": true,
+    "invert_x": 0,
+    "invert_y": 0,
+    "is_spi": true,
+    "presets": [
+      {
+        "id": 0,
+        "x": 1854,
+        "y": 1024,
+        "description": "Home"
+      }
+    ],
+    "speed_pan": 430,
+    "speed_tilt": 430,
+    "steps_pan": 3709,
+    "steps_tilt": 2048
   }
 }

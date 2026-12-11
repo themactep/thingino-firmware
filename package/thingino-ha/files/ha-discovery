@@ -174,6 +174,14 @@ else
 	ha_clear_disc switch lamp_socket
 fi
 
+# Light: Wyze Spotlight (dimmable; enable with spotlight.enabled)
+if ha_spotlight_ok; then
+	ha_pub_disc light spotlight \
+		"{\"name\":\"Spotlight\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_spotlight\",\"state_topic\":\"${ST}/spotlight/state\",\"command_topic\":\"${ST}/spotlight/set\",\"brightness_state_topic\":\"${ST}/spotlight_brightness/state\",\"brightness_command_topic\":\"${ST}/spotlight_brightness/set\",\"brightness_scale\":100,\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"icon\":\"mdi:spotlight-beam\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+else
+	ha_clear_disc light spotlight
+fi
+
 # Sensor: Camera config (IMAGE_ID from os-release, always published)
 ha_pub_disc sensor camera_config \
 	"{\"name\":\"Camera Config\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_camera_config\",\"state_topic\":\"${ST}/camera_config/state\",\"icon\":\"mdi:cog\",\"entity_category\":\"diagnostic\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
@@ -266,8 +274,8 @@ done
 # Flush all queued discovery publishes with rate limiting.
 ha_pub_flush
 
-# Mark device online (published directly, not queued — must happen after flush)
-mpub=$(ha_mpub_cmd disc)
-eval "$mpub -r -t '${HA_AVAIL_TOPIC}' -m 'online'"
+# Mark device online behind the queued discovery messages. Through the same
+# publisher stream, the availability publish lands after them in order.
+ha_avail_online
 
 echo "ha-discovery: registered ${DEVICE_NAME} (${HA_CAMERA_ID}) on ${HA_MQTT_HOST}:${HA_MQTT_PORT}"

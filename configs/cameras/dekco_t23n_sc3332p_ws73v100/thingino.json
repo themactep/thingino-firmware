@@ -1,17 +1,10 @@
 {
   "gpio": {
     "button_reset": 62,
-    "ir940": 61,
-    "ircut": -1,
+    "ir850": 61,
+    "ircut": "51 54",
     "mmc_cd": 59,
-    "mmc_power": {
-      "pin": 50,
-      "active_low": true
-    },
-    "speaker": {
-      "pin": 42,
-      "active_low": true
-    },
+    "speaker": 63,
     "white": 60,
     "wlan": 6
   },

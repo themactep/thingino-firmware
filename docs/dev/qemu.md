@@ -65,6 +65,10 @@ are by make), or the path to any image: a release image, or a stock
 firmware dump of 16, 32 or 64 MiB of NOR. The SoC comes from the build's
 `.config`, or else from the SoC in the camera name; `--soc` overrides both,
 and names it for a dump. The QEMU machine and SoC variant follow from it.
+A release image of a real camera takes `--sensor MODEL` for the sensor its
+defconfig names, and `--wifi-chip` for a Wi-Fi chip its name does not give
+(see Video and Wi-Fi); `--sensor` is the way to wire a sensor, and the
+`-- -device image-sensor,...` form is for what it cannot express.
 
 QEMU is always the release `package/qemu-ingenic` pins. If the image's
 build tree was built with that pin, its QEMU is used; otherwise the
@@ -102,12 +106,98 @@ again for a session that is already up replaces it. Other options:
 - `--console` attaches your terminal to the console with all of the
   boot, from the first line the SPL prints; for a stock image, which
   qemu-dev cannot log into, this is how to watch it.
-- Anything after `--` goes to QEMU as it is.
+- `--ram MB`, `--machine NAME`, `--variant NAME` override the RAM, the
+  QEMU machine and the SoC variant that follow from the SoC; `--net none`
+  gives the camera no network at all; `--password` is the root password
+  when the build's is not the default `root`.
+- `--timeout SECONDS` is how long `up` waits for the shell (300 by
+  default). A first boot with `--wifi` takes two minutes or more, as the
+  camera is set up and rebooted once.
+- Anything after `--` goes to QEMU as it is; `-- -bios ROM` runs the
+  SoC's real bootrom (see Booting through the real bootrom).
 
 A SPI NAND image (its boot header says so) boots with a 128 MiB
 GigaDevice GD5F1GQ5UE for its flash, a chip the SPL, U-Boot and Linux of
 thingino's and Ingenic's NAND builds know. The flash copy is padded to the
 whole chip, erased, for the UBI volumes to grow into.
+
+## Booting through the real bootrom
+
+By default QEMU puts the SPL of the flash image straight into RAM and runs
+it, as if the chip's bootrom had already done its work. With the SoC's own
+bootrom the machine starts as the chip does: the 32 KiB ROM runs at the
+reset vector, reads the boot-select pads, loads the SPL from the medium
+they name, checks its signature when secure boot is fused on, and jumps to
+it. That tests an image's layout, the medium an SPL was written for, and
+the state the ROM leaves behind (clocks, pads, caches).
+
+`up` has no option for it: the ROM is a QEMU option, so it goes after `--`,
+with the strap that picks the boot medium:
+
+```bash
+scripts/qemu-dev up qemu_t31x --soc t31x -- \
+    -bios t31x_bootrom.bin -global ingenic-gpio.in-pc=0xfffffffd
+```
+
+The ROM is Ingenic's code and is not shipped: use a dump of your own
+chip's. One ROM serves a die, so every T31 variant shares one, while the
+T30L and T30X, and the T40NN and T40XP, differ. QEMU has `-bios` from
+ingenic-0.6.11 on; the fork's `contrib/ingenic/README.md` ("Boot ROM and
+secure boot") has the rest. `up` waits for the shell as usual, a ROM boot
+took 40 to 60 s here, and every other command works on the session.
+
+The medium is the boot-select strap, PC[1:0] (PE[1:0] on the T10 and T20).
+The model reads every pad high unless told otherwise:
+
+| Strap | `-global` | Boots from |
+|---|---|---|
+| PC[1:0] = 01 | `ingenic-gpio.in-pc=0xfffffffd` | SPI NOR |
+| PC[1:0] = 00 | `ingenic-gpio.in-pc=0xfffffffc` | the SD card in MSC0 (`--sd`) |
+| nothing set | | USB boot |
+
+The T10 and T20 want `-global ingenic-gpio.pinval=0xfffffffd` (every
+port's pads at once) instead: with `in-pe` they did not boot. With a strap
+the ROM finds nothing behind, `up` stops after 30 s with "printed nothing
+on UART0 or UART1".
+
+What went through the ROM to a shell or a U-Boot prompt, with the QEMU
+that qemu-dev fetches (ingenic-0.7.38):
+
+| SoC | SPI NOR | SD | USB | SPI NAND |
+|---|---|---|---|---|
+| T20, T21, T23, T30, T31, T32 | yes | yes | scripted | not tried |
+| T10, T40 | yes | yes | not tried | not tried |
+| T41, A1 | yes | yes | ROM waits | not tried |
+| T33 | not tried | not tried | not tried | not tried |
+
+NOR was run on every SoC above but the T33, with thingino's `qemu_*`
+test images. SD was run again on the A1 only; the others booted from SD on
+the QEMU of the time (ingenic-0.6.11 on for the T32, T40, T41 and A1, the
+T10 to T31 from ingenic-0.6.25). The T33L's flash boots through its ROM as
+the README describes, and that ROM also takes an SPL over Ethernet
+(ingenic-0.7.25 on); neither was tried through `up`.
+
+- **SPI NOR.** The image `up` copies is what the ROM reads, with the NOR
+  strap. A thingino image boots to its shell.
+- **SD.** The card needs an SD-boot U-Boot image, its SPL at the card's
+  first sector (`dd if=IMAGE of=card.img conv=notrunc`), and `--sd card.img`
+  with the SD strap. A NOR image on a card does not boot (tried on the
+  T23, T31 and T41).
+- **USB.** The ROM runs its USB boot, but nothing on the host can reach
+  it: the release has no usbredir or USB pass-through, and `thingino-dfu
+  -l` and the cloner see no device. On the XBurst1 SoCs the DWC2 model
+  plays the host itself, as a fixed script that enumerates the ROM and
+  sends it a two-instruction SPL spinning at 0x80001000, where the session
+  ends (the "scripted" ones). The T41 and A1 ROMs wait
+  for a host that never comes. It exercises the ROM and is no way to try
+  thingino-dfu or the cloner, which need a camera.
+- **SPI NAND.** `up` runs a NAND image on its GigaDevice chip; through a
+  ROM it was not tried.
+
+Secure boot stays off unless the eFuse is set, with `-global
+ingenic-t31.efuse-security=` and `efuse-keyhash=` (`ingenic-t40.` on the
+T40 and T41), as the README says: a key hash that does not match, or a
+signature byte flipped, makes the ROM refuse the SPL.
 
 ## Getting in
 
@@ -173,7 +263,7 @@ camera up to join it:
 
 ```sh
 scripts/qemu-dev up wyze_cam3_t31x_gc2053_atbm6031 --wifi thingino:thingino123 \
-    -- -device image-sensor,model=gc2053,bus=i2c0
+    --sensor gc2053
 ```
 
 The chip comes from the build's `.config`, or from the camera name for a
@@ -258,13 +348,31 @@ image.
 
 thingino reads its Wi-Fi mode once, at boot, so the first `up` of a
 camera that was not set up for the SSID runs `wlan configure` and reboots
-it onto the access point; with `--keep` it is set up already. The camera
-then scans, associates, completes the WPA2 handshake and takes a DHCP
-address as it would at home. A camera with a wired port too stops its
-Wi-Fi while the port has a link, so `--wifi` and `--portal` start it with
-the cable out. SSH, HTTP and HTTPS are then forwarded over the Wi-Fi,
-and `put` and `get` go over SSH. A wrong passphrase fails the handshake
-as a real access point does.
+it onto the access point; with `--keep` it is set up already. That first
+`up` takes two minutes or more. The camera then scans, associates,
+completes the WPA2 handshake and takes a DHCP address as it would at
+home. SSH, HTTP and HTTPS are then forwarded over the Wi-Fi, and `put`
+and `get` go over SSH. A wrong passphrase fails the handshake as a real
+access point does: `wpa_state` stays at `SCANNING`, dmesg shows
+"deauthenticated ... (Reason: 15)", and logread shows nothing. `wlan
+reset` and a reboot put the camera back in its setup portal, at
+172.16.0.1.
+
+A camera with a wired port too stops its Wi-Fi at boot when the port has a
+link, so `--wifi` and `--portal` start it with the cable out (the
+camera's Ethernet is the QEMU network `n0`, its Wi-Fi `w0`). Plug the
+cable in once it is up:
+
+```sh
+scripts/qemu-dev monitor -- set_link n0 on     # `off` pulls it again
+```
+
+On the image tried, eth0 then took an address and the Wi-Fi stayed
+associated, the wired route preferred. Both up from power-on cannot be
+had: with the cable in at boot the camera never starts its Wi-Fi (`up
+--wifi --no-wait` followed at once by `monitor -- set_link n0 on` left it
+with eth0 only). For Ethernet only on such an image, run `up` without
+`--wifi`: the camera has no Wi-Fi chip and the cable is in.
 
 `--portal` tests the setup portal instead: the camera keeps its
 first-boot Wi-Fi mode, an access point of its own, and an emulated phone
@@ -278,7 +386,7 @@ camera up on it:
 
 ```sh
 scripts/qemu-dev up wyze_cam3_t31x_gc2053_atbm6031 --portal --wifi thingino:thingino123 \
-    -- -device image-sensor,model=gc2053,bus=i2c0
+    --sensor gc2053
 ```
 
 Saving in the portal reboots the camera; the next command logs in again,
@@ -694,7 +802,8 @@ at a fraction of the speed. `up` refuses such a binary outright; pass
   Real camera images boot as well, and stream with their sensor (see
   Video), but only the radios under Wi-Fi are emulated, and board
   details may not match.
-- The emulated phone of `--portal` joins open portals only.
+- The emulated phone of `--portal` joins open portals only, bar the
+  MT7601U cameras' (see Wi-Fi).
 - The guest runs under TCG: its timing is not the hardware's.
 - The emulated NAND never wears by itself, and with qemu-dev its spare
   areas are blank again whenever QEMU starts. Bad blocks and ECC errors

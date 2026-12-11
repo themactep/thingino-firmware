@@ -87,7 +87,7 @@
                   <input type="text" id="ha_discovery_prefix" class="form-control" placeholder="homeassistant">
                 </p>
                 <h4 class="mt-3">Timing</h4>
-                <small>How often state and discovery are refreshed</small>
+                <small>How often state, availability, and discovery are refreshed</small>
                 <p class="mt-3">
                   <label for="ha_state_interval">State refresh interval (seconds)</label>
                   <input type="text" id="ha_state_interval" class="form-control" pattern="[0-9]+" title="numeric value" placeholder="15">
@@ -95,6 +95,11 @@
                 <p>
                   <label for="ha_discovery_interval">Discovery re-publish interval (seconds)</label>
                   <input type="text" id="ha_discovery_interval" class="form-control" pattern="[0-9]+" title="numeric value" placeholder="3600">
+                </p>
+                <p>
+                  <label for="ha_availability_interval">Availability re-assert interval (seconds)</label>
+                  <input type="text" id="ha_availability_interval" class="form-control" pattern="[0-9]+" title="numeric value" placeholder="60">
+                  <small>Minimum 60 seconds. How often retained "online" is re-published, so entities recover quickly after a broker restart</small>
                 </p>
                 <p>
                   <label for="ha_camera_interval">Live view snapshot interval (seconds)</label>
@@ -191,6 +196,10 @@
                   <p class="form-switch">
                     <input type="checkbox" id="ha_enable_lamp_socket" class="form-check-input" role="switch">
                     <label for="ha_enable_lamp_socket" class="form-check-label">Lamp Socket</label>
+                  </p>
+                  <p class="form-switch">
+                    <input type="checkbox" id="ha_enable_spotlight" class="form-check-input" role="switch">
+                    <label for="ha_enable_spotlight" class="form-check-label">Spotlight</label>
                   </p>
                   <p class="form-switch">
                     <input type="checkbox" id="ha_enable_snapshot" class="form-check-input" role="switch">

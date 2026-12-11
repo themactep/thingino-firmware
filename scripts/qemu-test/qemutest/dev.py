@@ -90,6 +90,7 @@ WIFI_CHIPS = {
     "aic8800_usb_8800d80": "aic8800d80", "aic8800u": "aic8800d80",
     "aic8800_sdio_8800d80": "aic8800d80-sdio",
     "aic8800d40": "aic8800d80-sdio",
+    "aic8800d40l": "aic8800d40l",
     "aic8800_usb_8800dc": "aic8800dc", "aic8800dc": "aic8800dc",
     "aic8800dw": "aic8800dw",
     "atbm6031": "atbm6031", "atbm6031x": "atbm6031",
@@ -120,6 +121,33 @@ WIFI_CHIPS = {
     "ssv6355": "ssv6355", "ssv6x5x_sv6355": "ssv6355",
     "ssv6158": "ssv6158",
 }
+# What a camera has that its image cannot tell, by camera-name prefix: the
+# Wi-Fi model and -device arguments, wired as the board is (the okam QC5's
+# GC6153 motor and IR-cut chip is on I2C2, its OS02N10s at 0x3c on I2C0 and
+# I2C1; the Jooan W8U's SC2336Ps at 0x30 and 0x32 on I2C0). Its
+# D40L takes the D80's USB model: the D80 package it is built with wants
+# the D80's chip id, which the fork's own aic8800d40l does not answer.
+CAMERA_PERIPHERALS = {
+    ("okam_qc5", "okcam-qc5"): {
+        "wifi": "aic8800d80",
+        "devices": [
+            "image-sensor,model=os02n10,bus=i2c0,address=0x3c,id=sens",
+            "image-sensor,model=os02n10,bus=i2c1,address=0x3c,input=1,id=sens1",
+            "motor-iic,bus=i2c2,id=mot"]},
+    ("jooan_w8u",): {
+        "devices": [
+            "image-sensor,model=sc2336p,bus=i2c0,address=0x30,id=sens",
+            "image-sensor,model=sc2336p,bus=i2c0,address=0x32,input=1,id=sens1"]},
+}
+
+
+def camera_peripherals(camera):
+    for prefixes, p in CAMERA_PERIPHERALS.items():
+        if camera.startswith(prefixes):
+            return p
+    return {}
+
+
 # SDIO Wi-Fi sits on MSC1; the rest is USB, on the OTG port
 SDIO_WIFI = {"aic8800d80-sdio", "atbm6031", "atbm6041", "atbm6441",
              "atbm6461", "atbm6062s", "atbm6162s",
@@ -436,11 +464,13 @@ def qemu_type_props(qemu, name):
     return _TYPE_PROPS[qemu, name]
 
 
-def wifi_model(image, cfg, explicit):
+def wifi_model(image, cfg, explicit, camera=""):
     """The model of the camera's Wi-Fi: --wifi-chip, else the build's
     .config, else the Wi-Fi in the camera name (release images)."""
     if explicit:
         return explicit
+    if camera_peripherals(camera).get("wifi"):
+        return camera_peripherals(camera)["wifi"]
     names = sorted((k[len("BR2_PACKAGE_WIFI_"):].lower()
                     for k, v in cfg.items()
                     if k.startswith("BR2_PACKAGE_WIFI_") and v == "y"),
@@ -1657,7 +1687,7 @@ def cmd_up(args, extra):
         if args.wifi and (not ssid or not 8 <= len(psk) <= 63):
             die("--wifi wants SSID:PASSPHRASE, a passphrase of 8 to 63 "
                 "characters")
-        wifi = {"model": wifi_model(image, cfg, args.wifi_chip),
+        wifi = {"model": wifi_model(image, cfg, args.wifi_chip, camera),
                 "ssid": ssid or None, "portal": args.portal}
         if wifi["model"] not in qemu_devices(qemu):
             die(f"{qemu} has no {wifi['model']} model; pass --qemu with "
@@ -1839,6 +1869,11 @@ def cmd_up(args, extra):
                   file=sys.stderr)
     if sensor:
         argv += ["-device", sensor["device"]]
+    for dev in camera_peripherals(camera).get("devices", []):
+        if dev.partition(",")[0] not in qemu_devices(qemu):
+            die(f"{qemu} has no {dev.partition(',')[0]} model that "
+                f"{camera} has; pass --qemu with a newer build of the fork")
+        argv += ["-device", dev]
     argv += extra
 
     with open(s.path("qemu.log"), "wb") as log:

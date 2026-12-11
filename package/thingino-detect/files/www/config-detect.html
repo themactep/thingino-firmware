@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>thingino · Detection</title>
+  <script src="/a/theme-init.js"></script>
+  <link rel="icon" type="image/svg+xml" href="/a/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css"
+    integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/a/main.css">
+</head>
+
+<body id="page-config-detect">
+<nav data-app-nav></nav>
+
+<main class="pb-4">
+  <div class="container" style="min-height:80vh">
+    <div data-app-controls></div>
+
+    <section>
+      <div class="d-flex align-items-center gap-2 mb-2">
+        <h3 class="mb-0 me-auto">Detection</h3>
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="det-reload" title="Reload values from camera">
+          <i class="bi bi-arrow-clockwise"></i> Reload
+        </button>
+      </div>
+      <p class="text-secondary small mb-3">
+        The camera can look for people and objects in the picture, show you
+        what it finds and send events about them.
+        <span id="det-engine"></span>
+      </p>
+
+      <div class="alert alert-warning d-none" id="det-unsupported" role="alert">
+        This camera has no on-camera detection.
+      </div>
+      <div class="alert alert-warning d-none" id="det-files-alert" role="alert">
+        <span id="det-files-reason">The selected model is not available</span>, so detection cannot be
+        enabled with it. Pick another model below, or put the model in place.
+      </div>
+
+      <form id="det-form" class="d-none" novalidate autocomplete="off">
+
+        <div class="card mb-3">
+          <div class="card-header"><h5 class="card-title mb-0">Status</h5></div>
+          <div class="card-body">
+            <dl class="row small mb-0">
+              <dt class="col-sm-3">State</dt><dd class="col-sm-9" id="det-state">-</dd>
+              <dt class="col-sm-3" data-only="ipud">Rate</dt><dd class="col-sm-9" data-only="ipud" id="det-rate">-</dd>
+              <dt class="col-sm-3">Source</dt><dd class="col-sm-9" id="det-source">-</dd>
+              <dt class="col-sm-3">Events</dt><dd class="col-sm-9" id="det-events">-</dd>
+              <dt class="col-sm-3">Now detected</dt><dd class="col-sm-9 mb-0" id="det-objects">-</dd>
+            </dl>
+          </div>
+        </div>
+
+        <div class="card mb-3">
+          <div class="card-header"><h5 class="card-title mb-0">Detection</h5></div>
+          <div class="card-body">
+            <p class="form-switch">
+              <input type="checkbox" id="det_enabled" role="switch" class="form-check-input">
+              <label for="det_enabled" class="form-check-label">Enable detection</label>
+            </p>
+            <div class="row g-3">
+              <div class="col-sm-6 col-lg-4" data-only="rvd">
+                <label class="form-label mb-0" for="det_algorithm">Method</label>
+                <select id="det_algorithm" class="form-select"></select>
+                <small class="text-secondary" id="det-algorithm-hint"></small>
+              </div>
+              <div class="col-sm-6 col-lg-4" data-model>
+                <label class="form-label mb-0" for="det_confidence">Confidence (%)</label>
+                <input type="number" id="det_confidence" class="form-control" min="5" max="95" step="1">
+                <small class="text-secondary">Lower finds more, with more false alarms.</small>
+              </div>
+              <div class="col-sm-6 col-lg-4" data-model>
+                <label class="form-label mb-0" for="det_rate">Inferences per second</label>
+                <input type="number" id="det_rate" class="form-control" min="0" max="25" step="0.1">
+                <small class="text-secondary" id="det-rate-hint">0 runs as fast as it can.</small>
+              </div>
+              <div class="col-sm-6 col-lg-4" data-only="rvd">
+                <label class="form-label mb-0" for="det_sensitivity">Sensitivity</label>
+                <input type="number" id="det_sensitivity" class="form-control" min="0" max="5" step="1">
+                <small class="text-secondary">Of the motion methods: 0 to 5.</small>
+              </div>
+              <div class="col-sm-6 col-lg-4" data-only="rvd">
+                <label class="form-label mb-0" for="det_cooldown_time">Cooldown (s)</label>
+                <input type="number" id="det_cooldown_time" class="form-control" min="0" max="3600" step="1">
+                <small class="text-secondary">How long a motion event lasts after the last motion.</small>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card mb-3" id="det-model-card" data-model>
+          <div class="card-header"><h5 class="card-title mb-0">Model</h5></div>
+          <div class="card-body">
+            <div class="row g-3">
+              <div class="col-sm-6 col-lg-4" data-only="ipud">
+                <label class="form-label mb-0" for="det_source">Load the model from</label>
+                <select id="det_source" class="form-select">
+                  <option value="builtin">Built in (in the firmware)</option>
+                  <option value="sdcard">SD card</option>
+                  <option value="custom">Custom path</option>
+                </select>
+                <small class="text-secondary" id="det-source-note"></small>
+              </div>
+              <div class="col-sm-6 col-lg-4 d-none" data-only="ipud" data-src="sdcard">
+                <label class="form-label mb-0" for="det_sd_dir">SD card folder</label>
+                <input type="text" id="det_sd_dir" class="form-control" placeholder="/mnt/mmcblk0p1/ipud">
+              </div>
+              <div class="col-sm-6 col-lg-4 d-none" data-only="ipud" data-src="sdcard">
+                <label class="form-label mb-0" for="det_sd_model">Model on the card</label>
+                <select id="det_sd_model" class="form-select"></select>
+                <small class="text-secondary">A model's <code>.img</code> file in the folder. Save the folder to
+                  list a new one.</small>
+              </div>
+              <div class="col-sm-6 col-lg-4 d-none" data-only="ipud" data-src="custom">
+                <label class="form-label mb-0" for="det_model_path">Model file</label>
+                <input type="text" id="det_model_path" class="form-control">
+              </div>
+              <div class="col-sm-6 col-lg-4 d-none" data-only="ipud" data-src="custom">
+                <label class="form-label mb-0" for="det_firmware">IPU firmware file (optional)</label>
+                <input type="text" id="det_firmware" class="form-control" placeholder="none">
+                <small class="text-secondary">Not needed: this camera's IPU runtime does not read it.</small>
+              </div>
+              <div class="col-sm-6 col-lg-4" data-only="rvd">
+                <label class="form-label mb-0" for="det_model">Model file</label>
+                <select id="det_model" class="form-select"></select>
+                <small class="text-secondary">The files in /usr/share/models, and in a models folder at the top of the SD card (with a .txt of class names beside each). A saved model that is not where it was is looked for by its name in those folders.</small>
+                <small class="text-danger d-block d-none" id="det-no-model">
+                  There is no model file on this camera, so this method cannot run. Copy a model (and its .txt) into a
+                  folder named models at the top of the SD card, then restart the video.
+                </small>
+                <small class="text-danger d-block d-none" id="det-model-missing">
+                  This model is not on the camera, so detection stays off: put it back in the SD card's models folder,
+                  or pick another.
+                </small>
+              </div>
+              <div class="col-sm-6 col-lg-4" data-only="rvd">
+                <label class="form-label mb-0" for="det_num_classes">Classes</label>
+                <input type="number" id="det_num_classes" class="form-control" min="1" max="80" step="1">
+                <small class="text-secondary">Must be the model's.</small>
+              </div>
+              <div class="col-sm-6 col-lg-4">
+                <label class="form-label mb-0" for="det_iou">Overlap (%)</label>
+                <input type="number" id="det_iou" class="form-control" min="10" max="90" step="1">
+                <small class="text-secondary">How much two boxes may share before one is dropped.</small>
+              </div>
+              <div class="col-12">
+                <label class="form-label mb-0" for="det_labels">Class names, in model order</label>
+                <input type="text" id="det_labels" class="form-control">
+                <small class="text-secondary" id="det-labels-note"></small>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card mb-3">
+          <div class="card-header"><h5 class="card-title mb-0">Boxes</h5></div>
+          <div class="card-body">
+            <p class="form-switch mb-1" data-only="rvd">
+              <input type="checkbox" id="det_draw_boxes" role="switch" class="form-check-input">
+              <label for="det_draw_boxes" class="form-check-label">Draw the boxes into the sub stream</label>
+            </p>
+            <small class="text-secondary d-block mb-2" data-only="rvd">
+              These boxes are part of the video: every viewer and every
+              recording of the sub stream has them.
+            </small>
+            <small class="text-secondary d-block">
+              The Detections button on the preview page shows the boxes with
+              their names to you alone, on either stream.
+            </small>
+          </div>
+        </div>
+
+        <div class="card mb-3">
+          <div class="card-header"><h5 class="card-title mb-0">Events</h5></div>
+          <div class="card-body">
+            <div class="row g-3">
+              <div class="col-lg-6">
+                <p>
+                  <label class="form-label mb-0" for="det_report">Report these classes</label>
+                  <input type="text" id="det_report" class="form-control" placeholder="person,car">
+                  <small class="text-secondary">Comma-separated; empty is the default, person,car.</small>
+                </p>
+                <p>
+                  <label class="form-label mb-0" for="det_hold_ms">Presence hold (ms)</label>
+                  <input type="number" id="det_hold_ms" class="form-control" min="0" max="60000" step="500">
+                  <small class="text-secondary">How long a class stays present after its last detection.</small>
+                </p>
+                <p class="form-switch mb-0">
+                  <input type="checkbox" id="det_mqtt" role="switch" class="form-check-input">
+                  <label for="det_mqtt" class="form-check-label">Publish to MQTT</label>
+                </p>
+                <small class="text-secondary d-block mb-2">Uses the broker set in Services &gt; Send to MQTT.</small>
+                <p>
+                  <label class="form-label mb-0" for="det_mqtt_topic">Base topic</label>
+                  <input type="text" id="det_mqtt_topic" class="form-control" placeholder="thingino/&lt;hostname&gt;/ipud">
+                </p>
+                <p>
+                  <label class="form-label mb-0" for="det_mqtt_interval_ms">Detections at most every (ms)</label>
+                  <input type="number" id="det_mqtt_interval_ms" class="form-control" min="100" max="10000" step="100">
+                </p>
+              </div>
+              <div class="col-lg-6">
+                <p class="form-switch mb-0">
+                  <input type="checkbox" id="det_onvif" role="switch" class="form-check-input">
+                  <label for="det_onvif" class="form-check-label">ONVIF events</label>
+                </p>
+                <small class="text-secondary d-block mb-2">Person, Vehicle and Pet Detection (MyRuleDetector topics) for the classes reported.</small>
+                <p class="form-switch mb-0">
+                  <input type="checkbox" id="det_ha" role="switch" class="form-check-input">
+                  <label for="det_ha" class="form-check-label">Home Assistant entities</label>
+                </p>
+                <small class="text-secondary d-block mb-2">A sensor per reported class and an Objects sensor with the boxes, on this camera's device; uses the broker of Services &gt; Home Assistant, in place of the MQTT topic.</small>
+                <p class="form-switch mb-0">
+                  <input type="checkbox" id="det_frigate" role="switch" class="form-check-input">
+                  <label for="det_frigate" class="form-check-label">Frigate events</label>
+                </p>
+                <small class="text-secondary d-block mb-2">A Frigate event per class while it is present, with its boxes on the snapshot.</small>
+                <p>
+                  <label class="form-label mb-0" for="det_frigate_url">Frigate URL</label>
+                  <input type="text" id="det_frigate_url" class="form-control" placeholder="http://frigate-host:5000">
+                  <small class="text-secondary">Frigate's internal port (5000), which needs no login.</small>
+                </p>
+                <p class="mb-0">
+                  <label class="form-label mb-0" for="det_frigate_camera">Camera name in Frigate</label>
+                  <input type="text" id="det_frigate_camera" class="form-control">
+                </p>
+              </div>
+            </div>
+            <small class="text-secondary d-block mt-2" id="det-events-note"></small>
+          </div>
+        </div>
+
+        <p class="text-secondary small" id="det-apply-note"></p>
+        <button type="button" id="det-save" class="btn btn-primary">
+          <i class="bi bi-floppy me-1"></i> Save changes
+        </button>
+        <button type="button" id="det-restart" class="btn btn-warning d-none">
+          <i class="bi bi-arrow-repeat me-1"></i> Restart the video to apply
+        </button>
+      </form>
+    </section>
+  </div>
+</main>
+
+<footer data-app-footer></footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"
+  integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
+<script src="/a/main.js"></script>
+<script src="/a/runtime-config.js"></script>
+<script src="/a/control-bar.js"></script>
+<script src="/a/navigation.js"></script>
+<script src="/a/footer.js"></script>
+<script src="/a/config-detect.js"></script>
+</body>
+</html>

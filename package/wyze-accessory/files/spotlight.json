@@ -1,0 +1,9 @@
+{
+  "spotlight": {
+    "enabled": false,
+    "boot_state": "last",
+    "device": "",
+    "last_state": "",
+    "last_brightness": ""
+  }
+}

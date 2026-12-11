@@ -247,6 +247,8 @@ str ircut gpio_ircut2 RAPTOR_IRCUT_GPIO_IRCUT2
 str ircut gpio_irled RAPTOR_IRCUT_GPIO_IRLED
 str ircut gpio_irled2 RAPTOR_IRCUT_GPIO_IRLED2
 str ircut pulse_ms RAPTOR_IRCUT_PULSE_MS
+str ircut ir_levels RAPTOR_IRCUT_IR_LEVELS
+str ircut ir_step_gain RAPTOR_IRCUT_IR_STEP_GAIN
 bool ircut ir850 RAPTOR_IRCUT_IR850
 bool ircut ir940 RAPTOR_IRCUT_IR940
 bool recording enabled RAPTOR_RECORDING_ENABLED

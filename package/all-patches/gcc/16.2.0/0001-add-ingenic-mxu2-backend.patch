@@ -23,10 +23,54 @@ to spill):
   home MXU2-mode pseudos in COP2_REGS (or memory), mirroring the x86
   treatment of vector pseudos.
 
+Further fixes from T31 field use (2026-12):
+
+- MXU2 VPRs are call-clobbered, as in the vendor compiler. They were
+  marked callee-saved but no prologue saved them, so vectors live
+  across a call were corrupted.
+- mips_expand_vector_init handles V4SF/V2DF and float vec_duplicate
+  (mffpu) instead of ICEing; float zero vectors load with li.* instead
+  of an insfcpuw of $0 into the wrong register.
+- Generic vector operators on MXU2 modes use the MXU2 instructions
+  instead of being scalarised.
+- The fmadd/fmsub combine patterns need -ffp-contract=fast: MXU2
+  fmadd_w is always fused, so explicit fmul_w + fadd_w builtins must
+  not be contracted at -ffp-contract=off.
+- -mmxu2 enables -fsched-pressure unless set explicitly: without it the
+  schedulers pushed 28-30 live vectors into stack spills.
+- MXU2 vector pseudos are steered to COP2 before the integer allocno
+  rule, which also matched integer vector modes.
+
+Auto-vectorization and XBurst1 tuning, based on changes by Cees-Bart
+Breunesse (github.com/ceesb/gcc branch t31-mxu2-gcc-15.3), re-measured
+on a T31X:
+
+- MXU2 automatic vectorization (preferred SIMD modes, unpack/pack via
+  SHUFV, shifts/not/min/max/FP div and sqrt on the shared MSA patterns,
+  vectorizer costs, cheap cost model at -O2 with -mmxu2);
+- -mtune=xburst1: XBurst1 integer, FPU and MXU2 pipeline model;
+- all 32 VPRs allocatable, MXU2 FPU bridges with the soft-float ABI;
+- fixes: byte/halfword broadcast ICE, a wrong vector negate pattern.
+
 Known limitation: the MXU2 branch builtins emit 10-bit-range hardware
 branches without assembler relaxation; keep branch targets within
 +/-2KB (the shim's predicate API uses plain C instead).
 ---
+diff --git a/gcc/config.gcc b/gcc/config.gcc
+index 743421768..b88909089 100644
+--- a/gcc/config.gcc
++++ b/gcc/config.gcc
+@@ -504,7 +504,7 @@ microblaze*-*-*)
+ mips*-*-*)
+ 	cpu_type=mips
+ 	d_target_objs="mips-d.o"
+-	extra_headers="loongson.h loongson-mmiintrin.h msa.h"
++	extra_headers="loongson.h loongson-mmiintrin.h msa.h mxu2.h"
+ 	extra_objs="frame-header-opt.o"
+ 	extra_options="${extra_options} g.opt fused-madd.opt mips/mips-tables.opt"
+ 	;;
+diff --git a/gcc/config/mips/constraints.md b/gcc/config/mips/constraints.md
+index de3fe1eea..95020f1ee 100644
 --- a/gcc/config/mips/constraints.md
 +++ b/gcc/config/mips/constraints.md
 @@ -32,6 +32,9 @@
@@ -48,7 +92,10 @@ branches without assembler relaxation; keep branch targets within
 +  "@internal"
 +  (and (match_code "const_vector")
 +       (match_test "mips_const_vector_same_int_p (op, mode, -16384, 16383)")))
---- a/gcc/config/mips/ingenic-mxu2.def
+diff --git a/gcc/config/mips/ingenic-mxu2.def b/gcc/config/mips/ingenic-mxu2.def
+new file mode 100644
+index 000000000..b35027100
+--- /dev/null
 +++ b/gcc/config/mips/ingenic-mxu2.def
 @@ -0,0 +1,504 @@
 +/* Define a MXU2 MIPS_BUILTIN_DIRECT function __builtin_mxu2_<INSN>
@@ -555,919 +602,30 @@ branches without assembler relaxation; keep branch targets within
 +MXU2_BUILTIN (li_h, MIPS_V8HI_FTYPE_HI),
 +MXU2_BUILTIN (li_w, MIPS_V4SI_FTYPE_HI),
 +MXU2_BUILTIN (li_d, MIPS_V2DI_FTYPE_HI),
---- a/gcc/config/mips/mips.cc
-+++ b/gcc/config/mips/mips.cc
-@@ -2545,7 +2545,8 @@
- {
-   /* MSA LD.* and ST.* cannot support loading symbols via an immediate
-      operand.  */
--  if (mode != MAX_MACHINE_MODE && MSA_SUPPORTED_MODE_P (mode))
-+  if (mode != MAX_MACHINE_MODE
-+      && (MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode)))
-     return 0;
+diff --git a/gcc/config/mips/mips-cpus.def b/gcc/config/mips/mips-cpus.def
+index 973fd26c1..457a41351 100644
+--- a/gcc/config/mips/mips-cpus.def
++++ b/gcc/config/mips/mips-cpus.def
+@@ -110,6 +110,14 @@ MIPS_CPU ("4kem", PROCESSOR_4KC, MIPS_ISA_MIPS32R2, 0)
+ MIPS_CPU ("4kep", PROCESSOR_4KP, MIPS_ISA_MIPS32R2, 0)
+ MIPS_CPU ("4ksd", PROCESSOR_4KC, MIPS_ISA_MIPS32R2, 0)
  
-   return mips_symbol_insns_1 (type, mode) * (TARGET_MIPS16 ? 2 : 1);
-@@ -2672,9 +2673,10 @@
-     return false;
- 
-   /* MSA LD.* and ST.* supports 10-bit signed offsets.  */
--  if (MSA_SUPPORTED_MODE_P (mode)
-+  if ((MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode))
-       && !mips_signed_immediate_p (INTVAL (x), 10,
--				   mips_ldst_scaled_shift (mode)))
-+				   MSA_SUPPORTED_MODE_P (mode)
-+				   ? mips_ldst_scaled_shift (mode) : 0))
-     return false;
- 
-   return true;
-@@ -2704,7 +2706,7 @@
-     return false;
- 
-   /* MSA LD.* and ST.* cannot support loading symbols via %lo($base).  */
--  if (MSA_SUPPORTED_MODE_P (mode))
-+  if (MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode))
-     return false;
- 
-   return true;
-@@ -2837,7 +2839,7 @@
-     return true;
-   if (ISA_HAS_LDX && mode == DImode)
-     return true;
--  if (MSA_SUPPORTED_MODE_P (mode))
-+  if (MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode))
-     return true;
-   return false;
- }
-@@ -2878,6 +2880,7 @@
-   struct mips_address_info addr;
-   int factor;
-   bool msa_p = (!might_split_p && MSA_SUPPORTED_MODE_P (mode));
-+  bool mxu2_p = (!might_split_p && MXU2_SUPPORTED_MODE_P (mode));
- 
-   /* BLKmode is used for single unaligned loads and stores and should
-      not count as a multiword mode.  (GET_MODE_SIZE (BLKmode) is pretty
-@@ -2892,9 +2895,9 @@
-     switch (addr.type)
-       {
-       case ADDRESS_REG:
--	if (msa_p)
-+	if (msa_p || mxu2_p)
- 	  {
--	    /* MSA LD.* and ST.* supports 10-bit signed offsets.  */
-+	    /* MSA and MXU2 LD.* and ST.* supports 10-bit signed offsets.  */
- 	    if (mips_signed_immediate_p (INTVAL (addr.offset), 10,
- 					 mips_ldst_scaled_shift (mode)))
- 	      return 1;
-@@ -3053,8 +3056,10 @@
-       return mips_build_integer (codes, INTVAL (x));
- 
-     case CONST_VECTOR:
--      if (MSA_SUPPORTED_MODE_P (GET_MODE (x))
--	  && mips_const_vector_same_int_p (x, GET_MODE (x), -512, 511))
-+      if ((ISA_HAS_MSA && MSA_SUPPORTED_MODE_P (GET_MODE (x))
-+	   && mips_const_vector_same_int_p (x, GET_MODE (x), -512, 511))
-+	  || (ISA_HAS_MXU2 && MXU2_SUPPORTED_MODE_P (GET_MODE (x))
-+	      && mips_const_vector_same_int_p (x, GET_MODE (x), -16384, 16383)))
- 	return 1;
-       /* Fall through.  */
-     case CONST_DOUBLE:
-@@ -3148,7 +3153,13 @@
-   bool might_split_p;
-   rtx set;
- 
--  gcc_assert (MEM_P (mem));
-+  /* MXU2 load/store builtins may pass non-MEM operands through
-+     cost calculation paths.  Return a default cost.  */
-+  if (!MEM_P (mem))
-+    {
-+      gcc_assert (ISA_HAS_MXU2);
-+      return 1;
-+    }
-   mode = GET_MODE (mem);
- 
-   /* Try to prove that INSN does not need to be split.  */
-@@ -3911,7 +3922,7 @@
-   if (!register_operand (dest, mode)
-       && !register_operand (src, mode)
-       && (TARGET_MIPS16 || !const_0_operand (src, mode)
--	  || MSA_SUPPORTED_MODE_P (mode)))
-+	  || MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode)))
-     {
-       mips_emit_move (dest, force_reg (mode, src));
-       return true;
-@@ -3925,6 +3936,49 @@
-       set_unique_reg_note (get_last_insn (), REG_EQUAL, copy_rtx (src));
-       return true;
-     }
++/* Ingenic XBurst1.  Keep the ISA and tuning choices independent: selecting
++   this processor does not enable the MXU2 ASE.  "xburst" matches the name
++   accepted by the Ingenic GCC 5 toolchain; "xburst1" is the explicit alias.  */
++MIPS_CPU ("xburst", PROCESSOR_XBURST1, MIPS_ISA_MIPS32R2,
++	  PTF_AVOID_BRANCHLIKELY_SPEED)
++MIPS_CPU ("xburst1", PROCESSOR_XBURST1, MIPS_ISA_MIPS32R2,
++	  PTF_AVOID_BRANCHLIKELY_SPEED)
 +
-+  /* MXU2 V4SI/V8HI/V16QI/V4SF moves involving a GP hard reg (function arg
-+     or return value) need help: HARD_REGNO_MODE_OK rejects MXU2 modes for
-+     GR_REGS, and reload cannot generate a working sequence for direct
-+     GP<->COP2 vector moves. Route through a stack slot — the SImode element
-+     moves to/from memory work cleanly, and the slot<->COP2 leg uses lu1q/su1q.
-+     The slot is fully written before being read, so no init-regs insn is
-+     emitted.  */
-+  if (MXU2_SUPPORTED_MODE_P (mode)
-+      && REG_P (dest) && REG_P (src)
-+      && (HARD_REGISTER_P (dest) || HARD_REGISTER_P (src)))
-+    {
-+      bool src_gp = HARD_REGISTER_P (src) && GP_REG_P (REGNO (src));
-+      bool dest_gp = HARD_REGISTER_P (dest) && GP_REG_P (REGNO (dest));
-+      if (src_gp || dest_gp)
-+	{
-+	  rtx slot = assign_stack_temp (mode, GET_MODE_SIZE (mode));
-+	  if (src_gp)
-+	    {
-+	      /* GP -> stack via four SImode stores, then stack -> dest as V4SI.  */
-+	      for (int byte = 0; byte < 16; byte += UNITS_PER_WORD)
-+		{
-+		  rtx mem_part = adjust_address (slot, SImode, byte);
-+		  rtx src_part = simplify_gen_subreg (SImode, src, mode, byte);
-+		  mips_emit_move (mem_part, src_part);
-+		}
-+	      mips_emit_move (dest, slot);
-+	    }
-+	  else
-+	    {
-+	      /* src -> stack as V4SI, then four SImode loads to GP dest.  */
-+	      mips_emit_move (slot, src);
-+	      for (int byte = 0; byte < 16; byte += UNITS_PER_WORD)
-+		{
-+		  rtx dest_part = simplify_gen_subreg (SImode, dest, mode, byte);
-+		  rtx mem_part = adjust_address (slot, SImode, byte);
-+		  mips_emit_move (dest_part, mem_part);
-+		}
-+	    }
-+	  return true;
-+	}
-+    }
-+
-   return false;
- }
- 
-@@ -5014,7 +5068,8 @@
-     }
- 
-   /* Check if MSA moves need splitting.  */
--  if (MSA_SUPPORTED_MODE_P (GET_MODE (dest)))
-+  if (MSA_SUPPORTED_MODE_P (GET_MODE (dest))
-+      || MXU2_SUPPORTED_MODE_P (GET_MODE (dest)))
-     return mips_split_128bit_move_p (dest, src);
- 
-   /* Otherwise split all multiword moves.  */
-@@ -5031,7 +5086,8 @@
-   rtx low_dest;
- 
-   gcc_checking_assert (mips_split_move_p (dest, src, split_type));
--  if (MSA_SUPPORTED_MODE_P (GET_MODE (dest)))
-+  if (MSA_SUPPORTED_MODE_P (GET_MODE (dest))
-+      || MXU2_SUPPORTED_MODE_P (GET_MODE (dest)))
-     mips_split_128bit_move (dest, src);
-   else if (FP_REG_RTX_P (dest) || FP_REG_RTX_P (src))
-     {
-@@ -5157,6 +5213,25 @@
-   if (FP_REG_RTX_P (dest) && src == CONST0_RTX (GET_MODE (src)))
-     return false;
- 
-+  /* MXU2 COP2-to-COP2 moves can be done in a single instruction (orv).  */
-+  if (MXU2_REG_RTX_P (src) && MXU2_REG_RTX_P (dest))
-+    return false;
-+
-+  /* MXU2 loads and stores use lu1q/su1q.  */
-+  if (MXU2_REG_RTX_P (dest) && MEM_P (src))
-+    return false;
-+  if (MXU2_REG_RTX_P (src) && MEM_P (dest))
-+    return false;
-+
-+  /* MXU2 set to immediate const vector.  */
-+  if (MXU2_REG_RTX_P (dest)
-+      && mips_const_vector_same_int_p (src, GET_MODE (src), -16384, 16383))
-+    return false;
-+
-+  /* MXU2 load zero immediate.  */
-+  if (MXU2_REG_RTX_P (dest) && src == CONST0_RTX (GET_MODE (src)))
-+    return false;
-+
-   return true;
- }
- 
-@@ -5222,6 +5297,41 @@
- 	    emit_insn (gen_msa_copy_s_d (d, new_src, GEN_INT (index)));
- 	}
-     }
-+  else if (MXU2_REG_RTX_P (dest))
-+    {
-+      /* GP -> COP2: use insfcpuw to insert each word element.
-+	 Like MSA's msa_insert_w but for COP2 registers.  */
-+      gcc_assert (!MEM_P (src));
-+
-+      rtx new_dest = dest;
-+      if (GET_MODE (dest) != V4SImode)
-+	new_dest = simplify_gen_subreg (V4SImode, dest, GET_MODE (dest), 0);
-+
-+      for (byte = 0, index = 0; byte < GET_MODE_SIZE (TImode);
-+	   byte += UNITS_PER_WORD, index++)
-+	{
-+	  s = mips_subword_at_byte (src, byte);
-+	  emit_insn (gen_mxu2_insfcpu_w (new_dest, new_dest, GEN_INT (index),
-+					  force_reg (SImode, s)));
-+	}
-+    }
-+  else if (MXU2_REG_RTX_P (src))
-+    {
-+      /* COP2 -> GP: use mtcpusw to extract each word element.
-+	 Like MSA's msa_copy_s_w but for COP2 registers.  */
-+      gcc_assert (!MEM_P (dest));
-+
-+      rtx new_src = src;
-+      if (GET_MODE (src) != V4SImode)
-+	new_src = simplify_gen_subreg (V4SImode, src, GET_MODE (src), 0);
-+
-+      for (byte = 0, index = 0; byte < GET_MODE_SIZE (TImode);
-+	   byte += UNITS_PER_WORD, index++)
-+	{
-+	  d = mips_subword_at_byte (dest, byte);
-+	  emit_insn (gen_mxu2_mtcpus_w (d, new_src, GEN_INT (index)));
-+	}
-+    }
-   else
-     {
-       low_dest = mips_subword_at_byte (dest, 0);
-@@ -5325,6 +5435,76 @@
-   emit_insn (gen_msa_insert_w (new_dest, high, new_dest, GEN_INT (1 << 3)));
- }
- 
-+
-+/* Split MXU2 insfcpu.d.  */
-+void
-+mips_split_mxu2_insert_d (rtx dest, rtx src1, rtx index, rtx src2)
-+{
-+  rtx low, high, new_dest, new_src1;
-+  gcc_assert (GET_MODE (dest) == GET_MODE (src1));
-+  gcc_assert ((GET_MODE (dest) == V2DImode
-+	       && (GET_MODE (src2) == DImode || src2 == const0_rtx)));
-+  low = mips_subword (src2, false);
-+  high = mips_subword (src2, true);
-+  new_dest = simplify_gen_subreg (V4SImode, dest, GET_MODE (dest), 0);
-+  new_src1 = simplify_gen_subreg (V4SImode, src1, GET_MODE (src1), 0);
-+  emit_insn (gen_mxu2_insfcpu_w (new_dest, new_src1,
-+				  GEN_INT (INTVAL (index) * 2), low));
-+  emit_insn (gen_mxu2_insfcpu_w (new_dest, new_dest,
-+				  GEN_INT (INTVAL (index) * 2 + 1), high));
-+}
-+
-+/* Split MXU2 mfcpu.d.  */
-+void
-+mips_split_mxu2_mfcpu_d (rtx dest, rtx src)
-+{
-+  rtx low, high, new_dest;
-+  gcc_assert ((GET_MODE (dest) == V2DImode
-+	       && (GET_MODE (src) == DImode || src == const0_rtx)));
-+  if (src == const0_rtx)
-+    { low = src; high = src; }
-+  else
-+    { low = mips_subword (src, false); high = mips_subword (src, true); }
-+  new_dest = simplify_gen_subreg (V4SImode, dest, GET_MODE (dest), 0);
-+  emit_insn (gen_mxu2_mfcpu_w (new_dest, low));
-+  emit_insn (gen_mxu2_insfcpu_w (new_dest, new_dest, const1_rtx, high));
-+  emit_insn (gen_mxu2_insfcpu_w (new_dest, new_dest, GEN_INT (3), high));
-+}
-+
-+/* Split MXU2 mtcpu.d.  */
-+void
-+mips_split_mxu2_mtcpu_d (rtx dest, rtx src, rtx index,
-+			  rtx (*gen_fn)(rtx, rtx, rtx))
-+{
-+  rtx low, high, new_src;
-+  gcc_assert ((GET_MODE (src) == V2DImode && GET_MODE (dest) == DImode));
-+  low = mips_subword (dest, false);
-+  high = mips_subword (dest, true);
-+  new_src = simplify_gen_subreg (V4SImode, src, GET_MODE (src), 0);
-+  emit_insn (gen_fn (low, new_src, GEN_INT (INTVAL (index) * 2)));
-+  emit_insn (gen_fn (high, new_src, GEN_INT (INTVAL (index) * 2 + 1)));
-+}
-+
-+/* Expand MXU2 branch.  */
-+void
-+mips_expand_mxu2_branch (rtx *operands, rtx (*gen_fn)(rtx, rtx, rtx))
-+{
-+  rtx labelT = gen_label_rtx ();
-+  rtx labelE = gen_label_rtx ();
-+  rtx tmp = gen_fn (labelT, operands[1], const0_rtx);
-+  tmp = emit_jump_insn (tmp);
-+  JUMP_LABEL (tmp) = labelT;
-+  emit_move_insn (operands[0], const0_rtx);
-+  tmp = emit_jump_insn (gen_jump (labelE));
-+  emit_barrier ();
-+  JUMP_LABEL (tmp) = labelE;
-+  emit_label (labelT);
-+  LABEL_NUSES (labelT) = 1;
-+  emit_move_insn (operands[0], const1_rtx);
-+  emit_label (labelE);
-+  LABEL_NUSES (labelE) = 1;
-+}
-+
- /* Return true if a move from SRC to DEST in INSN should be split.  */
- 
- bool
-@@ -5353,6 +5533,7 @@
-   machine_mode mode = GET_MODE (dest);
-   bool dbl_p = (GET_MODE_SIZE (mode) == 8);
-   bool msa_p = MSA_SUPPORTED_MODE_P (mode);
-+  bool mxu2_p = MXU2_SUPPORTED_MODE_P (mode);
-   enum mips_symbol_type symbol_type;
- 
-   if (mips_split_move_p (dest, src, SPLIT_IF_NECESSARY))
-@@ -5366,6 +5547,14 @@
-       gcc_assert (mips_const_vector_same_int_p (src, mode, -512, 511));
-       return "ldi.%v0\t%w0,%E1";
-     }
-+  if (mxu2_p
-+      && dest_code == REG && MXU2_REG_P (REGNO (dest))
-+      && src_code == CONST_VECTOR
-+      && CONST_INT_P (CONST_VECTOR_ELT (src, 0)))
-+    {
-+      gcc_assert (mips_const_vector_same_int_p (src, mode, -16384, 16383));
-+      return "li%v0\t%w0,%E1";
-+    }
- 
-   if ((src_code == REG && GP_REG_P (REGNO (src)))
-       || (!TARGET_MIPS16 && src == CONST0_RTX (mode)))
-@@ -5407,6 +5596,18 @@
- 	      return dbl_p ? "dmtc1\t%z1,%0" : "mtc1\t%z1,%0";
- 	    }
- 
-+	  /* MXU2: GP->COP2 scalar: use insfcpuw to insert into element N.
-+	     Element index = (regno - COP2_REG_FIRST) % 4.
-+	     XBurst has no mtc2 — COP2 is fully repurposed for MXU2.  */
-+	  if (MXU2_REG_P (REGNO (dest)) && ISA_HAS_MXU2)
-+	    {
-+	      static char buf[64];
-+	      int elem = (REGNO (dest) - COP2_REG_FIRST) & 3;
-+	      int base = REGNO (dest) - elem;
-+	      sprintf (buf, "insfcpuw\t$vr%d[%d],%%z1", base - COP2_REG_FIRST, elem);
-+	      return buf;
-+	    }
-+
- 	  if (ALL_COP_REG_P (REGNO (dest)))
- 	    {
- 	      static char retval[] = "dmtc_\t%z1,%0";
-@@ -5456,6 +5657,17 @@
- 	      return dbl_p ? "dmfc1\t%0,%1" : "mfc1\t%0,%1";
- 	    }
- 
-+	  /* MXU2: COP2->GP scalar: use mtcpusw to extract element N.
-+	     Element index = (regno - COP2_REG_FIRST) % 4.  */
-+	  if (MXU2_REG_P (REGNO (src)) && ISA_HAS_MXU2)
-+	    {
-+	      static char buf[64];
-+	      int elem = (REGNO (src) - COP2_REG_FIRST) & 3;
-+	      int base = REGNO (src) - elem;
-+	      sprintf (buf, "mtcpusw\t%%0,$vr%d[%d]", base - COP2_REG_FIRST, elem);
-+	      return buf;
-+	    }
-+
- 	  if (ALL_COP_REG_P (REGNO (src)))
- 	    {
- 	      static char retval[] = "dmfc_\t%0,%1";
-@@ -5518,6 +5730,13 @@
- 	  return dbl_p ? "dla\t%0,%1" : "la\t%0,%1";
- 	}
-     }
-+  if (src_code == REG && MXU2_REG_P (REGNO (src)) && mxu2_p)
-+    {
-+      if (dest_code == REG && MXU2_REG_P (REGNO (dest)))
-+	return "orv\t%w0,%w1,%w1";
-+      if (dest_code == MEM)
-+	return "su1q\t%w1,%0";
-+    }
-   if (src_code == REG && FP_REG_P (REGNO (src)))
-     {
-       if (dest_code == REG && FP_REG_P (REGNO (dest)))
-@@ -5538,6 +5757,11 @@
- 	  return dbl_p ? "sdc1\t%1,%0" : "swc1\t%1,%0";
- 	}
-     }
-+  if (dest_code == REG && MXU2_REG_P (REGNO (dest)) && mxu2_p)
-+    {
-+      if (src_code == MEM)
-+	return "lu1q\t%w0,%1";
-+    }
-   if (dest_code == REG && FP_REG_P (REGNO (dest)))
-     {
-       if (src_code == MEM)
-@@ -5548,6 +5772,27 @@
- 	  return dbl_p ? "ldc1\t%0,%1" : "lwc1\t%0,%1";
- 	}
-     }
-+  /* MXU2: MEM->COP2 scalar: lw to $at, then insfcpuw.  */
-+  if (dest_code == REG && MXU2_REG_P (REGNO (dest))
-+      && ISA_HAS_MXU2 && src_code == MEM)
-+    {
-+      static char buf[80];
-+      int elem = (REGNO (dest) - COP2_REG_FIRST) & 3;
-+      int base = REGNO (dest) - elem;
-+      sprintf (buf, ".set\tnoat\n\tlw\t$1,%%1\n\tinsfcpuw\t$vr%d[%d],$1\n\t.set\tat", base - COP2_REG_FIRST, elem);
-+      return buf;
-+    }
-+  /* MXU2: COP2->MEM scalar: mtcpusw to $at, then sw.  */
-+  if (dest_code == MEM && src_code == REG
-+      && MXU2_REG_P (REGNO (src)) && ISA_HAS_MXU2)
-+    {
-+      static char buf[80];
-+      int elem = (REGNO (src) - COP2_REG_FIRST) & 3;
-+      int base = REGNO (src) - elem;
-+      sprintf (buf, ".set\tnoat\n\tmtcpusw\t$1,$vr%d[%d]\n\tsw\t$1,%%0\n\t.set\tat", base - COP2_REG_FIRST, elem);
-+      return buf;
-+    }
-+
-   if (dest_code == REG && ALL_COP_REG_P (REGNO (dest)) && src_code == MEM)
-     {
-       static char retval[] = "l_c_\t%0,%1";
-@@ -9635,6 +9880,8 @@
-     case 'w':
-       if (code == REG && MSA_REG_P (REGNO (op)))
- 	fprintf (file, "$w%s", &reg_names[REGNO (op)][2]);
-+      else if (code == REG && MXU2_REG_P (REGNO (op)))
-+	fprintf (file, "$v%s", &reg_names[REGNO (op)][2]);
-       else
- 	output_operand_lossage ("invalid use of '%%%c'", letter);
-       break;
-@@ -13304,7 +13551,8 @@
-   size = GET_MODE_SIZE (mode);
-   mclass = GET_MODE_CLASS (mode);
- 
--  if (GP_REG_P (regno) && mode != CCFmode && !MSA_SUPPORTED_MODE_P (mode))
-+  if (GP_REG_P (regno) && mode != CCFmode && !MSA_SUPPORTED_MODE_P (mode)
-+      && !MXU2_SUPPORTED_MODE_P (mode))
-     return ((regno - GP_REG_FIRST) & 1) == 0 || size <= UNITS_PER_WORD;
- 
-   /* For MSA, allow TImode and 128-bit vector modes in all FPR.  */
-@@ -13380,6 +13628,17 @@
- 	}
-     }
- 
-+  /* For MXU2, each COP2 reg ($vr0-$vr31) holds one 128-bit vector value.
-+     This matches the MSA model: 32 vector registers, one GCC reg per
-+     hardware reg, no alignment requirement, element access via explicit
-+     insfcpuw/mtcpusw builtins (not subreg).  */
-+  if (MXU2_REG_P (regno) && ISA_HAS_MXU2)
-+    {
-+      if (MXU2_SUPPORTED_MODE_P (mode))
-+	return true;
-+      return false;
-+    }
-+
-   if (ALL_COP_REG_P (regno))
-     return mclass == MODE_INT && size <= UNITS_PER_WORD;
- 
-@@ -13455,6 +13714,10 @@
-        CCmode values, and CCmode is always considered to be 4 bytes wide.  */
-     return (GET_MODE_SIZE (mode) + 3) / 4;
- 
-+  /* For MXU2, each COP2 reg is one 128-bit vector register.  */
-+  if (MXU2_REG_P (regno) && MXU2_SUPPORTED_MODE_P (mode))
-+    return 1;
-+
-   if (FP_REG_P (regno))
-     {
-       if (MSA_SUPPORTED_MODE_P (mode))
-@@ -13485,6 +13748,16 @@
- 
-       left &= ~reg_class_contents[ST_REGS];
-     }
-+  if (hard_reg_set_intersect_p (left, reg_class_contents[(int) COP2_REGS]))
-+    {
-+      if (mips_hard_regno_mode_ok (COP2_REG_FIRST, mode)
-+	  && MXU2_SUPPORTED_MODE_P (mode))
-+	{
-+	  /* Each COP2 reg holds one 128-bit MXU2 vector.  */
-+	  size = MIN (size, GET_MODE_SIZE (mode));
-+	  left &= ~reg_class_contents[(int) COP2_REGS];
-+	}
-+    }
-   if (hard_reg_set_intersect_p (left, reg_class_contents[(int) FP_REGS]))
-     {
-       if (mips_hard_regno_mode_ok (FP_REG_FIRST, mode))
-@@ -13518,6 +13791,10 @@
-   if (MSA_SUPPORTED_MODE_P (from) && MSA_SUPPORTED_MODE_P (to))
-     return true;
- 
-+  /* Allow conversions between different MXU2 vector modes.  */
-+  if (MXU2_SUPPORTED_MODE_P (from) && MXU2_SUPPORTED_MODE_P (to))
-+    return true;
-+
-   /* Otherwise, there are several problems with changing the modes of
-      values in floating-point registers:
- 
-@@ -13541,7 +13818,17 @@
- 
-      We therefore disallow all mode changes involving FPRs.  */
- 
--  return !reg_classes_intersect_p (FP_REGS, rclass);
-+  if (reg_classes_intersect_p (FP_REGS, rclass))
-+    return false;
-+
-+  /* MXU2 COP2 registers can only hold 128-bit vector modes.  Prevent
-+     subreg access between vector and scalar modes — the hardware has
-+     no mtc2/mfc2/lwc2/swc2 support for MXU2 registers.  */
-+  if (ISA_HAS_MXU2 && reg_classes_intersect_p (COP2_REGS, rclass)
-+      && MXU2_SUPPORTED_MODE_P (from) != MXU2_SUPPORTED_MODE_P (to))
-+    return false;
-+
-+  return true;
- }
- 
- /* Implement target hook small_register_classes_for_mode_p.  */
-@@ -13572,7 +13859,7 @@
-       return TARGET_HARD_FLOAT && TARGET_PAIRED_SINGLE_FLOAT;
- 
-     default:
--      return MSA_SUPPORTED_MODE_P (mode);
-+      return MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode);
-     }
- }
- 
-@@ -13600,6 +13887,19 @@
-       && mips_mode_ok_for_mov_fmt_p (GET_MODE (x)))
-     return FP_REGS;
- 
-+  /* MXU2 vectors belong in COP2 registers.  Keeping them out of GPRs
-+     matters: a 128-bit mode needs four consecutive GPRs, which reload
-+     often cannot provide, and the GPR alternatives of the move patterns
-+     exist only for argument/return shuffling.  Prefer memory over a
-+     GPR home for such pseudos.  */
-+  if (MXU2_SUPPORTED_MODE_P (GET_MODE (x)))
-+    {
-+      if (reg_class_subset_p (COP2_REGS, rclass))
-+	return COP2_REGS;
-+      if (reg_class_subset_p (rclass, GR_REGS))
-+	return NO_REGS;
-+    }
-+
-   if (reg_class_subset_p (GR_REGS, rclass))
-     rclass = GR_REGS;
- 
-@@ -13717,6 +14017,18 @@
- 	return 4;
-     }
- 
-+  if (MXU2_SUPPORTED_MODE_P (mode))
-+    {
-+      if (from == COP2_REGS && to == COP2_REGS)
-+	/* ORV.  */
-+	return 4;
-+      if (from == COP2_REGS || to == COP2_REGS)
-+	/* GPR<->COP2 vector moves split into four word moves through
-+	   the stack; make them expensive so IRA gives vector pseudos
-+	   a COP2 home rather than a GPR one.  */
-+	return 16;
-+    }
-+
-   /* Handle cases in which only one class deviates from the ideal.  */
-   dregs = TARGET_MIPS16 ? M16_REGS : GENERAL_REGS;
-   if (from == dregs)
-@@ -13851,6 +14163,21 @@
-       /* Otherwise, we need to reload through an integer register.  */
-       return GR_REGS;
-     }
-+  if (reg_class_subset_p (rclass, COP2_REGS))
-+    {
-+      /* An unallocated pseudo ends up in memory, which lu1q/su1q reach
-+	 directly; requesting a GPR intermediate here is both wasteful and
-+	 unsatisfiable for 128-bit modes (four consecutive GPRs).  */
-+      if (regno < 0
-+	  || (MEM_P (x) && MXU2_SUPPORTED_MODE_P (mode)))
-+	return NO_REGS;
-+      if (GP_REG_P (regno))
-+	return NO_REGS;
-+      /* COP2 <-> COP2 moves use orv directly, no secondary needed. */
-+      if (MXU2_REG_P (regno))
-+	return NO_REGS;
-+      return GR_REGS;
-+    }
-   if (FP_REG_P (regno))
-     return reg_class_subset_p (rclass, GR_REGS) ? NO_REGS : GR_REGS;
- 
-@@ -13903,7 +14230,7 @@
-       return TARGET_LOONGSON_MMI;
- 
-     default:
--      return MSA_SUPPORTED_MODE_P (mode);
-+      return MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode);
-     }
- }
- 
-@@ -15797,6 +16124,7 @@
- AVAIL_NON_MIPS16 (loongson, TARGET_LOONGSON_MMI)
- AVAIL_MIPS16E2_OR_NON_MIPS16 (cache, TARGET_CACHE_BUILTIN)
- AVAIL_NON_MIPS16 (msa, TARGET_MSA)
-+AVAIL_NON_MIPS16 (mxu2, TARGET_MXU2)
- AVAIL_NON_MIPS16 (r6, mips_isa_rev >= 6)
- 
- /* Construct a mips_builtin_description from the given arguments.
-@@ -17037,6 +17365,8 @@
-   MSA_BUILTIN_PURE (cfcmsa, MIPS_SI_FTYPE_UQI),
-   MSA_BUILTIN_PURE (move_v, MIPS_V16QI_FTYPE_V16QI),
- 
-+#include "ingenic-mxu2.def"
-+
-   /* Built-in functions for MIPSr6.  */
-   MIPSR6_BUILTIN_PURE (min_a_s, MIPS_SF_FTYPE_SF_SF),
-   MIPSR6_BUILTIN_PURE (min_a_d, MIPS_DF_FTYPE_DF_DF),
-@@ -17487,6 +17817,133 @@
- 	}
-       break;
- 
-+    /* MXU2 immediate shifts (vashl/vashr/vlshr patterns):
-+       convert scalar immediate to vector constant.  */
-+    case CODE_FOR_mxu2_vashlv16qi3:
-+    case CODE_FOR_mxu2_vashlv8hi3:
-+    case CODE_FOR_mxu2_vashlv4si3:
-+    case CODE_FOR_mxu2_vashlv2di3:
-+    case CODE_FOR_mxu2_vashrv16qi3:
-+    case CODE_FOR_mxu2_vashrv8hi3:
-+    case CODE_FOR_mxu2_vashrv4si3:
-+    case CODE_FOR_mxu2_vashrv2di3:
-+    case CODE_FOR_mxu2_vlshrv16qi3:
-+    case CODE_FOR_mxu2_vlshrv8hi3:
-+    case CODE_FOR_mxu2_vlshrv4si3:
-+    case CODE_FOR_mxu2_vlshrv2di3:
-+      gcc_assert (has_target_p && nops == 3);
-+      if (CONST_INT_P (ops[2].value))
-+	{
-+	  rangelo = 0;
-+	  rangehi = GET_MODE_UNIT_BITSIZE (ops[0].mode) - 1;
-+	  if (IN_RANGE (INTVAL (ops[2].value), rangelo, rangehi))
-+	    {
-+	      ops[2].mode = ops[0].mode;
-+	      ops[2].value = mips_gen_const_int_vector (ops[2].mode,
-+							INTVAL (ops[2].value));
-+	    }
-+	  else
-+	    error_opno = 2;
-+	}
-+      break;
-+
-+    /* MXU2 rounding immediate shifts (srari/srlri):
-+       these use unspec patterns with scalar const immediate,
-+       no vector conversion needed — just validate range.  */
-+    case CODE_FOR_mxu2_srari_b:
-+    case CODE_FOR_mxu2_srari_h:
-+    case CODE_FOR_mxu2_srari_w:
-+    case CODE_FOR_mxu2_srari_d:
-+    case CODE_FOR_mxu2_srlri_b:
-+    case CODE_FOR_mxu2_srlri_h:
-+    case CODE_FOR_mxu2_srlri_w:
-+    case CODE_FOR_mxu2_srlri_d:
-+      gcc_assert (has_target_p && nops == 3);
-+      if (CONST_INT_P (ops[2].value))
-+	{
-+	  rangelo = 0;
-+	  rangehi = GET_MODE_UNIT_BITSIZE (ops[0].mode) - 1;
-+	  if (!IN_RANGE (INTVAL (ops[2].value), rangelo, rangehi))
-+	    error_opno = 2;
-+	}
-+      break;
-+
-+    /* MXU2 immediate byte bitwise: scalar const_uimm8, no conversion.
-+       Mask to 8 bits since GCC may sign-extend the UQI argument.  */
-+    case CODE_FOR_mxu2_andib:
-+    case CODE_FOR_mxu2_orib:
-+    case CODE_FOR_mxu2_norib:
-+    case CODE_FOR_mxu2_xorib:
-+      gcc_assert (has_target_p && nops == 3);
-+      if (CONST_INT_P (ops[2].value))
-+	ops[2].value = GEN_INT (INTVAL (ops[2].value) & 0xFF);
-+      break;
-+
-+    /* MXU2 load builtins: bypass maybe_expand_insn, call gen functions
-+       directly to construct proper MEM RTL from pointer+offset args.  */
-+    case CODE_FOR_mxu2_lu1q_b:
-+      {
-+	rtx target = gen_reg_rtx (V16QImode);
-+	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
-+	emit_insn (gen_mxu2_lu1q_b (target, base, ops[2].value));
-+	return target;
-+      }
-+    case CODE_FOR_mxu2_lu1qx_b:
-+      {
-+	rtx target = gen_reg_rtx (V16QImode);
-+	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
-+	rtx offset = copy_to_mode_reg (Pmode, ops[2].value);
-+	emit_insn (gen_mxu2_lu1qx_b (target, base, offset));
-+	return target;
-+      }
-+    case CODE_FOR_mxu2_la1q_b:
-+      {
-+	rtx target = gen_reg_rtx (V16QImode);
-+	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
-+	emit_insn (gen_mxu2_la1q_b (target, base, ops[2].value));
-+	return target;
-+      }
-+    case CODE_FOR_mxu2_la1qx_b:
-+      {
-+	rtx target = gen_reg_rtx (V16QImode);
-+	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
-+	rtx offset = copy_to_mode_reg (Pmode, ops[2].value);
-+	emit_insn (gen_mxu2_la1qx_b (target, base, offset));
-+	return target;
-+      }
-+    /* MXU2 store builtins: same approach, no target.
-+       Force value into a register to avoid mem-to-mem moves.  */
-+    case CODE_FOR_mxu2_su1q_b:
-+      {
-+	rtx value = copy_to_mode_reg (V16QImode, ops[0].value);
-+	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
-+	emit_insn (gen_mxu2_su1q_b (value, base, ops[2].value));
-+	return const0_rtx;
-+      }
-+    case CODE_FOR_mxu2_su1qx_b:
-+      {
-+	rtx value = copy_to_mode_reg (V16QImode, ops[0].value);
-+	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
-+	rtx offset = copy_to_mode_reg (Pmode, ops[2].value);
-+	emit_insn (gen_mxu2_su1qx_b (value, base, offset));
-+	return const0_rtx;
-+      }
-+    case CODE_FOR_mxu2_sa1q_b:
-+      {
-+	rtx value = copy_to_mode_reg (V16QImode, ops[0].value);
-+	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
-+	emit_insn (gen_mxu2_sa1q_b (value, base, ops[2].value));
-+	return const0_rtx;
-+      }
-+    case CODE_FOR_mxu2_sa1qx_b:
-+      {
-+	rtx value = copy_to_mode_reg (V16QImode, ops[0].value);
-+	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
-+	rtx offset = copy_to_mode_reg (Pmode, ops[2].value);
-+	emit_insn (gen_mxu2_sa1qx_b (value, base, offset));
-+	return const0_rtx;
-+      }
-+
-     case CODE_FOR_msa_insert_b:
-     case CODE_FOR_msa_insert_h:
-     case CODE_FOR_msa_insert_w:
-@@ -20253,6 +20710,9 @@
-       if (TARGET_MSA)
- 	sorry ("MSA MIPS16 code");
- 
-+      if (TARGET_MXU2)
-+	sorry ("MXU2 MIPS16 code");
-+
-       if (!TARGET_EXPLICIT_RELOCS)
- 	sorry ("MIPS16 requires %<-mexplicit-relocs%>");
-     }
-@@ -21135,6 +21595,22 @@
-       for (regno = DSP_ACC_REG_FIRST; regno <= DSP_ACC_REG_LAST; regno += 2)
- 	mips_swap_registers (regno);
-     }
-+  if (ISA_HAS_MXU2)
-+    {
-+      /* All $vr regs are callee-saved.  Caller-save lowering for V4SI
-+	 currently spirals in reload (see test/codegen/out/v4i32_call_across).
-+	 Mark all callee-saved so any function that uses $vr saves it in
-+	 the prologue via su1q and restores in epilogue via lu1q.
-+	 (TODO: revisit once reload's caller-save handling for COP2 regs
-+	 is debugged. The trade-off is some prologue overhead vs ICE.)  */
-+      unsigned int regno;
-+      for (regno = COP2_REG_FIRST; regno < COP2_REG_LAST; regno++)
-+	{
-+	  fixed_regs[regno] = 0;
-+	  call_used_regs[regno] = 0;
-+	}
-+      fixed_regs[COP2_REG_LAST] = 1;
-+    }
- }
- 
- /* Implement EH_USES.  */
-@@ -22143,6 +22619,52 @@
-   return true;
- }
- 
-+/* MXU2 has no general-purpose vector permutation instruction with decoded
-+   semantics, so we lower constant-mask shuffles via a stack roundtrip:
-+   spill source(s) to stack slots, load each output element through one
-+   GP scratch register, store back, lu1q the result.  This avoids the
-+   element-wise insfcpuw/mtcpusw fallback whose 4 GP pseudos per shuffle
-+   overwhelm the reload pass in tight loops (e.g. ChaCha20 diagonals).  */
-+
-+static bool
-+mips_expand_mxu2_shuffle (struct expand_vec_perm_d *d)
-+{
-+  if (!ISA_HAS_MXU2 || !MXU2_SUPPORTED_MODE_P (d->vmode))
-+    return false;
-+  if (d->testing_p)
-+    return true;
-+
-+  machine_mode emode = GET_MODE_INNER (d->vmode);
-+  unsigned int esize = GET_MODE_SIZE (emode);
-+  unsigned int n = d->nelt;
-+  rtx src1_slot = assign_stack_temp (d->vmode, n * esize);
-+  rtx dst_slot = assign_stack_temp (d->vmode, n * esize);
-+  rtx src2_slot = NULL_RTX;
-+
-+  mips_emit_move (src1_slot, d->op0);
-+  if (!d->one_vector_p)
-+    {
-+      src2_slot = assign_stack_temp (d->vmode, n * esize);
-+      mips_emit_move (src2_slot, d->op1);
-+    }
-+
-+  for (unsigned int i = 0; i < n; i++)
-+    {
-+      unsigned int idx = d->perm[i] & (2 * n - 1);
-+      rtx src_mem = (idx < n)
-+	? adjust_address (src1_slot, emode, idx * esize)
-+	: adjust_address (src2_slot ? src2_slot : src1_slot,
-+			   emode, (idx - n) * esize);
-+      rtx dst_mem = adjust_address (dst_slot, emode, i * esize);
-+      rtx tmp = gen_reg_rtx (emode);
-+      mips_emit_move (tmp, src_mem);
-+      mips_emit_move (dst_mem, tmp);
-+    }
-+
-+  mips_emit_move (d->target, dst_slot);
-+  return true;
-+}
-+
- static bool
- mips_expand_vec_perm_const_1 (struct expand_vec_perm_d *d)
- {
-@@ -22179,6 +22701,8 @@
-     return true;
-   if (mips_expand_msa_shuffle (d))
-     return true;
-+  if (mips_expand_mxu2_shuffle (d))
-+    return true;
-   return false;
- }
- 
-@@ -22691,6 +23215,43 @@
- 	all_same = false;
-     }
- 
-+  if (MXU2_SUPPORTED_MODE_P (vmode) && ISA_HAS_MXU2)
-+    {
-+      if (all_same)
-+	{
-+	  /* Splat: emit mfcpu (or mffpu for FP) — single MXU2 insn that
-+	     broadcasts a scalar register to every lane.  */
-+	  rtx same = XVECEXP (vals, 0, 0);
-+	  rtx temp;
-+	  if (CONST_INT_P (same) || GET_CODE (same) == CONST_DOUBLE)
-+	    {
-+	      /* All-constant splat: prefer the const_vector path, which
-+		 may match the liw immediate pattern.  */
-+	      emit_move_insn (target, gen_rtx_CONST_VECTOR (vmode, XVEC (vals, 0)));
-+	      return;
-+	    }
-+	  temp = force_reg (imode, same);
-+	  emit_insn (gen_rtx_SET (target, gen_rtx_VEC_DUPLICATE (vmode, temp)));
-+	  return;
-+	}
-+      /* Non-uniform: build via vec_set inserts.  */
-+      emit_move_insn (target, CONST0_RTX (vmode));
-+      for (i = 0; i < nelt; i++)
-+	{
-+	  rtx temp = gen_reg_rtx (imode);
-+	  emit_move_insn (temp, XVECEXP (vals, 0, i));
-+	  switch (vmode)
-+	    {
-+	    case E_V16QImode: emit_insn (gen_vec_setv16qi (target, temp, GEN_INT (i))); break;
-+	    case E_V8HImode:  emit_insn (gen_vec_setv8hi  (target, temp, GEN_INT (i))); break;
-+	    case E_V4SImode:  emit_insn (gen_vec_setv4si  (target, temp, GEN_INT (i))); break;
-+	    case E_V2DImode:  emit_insn (gen_vec_setv2di  (target, temp, GEN_INT (i))); break;
-+	    default: gcc_unreachable ();
-+	    }
-+	}
-+      return;
-+    }
-+
-   if (MSA_SUPPORTED_MODE_P (vmode))
-     {
-       if (all_same)
-@@ -23208,6 +23769,16 @@
-      instructions that say integer mode values must be placed in FPRs.  */
-   if (INTEGRAL_MODE_P (PSEUDO_REGNO_MODE (regno)) && allocno_class == ALL_REGS)
-     return GR_REGS;
-+
-+  /* MXU2 128-bit vector pseudos live in COP2 registers (or memory).
-+     The GPR alternatives of the move patterns exist only so that
-+     argument and return-value hard registers can be shuffled at expand
-+     time; a GPR allocno home would need four consecutive GPRs and LRA
-+     regularly fails to reload it (PR: setjmp + address-taken vectors).
-+     Mirrors the x86 treatment of vector pseudos.  */
-+  if (ISA_HAS_MXU2 && MXU2_SUPPORTED_MODE_P (PSEUDO_REGNO_MODE (regno)))
-+    return COP2_REGS;
-+
-   return allocno_class;
- }
- 
+ MIPS_CPU ("24kc", PROCESSOR_24KC, MIPS_ISA_MIPS32R2, 0)
+ MIPS_CPU ("24kf2_1", PROCESSOR_24KF2_1, MIPS_ISA_MIPS32R2, 0)
+ MIPS_CPU ("24kf", PROCESSOR_24KF2_1, MIPS_ISA_MIPS32R2, 0)
+diff --git a/gcc/config/mips/mips-ftypes.def b/gcc/config/mips/mips-ftypes.def
+index fb72661c6..eb1d21a6e 100644
 --- a/gcc/config/mips/mips-ftypes.def
 +++ b/gcc/config/mips/mips-ftypes.def
-@@ -36,6 +36,7 @@
+@@ -36,6 +36,7 @@ along with GCC; see the file COPYING3.  If not see
  DEF_MIPS_FTYPE (1, (DF, DF))
  DEF_MIPS_FTYPE (2, (DF, DF, DF))
  DEF_MIPS_FTYPE (1, (DF, V2DF))
@@ -1475,7 +633,7 @@ branches without assembler relaxation; keep branch targets within
  
  DEF_MIPS_FTYPE (2, (DI, DI, DI))
  DEF_MIPS_FTYPE (2, (DI, DI, SI))
-@@ -57,6 +58,7 @@
+@@ -57,6 +58,7 @@ DEF_MIPS_FTYPE (1, (SF, SF))
  DEF_MIPS_FTYPE (2, (SF, SF, SF))
  DEF_MIPS_FTYPE (1, (SF, V2SF))
  DEF_MIPS_FTYPE (1, (SF, V4SF))
@@ -1483,7 +641,7 @@ branches without assembler relaxation; keep branch targets within
  
  DEF_MIPS_FTYPE (2, (SI, DI, SI))
  DEF_MIPS_FTYPE (2, (SI, POINTER, SI))
-@@ -154,6 +156,7 @@
+@@ -154,6 +156,7 @@ DEF_MIPS_FTYPE (1, (V2DF, UV2DI))
  DEF_MIPS_FTYPE (1, (V2DF, V2DF))
  DEF_MIPS_FTYPE (2, (V2DF, V2DF, V2DF))
  DEF_MIPS_FTYPE (3, (V2DF, V2DF, V2DF, V2DF))
@@ -1491,7 +649,7 @@ branches without assembler relaxation; keep branch targets within
  DEF_MIPS_FTYPE (2, (V2DF, V2DF, V2DI))
  DEF_MIPS_FTYPE (1, (V2DF, V2DI))
  DEF_MIPS_FTYPE (1, (V2DF, V4SF))
-@@ -219,6 +222,7 @@
+@@ -219,6 +222,7 @@ DEF_MIPS_FTYPE (2, (V4SF, V2DF, V2DF))
  DEF_MIPS_FTYPE (1, (V4SF, V4SF))
  DEF_MIPS_FTYPE (2, (V4SF, V4SF, V4SF))
  DEF_MIPS_FTYPE (3, (V4SF, V4SF, V4SF, V4SF))
@@ -1499,134 +657,23 @@ branches without assembler relaxation; keep branch targets within
  DEF_MIPS_FTYPE (2, (V4SF, V4SF, V4SI))
  DEF_MIPS_FTYPE (1, (V4SF, V4SI))
  DEF_MIPS_FTYPE (1, (V4SF, V8HI))
---- a/gcc/config/mips/mips.h
-+++ b/gcc/config/mips/mips.h
-@@ -521,6 +521,12 @@
- 	  builtin_define ("__mips_msa_width=128");			\
- 	}								\
- 									\
-+      if (TARGET_MXU2)						\
-+	{							\
-+	  builtin_define ("__mips_mxu2");			\
-+	  builtin_define ("__mips_mxu2_width=128");		\
-+	}							\
-+									\
-       MIPS_CPP_SET_PROCESSOR ("_MIPS_ARCH", mips_arch_info);		\
-       MIPS_CPP_SET_PROCESSOR ("_MIPS_TUNE", mips_tune_info);		\
- 									\
-@@ -1334,6 +1340,8 @@
- /* The MSA ASE is available.  */
- #define ISA_HAS_MSA		(TARGET_MSA && !TARGET_MIPS16)
- 
-+#define ISA_HAS_MXU2		(TARGET_MXU2 && !TARGET_MIPS16)
-+
- /* The MIPS16e V2 instructions are available.  */
- #define ISA_HAS_MIPS16E2       (TARGET_MIPS16 && TARGET_MIPS16E2 \
- 				&& !TARGET_64BIT)
-@@ -1485,6 +1493,7 @@
- %{mcrc} %{mno-crc} \
- %{mginv} %{mno-ginv} \
- %{mmsa} %{mno-msa} \
-+%{mmxu2} %{mno-mxu2} \
- %{mloongson-mmi} %{mno-loongson-mmi} \
- %{mloongson-ext} %{mno-loongson-ext} \
- %{mloongson-ext2} %{mno-loongson-ext2} \
-@@ -1657,6 +1666,9 @@
- /* Width of a MSA vector register in bits.  */
- #define BITS_PER_MSA_REG (UNITS_PER_MSA_REG * BITS_PER_UNIT)
- 
-+#define UNITS_PER_MXU2_REG 16
-+#define BITS_PER_MXU2_REG (UNITS_PER_MXU2_REG * BITS_PER_UNIT)
-+
- /* For MIPS, width of a floating point register.  */
- #define UNITS_PER_FPREG (TARGET_FLOAT64 ? 8 : 4)
- 
-@@ -1732,7 +1744,8 @@
-    MIPS_LONG_DOUBLE_TYPE_SIZE, unless under MSA the bigggest alignment is
-    BITS_PER_MSA_REG.  */
- #define BIGGEST_ALIGNMENT \
--  (ISA_HAS_MSA ? BITS_PER_MSA_REG : MIPS_LONG_DOUBLE_TYPE_SIZE)
-+  ((ISA_HAS_MSA || ISA_HAS_MXU2) ? BITS_PER_MSA_REG \
-+   : MIPS_LONG_DOUBLE_TYPE_SIZE)
- 
- /* All accesses must be aligned.  */
- #define STRICT_ALIGNMENT (!ISA_HAS_UNALIGNED_ACCESS)
-@@ -1932,6 +1945,10 @@
- #define MSA_REG_LAST  FP_REG_LAST
- #define MSA_REG_NUM   FP_REG_NUM
- 
-+#define MXU2_REG_FIRST COP2_REG_FIRST
-+#define MXU2_REG_LAST  COP2_REG_LAST
-+#define MXU2_REG_NUM   COP2_REG_NUM
-+
- /* The DWARF 2 CFA column which tracks the return address from a
-    signal handler context.  This means that to maintain backwards
-    compatibility, no hard register can be assigned this column if it
-@@ -2022,9 +2039,12 @@
-   (MD_REG_P (REGNO) || DSP_ACC_REG_P (REGNO))
- #define MSA_REG_P(REGNO) \
-   ((unsigned int) ((int) (REGNO) - MSA_REG_FIRST) < MSA_REG_NUM)
-+#define MXU2_REG_P(REGNO) \
-+  ((unsigned int) ((int) (REGNO) - MXU2_REG_FIRST) < MXU2_REG_NUM)
- 
- #define FP_REG_RTX_P(X) (REG_P (X) && FP_REG_P (REGNO (X)))
- #define MSA_REG_RTX_P(X) (REG_P (X) && MSA_REG_P (REGNO (X)))
-+#define MXU2_REG_RTX_P(X) (REG_P (X) && MXU2_REG_P (REGNO (X)))
- 
- /* True if X is (const (unspec [(const_int 0)] UNSPEC_GP)).  This is used
-    to initialize the mips16 gp pseudo register.  */
-@@ -2335,6 +2355,9 @@
- #define IMM10_OPERAND(VALUE) \
-   ((unsigned HOST_WIDE_INT) (VALUE) + 0x200 < 0x400)
- 
-+#define IMM15_OPERAND(VALUE) \
-+  ((unsigned HOST_WIDE_INT) (VALUE) + 0x4000 < 0x8000)
-+
- /* True if VALUE is a signed 16-bit number.  */
- 
- #define SMALL_OPERAND(VALUE) \
-@@ -2491,6 +2514,12 @@
-    && (GET_MODE_CLASS (MODE) == MODE_VECTOR_INT		\
-        || GET_MODE_CLASS (MODE) == MODE_VECTOR_FLOAT))
- 
-+#define MXU2_SUPPORTED_MODE_P(MODE)			\
-+  (ISA_HAS_MXU2					\
-+   && GET_MODE_SIZE (MODE) == UNITS_PER_MXU2_REG	\
-+   && (GET_MODE_CLASS (MODE) == MODE_VECTOR_INT		\
-+       || GET_MODE_CLASS (MODE) == MODE_VECTOR_FLOAT))
-+
- /* Temporary register that is used when restoring $gp after a call.  $4 and $5
-    are used for returning complex double values in soft-float code, so $6 is the
-    first suitable candidate for TARGET_MIPS16.  For !TARGET_MIPS16 we can use
-@@ -2825,10 +2854,10 @@
-   "$c0r8", "$c0r9", "$c0r10","$c0r11","$c0r12","$c0r13","$c0r14","$c0r15", \
-   "$c0r16","$c0r17","$c0r18","$c0r19","$c0r20","$c0r21","$c0r22","$c0r23", \
-   "$c0r24","$c0r25","$c0r26","$c0r27","$c0r28","$c0r29","$c0r30","$c0r31", \
--  "$c2r0", "$c2r1", "$c2r2", "$c2r3", "$c2r4", "$c2r5", "$c2r6", "$c2r7",  \
--  "$c2r8", "$c2r9", "$c2r10","$c2r11","$c2r12","$c2r13","$c2r14","$c2r15", \
--  "$c2r16","$c2r17","$c2r18","$c2r19","$c2r20","$c2r21","$c2r22","$c2r23", \
--  "$c2r24","$c2r25","$c2r26","$c2r27","$c2r28","$c2r29","$c2r30","$c2r31", \
-+  "$vr0", "$vr1", "$vr2", "$vr3", "$vr4", "$vr5", "$vr6", "$vr7",  \
-+  "$vr8", "$vr9", "$vr10","$vr11","$vr12","$vr13","$vr14","$vr15", \
-+  "$vr16","$vr17","$vr18","$vr19","$vr20","$vr21","$vr22","$vr23", \
-+  "$vr24","$vr25","$vr26","$vr27","$vr28","$vr29","$vr30","$vr31", \
-   "$c3r0", "$c3r1", "$c3r2", "$c3r3", "$c3r4", "$c3r5", "$c3r6", "$c3r7",  \
-   "$c3r8", "$c3r9", "$c3r10","$c3r11","$c3r12","$c3r13","$c3r14","$c3r15", \
-   "$c3r16","$c3r17","$c3r18","$c3r19","$c3r20","$c3r21","$c3r22","$c3r23", \
---- a/gcc/config/mips/mips.md
-+++ b/gcc/config/mips/mips.md
-@@ -8169,6 +8169,8 @@
- ; The MIPS MSA Instructions.
- (include "mips-msa.md")
- 
-+(include "mips-mxu2.md")
-+
- (define_c_enum "unspec" [
-   UNSPEC_ADDRESS_FIRST
- ])
+diff --git a/gcc/config/mips/mips-msa.md b/gcc/config/mips/mips-msa.md
+index decf98d46..603d647c6 100644
 --- a/gcc/config/mips/mips-msa.md
 +++ b/gcc/config/mips/mips-msa.md
-@@ -238,7 +238,7 @@
+@@ -125,6 +125,11 @@
+ ;; Only floating-point modes.
+ (define_mode_iterator FMSA     [V2DF V4SF])
+ 
++;; MXU2 mnemonic suffixes for the same modes (no separating dot).  The
++;; shared optab patterns below carry a "q" alternative for MXU2.
++(define_mode_attr mxu2_msafmt
++  [(V2DF "d") (V4SF "w") (V2DI "d") (V4SI "w") (V8HI "h") (V16QI "b")])
++
+ ;; Only used for reduce_plus_scal: V4SI, V8HI, V16QI have HADD.
+ (define_mode_iterator MSA_NO_HADD [V2DF V4SF V2DI])
+ 
+@@ -238,14 +243,42 @@
  (define_expand "vec_init<mode><unitmode>"
    [(match_operand:MSA 0 "register_operand")
     (match_operand:MSA 1 "")]
@@ -1635,7 +682,79 @@ branches without assembler relaxation; keep branch targets within
  {
    mips_expand_vector_init (operands[0], operands[1]);
    DONE;
-@@ -319,8 +319,22 @@
+ })
+ 
+ ;; pckev pattern with implicit type conversion.
+-(define_insn "vec_pack_trunc_<mode>"
++(define_expand "vec_pack_trunc_<mode>"
++   [(set (match_operand:<VHMODE> 0 "register_operand" "=f")
++	 (vec_concat:<VHMODE>
++	   (truncate:<VTRUNCMODE>
++	     (match_operand:IMSA_DWH 1 "register_operand" "f"))
++	   (truncate:<VTRUNCMODE>
++	     (match_operand:IMSA_DWH 2 "register_operand" "f"))))]
++  "ISA_HAS_MSA
++   || (ISA_HAS_MXU2 && <MODE>mode == V8HImode && !BYTES_BIG_ENDIAN)"
++{
++  if (ISA_HAS_MXU2 && <MODE>mode == V8HImode)
++    {
++      rtvec selectors = gen_rtvec (16,
++	GEN_INT (1),  GEN_INT (5),  GEN_INT (9),  GEN_INT (13),
++	GEN_INT (17), GEN_INT (21), GEN_INT (25), GEN_INT (29),
++	GEN_INT (0),  GEN_INT (4),  GEN_INT (8),  GEN_INT (12),
++	GEN_INT (16), GEN_INT (20), GEN_INT (24), GEN_INT (28));
++      rtx control = force_reg (V16QImode,
++			       gen_rtx_CONST_VECTOR (V16QImode, selectors));
++
++      emit_insn (gen_mxu2_shufv_b (operands[0],
++				   gen_lowpart (V16QImode, operands[1]),
++				   gen_lowpart (V16QImode, operands[2]),
++				   control));
++      DONE;
++    }
++})
++
++(define_insn "*msa_vec_pack_trunc_<mode>"
+    [(set (match_operand:<VHMODE> 0 "register_operand" "=f")
+ 	 (vec_concat:<VHMODE>
+ 	   (truncate:<VTRUNCMODE>
+@@ -282,7 +315,7 @@
+ (define_expand "vec_unpacks_hi_<mode>"
+   [(match_operand:<VDMODE> 0 "register_operand")
+    (match_operand:IMSA_WHB 1 "register_operand")]
+-  "ISA_HAS_MSA"
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+ {
+   mips_expand_vec_unpack (operands, false/*unsigned_p*/, true/*high_p*/);
+   DONE;
+@@ -291,7 +324,7 @@
+ (define_expand "vec_unpacks_lo_<mode>"
+   [(match_operand:<VDMODE> 0 "register_operand")
+    (match_operand:IMSA_WHB 1 "register_operand")]
+-  "ISA_HAS_MSA"
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+ {
+   mips_expand_vec_unpack (operands, false/*unsigned_p*/, false/*high_p*/);
+   DONE;
+@@ -300,7 +333,7 @@
+ (define_expand "vec_unpacku_hi_<mode>"
+   [(match_operand:<VDMODE> 0 "register_operand")
+    (match_operand:IMSA_WHB 1 "register_operand")]
+-  "ISA_HAS_MSA"
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+ {
+   mips_expand_vec_unpack (operands, true/*unsigned_p*/, true/*high_p*/);
+   DONE;
+@@ -309,7 +342,7 @@
+ (define_expand "vec_unpacku_lo_<mode>"
+   [(match_operand:<VDMODE> 0 "register_operand")
+    (match_operand:IMSA_WHB 1 "register_operand")]
+-  "ISA_HAS_MSA"
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+ {
+   mips_expand_vec_unpack (operands, true/*unsigned_p*/, false/*high_p*/);
+   DONE;
+@@ -319,8 +352,22 @@
    [(match_operand:<UNITMODE> 0 "register_operand")
     (match_operand:IMSA 1 "register_operand")
     (match_operand 2 "const_<indeximm>_operand")]
@@ -1659,7 +778,7 @@ branches without assembler relaxation; keep branch targets within
    if (<UNITMODE>mode == QImode || <UNITMODE>mode == HImode)
      {
        rtx dest1 = gen_reg_rtx (SImode);
-@@ -337,8 +351,16 @@
+@@ -337,8 +384,16 @@
    [(match_operand:<UNITMODE> 0 "register_operand")
     (match_operand:FMSA 1 "register_operand")
     (match_operand 2 "const_<indeximm>_operand")]
@@ -1677,7 +796,7 @@ branches without assembler relaxation; keep branch targets within
    rtx temp;
    HOST_WIDE_INT val = INTVAL (operands[2]);
  
-@@ -391,8 +413,14 @@
+@@ -391,8 +446,14 @@
    [(match_operand:IMSA 0 "register_operand")
     (match_operand:<UNITMODE> 1 "reg_or_0_operand")
     (match_operand 2 "const_<indeximm>_operand")]
@@ -1693,7 +812,7 @@ branches without assembler relaxation; keep branch targets within
    rtx index = GEN_INT (1 << INTVAL (operands[2]));
    emit_insn (gen_msa_insert_<msafmt> (operands[0], operands[1],
  				      operands[0], index));
-@@ -403,8 +431,18 @@
+@@ -403,8 +464,18 @@
    [(match_operand:FMSA 0 "register_operand")
     (match_operand:<UNITMODE> 1 "register_operand")
     (match_operand 2 "const_<indeximm>_operand")]
@@ -1713,7 +832,16 @@ branches without assembler relaxation; keep branch targets within
    rtx index = GEN_INT (1 << INTVAL (operands[2]));
    emit_insn (gen_msa_insve_<msafmt_f>_scalar (operands[0], operands[1],
  					      operands[0], index));
-@@ -659,7 +697,7 @@
+@@ -617,7 +688,7 @@
+   [(set (match_operand:IMSA 0 "register_operand")
+ 	(minus:IMSA (match_dup 2)
+ 		   (match_operand:IMSA 1 "register_operand")))]
+-  "ISA_HAS_MSA"
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+ {
+   rtx reg = gen_reg_rtx (<MODE>mode);
+   emit_move_insn (reg, CONST0_RTX (<MODE>mode));
+@@ -659,7 +730,7 @@
  (define_expand "mov<mode>"
    [(set (match_operand:MSA 0)
  	(match_operand:MSA 1))]
@@ -1722,7 +850,7 @@ branches without assembler relaxation; keep branch targets within
  {
    if (mips_legitimize_move (<MODE>mode, operands[0], operands[1]))
      DONE;
-@@ -668,7 +706,7 @@
+@@ -668,7 +739,7 @@
  (define_expand "movmisalign<mode>"
    [(set (match_operand:MSA 0)
  	(match_operand:MSA 1))]
@@ -1731,9 +859,415 @@ branches without assembler relaxation; keep branch targets within
  {
    if (mips_legitimize_move (<MODE>mode, operands[0], operands[1]))
      DONE;
---- a/gcc/config/mips/mips-mxu2.md
+@@ -723,11 +794,11 @@
+ 
+ ;; Integer operations
+ (define_insn "add<mode>3"
+-  [(set (match_operand:IMSA 0 "register_operand" "=f,f,f")
++  [(set (match_operand:IMSA 0 "register_operand" "=f,f,f,q")
+ 	(plus:IMSA
+-	  (match_operand:IMSA 1 "register_operand" "f,f,f")
+-	  (match_operand:IMSA 2 "reg_or_vector_same_ximm5_operand" "f,Unv5,Uuv5")))]
+-  "ISA_HAS_MSA"
++	  (match_operand:IMSA 1 "register_operand" "f,f,f,q")
++	  (match_operand:IMSA 2 "reg_or_vector_same_ximm5_operand" "f,Unv5,Uuv5,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+ {
+   switch (which_alternative)
+     {
+@@ -742,6 +813,8 @@
+       }
+     case 2:
+       return "addvi.<msafmt>\t%w0,%w1,%E2";
++    case 3:
++      return "add<mxu2_msafmt>\t%w0,%w1,%w2";
+     default:
+       gcc_unreachable ();
+     }
+@@ -751,24 +824,27 @@
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "sub<mode>3"
+-  [(set (match_operand:IMSA 0 "register_operand" "=f,f")
++  [(set (match_operand:IMSA 0 "register_operand" "=f,f,q")
+ 	(minus:IMSA
+-	  (match_operand:IMSA 1 "register_operand" "f,f")
+-	  (match_operand:IMSA 2 "reg_or_vector_same_uimm5_operand" "f,Uuv5")))]
+-  "ISA_HAS_MSA"
++	  (match_operand:IMSA 1 "register_operand" "f,f,q")
++	  (match_operand:IMSA 2 "reg_or_vector_same_uimm5_operand" "f,Uuv5,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+   "@
+    subv.<msafmt>\t%w0,%w1,%w2
+-   subvi.<msafmt>\t%w0,%w1,%E2"
++   subvi.<msafmt>\t%w0,%w1,%E2
++   sub<mxu2_msafmt>\t%w0,%w1,%w2"
+   [(set_attr "alu_type" "simd_add")
+    (set_attr "type" "simd_int_arith")
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "mul<mode>3"
+-  [(set (match_operand:IMSA 0 "register_operand" "=f")
+-	(mult:IMSA (match_operand:IMSA 1 "register_operand" "f")
+-		   (match_operand:IMSA 2 "register_operand" "f")))]
+-  "ISA_HAS_MSA"
+-  "mulv.<msafmt>\t%w0,%w1,%w2"
++  [(set (match_operand:IMSA 0 "register_operand" "=f,q")
++	(mult:IMSA (match_operand:IMSA 1 "register_operand" "f,q")
++		   (match_operand:IMSA 2 "register_operand" "f,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
++  "@
++   mulv.<msafmt>\t%w0,%w1,%w2
++   mul<mxu2_msafmt>\t%w0,%w1,%w2"
+   [(set_attr "type" "simd_mul")
+    (set_attr "mode" "<MODE>")])
+ 
+@@ -829,37 +905,39 @@
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "xor<mode>3"
+-  [(set (match_operand:IMSA 0 "register_operand" "=f,f,f")
++  [(set (match_operand:IMSA 0 "register_operand" "=f,f,f,q")
+ 	(xor:IMSA
+-	  (match_operand:IMSA 1 "register_operand" "f,f,f")
+-	  (match_operand:IMSA 2 "reg_or_vector_same_val_operand" "f,YC,Urv8")))]
+-  "ISA_HAS_MSA"
++	  (match_operand:IMSA 1 "register_operand" "f,f,f,q")
++	  (match_operand:IMSA 2 "reg_or_vector_same_val_operand" "f,YC,Urv8,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+   "@
+    xor.v\t%w0,%w1,%w2
+    bnegi.%v0\t%w0,%w1,%V2
+-   xori.b\t%w0,%w1,%B2"
+-  [(set_attr "type" "simd_logic,simd_bit,simd_logic")
++   xori.b\t%w0,%w1,%B2
++   xorv\t%w0,%w1,%w2"
++  [(set_attr "type" "simd_logic,simd_bit,simd_logic,simd_logic")
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "ior<mode>3"
+-  [(set (match_operand:IMSA 0 "register_operand" "=f,f,f")
++  [(set (match_operand:IMSA 0 "register_operand" "=f,f,f,q")
+ 	(ior:IMSA
+-	  (match_operand:IMSA 1 "register_operand" "f,f,f")
+-	  (match_operand:IMSA 2 "reg_or_vector_same_val_operand" "f,YC,Urv8")))]
+-  "ISA_HAS_MSA"
++	  (match_operand:IMSA 1 "register_operand" "f,f,f,q")
++	  (match_operand:IMSA 2 "reg_or_vector_same_val_operand" "f,YC,Urv8,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+   "@
+    or.v\t%w0,%w1,%w2
+    bseti.%v0\t%w0,%w1,%V2
+-   ori.b\t%w0,%w1,%B2"
+-  [(set_attr "type" "simd_logic,simd_bit,simd_logic")
++   ori.b\t%w0,%w1,%B2
++   orv\t%w0,%w1,%w2"
++  [(set_attr "type" "simd_logic,simd_bit,simd_logic,simd_logic")
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "and<mode>3"
+-  [(set (match_operand:IMSA 0 "register_operand" "=f,f,f")
++  [(set (match_operand:IMSA 0 "register_operand" "=f,f,f,q")
+ 	(and:IMSA
+-	  (match_operand:IMSA 1 "register_operand" "f,f,f")
+-	  (match_operand:IMSA 2 "reg_or_vector_same_val_operand" "f,YZ,Urv8")))]
+-  "ISA_HAS_MSA"
++	  (match_operand:IMSA 1 "register_operand" "f,f,f,q")
++	  (match_operand:IMSA 2 "reg_or_vector_same_val_operand" "f,YZ,Urv8,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+ {
+   switch (which_alternative)
+     {
+@@ -874,30 +952,36 @@
+       }
+     case 2:
+       return "andi.b\t%w0,%w1,%B2";
++    case 3:
++      return "andv\t%w0,%w1,%w2";
+     default:
+       gcc_unreachable ();
+     }
+ }
+-  [(set_attr "type" "simd_logic,simd_bit,simd_logic")
++  [(set_attr "type" "simd_logic,simd_bit,simd_logic,simd_logic")
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "one_cmpl<mode>2"
+-  [(set (match_operand:IMSA 0 "register_operand" "=f")
+-	(not:IMSA (match_operand:IMSA 1 "register_operand" "f")))]
+-  "ISA_HAS_MSA"
+-  "nor.v\t%w0,%w1,%w1"
++  [(set (match_operand:IMSA 0 "register_operand" "=f,q")
++	(not:IMSA (match_operand:IMSA 1 "register_operand" "f,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
++  "@
++   nor.v\t%w0,%w1,%w1
++   norv\t%w0,%w1,%w1"
+   [(set_attr "type" "simd_logic")
+    (set_attr "mode" "TI")])
+ 
+ (define_insn "vlshr<mode>3"
+-  [(set (match_operand:IMSA 0 "register_operand" "=f,f")
++  [(set (match_operand:IMSA 0 "register_operand" "=f,f,q")
+ 	(lshiftrt:IMSA
+-	  (match_operand:IMSA 1 "register_operand" "f,f")
+-	  (match_operand:IMSA 2 "reg_or_vector_same_uimm6_operand" "f,Uuv6")))]
+-  "ISA_HAS_MSA"
++	  (match_operand:IMSA 1 "register_operand" "f,f,q")
++	  (match_operand:IMSA 2 "reg_or_vector_same_uimm6_operand" "f,Uuv6,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+ {
+   if (which_alternative == 0)
+     return "srl.<msafmt>\t%w0,%w1,%w2";
++  if (which_alternative == 2)
++    return "srl<mxu2_msafmt>\t%w0,%w1,%w2";
+ 
+   return mips_msa_output_shift_immediate("srli.<msafmt>\t%w0,%w1,%E2", operands);
+ }
+@@ -905,14 +989,16 @@
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "vashr<mode>3"
+-  [(set (match_operand:IMSA 0 "register_operand" "=f,f")
++  [(set (match_operand:IMSA 0 "register_operand" "=f,f,q")
+ 	(ashiftrt:IMSA
+-	  (match_operand:IMSA 1 "register_operand" "f,f")
+-	  (match_operand:IMSA 2 "reg_or_vector_same_uimm6_operand" "f,Uuv6")))]
+-  "ISA_HAS_MSA"
++	  (match_operand:IMSA 1 "register_operand" "f,f,q")
++	  (match_operand:IMSA 2 "reg_or_vector_same_uimm6_operand" "f,Uuv6,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+ {
+   if (which_alternative == 0)
+     return "sra.<msafmt>\t%w0,%w1,%w2";
++  if (which_alternative == 2)
++    return "sra<mxu2_msafmt>\t%w0,%w1,%w2";
+ 
+   return mips_msa_output_shift_immediate("srai.<msafmt>\t%w0,%w1,%E2", operands);
+ }
+@@ -920,14 +1006,16 @@
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "vashl<mode>3"
+-  [(set (match_operand:IMSA 0 "register_operand" "=f,f")
++  [(set (match_operand:IMSA 0 "register_operand" "=f,f,q")
+ 	(ashift:IMSA
+-	  (match_operand:IMSA 1 "register_operand" "f,f")
+-	  (match_operand:IMSA 2 "reg_or_vector_same_uimm6_operand" "f,Uuv6")))]
+-  "ISA_HAS_MSA"
++	  (match_operand:IMSA 1 "register_operand" "f,f,q")
++	  (match_operand:IMSA 2 "reg_or_vector_same_uimm6_operand" "f,Uuv6,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+ {
+   if (which_alternative == 0)
+     return "sll.<msafmt>\t%w0,%w1,%w2";
++  if (which_alternative == 2)
++    return "sll<mxu2_msafmt>\t%w0,%w1,%w2";
+ 
+   return mips_msa_output_shift_immediate("slli.<msafmt>\t%w0,%w1,%E2", operands);
+ }
+@@ -936,38 +1024,46 @@
+ 
+ ;; Floating-point operations
+ (define_insn "add<mode>3"
+-  [(set (match_operand:FMSA 0 "register_operand" "=f")
+-	(plus:FMSA (match_operand:FMSA 1 "register_operand" "f")
+-		   (match_operand:FMSA 2 "register_operand" "f")))]
+-  "ISA_HAS_MSA"
+-  "fadd.<msafmt>\t%w0,%w1,%w2"
++  [(set (match_operand:FMSA 0 "register_operand" "=f,q")
++	(plus:FMSA (match_operand:FMSA 1 "register_operand" "f,q")
++		   (match_operand:FMSA 2 "register_operand" "f,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
++  "@
++   fadd.<msafmt>\t%w0,%w1,%w2
++   fadd<mxu2_msafmt>\t%w0,%w1,%w2"
+   [(set_attr "type" "simd_fadd")
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "sub<mode>3"
+-  [(set (match_operand:FMSA 0 "register_operand" "=f")
+-	(minus:FMSA (match_operand:FMSA 1 "register_operand" "f")
+-		    (match_operand:FMSA 2 "register_operand" "f")))]
+-  "ISA_HAS_MSA"
+-  "fsub.<msafmt>\t%w0,%w1,%w2"
++  [(set (match_operand:FMSA 0 "register_operand" "=f,q")
++	(minus:FMSA (match_operand:FMSA 1 "register_operand" "f,q")
++		    (match_operand:FMSA 2 "register_operand" "f,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
++  "@
++   fsub.<msafmt>\t%w0,%w1,%w2
++   fsub<mxu2_msafmt>\t%w0,%w1,%w2"
+   [(set_attr "type" "simd_fadd")
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "mul<mode>3"
+-  [(set (match_operand:FMSA 0 "register_operand" "=f")
+-	(mult:FMSA (match_operand:FMSA 1 "register_operand" "f")
+-		   (match_operand:FMSA 2 "register_operand" "f")))]
+-  "ISA_HAS_MSA"
+-  "fmul.<msafmt>\t%w0,%w1,%w2"
++  [(set (match_operand:FMSA 0 "register_operand" "=f,q")
++	(mult:FMSA (match_operand:FMSA 1 "register_operand" "f,q")
++		   (match_operand:FMSA 2 "register_operand" "f,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
++  "@
++   fmul.<msafmt>\t%w0,%w1,%w2
++   fmul<mxu2_msafmt>\t%w0,%w1,%w2"
+   [(set_attr "type" "simd_fmul")
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "div<mode>3"
+-  [(set (match_operand:FMSA 0 "register_operand" "=f")
+-	(div:FMSA (match_operand:FMSA 1 "register_operand" "f")
+-		  (match_operand:FMSA 2 "register_operand" "f")))]
+-  "ISA_HAS_MSA"
+-  "fdiv.<msafmt>\t%w0,%w1,%w2"
++  [(set (match_operand:FMSA 0 "register_operand" "=f,q")
++	(div:FMSA (match_operand:FMSA 1 "register_operand" "f,q")
++		  (match_operand:FMSA 2 "register_operand" "f,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
++  "@
++   fdiv.<msafmt>\t%w0,%w1,%w2
++   fdiv<mxu2_msafmt>\t%w0,%w1,%w2"
+   [(set_attr "type" "simd_fdiv")
+    (set_attr "mode" "<MODE>")])
+ 
+@@ -992,10 +1088,12 @@
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "sqrt<mode>2"
+-  [(set (match_operand:FMSA 0 "register_operand" "=f")
+-	(sqrt:FMSA (match_operand:FMSA 1 "register_operand" "f")))]
+-  "ISA_HAS_MSA"
+-  "fsqrt.<msafmt>\t%w0,%w1"
++  [(set (match_operand:FMSA 0 "register_operand" "=f,q")
++	(sqrt:FMSA (match_operand:FMSA 1 "register_operand" "f,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
++  "@
++   fsqrt.<msafmt>\t%w0,%w1
++   fsqrt<mxu2_msafmt>\t%w0,%w1"
+   [(set_attr "type" "simd_fdiv")
+    (set_attr "mode" "<MODE>")])
+ 
+@@ -1739,11 +1837,13 @@
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "smax<mode>3"
+-  [(set (match_operand:FMSA 0 "register_operand" "=f")
+-	(smax:FMSA (match_operand:FMSA 1 "register_operand" "f")
+-		   (match_operand:FMSA 2 "register_operand" "f")))]
+-  "ISA_HAS_MSA"
+-  "fmax.<msafmt>\t%w0,%w1,%w2"
++  [(set (match_operand:FMSA 0 "register_operand" "=f,q")
++	(smax:FMSA (match_operand:FMSA 1 "register_operand" "f,q")
++		   (match_operand:FMSA 2 "register_operand" "f,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
++  "@
++   fmax.<msafmt>\t%w0,%w1,%w2
++   fmax<mxu2_msafmt>\t%w0,%w1,%w2"
+   [(set_attr "type" "simd_fminmax")
+    (set_attr "mode" "<MODE>")])
+ 
+@@ -1760,11 +1860,13 @@
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "smin<mode>3"
+-  [(set (match_operand:FMSA 0 "register_operand" "=f")
+-	(smin:FMSA (match_operand:FMSA 1 "register_operand" "f")
+-		   (match_operand:FMSA 2 "register_operand" "f")))]
+-  "ISA_HAS_MSA"
+-  "fmin.<msafmt>\t%w0,%w1,%w2"
++  [(set (match_operand:FMSA 0 "register_operand" "=f,q")
++	(smin:FMSA (match_operand:FMSA 1 "register_operand" "f,q")
++		   (match_operand:FMSA 2 "register_operand" "f,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
++  "@
++   fmin.<msafmt>\t%w0,%w1,%w2
++   fmin<mxu2_msafmt>\t%w0,%w1,%w2"
+   [(set_attr "type" "simd_fminmax")
+    (set_attr "mode" "<MODE>")])
+ 
+@@ -2246,24 +2348,26 @@
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "smax<mode>3"
+-  [(set (match_operand:IMSA 0 "register_operand" "=f,f")
+-	(smax:IMSA (match_operand:IMSA 1 "register_operand" "f,f")
+-		   (match_operand:IMSA 2 "reg_or_vector_same_simm5_operand" "f,Usv5")))]
+-  "ISA_HAS_MSA"
++  [(set (match_operand:IMSA 0 "register_operand" "=f,f,q")
++	(smax:IMSA (match_operand:IMSA 1 "register_operand" "f,f,q")
++		   (match_operand:IMSA 2 "reg_or_vector_same_simm5_operand" "f,Usv5,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+   "@
+    max_s.<msafmt>\t%w0,%w1,%w2
+-   maxi_s.<msafmt>\t%w0,%w1,%E2"
++   maxi_s.<msafmt>\t%w0,%w1,%E2
++   maxs<mxu2_msafmt>\t%w0,%w1,%w2"
+   [(set_attr "type" "simd_int_arith")
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "umax<mode>3"
+-  [(set (match_operand:IMSA 0 "register_operand" "=f,f")
+-	(umax:IMSA (match_operand:IMSA 1 "register_operand" "f,f")
+-		   (match_operand:IMSA 2 "reg_or_vector_same_uimm5_operand" "f,Uuv5")))]
+-  "ISA_HAS_MSA"
++  [(set (match_operand:IMSA 0 "register_operand" "=f,f,q")
++	(umax:IMSA (match_operand:IMSA 1 "register_operand" "f,f,q")
++		   (match_operand:IMSA 2 "reg_or_vector_same_uimm5_operand" "f,Uuv5,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+   "@
+    max_u.<msafmt>\t%w0,%w1,%w2
+-   maxi_u.<msafmt>\t%w0,%w1,%B2"
++   maxi_u.<msafmt>\t%w0,%w1,%B2
++   maxu<mxu2_msafmt>\t%w0,%w1,%w2"
+   [(set_attr "type" "simd_int_arith")
+    (set_attr "mode" "<MODE>")])
+ 
+@@ -2280,24 +2384,26 @@
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "smin<mode>3"
+-  [(set (match_operand:IMSA 0 "register_operand" "=f,f")
+-	(smin:IMSA (match_operand:IMSA 1 "register_operand" "f,f")
+-		   (match_operand:IMSA 2 "reg_or_vector_same_simm5_operand" "f,Usv5")))]
+-  "ISA_HAS_MSA"
++  [(set (match_operand:IMSA 0 "register_operand" "=f,f,q")
++	(smin:IMSA (match_operand:IMSA 1 "register_operand" "f,f,q")
++		   (match_operand:IMSA 2 "reg_or_vector_same_simm5_operand" "f,Usv5,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+   "@
+    min_s.<msafmt>\t%w0,%w1,%w2
+-   mini_s.<msafmt>\t%w0,%w1,%E2"
++   mini_s.<msafmt>\t%w0,%w1,%E2
++   mins<mxu2_msafmt>\t%w0,%w1,%w2"
+   [(set_attr "type" "simd_int_arith")
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "umin<mode>3"
+-  [(set (match_operand:IMSA 0 "register_operand" "=f,f")
+-	(umin:IMSA (match_operand:IMSA 1 "register_operand" "f,f")
+-		   (match_operand:IMSA 2 "reg_or_vector_same_uimm5_operand" "f,Uuv5")))]
+-  "ISA_HAS_MSA"
++  [(set (match_operand:IMSA 0 "register_operand" "=f,f,q")
++	(umin:IMSA (match_operand:IMSA 1 "register_operand" "f,f,q")
++		   (match_operand:IMSA 2 "reg_or_vector_same_uimm5_operand" "f,Uuv5,q")))]
++  "ISA_HAS_MSA || ISA_HAS_MXU2"
+   "@
+    min_u.<msafmt>\t%w0,%w1,%w2
+-   mini_u.<msafmt>\t%w0,%w1,%B2"
++   mini_u.<msafmt>\t%w0,%w1,%B2
++   minu<mxu2_msafmt>\t%w0,%w1,%w2"
+   [(set_attr "type" "simd_int_arith")
+    (set_attr "mode" "<MODE>")])
+ 
+diff --git a/gcc/config/mips/mips-mxu2.md b/gcc/config/mips/mips-mxu2.md
+new file mode 100644
+index 000000000..e7f431d98
+--- /dev/null
 +++ b/gcc/config/mips/mips-mxu2.md
-@@ -0,0 +1,1915 @@
+@@ -0,0 +1,2070 @@
 +;; Machine Description for MIPS INGENIC MXU2
 +;; Based on the Ingenic MXU2 XBurst@Instruction Set Arch Release Date: Nov. 18,2014
 +;; Contributed by Qian Liu (qian.liu@ingenic.com), Ingenic.
@@ -1930,10 +1464,19 @@ branches without assembler relaxation; keep branch targets within
 +(define_mode_attr unitfmt [(V2DF "d") (V4SF "s")])
 +(define_mode_attr mxu2fmt_ivconv [(V2DF "l") (V4SF "w")])
 +
++;; Physical T31 PMON measurements.  These are issue-to-dependent-issue
++;; latencies and reciprocal-throughput classes, not the older undocumented
++;; imported table's result-writeback estimates.
++(define_mode_attr mxu2_int_mult_latency
++  [(V16QI "lat6") (V8HI "lat6") (V4SI "lat8") (V2DI "lat11")])
++(define_mode_attr mxu2_int_mult_unit
++  [(V16QI "mxu2_eu_mult_bh") (V8HI "mxu2_eu_mult_bh")
++   (V4SI "mxu2_eu_mult_w") (V2DI "mxu2_eu_mult_d")])
 +
-+;; Standard vector operation patterns for MXU2.
-+;; These enable C vector operations (a+b, a-b, etc.) and builtins
-+;; that map through CODE_FOR_addv4si3, etc.
++
++;; Builtin-only vector operation patterns for MXU2.  The standard-name
++;; optabs (add<mode>3, mul<mode>3, ...) are the MSA patterns in mips-msa.md,
++;; which carry an MXU2 alternative; these keep the builtins independent.
 +
 +(define_insn "mxu2_add<mode>3"
 +  [(set (match_operand:IMXU2 0 "register_operand" "=q")
@@ -1959,7 +1502,9 @@ branches without assembler relaxation; keep branch targets within
 +		    (match_operand:IMXU2 2 "register_operand" "q")))]
 +  "ISA_HAS_MXU2"
 +  "mul<mxu2fmt>\t%w0,%w1,%w2"
-+  [(set_attr "mode" "TI")])
++  [(set_attr "mode" "TI")
++   (set_attr "mxu2_execunit" "<mxu2_int_mult_unit>")
++   (set_attr "lat_type" "<mxu2_int_mult_latency>")])
 +
 +(define_insn "mxu2_div<mode>3"
 +  [(set (match_operand:IMXU2 0 "register_operand" "=q")
@@ -1999,7 +1544,8 @@ branches without assembler relaxation; keep branch targets within
 +		   (match_operand:IMXU2 2 "register_operand" "q")))]
 +  "ISA_HAS_MXU2"
 +  "andv\t%w0,%w1,%w2"
-+  [(set_attr "mode" "TI")])
++  [(set_attr "mode" "TI")
++   (set_attr "lat_type" "lat4")])
 +
 +(define_insn "mxu2_ior<mode>3"
 +  [(set (match_operand:IMXU2 0 "register_operand" "=q")
@@ -2007,7 +1553,8 @@ branches without assembler relaxation; keep branch targets within
 +		   (match_operand:IMXU2 2 "register_operand" "q")))]
 +  "ISA_HAS_MXU2"
 +  "orv\t%w0,%w1,%w2"
-+  [(set_attr "mode" "TI")])
++  [(set_attr "mode" "TI")
++   (set_attr "lat_type" "lat4")])
 +
 +(define_insn "mxu2_xor<mode>3"
 +  [(set (match_operand:IMXU2 0 "register_operand" "=q")
@@ -2015,21 +1562,16 @@ branches without assembler relaxation; keep branch targets within
 +		   (match_operand:IMXU2 2 "register_operand" "q")))]
 +  "ISA_HAS_MXU2"
 +  "xorv\t%w0,%w1,%w2"
-+  [(set_attr "mode" "TI")])
++  [(set_attr "mode" "TI")
++   (set_attr "lat_type" "lat4")])
 +
 +(define_insn "mxu2_one_cmpl<mode>2"
 +  [(set (match_operand:IMXU2 0 "register_operand" "=q")
 +	(not:IMXU2 (match_operand:IMXU2 1 "register_operand" "q")))]
 +  "ISA_HAS_MXU2"
 +  "norv\t%w0,%w1,%w1"
-+  [(set_attr "mode" "TI")])
-+
-+(define_insn "mxu2_neg<mode>2"
-+  [(set (match_operand:IMXU2 0 "register_operand" "=q")
-+	(neg:IMXU2 (match_operand:IMXU2 1 "register_operand" "q")))]
-+  "ISA_HAS_MXU2"
-+  "sub<mxu2fmt>\t%w0,%w0,%w1"
-+  [(set_attr "mode" "TI")])
++  [(set_attr "mode" "TI")
++   (set_attr "lat_type" "lat4")])
 +
 +(define_insn "mxu2_vashl<mode>3"
 +  [(set (match_operand:IMXU2 0 "register_operand" "=q")
@@ -2037,7 +1579,8 @@ branches without assembler relaxation; keep branch targets within
 +		      (match_operand:IMXU2 2 "register_operand" "q")))]
 +  "ISA_HAS_MXU2"
 +  "sll<mxu2fmt>\t%w0,%w1,%w2"
-+  [(set_attr "mode" "TI")])
++  [(set_attr "mode" "TI")
++   (set_attr "lat_type" "lat4")])
 +
 +(define_insn "mxu2_vashr<mode>3"
 +  [(set (match_operand:IMXU2 0 "register_operand" "=q")
@@ -2045,7 +1588,8 @@ branches without assembler relaxation; keep branch targets within
 +			(match_operand:IMXU2 2 "register_operand" "q")))]
 +  "ISA_HAS_MXU2"
 +  "sra<mxu2fmt>\t%w0,%w1,%w2"
-+  [(set_attr "mode" "TI")])
++  [(set_attr "mode" "TI")
++   (set_attr "lat_type" "lat4")])
 +
 +(define_insn "mxu2_vlshr<mode>3"
 +  [(set (match_operand:IMXU2 0 "register_operand" "=q")
@@ -2053,7 +1597,8 @@ branches without assembler relaxation; keep branch targets within
 +			(match_operand:IMXU2 2 "register_operand" "q")))]
 +  "ISA_HAS_MXU2"
 +  "srl<mxu2fmt>\t%w0,%w1,%w2"
-+  [(set_attr "mode" "TI")])
++  [(set_attr "mode" "TI")
++   (set_attr "lat_type" "lat4")])
 +
 +(define_insn "mxu2_smax<mode>3"
 +  [(set (match_operand:IMXU2 0 "register_operand" "=q")
@@ -2169,14 +1714,18 @@ branches without assembler relaxation; keep branch targets within
 +;; lat_mult5 for float W 15 D 18
 +
 +(define_attr "lat_type"
-+  "unknown, lat3, lat4, lat5, lat6, lat9, lat33,
++  "unknown, lat3, lat4, lat5, lat6, lat8, lat9, lat11, lat33,
 +   lat_mult1, lat_mult2, lat_mult3, lat_mult4,
 +   lat_mult5"
 + (const_string "unknown"))
 +
 +(define_attr "mxu2_execunit"
-+  "unknown, mxu2_eu_mult, mxu2_eu_div"
-+ (const_string "unknown"))
++  "unknown, mxu2_eu_alu, mxu2_eu_load_u, mxu2_eu_load_a,
++   mxu2_eu_store_u, mxu2_eu_store_a, mxu2_eu_mult,
++   mxu2_eu_mult_bh, mxu2_eu_mult_w, mxu2_eu_mult_d, mxu2_eu_div"
++ (if_then_else (eq_attr "lat_type" "lat3,lat4,lat5,lat6,lat8,lat9,lat11,lat33")
++               (const_string "mxu2_eu_alu")
++               (const_string "unknown")))
 +
 +;;
 +;;Compare & Float point compare
@@ -2210,7 +1759,10 @@ branches without assembler relaxation; keep branch targets within
 +       || reg_or_0_operand (operands[1], <MODE>mode))"
 +{  return mips_output_move (operands[0], operands[1]); }
 +   [(set_attr "can_delay"    "yes,no,no,yes,yes")
-+   (set_attr "mode"     "TI")])
++   (set_attr "mode"     "TI")
++   (set_attr "lat_type" "lat4,lat3,unknown,unknown,unknown")
++   (set_attr "mxu2_execunit"
++	     "mxu2_eu_alu,mxu2_eu_load_u,mxu2_eu_store_u,unknown,unknown")])
 +
 +(define_split
 +  [(set (match_operand:MXU2 0 "nonimmediate_operand")
@@ -2749,8 +2301,8 @@ branches without assembler relaxation; keep branch targets within
 +  "ISA_HAS_MXU2"
 +  "madd<mxu2fmt>\t%w0,%w2,%w3"
 +  [(set_attr "mode"     "TI")
-+   (set_attr "mxu2_execunit" "mxu2_eu_mult")
-+   (set_attr "lat_type" "lat_mult1")])
++   (set_attr "mxu2_execunit" "<mxu2_int_mult_unit>")
++   (set_attr "lat_type" "<mxu2_int_mult_latency>")])
 +
 +(define_insn "mxu2_msub_<mxu2fmt>"
 +  [(set (match_operand:IMXU2 0 "register_operand" "=q")
@@ -2760,8 +2312,8 @@ branches without assembler relaxation; keep branch targets within
 +  "ISA_HAS_MXU2"
 +  "msub<mxu2fmt>\t%w0,%w2,%w3"
 +  [(set_attr "mode"     "TI")
-+   (set_attr "mxu2_execunit" "mxu2_eu_mult")
-+   (set_attr "lat_type" "lat_mult1")])
++   (set_attr "mxu2_execunit" "<mxu2_int_mult_unit>")
++   (set_attr "lat_type" "<mxu2_int_mult_latency>")])
 +
 +;; maxa,maxs,maxu,mina,mins,minu
 +(define_insn "mxu2_maxa_<mxu2fmt>"
@@ -3028,7 +2580,7 @@ branches without assembler relaxation; keep branch targets within
 +	(plus:FMXU2 (mult:FMXU2 (match_operand:FMXU2 2 "register_operand" "q")
 +			      (match_operand:FMXU2 3 "register_operand" "q"))
 +		   (match_operand:FMXU2 1 "register_operand" "0")))]
-+  "ISA_HAS_MXU2"
++  "ISA_HAS_MXU2 && flag_fp_contract_mode == FP_CONTRACT_FAST"
 +  "fmadd<mxu2fmt2>\t%w0,%w2,%w3"
 +  [(set_attr "mode"     "TI")
 +   (set_attr "lat_type"	"lat_mult5")])
@@ -3049,7 +2601,7 @@ branches without assembler relaxation; keep branch targets within
 +	(minus:FMXU2 (match_operand:FMXU2 1 "register_operand" "0")
 +		     (mult:FMXU2 (match_operand:FMXU2 2 "register_operand" "q")
 +			 (match_operand:FMXU2 3 "register_operand" "q"))))]
-+  "ISA_HAS_MXU2"
++  "ISA_HAS_MXU2 && flag_fp_contract_mode == FP_CONTRACT_FAST"
 +  "fmsub<mxu2fmt2>\t%w0,%w2,%w3"
 +  [(set_attr "mode"     "TI")
 +   (set_attr "lat_type"	"lat_mult5")])
@@ -3233,6 +2785,36 @@ branches without assembler relaxation; keep branch targets within
 + [(set_attr "mode" "TI")
 +  (set_attr "lat_type" "lat3")])
 +
++;; Saturate two vectors of unsigned halfwords to the byte range and pack the
++;; low byte of each lane.  SATUH performs the saturation but does not narrow;
++;; SHUFV supplies the packing step.  Its selectors address an interleaving of
++;; operand 2 and operand 1, hence selectors 1,5,... choose successive low
++;; bytes from operand 1 and 0,4,... choose them from operand 2.
++(define_expand "vec_pack_usat_v8hi"
++  [(set (match_operand:V16QI 0 "register_operand")
++	(vec_concat:V16QI
++	 (us_truncate:V8QI (match_operand:V8HI 1 "register_operand"))
++	 (us_truncate:V8QI (match_operand:V8HI 2 "register_operand"))))]
++  "ISA_HAS_MXU2 && !BYTES_BIG_ENDIAN"
++{
++  rtvec selectors = gen_rtvec (16,
++	GEN_INT (1),  GEN_INT (5),  GEN_INT (9),  GEN_INT (13),
++	GEN_INT (17), GEN_INT (21), GEN_INT (25), GEN_INT (29),
++	GEN_INT (0),  GEN_INT (4),  GEN_INT (8),  GEN_INT (12),
++	GEN_INT (16), GEN_INT (20), GEN_INT (24), GEN_INT (28));
++  rtx first = gen_reg_rtx (V8HImode);
++  rtx second = gen_reg_rtx (V8HImode);
++  rtx control = force_reg (V16QImode,
++			   gen_rtx_CONST_VECTOR (V16QImode, selectors));
++
++  emit_insn (gen_mxu2_satu_h (first, operands[1], GEN_INT (7)));
++  emit_insn (gen_mxu2_satu_h (second, operands[2], GEN_INT (7)));
++  emit_insn (gen_mxu2_shufv_b (operands[0],
++			       gen_lowpart (V16QImode, first),
++			       gen_lowpart (V16QImode, second), control));
++  DONE;
++})
++
 +;;insfc(f)pu  -> insert
 +(define_insn "mxu2_insfcpu_<mxu2fmt_f>"
 + [(set (match_operand:IMXU2 0 "register_operand" "=q")
@@ -3272,14 +2854,49 @@ branches without assembler relaxation; keep branch targets within
 +  DONE;
 +})
 +
-+(define_insn "mxu2_insffpu_<mxu2fmt_f>"
++(define_expand "mxu2_insffpu_<mxu2fmt_f>"
++ [(set (match_operand:FMXU2 0 "register_operand")
++       (unspec:FMXU2 [(match_operand:FMXU2 1 "register_operand")
++		      (match_operand 2 "const_<indeximm>_operand")
++		      (match_operand:<REGOR0> 3 "reg_or_0_operand")]
++	      UNSPEC_MXU2_INSFFPU))]
++ "ISA_HAS_MXU2"
++{
++  if (TARGET_SOFT_FLOAT && !register_operand (operands[3], <REGOR0>mode))
++    operands[3] = force_reg (<REGOR0>mode, operands[3]);
++
++  if (TARGET_SOFT_FLOAT)
++    emit_insn (gen_mxu2_insffpu_<mxu2fmt_f>_soft
++	       (operands[0], operands[1], operands[2], operands[3]));
++  else
++    emit_insn (gen_mxu2_insffpu_<mxu2fmt_f>_hard
++	       (operands[0], operands[1], operands[2], operands[3]));
++  DONE;
++})
++
++(define_insn "mxu2_insffpu_<mxu2fmt_f>_hard"
 + [(set (match_operand:FMXU2 0 "register_operand" "=q")
 +       (unspec:FMXU2 [(match_operand:FMXU2 1 "register_operand" "0")
 +       	        (match_operand 2 "const_<indeximm>_operand" "")
 +		(match_operand:<REGOR0> 3 "reg_or_0_operand" "f")]
 +	       UNSPEC_MXU2_INSFFPU))]
-+ "ISA_HAS_MXU2"
++ "ISA_HAS_MXU2 && TARGET_HARD_FLOAT"
 + "insffpu<mxu2fmt2>\t%w0[%2],%z3"
++ [(set_attr "mode" "TI")
++  (set_attr "lat_type" "lat3")])
++
++(define_insn "mxu2_insffpu_<mxu2fmt_f>_soft"
++ [(set (match_operand:FMXU2 0 "register_operand" "=q")
++       (unspec:FMXU2 [(match_operand:FMXU2 1 "register_operand" "0")
++		      (match_operand 2 "const_<indeximm>_operand" "")
++		      (match_operand:<REGOR0> 3 "register_operand" "d")]
++	      UNSPEC_MXU2_INSFFPU))]
++ "ISA_HAS_MXU2 && TARGET_SOFT_FLOAT"
++{
++  if (<REGOR0>mode == SFmode)
++    return ".set\tpush\n\t.set\thardfloat\n\tmtc1\t%3,$f0\n\tinsffpu<mxu2fmt2>\t%w0[%2],$f0\n\t.set\tpop";
++  return ".set\tpush\n\t.set\thardfloat\n\tmtc1\t%L3,$f0\n\tmtc1\t%M3,$f1\n\tinsffpu<mxu2fmt2>\t%w0[%2],$f0\n\t.set\tpop";
++}
 + [(set_attr "mode" "TI")
 +  (set_attr "lat_type" "lat3")])
 +
@@ -3373,13 +2990,43 @@ branches without assembler relaxation; keep branch targets within
 +
 +
 +;;mtfpu
-+(define_insn "mxu2_mtfpu_<mxu2fmt_f>"
++(define_expand "mxu2_mtfpu_<mxu2fmt_f>"
++  [(set (match_operand:<RES> 0 "register_operand")
++	(unspec:<RES> [(match_operand:FMXU2 1 "register_operand")
++		       (match_operand 2 "const_<indeximm>_operand")]
++		      UNSPEC_MXU2_MTFPU))]
++  "ISA_HAS_MXU2"
++{
++  if (TARGET_SOFT_FLOAT)
++    emit_insn (gen_mxu2_mtfpu_<mxu2fmt_f>_soft
++	       (operands[0], operands[1], operands[2]));
++  else
++    emit_insn (gen_mxu2_mtfpu_<mxu2fmt_f>_hard
++	       (operands[0], operands[1], operands[2]));
++  DONE;
++})
++
++(define_insn "mxu2_mtfpu_<mxu2fmt_f>_hard"
 +  [(set (match_operand:<RES> 0 "register_operand" "=f")
 +	(unspec:<RES> [(match_operand:FMXU2 1 "register_operand" "q")
 +		       (match_operand 2 "const_<indeximm>_operand" "")]
 +		      UNSPEC_MXU2_MTFPU))]
-+  "ISA_HAS_MXU2"
++  "ISA_HAS_MXU2 && TARGET_HARD_FLOAT"
 +  "mtfpu<mxu2fmt2>\t%0,%w1[%2]"
++  [(set_attr "mode"     "TI")
++   (set_attr "lat_type" "lat3")])
++
++(define_insn "mxu2_mtfpu_<mxu2fmt_f>_soft"
++  [(set (match_operand:<RES> 0 "register_operand" "=d")
++	(unspec:<RES> [(match_operand:FMXU2 1 "register_operand" "q")
++		       (match_operand 2 "const_<indeximm>_operand" "")]
++		      UNSPEC_MXU2_MTFPU))]
++  "ISA_HAS_MXU2 && TARGET_SOFT_FLOAT"
++{
++  if (<RES>mode == SFmode)
++    return ".set\tpush\n\t.set\thardfloat\n\tmtfpu<mxu2fmt2>\t$f0,%w1[%2]\n\tmfc1\t%0,$f0\n\t.set\tpop";
++  return ".set\tpush\n\t.set\thardfloat\n\tmtfpu<mxu2fmt2>\t$f0,%w1[%2]\n\tmfc1\t%L0,$f0\n\tmfc1\t%M0,$f1\n\t.set\tpop";
++}
 +  [(set_attr "mode"     "TI")
 +   (set_attr "lat_type" "lat3")])
 +
@@ -3410,11 +3057,19 @@ branches without assembler relaxation; keep branch targets within
 +(define_insn "vec_duplicate<mode>"
 +  [(set (match_operand:IMXU2 0 "register_operand" "=q")
 +	(vec_duplicate:IMXU2
-+	  (match_operand:<REGOR0> 1 "reg_or_0_operand" "dJ")))]
++	  (match_operand:<UNITMODE> 1 "reg_or_0_operand" "dJ")))]
 +  "ISA_HAS_MXU2"
 +  "mfcpu<mxu2fmt2>\t%w0,%z1"
 +  [(set_attr "lat_type" "lat3")])
 +
++
++(define_insn "vec_duplicate<mode>"
++  [(set (match_operand:FMXU2 0 "register_operand" "=q")
++	(vec_duplicate:FMXU2
++	  (match_operand:<REGOR0> 1 "register_operand" "f")))]
++  "ISA_HAS_MXU2"
++  "mffpu<mxu2fmt2>\t%w0,%1"
++  [(set_attr "lat_type" "lat3")])
 +
 +(define_split
 +  [(set (match_operand:V2DI 0 "register_operand")
@@ -3427,12 +3082,40 @@ branches without assembler relaxation; keep branch targets within
 +  DONE;
 +})
 +
-+(define_insn "mxu2_mffpu_<mxu2fmt_f>"
++(define_expand "mxu2_mffpu_<mxu2fmt_f>"
++ [(set (match_operand:FMXU2 0 "register_operand")
++       (unspec:FMXU2 [(match_operand:<REGOR0> 1 "reg_or_0_operand")]
++	     UNSPEC_MXU2_MFFPU))]
++ "ISA_HAS_MXU2"
++{
++  if (TARGET_SOFT_FLOAT && !register_operand (operands[1], <REGOR0>mode))
++    operands[1] = force_reg (<REGOR0>mode, operands[1]);
++
++  if (TARGET_SOFT_FLOAT)
++    emit_insn (gen_mxu2_mffpu_<mxu2fmt_f>_soft (operands[0], operands[1]));
++  else
++    emit_insn (gen_mxu2_mffpu_<mxu2fmt_f>_hard (operands[0], operands[1]));
++  DONE;
++})
++
++(define_insn "mxu2_mffpu_<mxu2fmt_f>_hard"
 + [(set (match_operand:FMXU2 0 "register_operand" "=q")
 +       (unspec:FMXU2 [(match_operand:<REGOR0> 1 "reg_or_0_operand" "f")]
 +       UNSPEC_MXU2_MFFPU))]
-+ "ISA_HAS_MXU2"
++ "ISA_HAS_MXU2 && TARGET_HARD_FLOAT"
 + "mffpu<mxu2fmt2>\t%w0,%z1"
++  [(set_attr "lat_type" "lat3")])
++
++(define_insn "mxu2_mffpu_<mxu2fmt_f>_soft"
++ [(set (match_operand:FMXU2 0 "register_operand" "=q")
++       (unspec:FMXU2 [(match_operand:<REGOR0> 1 "register_operand" "d")]
++	     UNSPEC_MXU2_MFFPU))]
++ "ISA_HAS_MXU2 && TARGET_SOFT_FLOAT"
++{
++  if (<REGOR0>mode == SFmode)
++    return ".set\tpush\n\t.set\thardfloat\n\tmtc1\t%1,$f0\n\tmffpu<mxu2fmt2>\t%w0,$f0\n\t.set\tpop";
++  return ".set\tpush\n\t.set\thardfloat\n\tmtc1\t%L1,$f0\n\tmtc1\t%M1,$f1\n\tmffpu<mxu2fmt2>\t%w0,$f0\n\t.set\tpop";
++}
 +  [(set_attr "lat_type" "lat3")])
 +
 +;;ctcmxu/cfcmxu
@@ -3463,6 +3146,7 @@ branches without assembler relaxation; keep branch targets within
 +  "ISA_HAS_MXU2"
 +  "lu1qx\t%w0,%z2(%z1)"
 +  [(set_attr "lat_type"	"lat5")
++  (set_attr "mxu2_execunit" "mxu2_eu_load_u")
 +  (set_attr "move_type" "load")
 +  (set_attr "mode" "TI")
 +  (set_attr "can_delay" "no")]
@@ -3489,6 +3173,7 @@ branches without assembler relaxation; keep branch targets within
 +  "ISA_HAS_MXU2"
 +  "la1qx\t%w0,%z2(%z1)"
 +  [(set_attr "lat_type"	"lat5")
++  (set_attr "mxu2_execunit" "mxu2_eu_load_u")
 +  (set_attr "move_type" "load")
 +  (set_attr "mode" "TI")])
 +
@@ -3500,6 +3185,7 @@ branches without assembler relaxation; keep branch targets within
 +  "ISA_HAS_MXU2"
 +  "la1q\t%w0,%2(%z1)"
 +  [(set_attr "lat_type"	"lat5")
++  (set_attr "mxu2_execunit" "mxu2_eu_load_a")
 +  (set_attr "move_type" "load")
 +  (set_attr "mode" "TI")])
 +
@@ -3513,6 +3199,7 @@ branches without assembler relaxation; keep branch targets within
 +  "ISA_HAS_MXU2"
 +  "su1qx\t%w0,%z2(%z1)"
 +  [(set_attr "lat_type" "unknown")
++   (set_attr "mxu2_execunit" "mxu2_eu_store_u")
 +   (set_attr "mode" "TI")
 +   (set_attr "can_delay" "no")]
 +)
@@ -3538,6 +3225,7 @@ branches without assembler relaxation; keep branch targets within
 +  "ISA_HAS_MXU2"
 +  "sa1qx\t%w0,%z2(%z1)"
 +  [(set_attr "lat_type" "unknown")
++   (set_attr "mxu2_execunit" "mxu2_eu_store_a")
 +   (set_attr "mode" "TI")])
 +
 +(define_insn "mxu2_sa1q_<MXU2:mxu2fmt_f>"
@@ -3548,6 +3236,7 @@ branches without assembler relaxation; keep branch targets within
 +  "ISA_HAS_MXU2"
 +  "sa1q\t%w0,%2(%z1)"
 +  [(set_attr "lat_type" "unknown")
++   (set_attr "mxu2_execunit" "mxu2_eu_store_a")
 +   (set_attr "mode" "TI")])
 +
 +;; li
@@ -3598,7 +3287,7 @@ branches without assembler relaxation; keep branch targets within
 +(define_cpu_unit "mxu2_eu" "mxu2_pipe")
 +
 +(define_insn_reservation "mxu2_simd_arith" 3
-+  (eq_attr "type" "simd_int_arith")
++  (eq_attr "type" "simd_int_arith,simd_logic,simd_bit,simd_shift,simd_permute,simd_shf")
 +  "mxu2_eu")
 +
 +(define_insn_reservation "mxu2_simd_load" 5
@@ -3649,22 +3338,11 @@ branches without assembler relaxation; keep branch targets within
 +;; loop tightly (image bench was 10% behind R5.2.1.sr03).
 +(define_bypass 3 "mxu2_simd_load"
 +                 "mxu2_simd_arith,mxu2_simd_lat3,mxu2_simd_lat4,mxu2_simd_lat5,mxu2_simd_lat6")
---- a/gcc/config/mips/mips.opt
-+++ b/gcc/config/mips/mips.opt
-@@ -328,6 +328,10 @@
- Target Mask(MSA)
- Use MIPS MSA Extension instructions.
- 
-+mmxu2
-+Target Var(TARGET_MXU2)
-+Use Ingenic MXU2 128-bit SIMD instructions.
-+
- mmt
- Target Var(TARGET_MT)
- Allow the use of MT instructions.
+diff --git a/gcc/config/mips/mips-protos.h b/gcc/config/mips/mips-protos.h
+index 472baac8f..befc181fe 100644
 --- a/gcc/config/mips/mips-protos.h
 +++ b/gcc/config/mips/mips-protos.h
-@@ -353,6 +353,10 @@
+@@ -353,6 +353,10 @@ extern void mips_expand_vector_init (rtx, rtx);
  extern void mips_expand_vec_unpack (rtx op[2], bool, bool);
  extern void mips_expand_vec_reduc (rtx, rtx, rtx (*)(rtx, rtx, rtx));
  extern void mips_expand_msa_reduc (rtx (*)(rtx, rtx, rtx), rtx, rtx);
@@ -3675,7 +3353,1382 @@ branches without assembler relaxation; keep branch targets within
  extern void mips_expand_vec_minmax (rtx, rtx, rtx,
  				    rtx (*) (rtx, rtx, rtx), bool);
  
---- a/gcc/config/mips/mxu2.h
+diff --git a/gcc/config/mips/mips.cc b/gcc/config/mips/mips.cc
+index cc45a195b..f54b44293 100644
+--- a/gcc/config/mips/mips.cc
++++ b/gcc/config/mips/mips.cc
+@@ -719,6 +719,15 @@ static const struct mips_rtx_cost_data
+ 		     1,           /* branch_cost */
+ 		     4            /* memory_latency */
+   },
++  { /* XBurst1 */
++    SOFT_FP_COSTS,
++    COSTS_N_INSNS (3),            /* int_mult_si */
++    COSTS_N_INSNS (6),            /* int_mult_di */
++    COSTS_N_INSNS (34),           /* int_div_si */
++    COSTS_N_INSNS (68),           /* int_div_di */
++		     1,           /* branch_cost */
++		     2            /* memory_latency */
++  },
+   { /* 5KC */
+     SOFT_FP_COSTS,
+     COSTS_N_INSNS (4),            /* int_mult_si */
+@@ -2545,7 +2554,8 @@ mips_symbol_insns (enum mips_symbol_type type, machine_mode mode)
+ {
+   /* MSA LD.* and ST.* cannot support loading symbols via an immediate
+      operand.  */
+-  if (mode != MAX_MACHINE_MODE && MSA_SUPPORTED_MODE_P (mode))
++  if (mode != MAX_MACHINE_MODE
++      && (MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode)))
+     return 0;
+ 
+   return mips_symbol_insns_1 (type, mode) * (TARGET_MIPS16 ? 2 : 1);
+@@ -2672,9 +2682,10 @@ mips_valid_offset_p (rtx x, machine_mode mode)
+     return false;
+ 
+   /* MSA LD.* and ST.* supports 10-bit signed offsets.  */
+-  if (MSA_SUPPORTED_MODE_P (mode)
++  if ((MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode))
+       && !mips_signed_immediate_p (INTVAL (x), 10,
+-				   mips_ldst_scaled_shift (mode)))
++				   MSA_SUPPORTED_MODE_P (mode)
++				   ? mips_ldst_scaled_shift (mode) : 0))
+     return false;
+ 
+   return true;
+@@ -2704,7 +2715,7 @@ mips_valid_lo_sum_p (enum mips_symbol_type symbol_type, machine_mode mode)
+     return false;
+ 
+   /* MSA LD.* and ST.* cannot support loading symbols via %lo($base).  */
+-  if (MSA_SUPPORTED_MODE_P (mode))
++  if (MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode))
+     return false;
+ 
+   return true;
+@@ -2837,7 +2848,7 @@ mips_lx_address_p (rtx addr, machine_mode mode)
+     return true;
+   if (ISA_HAS_LDX && mode == DImode)
+     return true;
+-  if (MSA_SUPPORTED_MODE_P (mode))
++  if (MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode))
+     return true;
+   return false;
+ }
+@@ -2878,6 +2889,7 @@ mips_address_insns (rtx x, machine_mode mode, bool might_split_p)
+   struct mips_address_info addr;
+   int factor;
+   bool msa_p = (!might_split_p && MSA_SUPPORTED_MODE_P (mode));
++  bool mxu2_p = (!might_split_p && MXU2_SUPPORTED_MODE_P (mode));
+ 
+   /* BLKmode is used for single unaligned loads and stores and should
+      not count as a multiword mode.  (GET_MODE_SIZE (BLKmode) is pretty
+@@ -2892,9 +2904,9 @@ mips_address_insns (rtx x, machine_mode mode, bool might_split_p)
+     switch (addr.type)
+       {
+       case ADDRESS_REG:
+-	if (msa_p)
++	if (msa_p || mxu2_p)
+ 	  {
+-	    /* MSA LD.* and ST.* supports 10-bit signed offsets.  */
++	    /* MSA and MXU2 LD.* and ST.* supports 10-bit signed offsets.  */
+ 	    if (mips_signed_immediate_p (INTVAL (addr.offset), 10,
+ 					 mips_ldst_scaled_shift (mode)))
+ 	      return 1;
+@@ -3053,8 +3065,10 @@ mips_const_insns (rtx x)
+       return mips_build_integer (codes, INTVAL (x));
+ 
+     case CONST_VECTOR:
+-      if (MSA_SUPPORTED_MODE_P (GET_MODE (x))
+-	  && mips_const_vector_same_int_p (x, GET_MODE (x), -512, 511))
++      if ((ISA_HAS_MSA && MSA_SUPPORTED_MODE_P (GET_MODE (x))
++	   && mips_const_vector_same_int_p (x, GET_MODE (x), -512, 511))
++	  || (ISA_HAS_MXU2 && MXU2_SUPPORTED_MODE_P (GET_MODE (x))
++	      && mips_const_vector_same_int_p (x, GET_MODE (x), -16384, 16383)))
+ 	return 1;
+       /* Fall through.  */
+     case CONST_DOUBLE:
+@@ -3148,7 +3162,13 @@ mips_load_store_insns (rtx mem, rtx_insn *insn)
+   bool might_split_p;
+   rtx set;
+ 
+-  gcc_assert (MEM_P (mem));
++  /* MXU2 load/store builtins may pass non-MEM operands through
++     cost calculation paths.  Return a default cost.  */
++  if (!MEM_P (mem))
++    {
++      gcc_assert (ISA_HAS_MXU2);
++      return 1;
++    }
+   mode = GET_MODE (mem);
+ 
+   /* Try to prove that INSN does not need to be split.  */
+@@ -3911,7 +3931,7 @@ mips_legitimize_move (machine_mode mode, rtx dest, rtx src)
+   if (!register_operand (dest, mode)
+       && !register_operand (src, mode)
+       && (TARGET_MIPS16 || !const_0_operand (src, mode)
+-	  || MSA_SUPPORTED_MODE_P (mode)))
++	  || MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode)))
+     {
+       mips_emit_move (dest, force_reg (mode, src));
+       return true;
+@@ -3925,6 +3945,49 @@ mips_legitimize_move (machine_mode mode, rtx dest, rtx src)
+       set_unique_reg_note (get_last_insn (), REG_EQUAL, copy_rtx (src));
+       return true;
+     }
++
++  /* MXU2 V4SI/V8HI/V16QI/V4SF moves involving a GP hard reg (function arg
++     or return value) need help: HARD_REGNO_MODE_OK rejects MXU2 modes for
++     GR_REGS, and reload cannot generate a working sequence for direct
++     GP<->COP2 vector moves. Route through a stack slot — the SImode element
++     moves to/from memory work cleanly, and the slot<->COP2 leg uses lu1q/su1q.
++     The slot is fully written before being read, so no init-regs insn is
++     emitted.  */
++  if (MXU2_SUPPORTED_MODE_P (mode)
++      && REG_P (dest) && REG_P (src)
++      && (HARD_REGISTER_P (dest) || HARD_REGISTER_P (src)))
++    {
++      bool src_gp = HARD_REGISTER_P (src) && GP_REG_P (REGNO (src));
++      bool dest_gp = HARD_REGISTER_P (dest) && GP_REG_P (REGNO (dest));
++      if (src_gp || dest_gp)
++	{
++	  rtx slot = assign_stack_temp (mode, GET_MODE_SIZE (mode));
++	  if (src_gp)
++	    {
++	      /* GP -> stack via four SImode stores, then stack -> dest as V4SI.  */
++	      for (int byte = 0; byte < 16; byte += UNITS_PER_WORD)
++		{
++		  rtx mem_part = adjust_address (slot, SImode, byte);
++		  rtx src_part = simplify_gen_subreg (SImode, src, mode, byte);
++		  mips_emit_move (mem_part, src_part);
++		}
++	      mips_emit_move (dest, slot);
++	    }
++	  else
++	    {
++	      /* src -> stack as V4SI, then four SImode loads to GP dest.  */
++	      mips_emit_move (slot, src);
++	      for (int byte = 0; byte < 16; byte += UNITS_PER_WORD)
++		{
++		  rtx dest_part = simplify_gen_subreg (SImode, dest, mode, byte);
++		  rtx mem_part = adjust_address (slot, SImode, byte);
++		  mips_emit_move (dest_part, mem_part);
++		}
++	    }
++	  return true;
++	}
++    }
++
+   return false;
+ }
+ 
+@@ -4588,7 +4651,12 @@ mips_rtx_costs (rtx x, machine_mode mode, int outer_code,
+       /* Double-word operations require three single-word operations and
+ 	 an SLTU.  The MIPS16 version then needs to move the result of
+ 	 the SLTU from $24 to a MIPS16 register.  */
+-      *total = mips_binary_cost (x, COSTS_N_INSNS (1),
++      /* On the single-issue XBurst1, integer additions in a dependency
++	 chain are measurably more expensive than an isolated one-cycle ALU
++	 operation.  The small speed-only surcharge also lets IVOPTS account
++	 for the extra address ADDUs retained by an index-based memory loop.  */
++      cost = COSTS_N_INSNS (1) + (speed && TUNE_XBURST1 ? 1 : 0);
++      *total = mips_binary_cost (x, cost,
+ 				 COSTS_N_INSNS (TARGET_MIPS16 ? 5 : 4),
+ 				 speed);
+       return true;
+@@ -5014,7 +5082,8 @@ mips_split_move_p (rtx dest, rtx src, enum mips_split_type split_type)
+     }
+ 
+   /* Check if MSA moves need splitting.  */
+-  if (MSA_SUPPORTED_MODE_P (GET_MODE (dest)))
++  if (MSA_SUPPORTED_MODE_P (GET_MODE (dest))
++      || MXU2_SUPPORTED_MODE_P (GET_MODE (dest)))
+     return mips_split_128bit_move_p (dest, src);
+ 
+   /* Otherwise split all multiword moves.  */
+@@ -5031,7 +5100,8 @@ mips_split_move (rtx dest, rtx src, enum mips_split_type split_type, rtx insn_)
+   rtx low_dest;
+ 
+   gcc_checking_assert (mips_split_move_p (dest, src, split_type));
+-  if (MSA_SUPPORTED_MODE_P (GET_MODE (dest)))
++  if (MSA_SUPPORTED_MODE_P (GET_MODE (dest))
++      || MXU2_SUPPORTED_MODE_P (GET_MODE (dest)))
+     mips_split_128bit_move (dest, src);
+   else if (FP_REG_RTX_P (dest) || FP_REG_RTX_P (src))
+     {
+@@ -5157,6 +5227,25 @@ mips_split_128bit_move_p (rtx dest, rtx src)
+   if (FP_REG_RTX_P (dest) && src == CONST0_RTX (GET_MODE (src)))
+     return false;
+ 
++  /* MXU2 COP2-to-COP2 moves can be done in a single instruction (orv).  */
++  if (MXU2_REG_RTX_P (src) && MXU2_REG_RTX_P (dest))
++    return false;
++
++  /* MXU2 loads and stores use lu1q/su1q.  */
++  if (MXU2_REG_RTX_P (dest) && MEM_P (src))
++    return false;
++  if (MXU2_REG_RTX_P (src) && MEM_P (dest))
++    return false;
++
++  /* MXU2 set to immediate const vector.  */
++  if (MXU2_REG_RTX_P (dest)
++      && mips_const_vector_same_int_p (src, GET_MODE (src), -16384, 16383))
++    return false;
++
++  /* MXU2 load zero immediate.  */
++  if (MXU2_REG_RTX_P (dest) && src == CONST0_RTX (GET_MODE (src)))
++    return false;
++
+   return true;
+ }
+ 
+@@ -5222,6 +5311,41 @@ mips_split_128bit_move (rtx dest, rtx src)
+ 	    emit_insn (gen_msa_copy_s_d (d, new_src, GEN_INT (index)));
+ 	}
+     }
++  else if (MXU2_REG_RTX_P (dest))
++    {
++      /* GP -> COP2: use insfcpuw to insert each word element.
++	 Like MSA's msa_insert_w but for COP2 registers.  */
++      gcc_assert (!MEM_P (src));
++
++      rtx new_dest = dest;
++      if (GET_MODE (dest) != V4SImode)
++	new_dest = simplify_gen_subreg (V4SImode, dest, GET_MODE (dest), 0);
++
++      for (byte = 0, index = 0; byte < GET_MODE_SIZE (TImode);
++	   byte += UNITS_PER_WORD, index++)
++	{
++	  s = mips_subword_at_byte (src, byte);
++	  emit_insn (gen_mxu2_insfcpu_w (new_dest, new_dest, GEN_INT (index),
++					  force_reg (SImode, s)));
++	}
++    }
++  else if (MXU2_REG_RTX_P (src))
++    {
++      /* COP2 -> GP: use mtcpusw to extract each word element.
++	 Like MSA's msa_copy_s_w but for COP2 registers.  */
++      gcc_assert (!MEM_P (dest));
++
++      rtx new_src = src;
++      if (GET_MODE (src) != V4SImode)
++	new_src = simplify_gen_subreg (V4SImode, src, GET_MODE (src), 0);
++
++      for (byte = 0, index = 0; byte < GET_MODE_SIZE (TImode);
++	   byte += UNITS_PER_WORD, index++)
++	{
++	  d = mips_subword_at_byte (dest, byte);
++	  emit_insn (gen_mxu2_mtcpus_w (d, new_src, GEN_INT (index)));
++	}
++    }
+   else
+     {
+       low_dest = mips_subword_at_byte (dest, 0);
+@@ -5325,6 +5449,76 @@ mips_split_msa_fill_d (rtx dest, rtx src)
+   emit_insn (gen_msa_insert_w (new_dest, high, new_dest, GEN_INT (1 << 3)));
+ }
+ 
++
++/* Split MXU2 insfcpu.d.  */
++void
++mips_split_mxu2_insert_d (rtx dest, rtx src1, rtx index, rtx src2)
++{
++  rtx low, high, new_dest, new_src1;
++  gcc_assert (GET_MODE (dest) == GET_MODE (src1));
++  gcc_assert ((GET_MODE (dest) == V2DImode
++	       && (GET_MODE (src2) == DImode || src2 == const0_rtx)));
++  low = mips_subword (src2, false);
++  high = mips_subword (src2, true);
++  new_dest = simplify_gen_subreg (V4SImode, dest, GET_MODE (dest), 0);
++  new_src1 = simplify_gen_subreg (V4SImode, src1, GET_MODE (src1), 0);
++  emit_insn (gen_mxu2_insfcpu_w (new_dest, new_src1,
++				  GEN_INT (INTVAL (index) * 2), low));
++  emit_insn (gen_mxu2_insfcpu_w (new_dest, new_dest,
++				  GEN_INT (INTVAL (index) * 2 + 1), high));
++}
++
++/* Split MXU2 mfcpu.d.  */
++void
++mips_split_mxu2_mfcpu_d (rtx dest, rtx src)
++{
++  rtx low, high, new_dest;
++  gcc_assert ((GET_MODE (dest) == V2DImode
++	       && (GET_MODE (src) == DImode || src == const0_rtx)));
++  if (src == const0_rtx)
++    { low = src; high = src; }
++  else
++    { low = mips_subword (src, false); high = mips_subword (src, true); }
++  new_dest = simplify_gen_subreg (V4SImode, dest, GET_MODE (dest), 0);
++  emit_insn (gen_mxu2_mfcpu_w (new_dest, low));
++  emit_insn (gen_mxu2_insfcpu_w (new_dest, new_dest, const1_rtx, high));
++  emit_insn (gen_mxu2_insfcpu_w (new_dest, new_dest, GEN_INT (3), high));
++}
++
++/* Split MXU2 mtcpu.d.  */
++void
++mips_split_mxu2_mtcpu_d (rtx dest, rtx src, rtx index,
++			  rtx (*gen_fn)(rtx, rtx, rtx))
++{
++  rtx low, high, new_src;
++  gcc_assert ((GET_MODE (src) == V2DImode && GET_MODE (dest) == DImode));
++  low = mips_subword (dest, false);
++  high = mips_subword (dest, true);
++  new_src = simplify_gen_subreg (V4SImode, src, GET_MODE (src), 0);
++  emit_insn (gen_fn (low, new_src, GEN_INT (INTVAL (index) * 2)));
++  emit_insn (gen_fn (high, new_src, GEN_INT (INTVAL (index) * 2 + 1)));
++}
++
++/* Expand MXU2 branch.  */
++void
++mips_expand_mxu2_branch (rtx *operands, rtx (*gen_fn)(rtx, rtx, rtx))
++{
++  rtx labelT = gen_label_rtx ();
++  rtx labelE = gen_label_rtx ();
++  rtx tmp = gen_fn (labelT, operands[1], const0_rtx);
++  tmp = emit_jump_insn (tmp);
++  JUMP_LABEL (tmp) = labelT;
++  emit_move_insn (operands[0], const0_rtx);
++  tmp = emit_jump_insn (gen_jump (labelE));
++  emit_barrier ();
++  JUMP_LABEL (tmp) = labelE;
++  emit_label (labelT);
++  LABEL_NUSES (labelT) = 1;
++  emit_move_insn (operands[0], const1_rtx);
++  emit_label (labelE);
++  LABEL_NUSES (labelE) = 1;
++}
++
+ /* Return true if a move from SRC to DEST in INSN should be split.  */
+ 
+ bool
+@@ -5353,6 +5547,7 @@ mips_output_move (rtx dest, rtx src)
+   machine_mode mode = GET_MODE (dest);
+   bool dbl_p = (GET_MODE_SIZE (mode) == 8);
+   bool msa_p = MSA_SUPPORTED_MODE_P (mode);
++  bool mxu2_p = MXU2_SUPPORTED_MODE_P (mode);
+   enum mips_symbol_type symbol_type;
+ 
+   if (mips_split_move_p (dest, src, SPLIT_IF_NECESSARY))
+@@ -5366,6 +5561,22 @@ mips_output_move (rtx dest, rtx src)
+       gcc_assert (mips_const_vector_same_int_p (src, mode, -512, 511));
+       return "ldi.%v0\t%w0,%E1";
+     }
++  if (mxu2_p
++      && dest_code == REG && MXU2_REG_P (REGNO (dest))
++      && src_code == CONST_VECTOR
++      && CONST_INT_P (CONST_VECTOR_ELT (src, 0)))
++    {
++      gcc_assert (mips_const_vector_same_int_p (src, mode, -16384, 16383));
++      return "li%v0\t%w0,%E1";
++    }
++
++  /* A whole-vector zero.  The generic zero move below would emit INSFCPUW,
++     which sets one lane only; CONST_DOUBLE zeros (V4SF, V2DF) miss the
++     CONST_INT case above.  */
++  if (mxu2_p
++      && dest_code == REG && MXU2_REG_P (REGNO (dest))
++      && src == CONST0_RTX (mode))
++    return "li%v0\t%w0,0";
+ 
+   if ((src_code == REG && GP_REG_P (REGNO (src)))
+       || (!TARGET_MIPS16 && src == CONST0_RTX (mode)))
+@@ -5407,6 +5618,18 @@ mips_output_move (rtx dest, rtx src)
+ 	      return dbl_p ? "dmtc1\t%z1,%0" : "mtc1\t%z1,%0";
+ 	    }
+ 
++	  /* MXU2: GP->COP2 scalar: use insfcpuw to insert into element N.
++	     Element index = (regno - COP2_REG_FIRST) % 4.
++	     XBurst has no mtc2 — COP2 is fully repurposed for MXU2.  */
++	  if (MXU2_REG_P (REGNO (dest)) && ISA_HAS_MXU2)
++	    {
++	      static char buf[64];
++	      int elem = (REGNO (dest) - COP2_REG_FIRST) & 3;
++	      int base = REGNO (dest) - elem;
++	      sprintf (buf, "insfcpuw\t$vr%d[%d],%%z1", base - COP2_REG_FIRST, elem);
++	      return buf;
++	    }
++
+ 	  if (ALL_COP_REG_P (REGNO (dest)))
+ 	    {
+ 	      static char retval[] = "dmtc_\t%z1,%0";
+@@ -5456,6 +5679,17 @@ mips_output_move (rtx dest, rtx src)
+ 	      return dbl_p ? "dmfc1\t%0,%1" : "mfc1\t%0,%1";
+ 	    }
+ 
++	  /* MXU2: COP2->GP scalar: use mtcpusw to extract element N.
++	     Element index = (regno - COP2_REG_FIRST) % 4.  */
++	  if (MXU2_REG_P (REGNO (src)) && ISA_HAS_MXU2)
++	    {
++	      static char buf[64];
++	      int elem = (REGNO (src) - COP2_REG_FIRST) & 3;
++	      int base = REGNO (src) - elem;
++	      sprintf (buf, "mtcpusw\t%%0,$vr%d[%d]", base - COP2_REG_FIRST, elem);
++	      return buf;
++	    }
++
+ 	  if (ALL_COP_REG_P (REGNO (src)))
+ 	    {
+ 	      static char retval[] = "dmfc_\t%0,%1";
+@@ -5518,6 +5752,13 @@ mips_output_move (rtx dest, rtx src)
+ 	  return dbl_p ? "dla\t%0,%1" : "la\t%0,%1";
+ 	}
+     }
++  if (src_code == REG && MXU2_REG_P (REGNO (src)) && mxu2_p)
++    {
++      if (dest_code == REG && MXU2_REG_P (REGNO (dest)))
++	return "orv\t%w0,%w1,%w1";
++      if (dest_code == MEM)
++	return "su1q\t%w1,%0";
++    }
+   if (src_code == REG && FP_REG_P (REGNO (src)))
+     {
+       if (dest_code == REG && FP_REG_P (REGNO (dest)))
+@@ -5538,6 +5779,11 @@ mips_output_move (rtx dest, rtx src)
+ 	  return dbl_p ? "sdc1\t%1,%0" : "swc1\t%1,%0";
+ 	}
+     }
++  if (dest_code == REG && MXU2_REG_P (REGNO (dest)) && mxu2_p)
++    {
++      if (src_code == MEM)
++	return "lu1q\t%w0,%1";
++    }
+   if (dest_code == REG && FP_REG_P (REGNO (dest)))
+     {
+       if (src_code == MEM)
+@@ -5548,6 +5794,27 @@ mips_output_move (rtx dest, rtx src)
+ 	  return dbl_p ? "ldc1\t%0,%1" : "lwc1\t%0,%1";
+ 	}
+     }
++  /* MXU2: MEM->COP2 scalar: lw to $at, then insfcpuw.  */
++  if (dest_code == REG && MXU2_REG_P (REGNO (dest))
++      && ISA_HAS_MXU2 && src_code == MEM)
++    {
++      static char buf[80];
++      int elem = (REGNO (dest) - COP2_REG_FIRST) & 3;
++      int base = REGNO (dest) - elem;
++      sprintf (buf, ".set\tnoat\n\tlw\t$1,%%1\n\tinsfcpuw\t$vr%d[%d],$1\n\t.set\tat", base - COP2_REG_FIRST, elem);
++      return buf;
++    }
++  /* MXU2: COP2->MEM scalar: mtcpusw to $at, then sw.  */
++  if (dest_code == MEM && src_code == REG
++      && MXU2_REG_P (REGNO (src)) && ISA_HAS_MXU2)
++    {
++      static char buf[80];
++      int elem = (REGNO (src) - COP2_REG_FIRST) & 3;
++      int base = REGNO (src) - elem;
++      sprintf (buf, ".set\tnoat\n\tmtcpusw\t$1,$vr%d[%d]\n\tsw\t$1,%%0\n\t.set\tat", base - COP2_REG_FIRST, elem);
++      return buf;
++    }
++
+   if (dest_code == REG && ALL_COP_REG_P (REGNO (dest)) && src_code == MEM)
+     {
+       static char retval[] = "l_c_\t%0,%1";
+@@ -9635,6 +9902,8 @@ mips_print_operand (FILE *file, rtx op, int letter)
+     case 'w':
+       if (code == REG && MSA_REG_P (REGNO (op)))
+ 	fprintf (file, "$w%s", &reg_names[REGNO (op)][2]);
++      else if (code == REG && MXU2_REG_P (REGNO (op)))
++	fprintf (file, "$v%s", &reg_names[REGNO (op)][2]);
+       else
+ 	output_operand_lossage ("invalid use of '%%%c'", letter);
+       break;
+@@ -13304,7 +13573,8 @@ mips_hard_regno_mode_ok_uncached (unsigned int regno, machine_mode mode)
+   size = GET_MODE_SIZE (mode);
+   mclass = GET_MODE_CLASS (mode);
+ 
+-  if (GP_REG_P (regno) && mode != CCFmode && !MSA_SUPPORTED_MODE_P (mode))
++  if (GP_REG_P (regno) && mode != CCFmode && !MSA_SUPPORTED_MODE_P (mode)
++      && !MXU2_SUPPORTED_MODE_P (mode))
+     return ((regno - GP_REG_FIRST) & 1) == 0 || size <= UNITS_PER_WORD;
+ 
+   /* For MSA, allow TImode and 128-bit vector modes in all FPR.  */
+@@ -13380,6 +13650,17 @@ mips_hard_regno_mode_ok_uncached (unsigned int regno, machine_mode mode)
+ 	}
+     }
+ 
++  /* For MXU2, each COP2 reg ($vr0-$vr31) holds one 128-bit vector value.
++     This matches the MSA model: 32 vector registers, one GCC reg per
++     hardware reg, no alignment requirement, element access via explicit
++     insfcpuw/mtcpusw builtins (not subreg).  */
++  if (MXU2_REG_P (regno) && ISA_HAS_MXU2)
++    {
++      if (MXU2_SUPPORTED_MODE_P (mode))
++	return true;
++      return false;
++    }
++
+   if (ALL_COP_REG_P (regno))
+     return mclass == MODE_INT && size <= UNITS_PER_WORD;
+ 
+@@ -13455,6 +13736,10 @@ mips_hard_regno_nregs (unsigned int regno, machine_mode mode)
+        CCmode values, and CCmode is always considered to be 4 bytes wide.  */
+     return (GET_MODE_SIZE (mode) + 3) / 4;
+ 
++  /* For MXU2, each COP2 reg is one 128-bit vector register.  */
++  if (MXU2_REG_P (regno) && MXU2_SUPPORTED_MODE_P (mode))
++    return 1;
++
+   if (FP_REG_P (regno))
+     {
+       if (MSA_SUPPORTED_MODE_P (mode))
+@@ -13485,6 +13770,16 @@ mips_class_max_nregs (enum reg_class rclass, machine_mode mode)
+ 
+       left &= ~reg_class_contents[ST_REGS];
+     }
++  if (hard_reg_set_intersect_p (left, reg_class_contents[(int) COP2_REGS]))
++    {
++      if (mips_hard_regno_mode_ok (COP2_REG_FIRST, mode)
++	  && MXU2_SUPPORTED_MODE_P (mode))
++	{
++	  /* Each COP2 reg holds one 128-bit MXU2 vector.  */
++	  size = MIN (size, GET_MODE_SIZE (mode));
++	  left &= ~reg_class_contents[(int) COP2_REGS];
++	}
++    }
+   if (hard_reg_set_intersect_p (left, reg_class_contents[(int) FP_REGS]))
+     {
+       if (mips_hard_regno_mode_ok (FP_REG_FIRST, mode))
+@@ -13518,6 +13813,10 @@ mips_can_change_mode_class (machine_mode from,
+   if (MSA_SUPPORTED_MODE_P (from) && MSA_SUPPORTED_MODE_P (to))
+     return true;
+ 
++  /* Allow conversions between different MXU2 vector modes.  */
++  if (MXU2_SUPPORTED_MODE_P (from) && MXU2_SUPPORTED_MODE_P (to))
++    return true;
++
+   /* Otherwise, there are several problems with changing the modes of
+      values in floating-point registers:
+ 
+@@ -13541,7 +13840,17 @@ mips_can_change_mode_class (machine_mode from,
+ 
+      We therefore disallow all mode changes involving FPRs.  */
+ 
+-  return !reg_classes_intersect_p (FP_REGS, rclass);
++  if (reg_classes_intersect_p (FP_REGS, rclass))
++    return false;
++
++  /* MXU2 COP2 registers can only hold 128-bit vector modes.  Prevent
++     subreg access between vector and scalar modes — the hardware has
++     no mtc2/mfc2/lwc2/swc2 support for MXU2 registers.  */
++  if (ISA_HAS_MXU2 && reg_classes_intersect_p (COP2_REGS, rclass)
++      && MXU2_SUPPORTED_MODE_P (from) != MXU2_SUPPORTED_MODE_P (to))
++    return false;
++
++  return true;
+ }
+ 
+ /* Implement target hook small_register_classes_for_mode_p.  */
+@@ -13572,7 +13881,7 @@ mips_mode_ok_for_mov_fmt_p (machine_mode mode)
+       return TARGET_HARD_FLOAT && TARGET_PAIRED_SINGLE_FLOAT;
+ 
+     default:
+-      return MSA_SUPPORTED_MODE_P (mode);
++      return MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode);
+     }
+ }
+ 
+@@ -13600,6 +13909,19 @@ mips_preferred_reload_class (rtx x, reg_class_t rclass)
+       && mips_mode_ok_for_mov_fmt_p (GET_MODE (x)))
+     return FP_REGS;
+ 
++  /* MXU2 vectors belong in COP2 registers.  Keeping them out of GPRs
++     matters: a 128-bit mode needs four consecutive GPRs, which reload
++     often cannot provide, and the GPR alternatives of the move patterns
++     exist only for argument/return shuffling.  Prefer memory over a
++     GPR home for such pseudos.  */
++  if (MXU2_SUPPORTED_MODE_P (GET_MODE (x)))
++    {
++      if (reg_class_subset_p (COP2_REGS, rclass))
++	return COP2_REGS;
++      if (reg_class_subset_p (rclass, GR_REGS))
++	return NO_REGS;
++    }
++
+   if (reg_class_subset_p (GR_REGS, rclass))
+     rclass = GR_REGS;
+ 
+@@ -13717,6 +14039,18 @@ mips_register_move_cost (machine_mode mode,
+ 	return 4;
+     }
+ 
++  if (MXU2_SUPPORTED_MODE_P (mode))
++    {
++      if (from == COP2_REGS && to == COP2_REGS)
++	/* ORV.  */
++	return 4;
++      if (from == COP2_REGS || to == COP2_REGS)
++	/* GPR<->COP2 vector moves split into four word moves through
++	   the stack; make them expensive so IRA gives vector pseudos
++	   a COP2 home rather than a GPR one.  */
++	return 16;
++    }
++
+   /* Handle cases in which only one class deviates from the ideal.  */
+   dregs = TARGET_MIPS16 ? M16_REGS : GENERAL_REGS;
+   if (from == dregs)
+@@ -13851,6 +14185,21 @@ mips_secondary_reload_class (enum reg_class rclass,
+       /* Otherwise, we need to reload through an integer register.  */
+       return GR_REGS;
+     }
++  if (reg_class_subset_p (rclass, COP2_REGS))
++    {
++      /* An unallocated pseudo ends up in memory, which lu1q/su1q reach
++	 directly; requesting a GPR intermediate here is both wasteful and
++	 unsatisfiable for 128-bit modes (four consecutive GPRs).  */
++      if (regno < 0
++	  || (MEM_P (x) && MXU2_SUPPORTED_MODE_P (mode)))
++	return NO_REGS;
++      if (GP_REG_P (regno))
++	return NO_REGS;
++      /* COP2 <-> COP2 moves use orv directly, no secondary needed. */
++      if (MXU2_REG_P (regno))
++	return NO_REGS;
++      return GR_REGS;
++    }
+   if (FP_REG_P (regno))
+     return reg_class_subset_p (rclass, GR_REGS) ? NO_REGS : GR_REGS;
+ 
+@@ -13903,7 +14252,7 @@ mips_vector_mode_supported_p (machine_mode mode)
+       return TARGET_LOONGSON_MMI;
+ 
+     default:
+-      return MSA_SUPPORTED_MODE_P (mode);
++      return MSA_SUPPORTED_MODE_P (mode) || MXU2_SUPPORTED_MODE_P (mode);
+     }
+ }
+ 
+@@ -13928,7 +14277,7 @@ mips_preferred_simd_mode (scalar_mode mode)
+       && mode == SFmode)
+     return V2SFmode;
+ 
+-  if (!ISA_HAS_MSA)
++  if (!ISA_HAS_MSA && !ISA_HAS_MXU2)
+     return word_mode;
+ 
+   switch (mode)
+@@ -13954,12 +14303,42 @@ mips_preferred_simd_mode (scalar_mode mode)
+   return word_mode;
+ }
+ 
++/* XBurst1 costs for the generic vectorizer.  Lane extraction and
++   permutes are several cycles each: with the default unit costs a loop that
++   reads at stride 3 vectorized into shuffles and ran at half the scalar
++   speed on a T31X.  Vector loads, stores and the broadcast stay cheap.  */
++static int
++mips_builtin_vectorization_cost (enum vect_cost_for_stmt kind, tree vectype,
++				 int misalign)
++{
++  if (!TARGET_MXU2)
++    return default_builtin_vectorization_cost (kind, vectype, misalign);
++
++  switch (kind)
++    {
++    case vector_load:
++    case vector_store:
++      return 1;
++    case unaligned_load:
++      return 1;
++    case unaligned_store:
++      return 2;
++    case vec_to_scalar:
++      return 2;
++    case vec_perm:
++    case vec_promote_demote:
++      return 2;
++    default:
++      return default_builtin_vectorization_cost (kind, vectype, misalign);
++    }
++}
++
+ /* Implement TARGET_VECTORIZE_AUTOVECTORIZE_VECTOR_MODES.  */
+ 
+ static unsigned int
+ mips_autovectorize_vector_modes (vector_modes *modes, bool)
+ {
+-  if (ISA_HAS_MSA)
++  if (ISA_HAS_MSA || ISA_HAS_MXU2)
+     modes->safe_push (V16QImode);
+   return 0;
+ }
+@@ -15797,6 +16176,7 @@ AVAIL_NON_MIPS16 (dspr2_32, !TARGET_64BIT && TARGET_DSPR2)
+ AVAIL_NON_MIPS16 (loongson, TARGET_LOONGSON_MMI)
+ AVAIL_MIPS16E2_OR_NON_MIPS16 (cache, TARGET_CACHE_BUILTIN)
+ AVAIL_NON_MIPS16 (msa, TARGET_MSA)
++AVAIL_NON_MIPS16 (mxu2, TARGET_MXU2)
+ AVAIL_NON_MIPS16 (r6, mips_isa_rev >= 6)
+ 
+ /* Construct a mips_builtin_description from the given arguments.
+@@ -17037,6 +17417,8 @@ static const struct mips_builtin_description mips_builtins[] = {
+   MSA_BUILTIN_PURE (cfcmsa, MIPS_SI_FTYPE_UQI),
+   MSA_BUILTIN_PURE (move_v, MIPS_V16QI_FTYPE_V16QI),
+ 
++#include "ingenic-mxu2.def"
++
+   /* Built-in functions for MIPSr6.  */
+   MIPSR6_BUILTIN_PURE (min_a_s, MIPS_SF_FTYPE_SF_SF),
+   MIPSR6_BUILTIN_PURE (min_a_d, MIPS_DF_FTYPE_DF_DF),
+@@ -17487,6 +17869,133 @@ mips_expand_builtin_insn (enum insn_code icode, unsigned int nops,
+ 	}
+       break;
+ 
++    /* MXU2 immediate shifts (vashl/vashr/vlshr patterns):
++       convert scalar immediate to vector constant.  */
++    case CODE_FOR_mxu2_vashlv16qi3:
++    case CODE_FOR_mxu2_vashlv8hi3:
++    case CODE_FOR_mxu2_vashlv4si3:
++    case CODE_FOR_mxu2_vashlv2di3:
++    case CODE_FOR_mxu2_vashrv16qi3:
++    case CODE_FOR_mxu2_vashrv8hi3:
++    case CODE_FOR_mxu2_vashrv4si3:
++    case CODE_FOR_mxu2_vashrv2di3:
++    case CODE_FOR_mxu2_vlshrv16qi3:
++    case CODE_FOR_mxu2_vlshrv8hi3:
++    case CODE_FOR_mxu2_vlshrv4si3:
++    case CODE_FOR_mxu2_vlshrv2di3:
++      gcc_assert (has_target_p && nops == 3);
++      if (CONST_INT_P (ops[2].value))
++	{
++	  rangelo = 0;
++	  rangehi = GET_MODE_UNIT_BITSIZE (ops[0].mode) - 1;
++	  if (IN_RANGE (INTVAL (ops[2].value), rangelo, rangehi))
++	    {
++	      ops[2].mode = ops[0].mode;
++	      ops[2].value = mips_gen_const_int_vector (ops[2].mode,
++							INTVAL (ops[2].value));
++	    }
++	  else
++	    error_opno = 2;
++	}
++      break;
++
++    /* MXU2 rounding immediate shifts (srari/srlri):
++       these use unspec patterns with scalar const immediate,
++       no vector conversion needed — just validate range.  */
++    case CODE_FOR_mxu2_srari_b:
++    case CODE_FOR_mxu2_srari_h:
++    case CODE_FOR_mxu2_srari_w:
++    case CODE_FOR_mxu2_srari_d:
++    case CODE_FOR_mxu2_srlri_b:
++    case CODE_FOR_mxu2_srlri_h:
++    case CODE_FOR_mxu2_srlri_w:
++    case CODE_FOR_mxu2_srlri_d:
++      gcc_assert (has_target_p && nops == 3);
++      if (CONST_INT_P (ops[2].value))
++	{
++	  rangelo = 0;
++	  rangehi = GET_MODE_UNIT_BITSIZE (ops[0].mode) - 1;
++	  if (!IN_RANGE (INTVAL (ops[2].value), rangelo, rangehi))
++	    error_opno = 2;
++	}
++      break;
++
++    /* MXU2 immediate byte bitwise: scalar const_uimm8, no conversion.
++       Mask to 8 bits since GCC may sign-extend the UQI argument.  */
++    case CODE_FOR_mxu2_andib:
++    case CODE_FOR_mxu2_orib:
++    case CODE_FOR_mxu2_norib:
++    case CODE_FOR_mxu2_xorib:
++      gcc_assert (has_target_p && nops == 3);
++      if (CONST_INT_P (ops[2].value))
++	ops[2].value = GEN_INT (INTVAL (ops[2].value) & 0xFF);
++      break;
++
++    /* MXU2 load builtins: bypass maybe_expand_insn, call gen functions
++       directly to construct proper MEM RTL from pointer+offset args.  */
++    case CODE_FOR_mxu2_lu1q_b:
++      {
++	rtx target = gen_reg_rtx (V16QImode);
++	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
++	emit_insn (gen_mxu2_lu1q_b (target, base, ops[2].value));
++	return target;
++      }
++    case CODE_FOR_mxu2_lu1qx_b:
++      {
++	rtx target = gen_reg_rtx (V16QImode);
++	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
++	rtx offset = copy_to_mode_reg (Pmode, ops[2].value);
++	emit_insn (gen_mxu2_lu1qx_b (target, base, offset));
++	return target;
++      }
++    case CODE_FOR_mxu2_la1q_b:
++      {
++	rtx target = gen_reg_rtx (V16QImode);
++	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
++	emit_insn (gen_mxu2_la1q_b (target, base, ops[2].value));
++	return target;
++      }
++    case CODE_FOR_mxu2_la1qx_b:
++      {
++	rtx target = gen_reg_rtx (V16QImode);
++	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
++	rtx offset = copy_to_mode_reg (Pmode, ops[2].value);
++	emit_insn (gen_mxu2_la1qx_b (target, base, offset));
++	return target;
++      }
++    /* MXU2 store builtins: same approach, no target.
++       Force value into a register to avoid mem-to-mem moves.  */
++    case CODE_FOR_mxu2_su1q_b:
++      {
++	rtx value = copy_to_mode_reg (V16QImode, ops[0].value);
++	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
++	emit_insn (gen_mxu2_su1q_b (value, base, ops[2].value));
++	return const0_rtx;
++      }
++    case CODE_FOR_mxu2_su1qx_b:
++      {
++	rtx value = copy_to_mode_reg (V16QImode, ops[0].value);
++	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
++	rtx offset = copy_to_mode_reg (Pmode, ops[2].value);
++	emit_insn (gen_mxu2_su1qx_b (value, base, offset));
++	return const0_rtx;
++      }
++    case CODE_FOR_mxu2_sa1q_b:
++      {
++	rtx value = copy_to_mode_reg (V16QImode, ops[0].value);
++	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
++	emit_insn (gen_mxu2_sa1q_b (value, base, ops[2].value));
++	return const0_rtx;
++      }
++    case CODE_FOR_mxu2_sa1qx_b:
++      {
++	rtx value = copy_to_mode_reg (V16QImode, ops[0].value);
++	rtx base = copy_to_mode_reg (Pmode, ops[1].value);
++	rtx offset = copy_to_mode_reg (Pmode, ops[2].value);
++	emit_insn (gen_mxu2_sa1qx_b (value, base, offset));
++	return const0_rtx;
++      }
++
+     case CODE_FOR_msa_insert_b:
+     case CODE_FOR_msa_insert_h:
+     case CODE_FOR_msa_insert_w:
+@@ -20253,6 +20762,9 @@ mips_set_compression_mode (unsigned int compression_mode)
+       if (TARGET_MSA)
+ 	sorry ("MSA MIPS16 code");
+ 
++      if (TARGET_MXU2)
++	sorry ("MXU2 MIPS16 code");
++
+       if (!TARGET_EXPLICIT_RELOCS)
+ 	sorry ("MIPS16 requires %<-mexplicit-relocs%>");
+     }
+@@ -20436,6 +20948,16 @@ mips_option_override (void)
+ {
+   int i, regno, mode;
+ 
++  /* GCC's generic -O2 default is the very-cheap vector cost model, which
++     rejects otherwise profitable MXU2 loops whenever they need a scalar
++     remainder (float add over a runtime count, for one).  Use the cheap
++     model for an explicitly selected MXU2 target at -O2, keeping an
++     explicit user choice and the normal defaults for other code.  */
++  if (TARGET_MXU2
++      && optimize == 2
++      && !global_options_set.x_flag_vect_cost_model)
++    flag_vect_cost_model = VECT_COST_MODEL_CHEAP;
++
+   if (OPTION_SET_P (mips_isa_option))
+     mips_isa_option_info = &mips_cpu_info_table[mips_isa_option];
+ 
+@@ -20982,6 +21504,12 @@ mips_option_override (void)
+   if (!TARGET_USE_GOT || !TARGET_EXPLICIT_RELOCS)
+     target_flags &= ~MASK_RELAX_PIC_CALLS;
+ 
++  /* The pre-RA scheduler hoists loads and products far ahead of their uses,
++     which exhausts the 32 $vr registers in MXU2 kernels and spills
++     accumulators.  The pressure-aware scheduler avoids that.  */
++  if (TARGET_MXU2 && !OPTION_SET_P (flag_sched_pressure))
++    flag_sched_pressure = 1;
++
+   /* Save base state of options.  */
+   mips_base_target_flags = target_flags;
+   mips_base_schedule_insns = flag_schedule_insns;
+@@ -21135,6 +21663,19 @@ mips_conditional_register_usage (void)
+       for (regno = DSP_ACC_REG_FIRST; regno <= DSP_ACC_REG_LAST; regno += 2)
+ 	mips_swap_registers (regno);
+     }
++  if (ISA_HAS_MXU2)
++    {
++      /* All $vr regs are call-clobbered, as in the vendor toolchain: code
++	 built without -mmxu2 never saves them, so no callee could be
++	 trusted to preserve one.  No pattern uses $vr31 as a scratch, so
++	 all 32 are allocatable.  */
++      unsigned int regno;
++      for (regno = COP2_REG_FIRST; regno <= COP2_REG_LAST; regno++)
++	{
++	  fixed_regs[regno] = 0;
++	  call_used_regs[regno] = 1;
++	}
++    }
+ }
+ 
+ /* Implement EH_USES.  */
+@@ -22143,6 +22684,52 @@ mips_expand_msa_shuffle (struct expand_vec_perm_d *d)
+   return true;
+ }
+ 
++/* MXU2 has no general-purpose vector permutation instruction with decoded
++   semantics, so we lower constant-mask shuffles via a stack roundtrip:
++   spill source(s) to stack slots, load each output element through one
++   GP scratch register, store back, lu1q the result.  This avoids the
++   element-wise insfcpuw/mtcpusw fallback whose 4 GP pseudos per shuffle
++   overwhelm the reload pass in tight loops (e.g. ChaCha20 diagonals).  */
++
++static bool
++mips_expand_mxu2_shuffle (struct expand_vec_perm_d *d)
++{
++  if (!ISA_HAS_MXU2 || !MXU2_SUPPORTED_MODE_P (d->vmode))
++    return false;
++  if (d->testing_p)
++    return true;
++
++  machine_mode emode = GET_MODE_INNER (d->vmode);
++  unsigned int esize = GET_MODE_SIZE (emode);
++  unsigned int n = d->nelt;
++  rtx src1_slot = assign_stack_temp (d->vmode, n * esize);
++  rtx dst_slot = assign_stack_temp (d->vmode, n * esize);
++  rtx src2_slot = NULL_RTX;
++
++  mips_emit_move (src1_slot, d->op0);
++  if (!d->one_vector_p)
++    {
++      src2_slot = assign_stack_temp (d->vmode, n * esize);
++      mips_emit_move (src2_slot, d->op1);
++    }
++
++  for (unsigned int i = 0; i < n; i++)
++    {
++      unsigned int idx = d->perm[i] & (2 * n - 1);
++      rtx src_mem = (idx < n)
++	? adjust_address (src1_slot, emode, idx * esize)
++	: adjust_address (src2_slot ? src2_slot : src1_slot,
++			   emode, (idx - n) * esize);
++      rtx dst_mem = adjust_address (dst_slot, emode, i * esize);
++      rtx tmp = gen_reg_rtx (emode);
++      mips_emit_move (tmp, src_mem);
++      mips_emit_move (dst_mem, tmp);
++    }
++
++  mips_emit_move (d->target, dst_slot);
++  return true;
++}
++
+ static bool
+ mips_expand_vec_perm_const_1 (struct expand_vec_perm_d *d)
+ {
+@@ -22179,6 +22766,8 @@ mips_expand_vec_perm_const_1 (struct expand_vec_perm_d *d)
+     return true;
+   if (mips_expand_msa_shuffle (d))
+     return true;
++  if (mips_expand_mxu2_shuffle (d))
++    return true;
+   return false;
+ }
+ 
+@@ -22346,6 +22935,77 @@ mips_expand_vec_unpack (rtx operands[2], bool unsigned_p, bool high_p)
+   rtx (*cmpFunc) (rtx, rtx, rtx);
+   rtx tmp, dest, zero;
+ 
++  if (MXU2_SUPPORTED_MODE_P (imode))
++    {
++      machine_mode omode = GET_MODE (operands[0]);
++      unsigned int input_bytes = GET_MODE_UNIT_SIZE (imode);
++      unsigned int output_bytes = GET_MODE_UNIT_SIZE (omode);
++      unsigned int output_elements = GET_MODE_NUNITS (omode);
++      unsigned int input_elements = GET_MODE_NUNITS (imode);
++      unsigned int first = high_p ? input_elements / 2 : 0;
++      rtvec selectors = rtvec_alloc (16);
++
++      /* SHUFV selects bytes from an interleaved concatenation of its two
++	 inputs.  Passing the source twice makes selector 2*N+1 select byte N.
++	 Selector bit 7 requests a zero byte.  For signed extension, duplicate
++	 the narrow element into both halves of the wide element and then use
++	 an arithmetic shift to reproduce its sign bits.  */
++      for (unsigned int element = 0; element < output_elements; ++element)
++	for (unsigned int byte = 0; byte < output_bytes; ++byte)
++	  {
++	    unsigned int output_byte = element * output_bytes + byte;
++	    if (byte < input_bytes)
++	      {
++		unsigned int source_byte
++		  = (first + element) * input_bytes + byte;
++		RTVEC_ELT (selectors, output_byte)
++		  = GEN_INT (2 * source_byte + 1);
++	      }
++	    else if (unsigned_p)
++	      RTVEC_ELT (selectors, output_byte) = GEN_INT (0x80);
++	    else
++	      {
++		unsigned int source_byte
++		  = (first + element) * input_bytes + byte - input_bytes;
++		RTVEC_ELT (selectors, output_byte)
++		  = GEN_INT (2 * source_byte + 1);
++	      }
++	  }
++
++      rtx source = gen_lowpart (V16QImode, operands[1]);
++      rtx control = force_reg (V16QImode,
++			       gen_rtx_CONST_VECTOR (V16QImode, selectors));
++      rtx shuffled = gen_reg_rtx (V16QImode);
++      emit_insn (gen_mxu2_shufv_b (shuffled, source, source, control));
++
++      rtx wide = gen_lowpart (omode, shuffled);
++      if (!unsigned_p)
++	{
++	  rtx amount = force_reg (omode,
++				  mips_gen_const_int_vector
++				    (omode, input_bytes * BITS_PER_UNIT));
++	  rtx shifted = gen_reg_rtx (omode);
++	  switch (omode)
++	    {
++	    case E_V8HImode:
++	      emit_insn (gen_mxu2_vashrv8hi3 (shifted, wide, amount));
++	      break;
++	    case E_V4SImode:
++	      emit_insn (gen_mxu2_vashrv4si3 (shifted, wide, amount));
++	      break;
++	    case E_V2DImode:
++	      emit_insn (gen_mxu2_vashrv2di3 (shifted, wide, amount));
++	      break;
++	    default:
++	      gcc_unreachable ();
++	    }
++	  wide = shifted;
++	}
++
++      emit_move_insn (operands[0], wide);
++      return;
++    }
++
+   if (MSA_SUPPORTED_MODE_P (imode))
+     {
+       switch (imode)
+@@ -22691,6 +23351,45 @@ mips_expand_vector_init (rtx target, rtx vals)
+ 	all_same = false;
+     }
+ 
++  if (MXU2_SUPPORTED_MODE_P (vmode) && ISA_HAS_MXU2)
++    {
++      if (all_same)
++	{
++	  /* Splat: emit mfcpu (or mffpu for FP) — single MXU2 insn that
++	     broadcasts a scalar register to every lane.  */
++	  rtx same = XVECEXP (vals, 0, 0);
++	  rtx temp;
++	  if (CONST_INT_P (same) || GET_CODE (same) == CONST_DOUBLE)
++	    {
++	      /* All-constant splat: prefer the const_vector path, which
++		 may match the liw immediate pattern.  */
++	      emit_move_insn (target, gen_rtx_CONST_VECTOR (vmode, XVEC (vals, 0)));
++	      return;
++	    }
++	  temp = force_reg (imode, same);
++	  emit_insn (gen_rtx_SET (target, gen_rtx_VEC_DUPLICATE (vmode, temp)));
++	  return;
++	}
++      /* Non-uniform: build via vec_set inserts.  */
++      emit_move_insn (target, CONST0_RTX (vmode));
++      for (i = 0; i < nelt; i++)
++	{
++	  rtx temp = gen_reg_rtx (imode);
++	  emit_move_insn (temp, XVECEXP (vals, 0, i));
++	  switch (vmode)
++	    {
++	    case E_V16QImode: emit_insn (gen_vec_setv16qi (target, temp, GEN_INT (i))); break;
++	    case E_V8HImode:  emit_insn (gen_vec_setv8hi  (target, temp, GEN_INT (i))); break;
++	    case E_V4SImode:  emit_insn (gen_vec_setv4si  (target, temp, GEN_INT (i))); break;
++	    case E_V2DImode:  emit_insn (gen_vec_setv2di  (target, temp, GEN_INT (i))); break;
++	    case E_V4SFmode:  emit_insn (gen_vec_setv4sf  (target, temp, GEN_INT (i))); break;
++	    case E_V2DFmode:  emit_insn (gen_vec_setv2df  (target, temp, GEN_INT (i))); break;
++	    default: gcc_unreachable ();
++	    }
++	}
++      return;
++    }
++
+   if (MSA_SUPPORTED_MODE_P (vmode))
+     {
+       if (all_same)
+@@ -23189,6 +23888,17 @@ static reg_class_t
+ mips_ira_change_pseudo_allocno_class (int regno, reg_class_t allocno_class,
+ 				      reg_class_t best_class ATTRIBUTE_UNUSED)
+ {
++  /* MXU2 128-bit vector pseudos live in COP2 registers (or memory).
++     Checked before the integer rule below, which also matches integer
++     vector modes and would send them to GR_REGS.
++     The GPR alternatives of the move patterns exist only so that
++     argument and return-value hard registers can be shuffled at expand
++     time; a GPR allocno home would need four consecutive GPRs and LRA
++     regularly fails to reload it (PR: setjmp + address-taken vectors).
++     Mirrors the x86 treatment of vector pseudos.  */
++  if (ISA_HAS_MXU2 && MXU2_SUPPORTED_MODE_P (PSEUDO_REGNO_MODE (regno)))
++    return COP2_REGS;
++
+   /* LRA will allocate an FPR for an integer mode pseudo instead of spilling
+      to memory if an FPR is present in the allocno class.  It is rare that
+      we actually need to place an integer mode value in an FPR so where
+@@ -23208,6 +23918,8 @@ mips_ira_change_pseudo_allocno_class (int regno, reg_class_t allocno_class,
+      instructions that say integer mode values must be placed in FPRs.  */
+   if (INTEGRAL_MODE_P (PSEUDO_REGNO_MODE (regno)) && allocno_class == ALL_REGS)
+     return GR_REGS;
++
++
+   return allocno_class;
+ }
+ 
+@@ -23620,6 +24332,9 @@ mips_print_patchable_function_entry (FILE *file ATTRIBUTE_UNUSED,
+ #undef TARGET_VECTORIZE_VEC_PERM_CONST
+ #define TARGET_VECTORIZE_VEC_PERM_CONST mips_vectorize_vec_perm_const
+ 
++#undef TARGET_VECTORIZE_BUILTIN_VECTORIZATION_COST
++#define TARGET_VECTORIZE_BUILTIN_VECTORIZATION_COST mips_builtin_vectorization_cost
++
+ #undef TARGET_SCHED_REASSOCIATION_WIDTH
+ #define TARGET_SCHED_REASSOCIATION_WIDTH mips_sched_reassociation_width
+ 
+diff --git a/gcc/config/mips/mips.h b/gcc/config/mips/mips.h
+index c461d8aea..f19aa2621 100644
+--- a/gcc/config/mips/mips.h
++++ b/gcc/config/mips/mips.h
+@@ -323,6 +323,7 @@ struct mips_cpu_info {
+ #define TUNE_24K		    (mips_tune == PROCESSOR_24KC	\
+ 				     || mips_tune == PROCESSOR_24KF2_1	\
+ 				     || mips_tune == PROCESSOR_24KF1_1)
++#define TUNE_XBURST1               (mips_tune == PROCESSOR_XBURST1)
+ #define TUNE_74K                    (mips_tune == PROCESSOR_74KC	\
+ 				     || mips_tune == PROCESSOR_74KF2_1	\
+ 				     || mips_tune == PROCESSOR_74KF1_1  \
+@@ -521,6 +522,12 @@ struct mips_cpu_info {
+ 	  builtin_define ("__mips_msa_width=128");			\
+ 	}								\
+ 									\
++      if (TARGET_MXU2)						\
++	{							\
++	  builtin_define ("__mips_mxu2");			\
++	  builtin_define ("__mips_mxu2_width=128");		\
++	}							\
++									\
+       MIPS_CPP_SET_PROCESSOR ("_MIPS_ARCH", mips_arch_info);		\
+       MIPS_CPP_SET_PROCESSOR ("_MIPS_TUNE", mips_tune_info);		\
+ 									\
+@@ -1334,6 +1341,8 @@ struct mips_cpu_info {
+ /* The MSA ASE is available.  */
+ #define ISA_HAS_MSA		(TARGET_MSA && !TARGET_MIPS16)
+ 
++#define ISA_HAS_MXU2		(TARGET_MXU2 && !TARGET_MIPS16)
++
+ /* The MIPS16e V2 instructions are available.  */
+ #define ISA_HAS_MIPS16E2       (TARGET_MIPS16 && TARGET_MIPS16E2 \
+ 				&& !TARGET_64BIT)
+@@ -1485,6 +1494,7 @@ struct mips_cpu_info {
+ %{mcrc} %{mno-crc} \
+ %{mginv} %{mno-ginv} \
+ %{mmsa} %{mno-msa} \
++%{mmxu2} %{mno-mxu2} \
+ %{mloongson-mmi} %{mno-loongson-mmi} \
+ %{mloongson-ext} %{mno-loongson-ext} \
+ %{mloongson-ext2} %{mno-loongson-ext2} \
+@@ -1657,6 +1667,9 @@ FP_ASM_SPEC "\
+ /* Width of a MSA vector register in bits.  */
+ #define BITS_PER_MSA_REG (UNITS_PER_MSA_REG * BITS_PER_UNIT)
+ 
++#define UNITS_PER_MXU2_REG 16
++#define BITS_PER_MXU2_REG (UNITS_PER_MXU2_REG * BITS_PER_UNIT)
++
+ /* For MIPS, width of a floating point register.  */
+ #define UNITS_PER_FPREG (TARGET_FLOAT64 ? 8 : 4)
+ 
+@@ -1728,7 +1741,8 @@ FP_ASM_SPEC "\
+    MIPS_LONG_DOUBLE_TYPE_SIZE, unless under MSA the bigggest alignment is
+    BITS_PER_MSA_REG.  */
+ #define BIGGEST_ALIGNMENT \
+-  (ISA_HAS_MSA ? BITS_PER_MSA_REG : MIPS_LONG_DOUBLE_TYPE_SIZE)
++  ((ISA_HAS_MSA || ISA_HAS_MXU2) ? BITS_PER_MSA_REG \
++   : MIPS_LONG_DOUBLE_TYPE_SIZE)
+ 
+ /* All accesses must be aligned.  */
+ #define STRICT_ALIGNMENT (!ISA_HAS_UNALIGNED_ACCESS)
+@@ -1928,6 +1942,10 @@ FP_ASM_SPEC "\
+ #define MSA_REG_LAST  FP_REG_LAST
+ #define MSA_REG_NUM   FP_REG_NUM
+ 
++#define MXU2_REG_FIRST COP2_REG_FIRST
++#define MXU2_REG_LAST  COP2_REG_LAST
++#define MXU2_REG_NUM   COP2_REG_NUM
++
+ /* The DWARF 2 CFA column which tracks the return address from a
+    signal handler context.  This means that to maintain backwards
+    compatibility, no hard register can be assigned this column if it
+@@ -2018,9 +2036,12 @@ FP_ASM_SPEC "\
+   (MD_REG_P (REGNO) || DSP_ACC_REG_P (REGNO))
+ #define MSA_REG_P(REGNO) \
+   ((unsigned int) ((int) (REGNO) - MSA_REG_FIRST) < MSA_REG_NUM)
++#define MXU2_REG_P(REGNO) \
++  ((unsigned int) ((int) (REGNO) - MXU2_REG_FIRST) < MXU2_REG_NUM)
+ 
+ #define FP_REG_RTX_P(X) (REG_P (X) && FP_REG_P (REGNO (X)))
+ #define MSA_REG_RTX_P(X) (REG_P (X) && MSA_REG_P (REGNO (X)))
++#define MXU2_REG_RTX_P(X) (REG_P (X) && MXU2_REG_P (REGNO (X)))
+ 
+ /* True if X is (const (unspec [(const_int 0)] UNSPEC_GP)).  This is used
+    to initialize the mips16 gp pseudo register.  */
+@@ -2331,6 +2352,9 @@ enum reg_class
+ #define IMM10_OPERAND(VALUE) \
+   ((unsigned HOST_WIDE_INT) (VALUE) + 0x200 < 0x400)
+ 
++#define IMM15_OPERAND(VALUE) \
++  ((unsigned HOST_WIDE_INT) (VALUE) + 0x4000 < 0x8000)
++
+ /* True if VALUE is a signed 16-bit number.  */
+ 
+ #define SMALL_OPERAND(VALUE) \
+@@ -2487,6 +2511,12 @@ enum reg_class
+    && (GET_MODE_CLASS (MODE) == MODE_VECTOR_INT		\
+        || GET_MODE_CLASS (MODE) == MODE_VECTOR_FLOAT))
+ 
++#define MXU2_SUPPORTED_MODE_P(MODE)			\
++  (ISA_HAS_MXU2					\
++   && GET_MODE_SIZE (MODE) == UNITS_PER_MXU2_REG	\
++   && (GET_MODE_CLASS (MODE) == MODE_VECTOR_INT		\
++       || GET_MODE_CLASS (MODE) == MODE_VECTOR_FLOAT))
++
+ /* Temporary register that is used when restoring $gp after a call.  $4 and $5
+    are used for returning complex double values in soft-float code, so $6 is the
+    first suitable candidate for TARGET_MIPS16.  For !TARGET_MIPS16 we can use
+@@ -2821,10 +2851,10 @@ typedef struct mips_args {
+   "$c0r8", "$c0r9", "$c0r10","$c0r11","$c0r12","$c0r13","$c0r14","$c0r15", \
+   "$c0r16","$c0r17","$c0r18","$c0r19","$c0r20","$c0r21","$c0r22","$c0r23", \
+   "$c0r24","$c0r25","$c0r26","$c0r27","$c0r28","$c0r29","$c0r30","$c0r31", \
+-  "$c2r0", "$c2r1", "$c2r2", "$c2r3", "$c2r4", "$c2r5", "$c2r6", "$c2r7",  \
+-  "$c2r8", "$c2r9", "$c2r10","$c2r11","$c2r12","$c2r13","$c2r14","$c2r15", \
+-  "$c2r16","$c2r17","$c2r18","$c2r19","$c2r20","$c2r21","$c2r22","$c2r23", \
+-  "$c2r24","$c2r25","$c2r26","$c2r27","$c2r28","$c2r29","$c2r30","$c2r31", \
++  "$vr0", "$vr1", "$vr2", "$vr3", "$vr4", "$vr5", "$vr6", "$vr7",  \
++  "$vr8", "$vr9", "$vr10","$vr11","$vr12","$vr13","$vr14","$vr15", \
++  "$vr16","$vr17","$vr18","$vr19","$vr20","$vr21","$vr22","$vr23", \
++  "$vr24","$vr25","$vr26","$vr27","$vr28","$vr29","$vr30","$vr31", \
+   "$c3r0", "$c3r1", "$c3r2", "$c3r3", "$c3r4", "$c3r5", "$c3r6", "$c3r7",  \
+   "$c3r8", "$c3r9", "$c3r10","$c3r11","$c3r12","$c3r13","$c3r14","$c3r15", \
+   "$c3r16","$c3r17","$c3r18","$c3r19","$c3r20","$c3r21","$c3r22","$c3r23", \
+diff --git a/gcc/config/mips/mips.md b/gcc/config/mips/mips.md
+index 85e7d6790..4b943684b 100644
+--- a/gcc/config/mips/mips.md
++++ b/gcc/config/mips/mips.md
+@@ -25,6 +25,7 @@
+   r3000
+   4kc
+   4kp
++  xburst1
+   5kc
+   5kf
+   20kc
+@@ -246,6 +247,11 @@
+ (define_attr "alu_type" "unknown,add,sub,not,nor,and,or,xor,simd_add"
+   (const_string "unknown"))
+ 
++;; "yes" for ALU instructions that take two cycles instead of one on XBurst1
++;; (ror, ext, ins); used only by xburst1.md.
++(define_attr "xb1_slow" "no,yes"
++  (const_string "no"))
++
+ ;; Main data type used by the insn
+ (define_attr "mode" "unknown,none,QI,HI,SI,DI,TI,SF,DF,TF,FPSW,
+   V2DI,V4SI,V8HI,V16QI,V2DF,V4SF"
+@@ -1190,6 +1196,7 @@
+ (include "m5100.md")
+ (include "p6600.md")
+ (include "4k.md")
++(include "xburst1.md")
+ (include "5k.md")
+ (include "20kc.md")
+ (include "24k.md")
+@@ -4434,6 +4441,7 @@
+ 		       INTVAL (operands[3]))"
+   "<d>ext\t%0,%1,%3,%2"
+   [(set_attr "type"	"arith")
++   (set_attr "xb1_slow" "yes")
+    (set_attr "extended_mips16"  "yes")
+    (set_attr "mode"	"<MODE>")])
+ 
+@@ -4509,6 +4517,7 @@
+ 		       INTVAL (operands[2]))"
+   "<d>ins\t%0,%z3,%2,%1"
+   [(set_attr "type"	"arith")
++   (set_attr "xb1_slow" "yes")
+    (set_attr "extended_mips16"  "yes")
+    (set_attr "mode"	"<MODE>")])
+ 
+@@ -6038,6 +6047,7 @@
+   return "<d>ror\t%0,%1,%2";
+ }
+   [(set_attr "type" "shift")
++   (set_attr "xb1_slow" "yes")
+    (set_attr "mode" "<MODE>")])
+ 
+ (define_insn "bswaphi2"
+@@ -7627,6 +7637,37 @@
+ 
+ ;; These are the main define_expand's used to make conditional moves.
+ 
++;; MIPS conditional moves operate on full GPRs, but QImode and HImode values
++;; live in GPRs too.  Promote subword values before the conditional move and
++;; retain the low part afterwards.  This lets if-conversion remove branches
++;; from byte and halfword clamps without inventing a nonexistent subword
++;; instruction.
++(define_expand "mov<SHORT:mode>cc"
++  [(set (match_operand:SHORT 0 "register_operand")
++	(if_then_else:SHORT (match_operand 1 "comparison_operator")
++			    (match_operand:SHORT 2 "general_operand")
++			    (match_operand:SHORT 3 "general_operand")))]
++  "TUNE_XBURST1 && (ISA_HAS_CONDMOVE || ISA_HAS_SEL)"
++{
++  rtx promoted[4];
++
++  if (!INTEGRAL_MODE_P (GET_MODE (XEXP (operands[1], 0))))
++    FAIL;
++
++  promoted[0] = gen_reg_rtx (SImode);
++  promoted[1] = operands[1];
++  promoted[2] = convert_modes (SImode, <SHORT:MODE>mode, operands[2], true);
++  promoted[3] = convert_modes (SImode, <SHORT:MODE>mode, operands[3], true);
++  if (!reg_or_0_operand (promoted[2], SImode))
++    promoted[2] = force_reg (SImode, promoted[2]);
++  if (!reg_or_0_operand (promoted[3], SImode))
++    promoted[3] = force_reg (SImode, promoted[3]);
++
++  mips_expand_conditional_move (promoted);
++  emit_move_insn (operands[0], gen_lowpart (<SHORT:MODE>mode, promoted[0]));
++  DONE;
++})
++
+ (define_expand "mov<mode>cc"
+   [(set (match_dup 4) (match_operand 1 "comparison_operator"))
+    (set (match_operand:GPR 0 "register_operand")
+@@ -8169,6 +8210,8 @@
+ ; The MIPS MSA Instructions.
+ (include "mips-msa.md")
+ 
++(include "mips-mxu2.md")
++
+ (define_c_enum "unspec" [
+   UNSPEC_ADDRESS_FIRST
+ ])
+diff --git a/gcc/config/mips/mips.opt b/gcc/config/mips/mips.opt
+index eb14761ea..1082aa3b8 100644
+--- a/gcc/config/mips/mips.opt
++++ b/gcc/config/mips/mips.opt
+@@ -328,6 +328,10 @@ mmsa
+ Target Mask(MSA)
+ Use MIPS MSA Extension instructions.
+ 
++mmxu2
++Target Var(TARGET_MXU2)
++Use Ingenic MXU2 128-bit SIMD instructions.
++
+ mmt
+ Target Var(TARGET_MT)
+ Allow the use of MT instructions.
+diff --git a/gcc/config/mips/mxu2.h b/gcc/config/mips/mxu2.h
+new file mode 100644
+index 000000000..22d3f2f4b
+--- /dev/null
 +++ b/gcc/config/mips/mxu2.h
 @@ -0,0 +1,432 @@
 +/* MIPS MXU2 intrinsics include file.
@@ -4110,6 +5163,8 @@ branches without assembler relaxation; keep branch targets within
 +#endif /* __clang__ */
 +#endif /* defined(__mips_mxu2) */
 +#endif /* _MXU2_H */
+diff --git a/gcc/config/mips/predicates.md b/gcc/config/mips/predicates.md
+index b0e2219e3..d5e8bde09 100644
 --- a/gcc/config/mips/predicates.md
 +++ b/gcc/config/mips/predicates.md
 @@ -73,6 +73,20 @@
@@ -4133,14 +5188,951 @@ branches without assembler relaxation; keep branch targets within
  (define_predicate "aq10b_operand"
    (and (match_code "const_int")
         (match_test "mips_signed_immediate_p (INTVAL (op), 10, 0)")))
---- a/gcc/config.gcc
-+++ b/gcc/config.gcc
-@@ -504,7 +504,7 @@
- mips*-*-*)
- 	cpu_type=mips
- 	d_target_objs="mips-d.o"
--	extra_headers="loongson.h loongson-mmiintrin.h msa.h"
-+	extra_headers="loongson.h loongson-mmiintrin.h msa.h mxu2.h"
- 	extra_objs="frame-header-opt.o"
- 	extra_options="${extra_options} g.opt fused-madd.opt mips/mips-tables.opt"
- 	;;
+diff --git a/gcc/config/mips/xburst1.md b/gcc/config/mips/xburst1.md
+new file mode 100644
+index 000000000..a901c3457
+--- /dev/null
++++ b/gcc/config/mips/xburst1.md
+@@ -0,0 +1,307 @@
++;; DFA pipeline description for the Ingenic XBurst1 core.
++;;
++;; The authoritative XBurst1 CPU Core Programming Manual describes a
++;; nine-stage, interlocked scalar pipeline and a non-fully-pipelined integer
++;; multiplier with three-cycle latency.  Load-use timing and the instruction
++;; ordering below are also validated on physical T31 silicon.  The structure
++;; intentionally resembles GCC's single-issue 4K model, which produced the
++;; same fast load/store ordering during the T31 differential benchmarks.
++;;
++;; Copyright (C) 2026 Free Software Foundation, Inc.
++;;
++;; This file is part of GCC.
++;;
++;; GCC is free software; you can redistribute it and/or modify it under
++;; the terms of the GNU General Public License as published by the Free
++;; Software Foundation; either version 3, or (at your option) any later
++;; version.
++
++(define_automaton "xburst1_cpu,xburst1_mdu,xburst1_mxu2")
++
++(define_cpu_unit "xburst1_ixu" "xburst1_cpu")
++(define_cpu_unit "xburst1_mdu" "xburst1_mdu")
++(define_cpu_unit "xburst1_mxu2_alu" "xburst1_mxu2")
++(define_cpu_unit "xburst1_mxu2_mem" "xburst1_mxu2")
++(define_cpu_unit "xburst1_mxu2_mul" "xburst1_mxu2")
++
++;; Measured on a T31X: a load-use chain costs four cycles, so three
++;; independent instructions are needed between a load and its consumer to
++;; avoid a stall (a loop of lw, addu, bne with its delay slot takes 7 cycles
++;; for 4 instructions).
++(define_insn_reservation "xburst1_load" 4
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "load,fpload,fpidxload")
++	    (eq_attr "mxu2_execunit" "unknown")))
++  "xburst1_ixu")
++
++(define_insn_reservation "xburst1_prefetch" 1
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "type" "prefetch"))
++  "xburst1_ixu")
++
++(define_insn_reservation "xburst1_store" 1
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "store,fpstore,fpidxstore")
++	    (eq_attr "mxu2_execunit" "unknown")))
++  "xburst1_ixu")
++
++;; The manual specifies a maximum divide latency of 34 cycles for the scalar
++;; MDU.  Keep the MDU occupied because it is not fully pipelined.
++(define_insn_reservation "xburst1_div" 34
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "idiv")
++	    (eq_attr "mode" "!DI")))
++  "xburst1_ixu+(xburst1_mdu*34)")
++
++;; Scalar multiply has three-cycle latency and is not fully pipelined.
++(define_insn_reservation "xburst1_mult" 3
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "imul,imadd")
++	    (eq_attr "mode" "SI")))
++  "xburst1_ixu+(xburst1_mdu*3)")
++
++(define_insn_reservation "xburst1_mul3" 4
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "imul3")
++	    (eq_attr "mode" "SI")))
++  "xburst1_ixu+(xburst1_mdu*3)")
++
++(define_insn_reservation "xburst1_mthilo" 1
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "type" "mthi,mtlo"))
++  "xburst1_ixu+xburst1_mdu")
++
++(define_insn_reservation "xburst1_mfhilo" 2
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "type" "mfhi,mflo"))
++  "xburst1_ixu+xburst1_mdu")
++
++;; ror, ext and ins take two cycles on silicon, like seb/seh; plain shifts
++;; and logic take one.
++(define_insn_reservation "xburst1_alu2" 2
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "xb1_slow" "yes")
++	    (eq_attr "mxu2_execunit" "unknown")))
++  "xburst1_ixu")
++
++(define_insn_reservation "xburst1_alu" 1
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type"
++		     "arith,condmove,const,logical,move,nop,shift,slt")
++	    (and (eq_attr "xb1_slow" "no")
++		 (eq_attr "mxu2_execunit" "unknown"))))
++  "xburst1_ixu")
++
++(define_insn_reservation "xburst1_signext" 2
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "type" "signext"))
++  "xburst1_ixu")
++
++(define_insn_reservation "xburst1_branch" 1
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "branch")
++	    (eq_attr "mxu2_execunit" "unknown")))
++  "xburst1_ixu")
++
++(define_insn_reservation "xburst1_jump" 1
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "jump,call")
++	    (eq_attr "mxu2_execunit" "unknown")))
++  "xburst1_ixu")
++
++;; Physical T31 PMON measurements establish a shared one-instruction issue
++;; stream, four-cycle ordinary vector dependencies, B/H/W/D multiply
++;; dependency distances of 6/6/8/11, and multiplier reciprocal throughputs of
++;; 1/1/2/4 cycles.  Independent scalar work can issue in the otherwise idle
++;; multiplier slots.  Unaligned vector loads occupy the memory path for two
++;; cycles; stores round conservatively to three.  Aligned forms use two.
++(define_insn_reservation "xburst1_mxu2_alu3" 3
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "mxu2_execunit" "mxu2_eu_alu")
++	    (eq_attr "lat_type" "lat3")))
++  "xburst1_ixu+xburst1_mxu2_alu")
++
++(define_insn_reservation "xburst1_mxu2_alu4" 4
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "mxu2_execunit" "mxu2_eu_alu")
++	    (eq_attr "lat_type" "lat4")))
++  "xburst1_ixu+xburst1_mxu2_alu")
++
++(define_insn_reservation "xburst1_mxu2_alu5" 5
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "mxu2_execunit" "mxu2_eu_alu")
++	    (eq_attr "lat_type" "lat5")))
++  "xburst1_ixu+xburst1_mxu2_alu")
++
++(define_insn_reservation "xburst1_mxu2_alu6" 6
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "mxu2_execunit" "mxu2_eu_alu")
++	    (eq_attr "lat_type" "lat6")))
++  "xburst1_ixu+xburst1_mxu2_alu")
++
++(define_insn_reservation "xburst1_mxu2_alu8" 8
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "mxu2_execunit" "mxu2_eu_alu")
++	    (eq_attr "lat_type" "lat8")))
++  "xburst1_ixu+xburst1_mxu2_alu")
++
++(define_insn_reservation "xburst1_mxu2_alu9" 9
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "mxu2_execunit" "mxu2_eu_alu")
++	    (eq_attr "lat_type" "lat9")))
++  "xburst1_ixu+xburst1_mxu2_alu")
++
++(define_insn_reservation "xburst1_mxu2_alu11" 11
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "mxu2_execunit" "mxu2_eu_alu")
++	    (eq_attr "lat_type" "lat11")))
++  "xburst1_ixu+xburst1_mxu2_alu")
++
++(define_insn_reservation "xburst1_mxu2_alu33" 33
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "mxu2_execunit" "mxu2_eu_alu")
++	    (eq_attr "lat_type" "lat33")))
++  "xburst1_ixu+xburst1_mxu2_alu")
++
++(define_insn_reservation "xburst1_mxu2_load_u" 3
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "mxu2_execunit" "mxu2_eu_load_u"))
++  "xburst1_ixu+(xburst1_mxu2_mem*2)")
++
++(define_insn_reservation "xburst1_mxu2_load_a" 3
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "mxu2_execunit" "mxu2_eu_load_a"))
++  "xburst1_ixu+(xburst1_mxu2_mem*2)")
++
++(define_insn_reservation "xburst1_mxu2_store_u" 1
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "mxu2_execunit" "mxu2_eu_store_u"))
++  "xburst1_ixu+(xburst1_mxu2_mem*3)")
++
++(define_insn_reservation "xburst1_mxu2_store_a" 1
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "mxu2_execunit" "mxu2_eu_store_a"))
++  "xburst1_ixu+(xburst1_mxu2_mem*2)")
++
++(define_insn_reservation "xburst1_mxu2_mult_bh" 6
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "mxu2_execunit" "mxu2_eu_mult_bh"))
++  "xburst1_ixu+xburst1_mxu2_mul")
++
++(define_insn_reservation "xburst1_mxu2_mult_w" 8
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "mxu2_execunit" "mxu2_eu_mult_w"))
++  "xburst1_ixu+(xburst1_mxu2_mul*2)")
++
++(define_insn_reservation "xburst1_mxu2_mult_d" 11
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "mxu2_execunit" "mxu2_eu_mult_d"))
++  "xburst1_ixu+(xburst1_mxu2_mul*4)")
++
++;; A vector store can accept a just-produced value through the MXU2 store
++;; path before that value is available to another arithmetic instruction.
++;; Physical PMON producer/SU1Q probes show that useful scalar work can occupy
++;; one slot after an ALU producer, two after B/H multiply/MADD, and at least
++;; three after W multiply/MADD without increasing elapsed cycles.  A two-cycle
++;; scheduling bypass models the early store handoff and, importantly, lets an
++;; unrolled loop batch independent producers before their stores.
++(define_bypass 2
++  "xburst1_mxu2_alu3,xburst1_mxu2_alu4,xburst1_mxu2_alu5,xburst1_mxu2_alu6,xburst1_mxu2_alu8,xburst1_mxu2_alu9,xburst1_mxu2_alu11,xburst1_mxu2_alu33,xburst1_mxu2_mult_bh,xburst1_mxu2_mult_w,xburst1_mxu2_mult_d"
++  "xburst1_mxu2_store_u,xburst1_mxu2_store_a")
++
++;; Scalar FPU, measured on a T31X with dependent chains (latency) and 16
++;; independent chains (throughput): add/sub/cvt 10 cycles and one per cycle,
++;; mul.s 8 and one per two cycles, madd.s 16 and one per two cycles, abs/neg 4.
++(define_cpu_unit "xburst1_fpu" "xburst1_mxu2")
++
++(define_insn_reservation "xburst1_fadd" 10
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "type" "fadd,fcvt,frint,fminmax"))
++  "xburst1_ixu")
++
++(define_insn_reservation "xburst1_fmul" 8
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "type" "fmul"))
++  "xburst1_ixu+(xburst1_fpu*2)")
++
++(define_insn_reservation "xburst1_fmadd" 16
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "type" "fmadd"))
++  "xburst1_ixu+(xburst1_fpu*2)")
++
++(define_insn_reservation "xburst1_fdiv" 13
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "type" "fdiv,frdiv,frdiv1,frdiv2"))
++  "xburst1_ixu+(xburst1_fpu*5)")
++
++(define_insn_reservation "xburst1_fsqrt" 20
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "type" "fsqrt,frsqrt,frsqrt1,frsqrt2"))
++  "xburst1_ixu+(xburst1_fpu*14)")
++
++(define_insn_reservation "xburst1_fmisc" 4
++  (and (eq_attr "cpu" "xburst1")
++       (eq_attr "type" "fabs,fneg,fcmp,fmove,mfc,mtc,fclass"))
++  "xburst1_ixu")
++
++;; MXU2 patterns shared with MSA (add, mul, shifts, logic, FP arithmetic)
++;; carry a simd_* type and no lat_type.  Same measurements as above: one
++;; vector instruction per cycle, 4-cycle integer ALU dependencies, multiply
++;; B/H 6, W 8 (one per two cycles), D 11 (one per four), FP add 10, FP mul 8.
++(define_insn_reservation "xburst1_simd_alu" 4
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "simd_int_arith,simd_logic,simd_bit,simd_shift,simd_permute,simd_shf,simd_splat,simd_fill,simd_move,simd_sat,simd_insert,simd_copy,simd_bitmov,simd_bitins,simd_sld,simd_pcnt")
++	    (eq_attr "mxu2_execunit" "unknown")))
++  "xburst1_ixu")
++
++(define_insn_reservation "xburst1_simd_mul_bh" 6
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "simd_mul")
++	    (and (eq_attr "mode" "V16QI,V8HI")
++		 (eq_attr "mxu2_execunit" "unknown"))))
++  "xburst1_ixu")
++
++(define_insn_reservation "xburst1_simd_mul_w" 8
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "simd_mul")
++	    (and (eq_attr "mode" "V4SI")
++		 (eq_attr "mxu2_execunit" "unknown"))))
++  "xburst1_ixu+(xburst1_mxu2_mul*2)")
++
++(define_insn_reservation "xburst1_simd_mul_d" 11
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "simd_mul")
++	    (and (eq_attr "mode" "V2DI")
++		 (eq_attr "mxu2_execunit" "unknown"))))
++  "xburst1_ixu+(xburst1_mxu2_mul*4)")
++
++(define_insn_reservation "xburst1_simd_fadd" 10
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "simd_fadd,simd_fcvt,simd_fcmp")
++	    (eq_attr "mxu2_execunit" "unknown")))
++  "xburst1_ixu")
++
++(define_insn_reservation "xburst1_simd_fmul" 8
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "simd_fmul,simd_fmadd")
++	    (eq_attr "mxu2_execunit" "unknown")))
++  "xburst1_ixu+(xburst1_mxu2_mul*2)")
++
++(define_insn_reservation "xburst1_simd_fminmax" 7
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "simd_fminmax")
++	    (eq_attr "mxu2_execunit" "unknown")))
++  "xburst1_ixu")
++
++(define_insn_reservation "xburst1_simd_fdiv" 33
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "simd_fdiv,simd_div")
++	    (eq_attr "mxu2_execunit" "unknown")))
++  "xburst1_ixu+(xburst1_mxu2_mul*14)")
++
++;; Keep still-unclassified multi-insn and synchronization patterns safe.
++(define_insn_reservation "xburst1_unknown" 1
++  (and (eq_attr "cpu" "xburst1")
++       (and (eq_attr "type" "unknown,multi,atomic,syncloop")
++	    (eq_attr "mxu2_execunit" "unknown")))
++  "xburst1_ixu+xburst1_mdu")
+diff --git a/gcc/testsuite/g++.target/mips/mxu2-diagnostics.C b/gcc/testsuite/g++.target/mips/mxu2-diagnostics.C
+new file mode 100644
+index 000000000..20d52e900
+--- /dev/null
++++ b/gcc/testsuite/g++.target/mips/mxu2-diagnostics.C
+@@ -0,0 +1,17 @@
++/* { dg-do compile } */
++/* { dg-options "-mmxu2" } */
++/* { dg-skip-if "front-end diagnostic test" { *-*-* } { "-flto*" } { "" } } */
++
++#include <mxu2.h>
++
++int
++bad_lane(v16i8 value)
++{
++  return _mx128_mtcpus_b(value, 16); /* { dg-error "invalid argument to built-in function" } */
++}
++
++v16i8
++bad_shift(v16i8 value)
++{
++  return _mx128_slli_b(value, 8); /* { dg-error "constant in range 0 to 7" } */
++}
+diff --git a/gcc/testsuite/g++.target/mips/mxu2-disabled.C b/gcc/testsuite/g++.target/mips/mxu2-disabled.C
+new file mode 100644
+index 000000000..b93edb497
+--- /dev/null
++++ b/gcc/testsuite/g++.target/mips/mxu2-disabled.C
+@@ -0,0 +1,11 @@
++/* { dg-do compile } */
++/* { dg-options "-mno-mxu2" } */
++/* { dg-skip-if "front-end diagnostic test" { *-*-* } { "-flto*" } { "" } } */
++
++typedef signed char local_v16i8 __attribute__((vector_size(16)));
++
++local_v16i8
++disabled_builtin(local_v16i8 left, local_v16i8 right)
++{
++  return __builtin_mxu2_add_b(left, right); /* { dg-error "was not declared in this scope" } */
++}
+diff --git a/gcc/testsuite/g++.target/mips/mxu2-option.C b/gcc/testsuite/g++.target/mips/mxu2-option.C
+new file mode 100644
+index 000000000..7f6f23f8e
+--- /dev/null
++++ b/gcc/testsuite/g++.target/mips/mxu2-option.C
+@@ -0,0 +1,18 @@
++/* { dg-do compile } */
++/* { dg-options "-mmxu2 -march=mips32r2 -mtune=mips32r2 -mabi=32 -msoft-float" } */
++/* { dg-skip-if "requires the documented -O2 vectorization gate" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++#include <mxu2.h>
++
++#ifndef __mips_mxu2
++#error __mips_mxu2 must be defined by -mmxu2
++#endif
++
++v16i8
++add_vectors(v16i8 left, v16i8 right)
++{
++  return left + right;
++}
++
++/* { dg-final { scan-assembler "addb\\t\\\$vr" } } */
++/* { dg-final { scan-assembler-not "\\\$vr31" } } */
+diff --git a/gcc/testsuite/g++.target/mips/mxu2-pack-narrow.C b/gcc/testsuite/g++.target/mips/mxu2-pack-narrow.C
+new file mode 100644
+index 000000000..1a3d7663d
+--- /dev/null
++++ b/gcc/testsuite/g++.target/mips/mxu2-pack-narrow.C
+@@ -0,0 +1,17 @@
++/* { dg-do compile } */
++/* { dg-options "-O2 -ftree-vectorize -mmxu2 -march=mips32r2 -mtune=xburst -mabi=32 -fdump-tree-vect-details" } */
++
++void
++narrow_clamp (unsigned char *__restrict output,
++	      const unsigned short *__restrict input, unsigned long count)
++{
++  for (unsigned long i = 0; i < count; ++i)
++    {
++      unsigned short value = input[i];
++      output[i] = value > 255 ? 255 : value;
++    }
++}
++
++/* { dg-final { scan-tree-dump "loop vectorized using 16 byte vectors" "vect" } } */
++/* { dg-final { scan-assembler "minuh\\t\\\$vr" } } */
++/* { dg-final { scan-assembler "shufv\\t\\\$vr" } } */
+diff --git a/gcc/testsuite/g++.target/mips/xburst-ivopts.C b/gcc/testsuite/g++.target/mips/xburst-ivopts.C
+new file mode 100644
+index 000000000..7aadacdf8
+--- /dev/null
++++ b/gcc/testsuite/g++.target/mips/xburst-ivopts.C
+@@ -0,0 +1,13 @@
++/* { dg-do compile } */
++/* { dg-options "-O2 -mno-mxu2 -march=mips32r2 -mtune=xburst -mabi=32" } */
++
++void
++add_bytes (unsigned char *__restrict output,
++	   const unsigned char *__restrict left,
++	   const unsigned char *__restrict right, unsigned long count)
++{
++  for (unsigned long i = 0; i < count; ++i)
++    output[i] = left[i] + right[i];
++}
++
++/* { dg-final { scan-assembler-times "addiu\t" 3 } } */
+diff --git a/gcc/testsuite/g++.target/mips/xburst-subword-movcc.C b/gcc/testsuite/g++.target/mips/xburst-subword-movcc.C
+new file mode 100644
+index 000000000..5d0becb4a
+--- /dev/null
++++ b/gcc/testsuite/g++.target/mips/xburst-subword-movcc.C
+@@ -0,0 +1,17 @@
++/* { dg-do compile } */
++/* { dg-options "-O2 -mno-mxu2 -march=mips32r2 -mtune=xburst -mabi=32" } */
++
++void
++narrow_clamp (unsigned char *__restrict output,
++	      const unsigned short *__restrict input, unsigned long count)
++{
++  for (unsigned long i = 0; i < count; ++i)
++    {
++      unsigned short value = input[i];
++      output[i] = value > 255 ? 255 : value;
++    }
++}
++
++/* { dg-final { scan-assembler "movz\t" } } */
++/* { dg-final { scan-assembler-not "beqz" } } */
++
+diff --git a/gcc/testsuite/gcc.target/mips/mips.exp b/gcc/testsuite/gcc.target/mips/mips.exp
+index 9492b1dca..1bcf94434 100644
+--- a/gcc/testsuite/gcc.target/mips/mips.exp
++++ b/gcc/testsuite/gcc.target/mips/mips.exp
+@@ -303,6 +303,7 @@ foreach option {
+     loongson-ext
+     loongson-ext2
+     mips16e2
++    mxu2
+ } {
+     lappend mips_option_groups $option "-m(no-|)$option"
+ }
+diff --git a/gcc/testsuite/gcc.target/mips/mxu2-autovec-saxpy.c b/gcc/testsuite/gcc.target/mips/mxu2-autovec-saxpy.c
+new file mode 100644
+index 000000000..a75ea54a3
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/mxu2-autovec-saxpy.c
+@@ -0,0 +1,13 @@
++/* { dg-do compile } */
++/* { dg-options "-mmxu2 -march=mips32r2 -mabi=32" } */
++/* { dg-skip-if "code-quality test at the canonical optimization level" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++void
++saxpy (float *__restrict z, const float *x, const float *y, int n)
++{
++  for (int i = 0; i < n; i++)
++    z[i] = 2.5f * x[i] + y[i];
++}
++
++/* Fused into fmaddw under the default -ffp-contract=fast.  */
++/* { dg-final { scan-assembler "f(mul|madd)w\\t\\\$vr" } } */
+diff --git a/gcc/testsuite/gcc.target/mips/mxu2-autovec-stride.c b/gcc/testsuite/gcc.target/mips/mxu2-autovec-stride.c
+new file mode 100644
+index 000000000..de8ac8871
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/mxu2-autovec-stride.c
+@@ -0,0 +1,14 @@
++/* { dg-do compile } */
++/* { dg-options "-mmxu2 -march=mips32r2 -mabi=32 -fdump-tree-vect-details" } */
++/* { dg-skip-if "code-quality test at the canonical optimization level" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++/* Stride-3 loads need shuffles; at unit cost the loop vectorized and ran
++   at half the scalar speed on a T31X.  */
++void
++stride (float *__restrict out, const float *__restrict in, int n)
++{
++  for (int i = 0; i < n; i++)
++    out[i] = in[3 * i] + in[3 * i + 1];
++}
++
++/* { dg-final { scan-tree-dump-not "loop vectorized" "vect" } } */
+diff --git a/gcc/testsuite/gcc.target/mips/mxu2-autovec-widen.c b/gcc/testsuite/gcc.target/mips/mxu2-autovec-widen.c
+new file mode 100644
+index 000000000..7614805ff
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/mxu2-autovec-widen.c
+@@ -0,0 +1,24 @@
++/* { dg-do compile } */
++/* { dg-options "-mmxu2 -march=mips32r2 -mabi=32" } */
++/* { dg-skip-if "code-quality test at the canonical optimization level" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++int
++dot (const short *a, const short *b, int n)
++{
++  int s = 0;
++  for (int i = 0; i < n; i++)
++    s += a[i] * b[i];
++  return s;
++}
++
++void
++blend (unsigned char *__restrict d, const unsigned char *a,
++       const unsigned char *b, int n)
++{
++  for (int i = 0; i < n; i++)
++    d[i] = (a[i] * 77 + b[i] * 179) >> 8;
++}
++
++/* { dg-final { scan-assembler "maddw\\t\\\$vr" } } */
++/* { dg-final { scan-assembler "srlh\\t\\\$vr" } } */
++/* { dg-final { scan-assembler "shufv\\t\\\$vr" } } */
+diff --git a/gcc/testsuite/gcc.target/mips/mxu2-autovec.c b/gcc/testsuite/gcc.target/mips/mxu2-autovec.c
+new file mode 100644
+index 000000000..ebdd35fc9
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/mxu2-autovec.c
+@@ -0,0 +1,44 @@
++/* { dg-do compile } */
++/* { dg-options "-mmxu2 -march=mips32r2 -mtune=mips32r2 -mabi=32 -msoft-float -fdump-tree-vect-details" } */
++/* { dg-skip-if "requires the documented -O2 vectorization gate" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++void
++add_bytes(unsigned char *__restrict output,
++          const unsigned char *__restrict left,
++          const unsigned char *__restrict right, unsigned long count)
++{
++  for (unsigned long i = 0; i < count; ++i)
++    output[i] = left[i] + right[i];
++}
++
++void
++add_halves(unsigned short *__restrict output,
++           const unsigned short *__restrict left,
++           const unsigned short *__restrict right, unsigned long count)
++{
++  for (unsigned long i = 0; i < count; ++i)
++    output[i] = left[i] + right[i];
++}
++
++void
++add_words(unsigned int *__restrict output,
++          const unsigned int *__restrict left,
++          const unsigned int *__restrict right, unsigned long count)
++{
++  for (unsigned long i = 0; i < count; ++i)
++    output[i] = left[i] + right[i];
++}
++
++void
++add_floats(float *__restrict output, const float *__restrict left,
++           const float *__restrict right, unsigned long count)
++{
++  for (unsigned long i = 0; i < count; ++i)
++    output[i] = left[i] + right[i];
++}
++
++/* { dg-final { scan-tree-dump-times "loop vectorized using 16 byte vectors" 4 "vect" } } */
++/* { dg-final { scan-assembler "addb\\t\\\$vr" } } */
++/* { dg-final { scan-assembler "addh\\t\\\$vr" } } */
++/* { dg-final { scan-assembler "addw\\t\\\$vr" } } */
++/* { dg-final { scan-assembler "faddw\\t\\\$vr" } } */
+diff --git a/gcc/testsuite/gcc.target/mips/mxu2-diagnostics.c b/gcc/testsuite/gcc.target/mips/mxu2-diagnostics.c
+new file mode 100644
+index 000000000..703b14cf8
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/mxu2-diagnostics.c
+@@ -0,0 +1,23 @@
++/* { dg-do compile } */
++/* { dg-options "-mmxu2" } */
++/* { dg-skip-if "front-end diagnostic test" { *-*-* } { "-flto*" } { "" } } */
++
++#include <mxu2.h>
++
++int
++bad_lane(v16i8 value)
++{
++  return _mx128_mtcpus_b(value, 16); /* { dg-error "invalid argument to built-in function" } */
++}
++
++v16i8
++nonconstant_lane(v16i8 value, int lane, int scalar)
++{
++  return _mx128_insfcpu_b(value, lane, scalar); /* { dg-error "invalid argument to built-in function" } */
++}
++
++v16i8
++bad_shift(v16i8 value)
++{
++  return _mx128_slli_b(value, 8); /* { dg-error "constant in range 0 to 7" } */
++}
+diff --git a/gcc/testsuite/gcc.target/mips/mxu2-disabled.c b/gcc/testsuite/gcc.target/mips/mxu2-disabled.c
+new file mode 100644
+index 000000000..1be5d9126
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/mxu2-disabled.c
+@@ -0,0 +1,13 @@
++/* { dg-do compile } */
++/* { dg-options "-mno-mxu2" } */
++/* { dg-additional-options "-Werror=implicit-function-declaration" } */
++/* { dg-skip-if "front-end diagnostic test" { *-*-* } { "-flto*" } { "" } } */
++
++typedef signed char local_v16i8 __attribute__((vector_size(16)));
++
++local_v16i8
++disabled_builtin(local_v16i8 left, local_v16i8 right)
++{
++  return __builtin_mxu2_add_b(left, right); /* { dg-error "implicit declaration" } */
++  /* { dg-error "incompatible types when returning" "" { target *-*-* } .-1 } */
++}
+diff --git a/gcc/testsuite/gcc.target/mips/mxu2-madd-invariant.c b/gcc/testsuite/gcc.target/mips/mxu2-madd-invariant.c
+new file mode 100644
+index 000000000..21fb8ca09
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/mxu2-madd-invariant.c
+@@ -0,0 +1,21 @@
++/* { dg-do compile } */
++/* { dg-options "-mmxu2 -march=mips32r2 -mabi=32 -msoft-float" } */
++/* { dg-skip-if "code-quality test at the canonical optimization level" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++void
++add_product (unsigned short *__restrict output,
++             const unsigned short *__restrict left,
++             const unsigned short *__restrict right,
++             unsigned int count)
++{
++  unsigned int index;
++  for (index = 0; index < count; ++index)
++    output[index] = left[index] * right[index] + 257u;
++}
++
++/* The destructive MADDH needs one native vector-register copy for its
++   invariant addend, not a copy through four scalar GPRs.  */
++/* { dg-final { scan-assembler "maddh" } } */
++/* { dg-final { scan-assembler "orv" } } */
++/* { dg-final { scan-assembler-not "mtcpusw" } } */
++/* { dg-final { scan-assembler-not "insfcpuw" } } */
+diff --git a/gcc/testsuite/gcc.target/mips/mxu2-option.c b/gcc/testsuite/gcc.target/mips/mxu2-option.c
+new file mode 100644
+index 000000000..4f062dcdd
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/mxu2-option.c
+@@ -0,0 +1,22 @@
++/* { dg-do compile } */
++/* { dg-options "-mmxu2 -march=mips32r2 -mtune=mips32r2 -mabi=32 -msoft-float" } */
++/* { dg-skip-if "requires the documented -O2 vectorization gate" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++#include <mxu2.h>
++
++#ifndef __mips_mxu2
++#error __mips_mxu2 must be defined by -mmxu2
++#endif
++
++#if __mips_mxu2_width != 128
++#error MXU2 vectors must be 128 bits wide
++#endif
++
++v16i8
++add_vectors(v16i8 left, v16i8 right)
++{
++  return _mx128_add_b(left, right);
++}
++
++/* { dg-final { scan-assembler "addb\\t\\\$vr" } } */
++/* { dg-final { scan-assembler-not "\\\$vr31" } } */
+diff --git a/gcc/testsuite/gcc.target/mips/mxu2-pack-narrow.c b/gcc/testsuite/gcc.target/mips/mxu2-pack-narrow.c
+new file mode 100644
+index 000000000..ac561b7c4
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/mxu2-pack-narrow.c
+@@ -0,0 +1,18 @@
++/* { dg-do compile } */
++/* { dg-options "-ftree-vectorize -mmxu2 -march=mips32r2 -mtune=xburst -mabi=32 -fdump-tree-vect-details" } */
++/* { dg-skip-if "requires -O2 vectorization" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++void
++narrow_clamp (unsigned char *__restrict output,
++	      const unsigned short *__restrict input, unsigned long count)
++{
++  for (unsigned long i = 0; i < count; ++i)
++    {
++      unsigned short value = input[i];
++      output[i] = value > 255 ? 255 : value;
++    }
++}
++
++/* { dg-final { scan-tree-dump "loop vectorized using 16 byte vectors" "vect" } } */
++/* { dg-final { scan-assembler "minuh\\t\\\$vr" } } */
++/* { dg-final { scan-assembler "shufv\\t\\\$vr" } } */
+diff --git a/gcc/testsuite/gcc.target/mips/mxu2-soft-fpu-bridge.c b/gcc/testsuite/gcc.target/mips/mxu2-soft-fpu-bridge.c
+new file mode 100644
+index 000000000..fd07d6b0e
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/mxu2-soft-fpu-bridge.c
+@@ -0,0 +1,30 @@
++/* { dg-do compile } */
++/* { dg-options "-mmxu2 -march=mips32r2 -mabi=32 -msoft-float" } */
++/* { dg-skip-if "assembly assertion is defined at -O2" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++#include <mxu2.h>
++
++v4f32
++broadcast_float(float value)
++{
++  return _mx128_mffpu_w(value);
++}
++
++float
++extract_float(v4f32 value)
++{
++  return _mx128_mtfpu_w(value, 2);
++}
++
++v2f64
++insert_double(v2f64 vector, double value)
++{
++  return _mx128_insffpu_d(vector, 1, value);
++}
++
++/* { dg-final { scan-assembler-times "\\.set\\thardfloat" 3 } } */
++/* { dg-final { scan-assembler "mffpuw" } } */
++/* { dg-final { scan-assembler "mtfpuw" } } */
++/* { dg-final { scan-assembler "insffpud" } } */
++/* { dg-final { scan-assembler "mtc1" } } */
++/* { dg-final { scan-assembler "mfc1" } } */
+diff --git a/gcc/testsuite/gcc.target/mips/mxu2-softfloat-bridge.c b/gcc/testsuite/gcc.target/mips/mxu2-softfloat-bridge.c
+new file mode 100644
+index 000000000..5963dca7f
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/mxu2-softfloat-bridge.c
+@@ -0,0 +1,26 @@
++/* { dg-do compile } */
++/* { dg-options "-mmxu2 -march=mips32r2 -mabi=32 -msoft-float" } */
++
++typedef float v4f32 __attribute__ ((vector_size (16)));
++
++v4f32
++ins (v4f32 a, float x)
++{
++  return __builtin_mxu2_insffpu_w (a, 1, x);
++}
++
++float
++ext (v4f32 a)
++{
++  return __builtin_mxu2_mtfpu_w (a, 2);
++}
++
++v4f32
++bcast (float x)
++{
++  return __builtin_mxu2_mffpu_w (x);
++}
++
++/* { dg-final { scan-assembler "insffpuw" } } */
++/* { dg-final { scan-assembler "mtfpuw" } } */
++/* { dg-final { scan-assembler "mffpuw" } } */
+diff --git a/gcc/testsuite/gcc.target/mips/mxu2-vec-dup-subword.c b/gcc/testsuite/gcc.target/mips/mxu2-vec-dup-subword.c
+new file mode 100644
+index 000000000..fb1cb8694
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/mxu2-vec-dup-subword.c
+@@ -0,0 +1,22 @@
++/* { dg-do compile } */
++/* { dg-options "-mmxu2 -march=mips32r2 -mabi=32" } */
++/* { dg-skip-if "code-quality test at the canonical optimization level" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++typedef short v8hi __attribute__ ((vector_size (16)));
++typedef signed char v16qi __attribute__ ((vector_size (16)));
++
++/* Broadcasting a byte or halfword used to ICE in expand_insn.  */
++v8hi
++dup_h (short x)
++{
++  return (v8hi) { x, x, x, x, x, x, x, x };
++}
++
++v16qi
++dup_b (signed char x)
++{
++  return (v16qi) { x, x, x, x, x, x, x, x, x, x, x, x, x, x, x, x };
++}
++
++/* { dg-final { scan-assembler "mfcpuh\\t\\\$vr" } } */
++/* { dg-final { scan-assembler "mfcpub\\t\\\$vr" } } */
+diff --git a/gcc/testsuite/gcc.target/mips/mxu2-vec-neg.c b/gcc/testsuite/gcc.target/mips/mxu2-vec-neg.c
+new file mode 100644
+index 000000000..8dcc66af4
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/mxu2-vec-neg.c
+@@ -0,0 +1,16 @@
++/* { dg-do compile } */
++/* { dg-options "-mmxu2 -march=mips32r2 -mabi=32" } */
++/* { dg-skip-if "code-quality test at the canonical optimization level" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++typedef int v4si __attribute__ ((vector_size (16)));
++
++/* Combine used to turn 0 - a into (neg a), which matched a pattern that
++   printed "subw vd,vd,va" and so produced zero.  */
++v4si
++negate (v4si a)
++{
++  return -a;
++}
++
++/* { dg-final { scan-assembler-not "subw\\t(\\\$vr\[0-9\]+),\\1,\\1" } } */
++/* { dg-final { scan-assembler "subw\\t" } } */
+diff --git a/gcc/testsuite/gcc.target/mips/xburst-branch-policy.c b/gcc/testsuite/gcc.target/mips/xburst-branch-policy.c
+new file mode 100644
+index 000000000..30d2d6e63
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/xburst-branch-policy.c
+@@ -0,0 +1,20 @@
++/* { dg-do compile } */
++/* { dg-options "-march=mips32r2 -mtune=xburst -mno-abicalls" } */
++/* { dg-skip-if "requires the speed-oriented default" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++volatile unsigned char output[256];
++
++void
++store_if_set (const volatile unsigned char *flags,
++	      const volatile unsigned char *input)
++{
++  unsigned int i;
++
++  for (i = 0; i != 256; ++i)
++    if (__builtin_expect (flags[i] != 0, 0))
++      output[i] = input[i];
++}
++
++/* Physical T31 PMON evidence shows that ordinary branches are faster for
++   XBurst1.  An explicit -mbranch-likely can still override this default.  */
++/* { dg-final { scan-assembler-not "\\t(beql|bnel|blezl|bgtzl|bltzl|bgezl)\\t" } } */
+diff --git a/gcc/testsuite/gcc.target/mips/xburst-ivopts.c b/gcc/testsuite/gcc.target/mips/xburst-ivopts.c
+new file mode 100644
+index 000000000..3985a4eae
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/xburst-ivopts.c
+@@ -0,0 +1,16 @@
++/* { dg-do compile } */
++/* { dg-options "-mno-mxu2 -march=mips32r2 -mtune=xburst -mabi=32" } */
++/* { dg-skip-if "requires -O2 IVOPTS behavior" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++void
++add_bytes (unsigned char *__restrict output,
++	   const unsigned char *__restrict left,
++	   const unsigned char *__restrict right, unsigned long count)
++{
++  for (unsigned long i = 0; i < count; ++i)
++    output[i] = left[i] + right[i];
++}
++
++/* XBurst1 should use three independently incremented pointers instead of an
++   index IV that requires three address ADDUs plus its own increment.  */
++/* { dg-final { scan-assembler-times "addiu\t" 3 } } */
+diff --git a/gcc/testsuite/gcc.target/mips/xburst-subword-movcc.c b/gcc/testsuite/gcc.target/mips/xburst-subword-movcc.c
+new file mode 100644
+index 000000000..d3d32a6e8
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/xburst-subword-movcc.c
+@@ -0,0 +1,19 @@
++/* { dg-do compile } */
++/* { dg-options "-mno-mxu2 -march=mips32r2 -mtune=xburst -mabi=32" } */
++/* { dg-skip-if "requires -O2 if-conversion" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++void
++narrow_clamp (unsigned char *__restrict output,
++	      const unsigned short *__restrict input, unsigned long count)
++{
++  for (unsigned long i = 0; i < count; ++i)
++    {
++      unsigned short value = input[i];
++      output[i] = value > 255 ? 255 : value;
++    }
++}
++
++/* The subword conditional-move expander must remove the per-pixel clamp
++   branch.  The remaining BNE is the loop backedge.  */
++/* { dg-final { scan-assembler "movz\t" } } */
++/* { dg-final { scan-assembler-not "beqz" } } */
+diff --git a/gcc/testsuite/gcc.target/mips/xburst-tune.c b/gcc/testsuite/gcc.target/mips/xburst-tune.c
+new file mode 100644
+index 000000000..c604ccb3c
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/xburst-tune.c
+@@ -0,0 +1,34 @@
++/* { dg-do compile } */
++/* { dg-options "-march=mips32r2 -mtune=xburst -mabi=32 -msoft-float" } */
++/* { dg-skip-if "code-quality test at the canonical optimization level" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++void
++xburst_add_u16 (unsigned short *__restrict d,
++		const unsigned short *__restrict a,
++		const unsigned short *__restrict b,
++		unsigned int n)
++{
++  unsigned int i;
++
++  for (i = 0; i < n; ++i)
++    d[i] = a[i] + b[i];
++}
++
++void
++xburst_mul_add_u32 (unsigned int *__restrict d,
++		    const unsigned int *__restrict a,
++		    const unsigned int *__restrict b,
++		    unsigned int n)
++{
++  unsigned int i;
++
++  for (i = 0; i < n; ++i)
++    d[i] = a[i] * b[i] + 65537U;
++}
++
++/* Fill the load-use distance with pointer updates.  */
++/* { dg-final { scan-assembler "lhu\t.*\n\tlhu\t.*\n\taddiu\t.*\n\taddiu\t.*\n\taddu\t" } } */
++
++/* The four-cycle load-use distance is covered before the multiply starts:
++   both loads, three pointer updates, then the multiply.  */
++/* { dg-final { scan-assembler "lw\t.*\n\tlw\t.*\n\taddiu\t.*\n\taddiu\t.*\n\taddiu\t.*\n\tmul\t" } } */
+diff --git a/gcc/testsuite/gcc.target/mips/xburst1-tune.c b/gcc/testsuite/gcc.target/mips/xburst1-tune.c
+new file mode 100644
+index 000000000..2fe61e983
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/mips/xburst1-tune.c
+@@ -0,0 +1,11 @@
++/* { dg-do compile } */
++/* { dg-options "-march=mips32r2 -mtune=xburst1 -mabi=32 -msoft-float" } */
++/* { dg-skip-if "alias acceptance at the canonical optimization level" { *-*-* } { "-O0" "-O1" "-O3*" "-Os" "-flto*" } { "" } } */
++
++int
++xburst1_multiply (int a, int b)
++{
++  return a * b;
++}
++
++/* { dg-final { scan-assembler "mul\t" } } */

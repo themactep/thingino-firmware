@@ -146,7 +146,7 @@ jobs:
         run: |
           # One shared ~/dl. build_cache pulls every package + all wifi (xburst1 toolchain);
           # the variant configs add the other toolchain tags + their kernel/u-boot.
-          for cfg in build_cache build_cache_xburst1_44 build_cache_xburst2; do
+          for cfg in build_cache build_cache_xburst2; do
             echo "::group::make source — $cfg"
             BOARD=$cfg GROUP=github make source WORKFLOW=1
             # `make source` does not fetch the external toolchain tarball; pull it explicitly

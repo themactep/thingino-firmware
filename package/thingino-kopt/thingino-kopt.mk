@@ -859,6 +859,48 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_WIREGUARD_UDP_TUNNEL
 endef
 endif
 
+################ V4L2 SENSOR #########################
+
+# BR2_SENSOR_1_V4L2: the sensor's mainline driver, as a module, and the media
+# core it sits on. The driver is CONFIG_VIDEO_<MODEL>; the sensor node is
+# injected into the device tree by inject-kernel-dt.sh. The filter keeps the
+# other media classes (TV, radio, SDR, platform and bus drivers: a few hundred
+# modules and 0.7 MB of rootfs) at their off state.
+ifeq ($(BR2_SENSOR_1_V4L2),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_V4L2_SENSOR
+	$(call KCONFIG_ENABLE_OPT,CONFIG_MEDIA_SUPPORT)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_MEDIA_SUPPORT_FILTER)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MEDIA_ANALOG_TV_SUPPORT)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MEDIA_DIGITAL_TV_SUPPORT)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MEDIA_RADIO_SUPPORT)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MEDIA_SDR_SUPPORT)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MEDIA_PLATFORM_SUPPORT)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MEDIA_TEST_SUPPORT)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MEDIA_PCI_SUPPORT)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_MEDIA_USB_SUPPORT)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_MEDIA_CAMERA_SUPPORT)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_MEDIA_CONTROLLER)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_VIDEO_V4L2_SUBDEV_API)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_VIDEO_CAMERA_SENSOR)
+	$(call KCONFIG_SET_OPT,CONFIG_VIDEO_$(call UPPERCASE,$(SENSOR_1_MODEL)),m)
+endef
+endif
+
+################ NO ETHERNET #########################
+
+# 7.4 builds the on-chip MAC into every SoC's generic config. A board without
+# an Ethernet port never binds it (its device tree node is left disabled), and
+# stmmac pulls in phylib, devlink, page_pool and the ethtool netlink code:
+# 90 to 94 KB of the compressed uImage, 120 to 125 KB with ethtool netlink.
+ifeq ($(KERNEL_VERSION_7),y)
+ifneq ($(BR2_ETHERNET),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_NO_ETHERNET
+	$(call KCONFIG_DISABLE_OPT,CONFIG_STMMAC_ETH)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_ETHTOOL_NETLINK)
+endef
+endif
+endif
+
 ####################################################
 #This is required for BR to successfully concatenate the kernel options when used with modules
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
@@ -922,6 +964,8 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_AF_ALG_HASH)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_ZRAM)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_WIREGUARD_UDP_TUNNEL)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_NO_ETHERNET)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_V4L2_SENSOR)
 endef
 
 define THINGINO_KOPT_INSTALL_TARGET_CMDS

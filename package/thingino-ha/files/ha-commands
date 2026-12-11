@@ -31,8 +31,9 @@ MSUB=$(ha_msub_cmd cmd)
 # mosquitto 1.5 and its absence causes mosquitto_sub to exit immediately on
 # older embedded builds, triggering the infinite reconnect loop.
 MSUB="$MSUB -v"
-# LWT: broker notifies HA immediately if this connection drops (no retain —
-# ha-state re-asserts 'online' on reconnect so we don't leave a sticky offline)
+# LWT: broker notifies HA immediately if this connection drops (no retain).
+# mosquitto_sub reconnects in place without exiting, so ha-daemon's restart
+# path never sees a transient drop; ha-daemon re-asserts 'online' on a timer.
 MSUB="$MSUB --will-topic ${HA_AVAIL_TOPIC} --will-payload offline --will-qos 1"
 MSUB="$MSUB -t 'cameras/${HA_CAMERA_ID}/+/set'"
 
@@ -208,6 +209,38 @@ dispatch() {
 					;;
 				off | OFF | 0)
 					lamp_socket_ctl off >/dev/null && ha_pub_state lamp_socket OFF
+					;;
+			esac
+			;;
+
+		spotlight)
+			ha_spotlight_ok || return
+			case "$payload" in
+				on | ON | 1 | true)
+					spotlight_ctl on >/dev/null && {
+						ha_pub_state spotlight ON
+						ha_pub_state spotlight_brightness "$(spotlight_ctl brightness)"
+					}
+					;;
+				off | OFF | 0 | false)
+					spotlight_ctl off >/dev/null && ha_pub_state spotlight OFF
+					;;
+			esac
+			;;
+
+		spotlight_brightness)
+			ha_spotlight_ok || return
+			case "$payload" in
+				'' | *[!0-9]*)
+					echo "ha-commands: invalid spotlight brightness '$payload'" >&2
+					;;
+				*)
+					if spotlight_ctl on "$payload" >/dev/null 2>&1; then
+						ha_pub_state spotlight ON
+						ha_pub_state spotlight_brightness "$payload"
+					else
+						echo "ha-commands: spotlight brightness '$payload' rejected" >&2
+					fi
 					;;
 			esac
 			;;

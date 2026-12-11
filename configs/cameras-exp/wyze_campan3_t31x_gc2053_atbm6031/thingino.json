@@ -16,7 +16,7 @@
     "gpio_invert": false,
     "gpio_pan": "51 57 53 52",
     "gpio_switch": -1,
-    "gpio_tilt": "63 62 61 59",
+    "gpio_tilt": "59 61 62 63",
     "homing": true,
     "invert_x": false,
     "invert_y": false,

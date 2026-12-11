@@ -110,6 +110,10 @@
     @media (min-width: 992px) { .st-tiles { grid-template-columns: repeat(4, 1fr); } }
     @media (max-width: 768px) { .st-tiles { grid-template-columns: 1fr 1fr; } }
     @media (max-width: 500px) { .st-metrics { grid-template-columns: 1fr 1fr; } }
+    .wt-badge { position: absolute; top: .5rem; right: .75rem; display: inline-flex; align-items: center; gap: .3rem; font-weight: 500; }
+    #ms-wt-toggle.wt-live { border-color: rgb(220 53 69 / .6); background-color: rgb(220 53 69 / .1); animation: wt-blink 2s ease-in-out infinite; }
+    @keyframes wt-blink { 50% { background-color: rgb(220 53 69 / .3); } }
+    @media (prefers-reduced-motion: reduce) { #ms-wt-toggle.wt-live { animation: none; background-color: rgb(220 53 69 / .2); } }
     .tp-banner { border-color: rgb(255 136 0 / .35); }
     .tp-head { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; margin-bottom: .45rem; }
     .tp-head > i { color: darkorange; font-size: 1.05rem; }
@@ -163,9 +167,12 @@
 
     <section>
       <div class="card mb-3">
-        <div class="card-header d-flex flex-wrap justify-content-between gap-2">
+        <div class="card-header position-relative d-flex flex-wrap justify-content-between gap-2">
           <div style="flex:1 1 0%; min-width:0;">
-            <h2 class="tv-ct">timps Live View</h2>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <h2 class="tv-ct">timps Live View</h2>
+              <span class="badge text-bg-danger wt-badge" id="wt-badge" hidden><svg width="1em" height="1em" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true" style="vertical-align:-.125em"><path d="M13.5 1a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M11 2.5a2.5 2.5 0 1 1 .603 1.628l-6.718 3.12a2.5 2.5 0 0 1 0 1.504l6.718 3.12a2.5 2.5 0 1 1-.488.876l-6.718-3.12a2.5 2.5 0 1 1 0-3.256l6.718-3.12A2.5 2.5 0 0 1 11 2.5m-8.5 4a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3m11 5.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3"/></svg><span id="wt-badge-t">Sharing</span></span>
+            </div>
             <small id="ms-format-desc">Native fMP4 player (no iframe), stream from port 8880</small>
           </div>
           
@@ -195,6 +202,9 @@
             <button type="button" class="btn btn-outline-secondary" id="ms-stats-toggle" title="Stream stats">
               <i class="bi bi-graph-up"></i>
             </button>
+            <button type="button" class="btn btn-outline-secondary position-relative" id="ms-wt-toggle" title="Remote share link" hidden>
+              <svg width="1em" height="1em" fill="currentColor" viewBox="0 0 16 16" aria-hidden="true" style="vertical-align:-.125em"><path d="M13.5 1a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M11 2.5a2.5 2.5 0 1 1 .603 1.628l-6.718 3.12a2.5 2.5 0 0 1 0 1.504l6.718 3.12a2.5 2.5 0 1 1-.488.876l-6.718-3.12a2.5 2.5 0 1 1 0-3.256l6.718-3.12A2.5 2.5 0 0 1 11 2.5m-8.5 4a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3m11 5.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3"/></svg>
+            </button>
             <button type="button" class="btn btn-outline-secondary" id="ms-tp-toggle" title="Test pattern" hidden>
               <i class="bi bi-easel"></i>
             </button>
@@ -223,6 +233,31 @@
     </section>
 
     <section>
+      <div class="card mb-3" id="wt-panel" hidden>
+        <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div>
+            <h2 class="tv-ct">Remote share link</h2>
+            <small>Viewing over the internet through WebTorrent trackers</small>
+          </div>
+          <div class="form-check form-switch mb-0">
+            <input class="form-check-input" type="checkbox" role="switch" id="wt-on">
+            <label class="form-check-label" for="wt-on">Enabled</label>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="small text-secondary d-flex align-items-center gap-2">
+            <span class="st-dot off flex-shrink-0" id="wt-dot"></span><span id="wt-state">-</span>
+          </div>
+          <div class="input-group input-group-sm mt-2">
+            <input type="text" class="form-control font-monospace" id="wt-url" readonly autocomplete="off" spellcheck="false" aria-label="Remote share link">
+            <button type="button" class="btn btn-outline-secondary" id="wt-show" title="Show link"><i class="bi bi-eye"></i></button>
+            <button type="button" class="btn btn-outline-secondary" id="wt-copy" title="Copy link"><i class="bi bi-clipboard"></i></button>
+            <a class="btn btn-outline-secondary" id="wt-open" target="_blank" rel="noopener noreferrer" title="Open link"><i class="bi bi-box-arrow-up-right"></i></a>
+            <button type="button" class="btn btn-outline-secondary" id="wt-rotate" title="New link: ends current remote viewers, the old link stops working"><i class="bi bi-arrow-repeat"></i><span class="d-none d-sm-inline"> New link</span></button>
+          </div>
+          <div class="small text-secondary mt-1" id="wt-note"></div>
+        </div>
+      </div>
       <div class="card mb-3 tp-banner" id="tp-panel" hidden>
         <div class="card-body py-2 px-3">
           <div class="tp-head">
@@ -2059,5 +2094,31 @@
 <script src="/a/preview-motion.js"></script>
 <script src="/a/preview-testpattern.js"></script>
 <script src="/a/preview-talk.js"></script>
+<script>
+  (function () {
+    const PANELS = { "ms-stats-toggle": "stats-card", "ms-tp-toggle": "tp-panel", "ms-wt-toggle": "wt-panel" };
+    const shown = (el) => !!el && el.getClientRects().length > 0;
+    let pending = null;
+    // capture runs before the toggle's own handler, bubble after it
+    document.addEventListener("click", (ev) => {
+      const b = ev.target.closest && ev.target.closest("button[id]");
+      const el = b && PANELS[b.id] ? document.getElementById(PANELS[b.id]) : null;
+      pending = el ? { el: el, was: shown(el) } : null;
+    }, true);
+    document.addEventListener("click", () => {
+      const p = pending;
+      pending = null;
+      if (!p || p.was || !shown(p.el)) return;
+      const nav = document.querySelector("nav.sticky-top");
+      const top = Math.max(0, nav ? nav.getBoundingClientRect().bottom : 0) + 8;
+      const r = p.el.getBoundingClientRect();
+      if (r.top >= top && r.bottom <= window.innerHeight) return;
+      const calm = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: window.scrollY + r.top - top, behavior: calm ? "auto" : "smooth" });
+    });
+  })();
+</script>
+<script src="/a/timps-errors.js"></script>
+<script src="/a/preview-webtorrent.js"></script>
 </body>
 </html>
