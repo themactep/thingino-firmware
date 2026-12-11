@@ -11,6 +11,8 @@ qstrip ?= $(strip $(subst ",,$(1)))
 # others no model is named at all.
 ifneq ($(call qstrip,$(BR2_SIGMASTAR_SOC_MODEL)),)
 SOC_VENDOR := sigmastar
+else ifneq ($(call qstrip,$(BR2_NOVATEK_SOC_MODEL)),)
+SOC_VENDOR := novatek
 else
 SOC_VENDOR := ingenic
 endif
@@ -19,7 +21,7 @@ endif
 # resolved here rather than read from the BR2_mipsel/BR2_arm the SoC fragment
 # already sets: fragments are appended to .config and never included as
 # makefiles, so that symbol is not readable when SED_CONFIG_VARS runs.
-ifeq ($(SOC_VENDOR),sigmastar)
+ifneq ($(filter sigmastar novatek,$(SOC_VENDOR)),)
 SOC_TARGET_ARCH := arm
 else
 SOC_TARGET_ARCH := mipsel
@@ -35,6 +37,11 @@ ifeq ($(SOC_MODEL_INPUT),)
 SOC_MODEL_INPUT := $(call qstrip,$(BR2_SIGMASTAR_SOC_MODEL))
 else ifneq ($(call qstrip,$(BR2_SIGMASTAR_SOC_MODEL)),)
 $(error BR2_INGENIC_SOC_MODEL and BR2_SIGMASTAR_SOC_MODEL are both set in $(CAMERA)'s defconfig: a camera has one SoC)
+endif
+ifeq ($(SOC_MODEL_INPUT),)
+SOC_MODEL_INPUT := $(call qstrip,$(BR2_NOVATEK_SOC_MODEL))
+else ifneq ($(call qstrip,$(BR2_NOVATEK_SOC_MODEL)),)
+$(error BR2_NOVATEK_SOC_MODEL and another vendor's SoC model are both set in $(CAMERA)'s defconfig: a camera has one SoC)
 endif
 ifneq ($(SOC_MODEL_INPUT),)
 	SOC_MODEL := $(shell echo $(SOC_MODEL_INPUT) | tr A-Z a-z)
@@ -94,6 +101,11 @@ else ifeq ($(SOC_FAMILY),t33)
 CAMERA_DTS_DEST = goat_prj008
 else ifeq ($(SOC_FAMILY),a1)
 CAMERA_DTS_DEST = tucana
+endif
+# Novatek kernels take the DTB the vendor loader hands over; board/novatek/post-image.sh builds
+# and packs it, so the kernel tree gets no copy.
+ifeq ($(SOC_VENDOR),novatek)
+CAMERA_DTS_FILE =
 endif
 ifneq ($(CAMERA_DTS_FILE),)
 ifneq ($(words $(CAMERA_DTS_FILE)),1)

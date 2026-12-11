@@ -1,0 +1,48 @@
+# Toolchain producer for ARMv7 cortex-a9, NEON, hard float: the Novatek NA51055
+# parts (NT98528/NT98529). Named for the CPU target, as the others are.
+#
+# This is a BUILDROOT defconfig, not a thingino camera defconfig. Same gcc 16 and
+# binutils 2.45 as every other configs/github producer.
+#
+# uClibc-ng because the Novatek HDAL vendor libraries are uClibc-ng builds.
+# Options match what the NA51055 camera build makes for itself today.
+BR2_arm=y
+BR2_cortex_a9=y
+BR2_ARM_EABIHF=y
+BR2_ARM_ENABLE_NEON=y
+BR2_ARM_ENABLE_VFP=y
+BR2_ARM_FPU_NEON=y
+
+BR2_OPTIMIZE_S=y
+
+BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_THINGINO_PATH)/package/all-patches"
+
+BR2_TOOLCHAIN_BUILDROOT_VENDOR="thingino"
+BR2_TOOLCHAIN_BUILDROOT_UCLIBC=y
+BR2_UCLIBC_INSTALL_UTILS=y
+BR2_TOOLCHAIN_BUILDROOT_WCHAR=y
+BR2_TOOLCHAIN_BUILDROOT_LOCALE=y
+BR2_PTHREAD_DEBUG=y
+BR2_UCLIBC_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THINGINO_PATH)/configs/fragments/uclibc/backtrace.config"
+
+# A toolchain build: without both lines the producer pulls in the whole firmware.
+BR2_THINGINO_DEV_PACKAGES=y
+BR2_THINGINO_TOOLCHAIN_BUILD=y
+
+# thingino.mk resolves the vendor from the SoC model symbol; without one it falls
+# back to Ingenic. The toolchain itself does not depend on which model this is.
+BR2_NOVATEK_SOC_MODEL="nt98529"
+
+# 4.19 kernel headers (the NA51055 kernel is 4.19.91). The "Kernel Headers" choice
+# offers nothing older than 5.10, so 4.19 goes through the manually-specified path:
+# all three lines are required (see toolchain_cortex_a7_uclibc_gcc16_defconfig).
+BR2_KERNEL_HEADERS_VERSION=y
+BR2_DEFAULT_KERNEL_VERSION="4.19.91"
+BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_4_19=y
+
+BR2_BINUTILS_VERSION_2_45_X=y
+BR2_GCC_VERSION_16_X=y
+BR2_TOOLCHAIN_BUILDROOT_CXX=y
+
+BR2_CCACHE=y
+BR2_CCACHE_USE_BASEDIR=y

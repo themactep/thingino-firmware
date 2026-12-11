@@ -7,11 +7,15 @@ menu "SOC Configuration"
 # names no model, a toolchain one for instance, is an Ingenic build.
 config BR2_SOC_VENDOR_INGENIC
 	bool
-	default y if !BR2_SOC_VENDOR_SIGMASTAR
+	default y if !BR2_SOC_VENDOR_SIGMASTAR && !BR2_SOC_VENDOR_NOVATEK
 
 config BR2_SOC_VENDOR_SIGMASTAR
 	bool
 	default y if BR2_SIGMASTAR_SOC_MODEL != ""
+
+config BR2_SOC_VENDOR_NOVATEK
+	bool
+	default y if BR2_NOVATEK_SOC_MODEL != ""
 
 config BR2_INGENIC_SOC_MODEL
 	string "Ingenic SoC model"
@@ -43,6 +47,17 @@ config BR2_SIGMASTAR_SOC_MODEL
 
 	  Note: Model name is case-insensitive.
 
+config BR2_NOVATEK_SOC_MODEL
+	string "Novatek SoC model"
+	default ""
+	help
+	  Enter the Novatek SoC model name for your device (e.g., nt98529).
+	  This value is used to automatically derive the SoC family.
+
+	  Supported models: nt98528, nt98529
+
+	  Note: Model name is case-insensitive.
+
 config BR2_SIGMASTAR_SENSOR_SOURCE
 	bool "Build sensor drivers from source"
 	depends on BR2_SOC_VENDOR_SIGMASTAR
@@ -71,6 +86,7 @@ config BR2_SOC_FAMILY
 	# not matter.
 	default "infinity6e" if BR2_SIGMASTAR_SOC_MODEL = "ssc30kq"
 	default "infinity6c" if BR2_SIGMASTAR_SOC_MODEL = "ssc377" || BR2_SIGMASTAR_SOC_MODEL = "ssc377d" || BR2_SIGMASTAR_SOC_MODEL = "ssc377de" || BR2_SIGMASTAR_SOC_MODEL = "ssc377qe" || BR2_SIGMASTAR_SOC_MODEL = "ssc378de" || BR2_SIGMASTAR_SOC_MODEL = "ssc378qe"
+	default "na51055" if BR2_NOVATEK_SOC_MODEL = "nt98528" || BR2_NOVATEK_SOC_MODEL = "nt98529"
 
 config BR2_SOC_RAM_MB
 	int "RAM size in MB"
