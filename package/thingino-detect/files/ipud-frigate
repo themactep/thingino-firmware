@@ -25,10 +25,7 @@ case "$1:$2" in
 		for f in "$DIR"/*; do
 			[ -f "$f" ] && end_event "$f"
 		done
-		# A reboot loses $DIR: end the ipud events Frigate still has open
-		# here. At boot this runs before the network is up, so ask until
-		# Frigate answers, for up to $WAIT seconds; an event opened since
-		# (its id is in $DIR) is this start's own and stays open.
+		# end open ipud events not in $DIR (a reboot lost them); at boot, ask until Frigate answers
 		n=$WAIT
 		until r=$(curl -s -f -m 5 "$URL/api/events?cameras=$CAM&sub_labels=ipud&in_progress=1&limit=50"); do
 			if [ "$n" -le 0 ]; then
