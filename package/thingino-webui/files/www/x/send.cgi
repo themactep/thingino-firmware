@@ -236,12 +236,15 @@ case "$target" in
 		;;
 	speaker)
 		webui_log "send.cgi: target=speaker, verbose_flag='$verbose_flag'"
+		# The value typed into the form is what gets tested; playonspeaker
+		# falls back to the configured speaker.file, then to the bundled chime.
+		req_file=${POST_file:-$GET_file}
+		speaker_arg=${req_file:-chime_1}
+		webui_log "Running: playonspeaker $speaker_arg"
 		if [ -n "$verbose_flag" ]; then
-			webui_log "Running: playonspeaker chime_1"
-			run_verbose playonspeaker chime_1
+			run_verbose playonspeaker "$speaker_arg"
 		else
-			webui_log "Running: playonspeaker chime_1"
-			if playonspeaker chime_1 >/dev/null 2>&1; then
+			if playonspeaker "$speaker_arg" >/dev/null 2>&1; then
 				json_ok "Speaker test played"
 			else
 				json_error "Speaker test failed"
