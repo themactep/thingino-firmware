@@ -4,6 +4,23 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- T41 kernel: a hung Helix (JPEG, VPU1) job no longer kills the SoC
+  (linux 4.4.94 soc/t41 patch 0003, Lu-Fi/openimp#1278, beyond vendor).
+  A job that reads from the IVDC and never gets its picture left a bus
+  read outstanding, and the vendor timeout branch then read Helix
+  registers: watchdog reset. Now the warning is logged first, the IVDC
+  VPU1 side is released, and Helix registers are read / the core is reset
+  only after the CPM stop ack (IVDC block reset when the ack does not
+  come). No ack at all (timeout, per-job reset or open): the core is
+  marked wedged, its IRQ masked, no register touched; jobs and opens fail
+  with -EIO until a reset gets the ack. After an IVDC timeout further IVDC
+  jobs fail with -EIO until the next open. The job and VPU waits are
+  uninterruptible and bounded (a signal no longer spins the vendor
+  -ERESTARTSYS loop, so killing a streamer with a hung job works).
+  CPM_SRBC: only the Helix bits change, no stale snapshot written back.
+  Stale completions no longer finish the next job; vpu_reset waits for
+  the ack with interrupts on (20 ms max); vpu_open no longer returns with
+  vpu->slock held. Steps: `helix.ivdc_timeout_steps` (read-only).
 - sc5336 (T41) sensor: deterministic chip-revision timing set at stream on
   (ingenic-sdk patch 0004). `sensor_s_stream` read 0x3040 right after stream on,
   before the sensor answers reliably, so the revision-dependent timing set
