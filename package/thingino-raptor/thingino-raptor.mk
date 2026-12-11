@@ -338,11 +338,13 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/S96onvif_discovery \
 			$(TARGET_DIR)/etc/init.d/S96onvif_discovery; \
 	fi
-	# ONVIF Recording Search over RMR's files: S96onvif_discovery turns it
-	# on where this listing is installed.
+	# ONVIF Recording Search over RMR's files and Recording Control over
+	# RMR: S96onvif_discovery turns them on where these are installed.
 	if [ "$(BR2_PACKAGE_THINGINO_ONVIF)" = "y" ] && [ "$(BR2_PACKAGE_THINGINO_RAPTOR_RMR)" = "y" ]; then \
 		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/onvif-recordings \
 			$(TARGET_DIR)/usr/sbin/onvif-recordings; \
+		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/onvif-recording-state \
+			$(TARGET_DIR)/usr/sbin/onvif-recording-state; \
 	fi
 
 	# Motion -> send2 bridge. RMD has no on_motion script hook, so a

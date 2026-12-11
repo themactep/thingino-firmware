@@ -146,6 +146,15 @@ configure_raptor_onvif_search() {
 	fi
 }
 
+configure_raptor_onvif_recording() {
+	if [ -x /usr/sbin/onvif-recording-state ]; then
+		jct "$tmpfile" set recording.enable true
+		jct "$tmpfile" set recording.state /usr/sbin/onvif-recording-state
+	else
+		jct "$tmpfile" set recording.enable false
+	fi
+}
+
 start_daemon() {
 	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- $@
 }
@@ -188,6 +197,7 @@ start() {
 	echo '{}' >$tmpfile
 	configure_raptor_onvif_profiles
 	configure_raptor_onvif_search
+	configure_raptor_onvif_recording
 	[ -n "$iface" ] && jct $tmpfile set server.ifs "$iface"
 	jct $ONVIF_CONFIG import $tmpfile
 	rm -f $tmpfile
