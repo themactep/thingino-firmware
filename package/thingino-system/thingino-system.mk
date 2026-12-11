@@ -101,6 +101,16 @@ define THINGINO_SYSTEM_INSTALL_TARGET_CMDS
 		} > $(TARGET_DIR)/etc/modules.d/30-storage; \
 	fi
 
+	# On 7.x dwc2 is a module, as on the A1, and nothing probes it on its
+	# own (see above): without this line no USB host exists, so a USB
+	# Ethernet adapter never appears. It sorts before the usbnet and Wi-Fi
+	# lists, which need the bus.
+	if [ "$(KERNEL_VERSION_7)" = "y" ] && \
+	   [ "$(BR2_PACKAGE_THINGINO_KOPT_DWC2)" = "y" ]; then \
+		mkdir -p $(TARGET_DIR)/etc/modules.d; \
+		echo "dwc2" > $(TARGET_DIR)/etc/modules.d/04-dwc2; \
+	fi
+
 	# Platform utilities. One block per vendor, each installing out of its own
 	# files/<vendor>/ -- these read SoC registers, so there is nothing shared to
 	# factor out. The optional ones keep the gates they already had.
