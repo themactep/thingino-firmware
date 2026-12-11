@@ -82,7 +82,7 @@ handle_range_response() {
 		printf 'Content-Type: video/mp4\r\n'
 		printf 'Accept-Ranges: bytes\r\n'
 		printf 'Content-Length: %s\r\n' "$length"
-		printf 'Content-Disposition: attachment; filename=%s\r\n' "$(basename "$file")"
+		printf 'Content-Disposition: inline; filename=%s\r\n' "$(basename "$file")"
 		printf 'Cache-Control: no-store\r\n'
 		printf 'Pragma: no-cache\r\n'
 		printf '\r\n'
@@ -109,7 +109,7 @@ handle_range_response() {
 	printf 'Content-Length: %s\r\n' "$blocksize"
 	printf 'Content-Type: video/mp4\r\n'
 	printf 'Accept-Ranges: bytes\r\n'
-	printf 'Content-Disposition: attachment; filename=%s\r\n' "$(basename "$file")"
+	printf 'Content-Disposition: inline; filename=%s\r\n' "$(basename "$file")"
 	printf 'Cache-Control: no-store\r\n'
 	printf 'Pragma: no-cache\r\n'
 	printf '\r\n'
