@@ -6,8 +6,8 @@
 
 THINGINO_RHKD_SITE_METHOD = git
 THINGINO_RHKD_SITE = https://github.com/Small6oy/thingino-homekit
-# v0.10.1 (one motion sensor per detection class, named from the model); builds against faac >= 3.0
-THINGINO_RHKD_VERSION = 0aa8cbdf1461ea8285c08802e55252f550b88efb
+# v0.10.2 (fixcodecs with the mic off, talk-back speaker release, live-view fallback to main); builds against faac >= 3.0
+THINGINO_RHKD_VERSION = bbbd5ec56dab0bdbb1bda95d97aabf7b757438f4
 THINGINO_RHKD_LICENSE = GPL-3.0-or-later (rhkd, raptor-ipc), Apache-2.0 (HomeKitADK, mbedTLS, parts of rhkd)
 # The extra downloads are unpacked into src/ at extract time (below), so their licenses reach legal-info.
 THINGINO_RHKD_LICENSE_FILES = LICENSE src/HomeKitADK/LICENSE.md src/mbedtls/LICENSE src/raptor-ipc/LICENSE
