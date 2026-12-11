@@ -354,6 +354,12 @@
       btn.disabled = true;
 
       const params = new URLSearchParams({ to: target });
+      // The speaker test plays the file in the form, so an unsaved edit is
+      // what gets tested rather than the bundled default.
+      if (target === "speaker") {
+        const file = $("#speaker_file").value.trim();
+        if (file) params.set("file", file);
+      }
       if (!testVerbose || testVerbose.checked) {
         params.set("verbose", "1");
       }
