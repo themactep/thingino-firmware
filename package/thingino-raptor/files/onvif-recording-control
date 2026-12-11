@@ -1,34 +1,78 @@
 #!/bin/sh
 
-case "$1 $2" in
-	"mode Active") value=true ;;
-	"mode Idle") value=false ;;
-	*)
-		echo "usage: $0 mode Active|Idle" >&2
-		exit 2
-		;;
-esac
+usage() {
+	echo "usage: $0 mode Active|Idle | streams RING[:TAG][,...]" >&2
+	exit 2
+}
 
-body=$(mktemp /tmp/onvif-recording-control.XXXXXX) || exit 1
-printf '{"autostart":%s}\n' "$value" >"$body"
-agentctl set-setting storage/autostart "$body" >/dev/null
-rc=$?
-rm -f "$body"
-[ "$rc" -eq 0 ] || exit "$rc"
+# wait up to 15 s for rmr's status: enabled $1, or stopped for false
+wait_rmr() {
+	end=$(($(date +%s) + 15))
+	while [ "$(date +%s)" -lt "$end" ]; do
+		if pidof rmr >/dev/null 2>&1; then
+			status=$(raptorctl rmr status 2>/dev/null | tr -d ' \r\n')
+			case "$status" in
+				*"\"enabled\":$1"*) return 0 ;;
+				*'"enabled":'*) ;;
+				'{'*) [ "$1" != false ] && return 0 ;;
+			esac
+		elif [ "$1" = false ]; then
+			return 0
+		fi
+		sleep 0.2 2>/dev/null || usleep 200000 2>/dev/null || sleep 1
+	done
+	return 0
+}
 
-# wait up to 15 s for rmr to report the new state, or to stop
-end=$(($(date +%s) + 15))
-while [ "$(date +%s)" -lt "$end" ]; do
-	if pidof rmr >/dev/null 2>&1; then
+# wait up to 15 s for rmr's status to list the rings of streams list $1, no more
+wait_streams() {
+	want=$(echo "$1" | tr ',' '\n' | wc -l)
+	end=$(($(date +%s) + 15))
+	while [ "$(date +%s)" -lt "$end" ]; do
 		status=$(raptorctl rmr status 2>/dev/null | tr -d ' \r\n')
-		case "$status" in
-			*"\"enabled\":$value"*) break ;;
-			*'"enabled":'*) ;;
-			'{'*) [ "$value" = true ] && break ;;
+		if [ "$(echo "$status" | grep -o '"ring":' | wc -l)" -eq "$want" ]; then
+			ok=1
+			for item in $(echo "$1" | tr ',' ' '); do
+				case "$status" in *"\"ring\":\"${item%%:*}\""*) ;; *) ok=0 ;; esac
+			done
+			[ "$ok" -eq 1 ] && return 0
+		fi
+		sleep 0.2 2>/dev/null || usleep 200000 2>/dev/null || sleep 1
+	done
+	return 1
+}
+
+case "$1" in
+	mode)
+		case "$2" in
+			Active) value=true ;;
+			Idle) value=false ;;
+			*) usage ;;
 		esac
-	elif [ "$value" = false ]; then
-		break
-	fi
-	sleep 0.2 2>/dev/null || usleep 200000 2>/dev/null || sleep 1
-done
+		body=$(mktemp /tmp/onvif-recording-control.XXXXXX) || exit 1
+		printf '{"autostart":%s}\n' "$value" >"$body"
+		agentctl set-setting storage/autostart "$body" >/dev/null
+		rc=$?
+		rm -f "$body"
+		[ "$rc" -eq 0 ] || exit "$rc"
+		wait_rmr "$value"
+		;;
+	streams)
+		case "$2" in
+			"" | *[!A-Za-z0-9_:,-]*) usage ;;
+		esac
+		old=$(raptorctl config get recording streams 2>/dev/null)
+		raptorctl config set recording streams "$2" || exit 1
+		# rmr reads its streams when it starts: restarted, it keeps its argv
+		if pidof rmr >/dev/null 2>&1; then
+			raptorctl rmr restart >/dev/null 2>&1
+			if ! wait_streams "$2"; then
+				raptorctl config set recording streams "$old" >/dev/null 2>&1
+				raptorctl rmr restart >/dev/null 2>&1
+				exit 1
+			fi
+		fi
+		;;
+	*) usage ;;
+esac
 exit 0
