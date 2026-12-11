@@ -60,7 +60,8 @@ detect_events() {
 		IPUD_FRIGATE_CAMERA=$(get frigate_camera)
 		if [ -n "$IPUD_FRIGATE_URL" ] && [ -n "$IPUD_FRIGATE_CAMERA" ]; then
 			export IPUD_FRIGATE_URL IPUD_FRIGATE_CAMERA
-			"$DE_FRIGATE" reset
+			# in the background: at boot it waits for the network
+			"$DE_FRIGATE" reset >/dev/null 2>&1 &
 			DE_HOOK=$DE_FRIGATE
 		else
 			echo "$_name: frigate is on, but frigate_url or frigate_camera is empty" >&2

@@ -2,7 +2,8 @@
 
 URL=${IPUD_FRIGATE_URL%/}
 CAM=$IPUD_FRIGATE_CAMERA
-DIR=/run/ipud/frigate
+DIR=${IPUD_FRIGATE_DIR:-/run/ipud/frigate}
+WAIT=${IPUD_FRIGATE_WAIT:-180}
 
 log() { logger -t ipud-frigate "$*"; }
 
@@ -24,9 +25,21 @@ case "$1:$2" in
 		for f in "$DIR"/*; do
 			[ -f "$f" ] && end_event "$f"
 		done
-		# a reboot loses $DIR: end the ipud events Frigate still has open here
-		r=$(curl -s -m 5 "$URL/api/events?cameras=$CAM&sub_labels=ipud&in_progress=1&limit=50")
+		# A reboot loses $DIR: end the ipud events Frigate still has open
+		# here. At boot this runs before the network is up, so ask until
+		# Frigate answers, for up to $WAIT seconds; an event opened since
+		# (its id is in $DIR) is this start's own and stays open.
+		n=$WAIT
+		until r=$(curl -s -f -m 5 "$URL/api/events?cameras=$CAM&sub_labels=ipud&in_progress=1&limit=50"); do
+			if [ "$n" -le 0 ]; then
+				log "no answer from Frigate at $URL after $WAIT s; its open ipud events of $CAM stay open"
+				exit 0
+			fi
+			sleep 2
+			n=$((n - 2))
+		done
 		for id in $(printf '%s' "$r" | tr ',' '\n' | sed -n 's/.*"id": *"\([^"]*\)".*/\1/p'); do
+			cat "$DIR"/* 2>/dev/null | grep -qxF "$id" && continue
 			curl -s -m 5 -X PUT -H 'Content-Type: application/json' -d '{}' \
 				"$URL/api/events/$id/end" >/dev/null || log "ending event $id failed"
 		done

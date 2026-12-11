@@ -127,9 +127,12 @@ background, because at boot the init script runs before the network is up.
 (`POST /api/events/<camera>/<label>/create`, `sub_label` `ipud`, the score,
 no duration, the recording kept, the boxes drawn on the snapshot);
 `ipud-frigate LABEL OFF` ends it (`PUT /api/events/<id>/end`);
-`ipud-frigate reset` ends every event an earlier run left open. Open event ids
-are kept in `/run/ipud/frigate/<label>`. It reads `IPUD_FRIGATE_URL` and
-`IPUD_FRIGATE_CAMERA`.
+`ipud-frigate reset` ends every event an earlier run left open: the ids kept in
+`/run/ipud/frigate/<label>`, and the `ipud` events Frigate reports in progress
+for this camera, since a reboot empties `/run`. At boot it runs before the
+network is up, so it asks Frigate again every 2 s until it answers, for up to
+`IPUD_FRIGATE_WAIT` seconds (180), in the background; an event opened in the
+meantime is left open. It reads `IPUD_FRIGATE_URL` and `IPUD_FRIGATE_CAMERA`.
 
 ## raptor's hook
 
