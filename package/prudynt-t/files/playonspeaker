@@ -7,10 +7,16 @@
 config_file="/etc/send2.json"
 
 # $1 names a bundled sound, without extension, to fall back to when no file is
-# configured, so the speaker test and motion alerts work out of the box.
-default_base=${1:-chime_1}
-
-file=$(jct "$config_file" get speaker.file 2>/dev/null)
+# configured, so the speaker test and motion alerts work out of the box. An
+# absolute $1 is played as a file, which lets the Test button check the value
+# typed into the form before it is saved.
+default_base=chime_1
+file=""
+case "${1:-}" in
+	/*) file=$1 ;;
+	*) default_base=${1:-chime_1} ;;
+esac
+[ -n "$file" ] || file=$(jct "$config_file" get speaker.file 2>/dev/null)
 volume=$(jct "$config_file" get speaker.volume 2>/dev/null)
 gain=$(jct "$config_file" get speaker.gain 2>/dev/null)
 loop=$(jct "$config_file" get speaker.loop 2>/dev/null)

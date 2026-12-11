@@ -183,7 +183,7 @@
     modalLabel.textContent = `Video: ${fileName}`;
     downloadBtn.href = `/x/tool-file-manager.cgi?dl=${encodePath(filePath)}`;
     downloadBtn.download = fileName;
-    playerEl.src = `/x/tool-file-manager.cgi?play=${encodePath(filePath)}`;
+    const url = `/x/tool-file-manager.cgi?play=${encodePath(filePath)}`;
 
     // Show/hide delete button
     const entry = getEntryForPath(filePath);
@@ -197,8 +197,21 @@
     // Show the modal
     new bootstrap.Modal(playerModalEl).show();
 
-    // Start playback
-    playerEl.play().catch(() => {});
+    // Recordings are fragmented MP4, which the plain element cannot play; go
+    // through MSE and fall back to the element for anything else.
+    const filePlayer = window.ThinginoFmp4FilePlayer;
+    const attempt =
+      filePlayer &&
+      filePlayer.available &&
+      fileName.toLowerCase().endsWith(".mp4")
+        ? filePlayer.play(playerEl, url)
+        : Promise.resolve(false);
+    Promise.resolve(attempt)
+      .catch(() => false)
+      .then((handled) => {
+        if (!handled) playerEl.src = url;
+        playerEl.play().catch(() => {});
+      });
   }
 
   function updateHistory(path, replace = false) {
