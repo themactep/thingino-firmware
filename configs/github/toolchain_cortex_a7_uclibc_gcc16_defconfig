@@ -1,5 +1,6 @@
-# Toolchain producer for SigmaStar Infinity6E and Infinity6C (ARMv7 cortex-a7,
-# hard float).
+# Toolchain producer for ARMv7 cortex-a7, NEON-VFPv4, hard float: the SigmaStar
+# Infinity6 parts (the Infinity6C's cortex-a35 runs it in AArch32). Named for
+# the CPU target, as the Ingenic ones are named xburst1 and xburst2.
 #
 # This is a BUILDROOT defconfig, not a thingino camera defconfig. It builds
 # against the pinned submodule: that is where its gcc 16 and binutils 2.45

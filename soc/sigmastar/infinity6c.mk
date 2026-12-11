@@ -4,7 +4,7 @@ ifneq ($(filter $(SOC_MODEL),ssc377 ssc377d ssc377de ssc377qe ssc378de ssc378qe)
 
 # what's common
 SOC_FAMILY := infinity6c
-SOC_ARCH   := infinity6c
+SOC_ARCH   := cortex_a7
 
 # what's different
 SOC_RAM_MB_ssc377   := 64

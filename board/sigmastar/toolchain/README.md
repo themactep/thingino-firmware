@@ -1,14 +1,16 @@
 # Rebuilding the SigmaStar ARM toolchain
 
-A SigmaStar camera's toolchain is published as a release asset and consumed by its
-camera defconfig through `BR2_TOOLCHAIN_EXTERNAL_URL`. This directory is the
+A SigmaStar camera's toolchain is published as a release asset and found by its
+camera defconfig the way an Ingenic camera's is: the `ext-*.fragment` URL is built
+from `SOC_ARCH`, which `soc/sigmastar/infinity6c.mk` sets to the CPU target,
+`cortex_a7`, as the Ingenic family files set `xburst1` and `xburst2`. This directory is the
 recipe that produces it, so the asset is reproducible rather than a binary
 nobody can rebuild.
 
 ## What it is
 
 The versions that must not drift, the toolchain the producer builds
-(`thingino-toolchain-x86_64_infinity6e_uclibc_gcc16-linux-arm.tar.gz`):
+(`thingino-toolchain-x86_64_cortex_a7_uclibc_gcc16-linux-arm.tar.gz`):
 
 ```
 arm-thingino-linux-uclibcgnueabihf-gcc 16.2.0
@@ -29,12 +31,12 @@ rather than by hand.
 
 ## Building
 
-The producer lives at `configs/github/toolchain_infinity6e_uclibc_gcc16_defconfig`,
+The producer lives at `configs/github/toolchain_cortex_a7_uclibc_gcc16_defconfig`,
 alongside the Ingenic ones, which is what puts it in the `toolchain-x86_64`
 matrix. Build it the way the workflow does:
 
 ```sh
-BOARD=toolchain_infinity6e_uclibc_gcc16 GROUP=github make sdk
+BOARD=toolchain_cortex_a7_uclibc_gcc16 GROUP=github make sdk
 ```
 
 `GROUP=github` points `CAMERA_SUBDIR` at `configs/github`, and a defconfig with
@@ -42,13 +44,13 @@ no `FRAGMENTS` puts the build in `RAW_DEFCONFIG_MODE` — the defconfig becomes
 the `.config` directly, with no toolchain or SoC fragment layered on.
 
 Output is
-`output/<branch>/toolchain_infinity6e_uclibc_gcc16-*/images/arm-thingino-linux-uclibcgnueabihf_sdk-buildroot.tar.gz`.
+`output/<branch>/toolchain_cortex_a7_uclibc_gcc16-*/images/arm-thingino-linux-uclibcgnueabihf_sdk-buildroot.tar.gz`.
 The workflow renames it to the convention the `ext-*.fragment` URLs use — the
 release tag names the build host, the filename names the target. By hand:
 
 ```sh
 mv .../images/arm-thingino-linux-uclibcgnueabihf_sdk-buildroot.tar.gz \
-   thingino-toolchain-x86_64_infinity6e_uclibc_gcc16-linux-arm.tar.gz
+   thingino-toolchain-x86_64_cortex_a7_uclibc_gcc16-linux-arm.tar.gz
 gh release upload toolchain-x86_64 thingino-toolchain-*.tar.gz --clobber
 ```
 
