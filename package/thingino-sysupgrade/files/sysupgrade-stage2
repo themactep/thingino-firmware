@@ -1,4 +1,6 @@
 #!/tmp/busybox sh
+# shellcheck disable=SC2329
+# SC2329: flash_firmware and flash_full are invoked through $flash_fn (:175).
 
 export PATH="/tmp/sysupgrade"
 echo "stage 2 PATH is $PATH"
@@ -19,11 +21,11 @@ flash_firmware() {
 	case "$test_output" in
 		*"unrecognized option"*)
 			echo_c 112 "flashcp lacks -A support; erasing partition first"
-			flash_eraseall $mtd_dev
-			flashcp -v $fw_file $mtd_dev
+			flash_eraseall "$mtd_dev"
+			flashcp -v "$fw_file" "$mtd_dev"
 			;;
 		*)
-			flashcp -v -A $fw_file $mtd_dev
+			flashcp -v -A "$fw_file" "$mtd_dev"
 			;;
 	esac
 }
@@ -54,7 +56,7 @@ flash_full() {
 			[ $((sz_dec % align_block)) -ne 0 ]; then
 			bs=1
 		fi
-		if ! dd if="$fw_file" of="/dev/$mtd" bs=$bs \
+		if ! dd if="$fw_file" of="/dev/$mtd" bs="$bs" \
 			skip=$((needle / bs)) count=$((sz_dec / bs)) 2>/dev/null; then
 			echo_c 160 "dd $name failed"
 			return 1

@@ -81,7 +81,9 @@ shellcheck_staged_files=$(
 	git diff --cached --name-only --diff-filter=ACMR | while IFS= read -r file; do
 		[ -f "$file" ] || continue
 
-		if git show ":$file" 2>/dev/null | head -1 | grep -qE '^#!(/usr)?/bin/(env )?(ba)?sh'; then
+		if git show ":$file" 2>/dev/null | head -1 | sed -e 's/^#![[:space:]]*//' \
+			-e 's/[[:space:]][-][^[:space:]]*$//' \
+			-e 's/.*[[:space:]]//' -e 's|.*/||' | grep -qE '^(ba)?sh$'; then
 			printf '%s\n' "$file"
 		fi
 	done
