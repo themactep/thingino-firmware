@@ -1,0 +1,287 @@
+From 7287da9f8a60e864f20a2527ff2ef2065e612b09 Mon Sep 17 00:00:00 2001
+From: Andy <andylee77@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 02:46:55 -0500
+Subject: [PATCH] services: a request without a token gets its fault, not a
+ crash
+
+Several handlers passed the result of get_element() to strcmp(),
+strcasecmp(), strncasecmp() or sscanf() without checking it, so a
+request without that element made the CGI die on a NULL pointer with no
+response:
+
+- media GetGuaranteedNumberOfVideoEncoderInstances without
+  ConfigurationToken;
+- media2 GetVideoSourceModes without VideoSourceToken;
+- PTZ GetNode without NodeToken;
+- PTZ GotoPreset and RemovePreset without PresetToken (GotoPreset's
+  "home" check, from 1a1343f, compared it first);
+- DeviceIO SetRelayOutputState without LogicalState, through the
+  DeviceIO and the device service alike.
+
+Each now answers with the fault it already sends for an unknown token;
+a missing LogicalState gets ter:InvalidArgVal. DeviceIO
+SetRelayOutputSettings passed its own uninitialised node pointer to
+get_element_ptr() as the search start (gcc -O2 -Wall: "'node' is used
+uninitialized"); it now passes NULL, as every other caller does.
+
+The fixes are poeggi's, from roleoroleo/onvif_simple_server#82
+(89fd1811, "Fix crashes on requests with missing elements"), in the
+same form where the code is the same. The LogicalState check sits
+right after the existing check for a missing token, apart from the
+lines #16 rewrites.
+
+tests/test_missing_tokens_cgi.py runs each request against the built
+server as a CGI: on master the six requests without a token die on a
+NULL pointer (SIGSEGV in a plain build); with this change each gets its
+fault. Its SetRelayOutputSettings case only checks that the request is
+answered: the uninitialised read does not show in an ordinary build.
+
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
+ src/deviceio_service.c           |   7 +-
+ src/media2_service.c             |   2 +-
+ src/media_service.c              |   2 +-
+ src/ptz_service.c                |   8 +-
+ tests/test_missing_tokens_cgi.py | 139 +++++++++++++++++++++++++++++++
+ 5 files changed, 151 insertions(+), 7 deletions(-)
+ create mode 100644 tests/test_missing_tokens_cgi.py
+
+diff --git a/src/deviceio_service.c b/src/deviceio_service.c
+index ff278c3..fa21a09 100644
+--- a/src/deviceio_service.c
++++ b/src/deviceio_service.c
+@@ -222,7 +222,7 @@ int deviceio_set_relay_output_settings()
+     mxml_node_t *node;
+     const char *token = NULL;
+ 
+-    node = get_element_ptr(node, "RelayOutput", "Body");
++    node = get_element_ptr(NULL, "RelayOutput", "Body");
+     if (node != NULL) {
+         token = get_attribute(node, "token");
+     }
+@@ -260,6 +260,11 @@ int deviceio_set_relay_output_state()
+         return -1;
+     }
+ 
++    if (state == NULL) {
++        send_fault("deviceio_service", "Sender", "ter:InvalidArgVal", "ter:InvalidArgVal", "Logical state", "Missing LogicalState");
++        return -1;
++    }
++
+     // Try to find matching relay by token
+     for (i = 0; i < service_ctx.relay_outputs_num; i++) {
+         // Check if custom token matches
+diff --git a/src/media2_service.c b/src/media2_service.c
+index d13ea4e..650b96e 100644
+--- a/src/media2_service.c
++++ b/src/media2_service.c
+@@ -512,7 +512,7 @@ int media2_get_video_source_modes()
+     const char *token = get_element("VideoSourceToken", "Body");
+     char stmp_w[16], stmp_h[16], video_enc[16];
+ 
+-    if (strcasecmp("VideoSourceToken", token) == 0) {
++    if ((token != NULL) && (strcasecmp("VideoSourceToken", token) == 0)) {
+         // Get data from profile 0
+         sprintf(stmp_w, "%d", service_ctx.profiles[0].width);
+         sprintf(stmp_h, "%d", service_ctx.profiles[0].height);
+diff --git a/src/media_service.c b/src/media_service.c
+index b18ab2a..3d6f040 100644
+--- a/src/media_service.c
++++ b/src/media_service.c
+@@ -1028,7 +1028,7 @@ int media_get_guaranteed_number_of_video_encoder_instances()
+         return -1;
+     }
+ 
+-    if (strncasecmp("VideoSourceConfigToken", configuration_token, 22) == 0) {
++    if ((configuration_token != NULL) && (strncasecmp("VideoSourceConfigToken", configuration_token, 22) == 0)) {
+         long size = cat(NULL, "media_service_files/GetGuaranteedNumberOfVideoEncoderInstances.xml", 4, "%TOTAL_NUMBER%", stmp, "%NUMBER_H264%", stmp);
+ 
+         output_http_headers(size);
+diff --git a/src/ptz_service.c b/src/ptz_service.c
+index 93dbab1..f291b29 100644
+--- a/src/ptz_service.c
++++ b/src/ptz_service.c
+@@ -799,7 +799,7 @@ int ptz_get_node()
+     snprintf(tilt_max, sizeof(tilt_max), "%.4f", service_ctx.ptz_node.tilt_max);
+ 
+     const char *node_token = get_element("NodeToken", "Body");
+-    if (strcmp("PTZNodeToken", node_token) != 0) {
++    if ((node_token == NULL) || (strcmp("PTZNodeToken", node_token) != 0)) {
+         send_fault("ptz_service", "Sender", "ter:InvalidArgVal", "ter:NoEntity", "No entity", "No such node on the device");
+         return -1;
+     }
+@@ -1092,7 +1092,7 @@ int ptz_goto_preset()
+     }
+ 
+     preset_token = get_element("PresetToken", "Body");
+-    if (strcasecmp(preset_token, "home") == 0) {
++    if ((preset_token != NULL) && (strcasecmp(preset_token, "home") == 0)) {
+         if (service_ctx.ptz_node.goto_home_position == NULL) {
+             send_action_failed_fault("ptz_service", -3);
+             return -3;
+@@ -1102,7 +1102,7 @@ int ptz_goto_preset()
+         output_http_headers(size);
+         return cat("stdout", "ptz_service_files/GotoPreset.xml", 0);
+     }
+-    if (sscanf(preset_token, "PresetToken_%d", &preset_number) != 1) {
++    if ((preset_token == NULL) || (sscanf(preset_token, "PresetToken_%d", &preset_number) != 1)) {
+         send_fault("ptz_service", "Sender", "ter:InvalidArgVal", "ter:NoToken", "No token", "The requested preset token does not exist");
+         return -3;
+     }
+@@ -2949,7 +2949,7 @@ int ptz_remove_preset()
+         return -2;
+     }
+     preset_token = get_element("PresetToken", "Body");
+-    if (sscanf(preset_token, "PresetToken_%d", &preset_number) != 1) {
++    if ((preset_token == NULL) || (sscanf(preset_token, "PresetToken_%d", &preset_number) != 1)) {
+         send_fault("ptz_service", "Sender", "ter:InvalidArgVal", "ter:NoToken", "No token", "The requested preset token does not exist");
+         return -3;
+     }
+diff --git a/tests/test_missing_tokens_cgi.py b/tests/test_missing_tokens_cgi.py
+new file mode 100644
+index 0000000..b85a1b5
+--- /dev/null
++++ b/tests/test_missing_tokens_cgi.py
+@@ -0,0 +1,139 @@
++#!/usr/bin/env python3
++"""Requests that leave out a token get the method's fault, not a crash.
++
++Each case runs the built onvif_simple_server once as a CGI (the request body on
++stdin, the HTTP headers in the environment) with res/onvif.json and a login
++made for the run, and checks that the process exits normally with the expected
++SOAP fault; a NULL dereference shows as a signal and no response. Build the
++server first (make, or make debug for AddressSanitizer); set ONVIF_SERVER to
++its path when it is not at the top of the tree. PTZ cases need the server to
++see /bin/motors: they are skipped when it does not exist, unless ONVIF_PTZ=1
++says the caller arranged it (an LD_PRELOAD shim, for one, which is passed on
++with ASAN_OPTIONS and UBSAN_OPTIONS). The host must have no streamer config
++(/run/prudynt.json, /etc/prudynt.json, /etc/streamer.d/rtsp.json,
++/etc/timps.conf, /etc/raptor.conf), whose login would take the place of the
++one set here; the cases are skipped when it does.
++"""
++
++from __future__ import annotations
++
++import base64
++import datetime
++import hashlib
++import json
++import os
++import secrets
++import subprocess
++import tempfile
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++SERVER = Path(os.environ.get("ONVIF_SERVER", ROOT / "onvif_simple_server"))
++PTZ = os.path.exists("/bin/motors") or os.environ.get("ONVIF_PTZ") == "1"
++STREAMER_CONFIGS = ["/run/prudynt.json", "/etc/prudynt.json", "/etc/streamer.d/rtsp.json", "/etc/timps.conf", "/etc/raptor.conf"]
++USER, PASS = "tester", secrets.token_hex(8)
++NS = {
++    "media_service": "http://www.onvif.org/ver10/media/wsdl",
++    "media2_service": "http://www.onvif.org/ver20/media/wsdl",
++    "ptz_service": "http://www.onvif.org/ver20/ptz/wsdl",
++    "deviceio_service": "http://www.onvif.org/ver10/deviceIO/wsdl",
++}
++
++
++def wsse():
++    nonce = secrets.token_bytes(16)
++    created = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
++    digest = base64.b64encode(hashlib.sha1(nonce + created.encode() + PASS.encode()).digest()).decode()
++    return ('<wsse:Security xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" '
++            'xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"><wsse:UsernameToken>'
++            f'<wsse:Username>{USER}</wsse:Username><wsse:Password Type="http://docs.oasis-open.org/wss/2004/01/'
++            f'oasis-200401-wss-username-token-profile-1.0#PasswordDigest">{digest}</wsse:Password>'
++            f'<wsse:Nonce>{base64.b64encode(nonce).decode()}</wsse:Nonce><wsu:Created>{created}</wsu:Created>'
++            '</wsse:UsernameToken></wsse:Security>')
++
++
++def envelope(service, op, inner=""):
++    return ('<?xml version="1.0" encoding="UTF-8"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" '
++            f'xmlns:tt="http://www.onvif.org/ver10/schema"><s:Header>{wsse()}</s:Header><s:Body>'
++            f'<{op} xmlns="{NS[service]}">{inner}</{op}></s:Body></s:Envelope>')
++
++
++@unittest.skipUnless(SERVER.exists(), f"build the server first ({SERVER} not found)")
++@unittest.skipIf(any(os.path.exists(p) for p in STREAMER_CONFIGS), "a streamer config on this host sets the login")
++class MissingTokenTest(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.tmp = tempfile.TemporaryDirectory()
++        conf = json.loads((ROOT / "res" / "onvif.json").read_text())
++        conf.setdefault("server", {}).update({"username": USER, "password": PASS, "log_level": "FATAL"})
++        conf["adv_enable_media2"] = True
++        for relay in conf.get("relays", []):
++            relay.update({"open": "true", "close": "true"})
++        for key in [k for k, v in conf.get("ptz", {}).items() if isinstance(v, str) and v.startswith("/")]:
++            conf["ptz"][key] = "true"
++        cls.conf = Path(cls.tmp.name) / "onvif.json"
++        cls.conf.write_text(json.dumps(conf))
++
++    @classmethod
++    def tearDownClass(cls):
++        cls.tmp.cleanup()
++
++    def run_cgi(self, service, op, inner=""):
++        body = envelope(service, op, inner).encode()
++        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "REQUEST_METHOD": "POST",
++               "CONTENT_LENGTH": str(len(body)), "CONTENT_TYPE": "application/soap+xml",
++               "SCRIPT_NAME": f"/onvif/{service}", "REQUEST_URI": f"/onvif/{service}"}
++        for k in ("LD_PRELOAD", "ASAN_OPTIONS", "UBSAN_OPTIONS"):
++            if k in os.environ:
++                env[k] = os.environ[k]
++        r = subprocess.run([str(SERVER), "-c", str(self.conf), service], input=body, env=env,
++                           cwd=ROOT / "res", capture_output=True, timeout=20)
++        out, err = r.stdout.decode(errors="replace"), r.stderr.decode(errors="replace")
++        self.assertGreaterEqual(r.returncode, 0, f"{op} died on signal {-r.returncode}: {err[-800:]}")
++        for report in ("runtime error:", "ERROR: AddressSanitizer"):
++            self.assertNotIn(report, err, err[-1500:])
++        return out
++
++    def assertFault(self, out, subcode):
++        self.assertIn("Fault", out, out[-400:])
++        self.assertIn(subcode, out, out[-400:])
++
++    def test_guaranteed_encoder_instances_without_configuration_token(self):
++        self.assertFault(self.run_cgi("media_service", "GetGuaranteedNumberOfVideoEncoderInstances"), "ter:NoConfig")
++        out = self.run_cgi("media_service", "GetGuaranteedNumberOfVideoEncoderInstances",
++                           "<ConfigurationToken>VideoSourceConfigToken</ConfigurationToken>")
++        self.assertIn("GetGuaranteedNumberOfVideoEncoderInstancesResponse", out)
++
++    def test_video_source_modes_without_video_source_token(self):
++        self.assertFault(self.run_cgi("media2_service", "GetVideoSourceModes"), "ter:NoVideoSource")
++        out = self.run_cgi("media2_service", "GetVideoSourceModes", "<VideoSourceToken>VideoSourceToken</VideoSourceToken>")
++        self.assertIn("GetVideoSourceModesResponse", out)
++
++    def test_relay_output_state_without_logical_state(self):
++        token = "<RelayOutputToken>IRCutFilter</RelayOutputToken>"
++        self.assertFault(self.run_cgi("deviceio_service", "SetRelayOutputState", token), "ter:InvalidArgVal")
++        out = self.run_cgi("deviceio_service", "SetRelayOutputState", token + "<LogicalState>inactive</LogicalState>")
++        self.assertIn("SetRelayOutputStateResponse", out)
++
++    def test_relay_output_settings_answers(self):
++        # The uninitialised search start this request read does not show in an
++        # ordinary build; the case checks that the request is still answered.
++        out = self.run_cgi("deviceio_service", "SetRelayOutputSettings",
++                           '<RelayOutput token="NoSuchRelay"><tt:Properties><tt:Mode>Bistable</tt:Mode>'
++                           '<tt:DelayTime>PT1S</tt:DelayTime><tt:IdleState>closed</tt:IdleState></tt:Properties></RelayOutput>')
++        self.assertFault(out, "ter:RelayToken")
++
++    @unittest.skipUnless(PTZ, "PTZ needs /bin/motors (or ONVIF_PTZ=1)")
++    def test_ptz_get_node_without_node_token(self):
++        self.assertFault(self.run_cgi("ptz_service", "GetNode"), "ter:NoEntity")
++
++    @unittest.skipUnless(PTZ, "PTZ needs /bin/motors (or ONVIF_PTZ=1)")
++    def test_ptz_presets_without_preset_token(self):
++        for op in ("GotoPreset", "RemovePreset"):
++            with self.subTest(op=op):
++                self.assertFault(self.run_cgi("ptz_service", op, "<ProfileToken>Profile_0</ProfileToken>"), "ter:NoToken")
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.47.3
+
