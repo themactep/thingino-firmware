@@ -213,6 +213,38 @@ dispatch() {
 			esac
 			;;
 
+		spotlight)
+			ha_spotlight_ok || return
+			case "$payload" in
+				on | ON | 1 | true)
+					spotlight_ctl on >/dev/null && {
+						ha_pub_state spotlight ON
+						ha_pub_state spotlight_brightness "$(spotlight_ctl brightness)"
+					}
+					;;
+				off | OFF | 0 | false)
+					spotlight_ctl off >/dev/null && ha_pub_state spotlight OFF
+					;;
+			esac
+			;;
+
+		spotlight_brightness)
+			ha_spotlight_ok || return
+			case "$payload" in
+				'' | *[!0-9]*)
+					echo "ha-commands: invalid spotlight brightness '$payload'" >&2
+					;;
+				*)
+					if spotlight_ctl on "$payload" >/dev/null 2>&1; then
+						ha_pub_state spotlight ON
+						ha_pub_state spotlight_brightness "$payload"
+					else
+						echo "ha-commands: spotlight brightness '$payload' rejected" >&2
+					fi
+					;;
+			esac
+			;;
+
 		snapshot)
 			ha_agent snapshot 0 >"/tmp/snap_$(date +%Y%m%d_%H%M%S).jpg" &
 			;;

@@ -25,6 +25,7 @@
     "enable_reboot": false,
     "enable_rssi": true,
     "enable_snapshot": true,
+    "enable_spotlight": true,
     "enable_white_light": true,
     "enabled": false,
     "mqtt": {
