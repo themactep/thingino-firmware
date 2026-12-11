@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: GPL-2.0+
+// MERCUSYS MC510 (T23N, SC3332, WQ9001) U-Boot GPIO presets.
+//
+// This board's motor-driver rail is powered from PB6 (GPIO 38). Without a
+// boot-time hold the TMI8152 is unpowered until userspace, so motors and the
+// TMI-routed IR-cut stay dead through the boot window. Park it HIGH here;
+// gpio-power drives it in-kernel afterwards.
+//
+// Hand-written, not produced by inject-uboot-gpio-dt.sh: motors.gpio_power
+// (38) is not a hog domain in that script, so this node is emitted manually.
+// Verified non-colliding with the inject script's hogs (motor phase pins,
+// wlan, mmc_power).
+
+&gpb {
+	gpio_power_38 {
+		gpio-hog;
+		output-high;
+		gpios = <6 0>;	/* PB6, GPIO_ACTIVE_HIGH */
+	};
+};
