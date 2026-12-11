@@ -345,6 +345,8 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 			$(TARGET_DIR)/usr/sbin/onvif-recordings; \
 		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/onvif-recording-state \
 			$(TARGET_DIR)/usr/sbin/onvif-recording-state; \
+		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/onvif-recording-control \
+			$(TARGET_DIR)/usr/sbin/onvif-recording-control; \
 	fi
 
 	# Motion -> send2 bridge. RMD has no on_motion script hook, so a

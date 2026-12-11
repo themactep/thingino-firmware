@@ -150,6 +150,7 @@ configure_raptor_onvif_recording() {
 	if [ -x /usr/sbin/onvif-recording-state ]; then
 		jct "$tmpfile" set recording.enable true
 		jct "$tmpfile" set recording.state /usr/sbin/onvif-recording-state
+		jct "$tmpfile" set recording.control /usr/sbin/onvif-recording-control
 	else
 		jct "$tmpfile" set recording.enable false
 	fi
