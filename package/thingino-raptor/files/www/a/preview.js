@@ -464,8 +464,10 @@ async function loadInitialData() {
   await Promise.all([loadConfig(), loadMotorParams()]);
 }
 
-// Init on load
-loadInitialData().then(async () => {
+// Init on load; the promise is the page's first settings load, which
+// streamer-memory.js waits on before its own read
+window.previewReady = loadInitialData();
+window.previewReady.then(async () => {
   // Load webui config for focus tracking settings
   let webuiConfig = {
     track_focus: false,
