@@ -3694,7 +3694,8 @@ agent_rmr_arm() {
 		agent_ensure_rmr
 		return
 	}
-	[ "$1" = true ] && return 0
+	# already on: left alone, unless rmr was disarmed at run time (raptorctl rmr disable)
+	[ "$1" = true ] && ! agent_rmr_disarmed && return 0
 	case "$(agent_config_file_value recording mode | tr 'A-Z' 'a-z')" in
 		"" | continuous)
 			agent_ctl rmr enable >/dev/null 2>&1
