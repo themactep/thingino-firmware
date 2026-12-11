@@ -109,15 +109,35 @@ stop() {
 		pkill -f "mosquitto_.*${HA_CAMERA_ID}" 2>/dev/null
 	fi
 
-	# Give processes a brief moment to exit gracefully (offline MQTT),
-	# then force-kill any survivors.  No long polling — the MQTT broker
-	# detects TCP disconnect via keepalive if we miss the offline message.
-	sleep 1
-	start-stop-daemon -K -s SIGKILL -n ha-daemon 2>/dev/null
+	# Wait (bounded) for ha-daemon and its children to exit so cleanup()
+	# can run to completion, then force-kill survivors BY PID:
+	# start-stop-daemon -K -n is unreliable for shell scripts (see the
+	# note on stop_daemon above).
+	local reap_timeout=50
+	local p mpub
+	while [ "$reap_timeout" -gt 0 ]; do
+		pidof ha-daemon ha-commands ha-mqtt-pubd >/dev/null 2>&1 || break
+		sleep 0.1
+		reap_timeout=$((reap_timeout - 1))
+	done
+	for p in $(pidof ha-daemon ha-commands ha-mqtt-pubd 2>/dev/null); do
+		kill -9 "$p" 2>/dev/null
+	done
 	pkill -9 -f ha-watchdog 2>/dev/null
-	killall -q -9 ha-commands ha-discovery ha-state ha-mqtt-pubd 2>/dev/null
+	killall -q -9 ha-discovery ha-state 2>/dev/null
 	if [ -n "$HA_CAMERA_ID" ]; then
 		pkill -9 -f "mosquitto_.*${HA_CAMERA_ID}" 2>/dev/null
+	fi
+
+	# Nothing can re-assert at this point. Publish the retained offline
+	# here (after the reap) so a graceful stop always ends with correct
+	# retained state, even when cleanup() inside ha-daemon is SIGKILLed
+	# before reaching its own publish — the pkill patterns above match
+	# that publisher's client id, so nothing can run later than this.
+	if [ -n "$HA_MQTT_HOST" ]; then
+		mpub=$(ha_mpub_cmd stop)
+		log "Publishing offline"
+		timeout 5 sh -c "$mpub -r -t '${HA_AVAIL_TOPIC}' -m 'offline'" 2>/dev/null
 	fi
 
 	rm -f /run/ha-stop
