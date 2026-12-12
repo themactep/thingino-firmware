@@ -22,31 +22,48 @@ agent_mark_changed() {
 	return 0
 }
 
-# Tab and carriage return for agent_json_string's fast path, made once.
+# Tab, carriage return and line feed for agent_json_string, made once.
 AGENT_JSON_TAB=$(printf '\t')
 AGENT_JSON_CR=$(printf '\r')
+AGENT_JSON_LF='
+'
+
+# agent_json_replace <char> <text>: every <char> in $value becomes <text>.
+# Not awk's gsub: what a backslash in its replacement means differs by awk.
+agent_json_replace() {
+	[ -n "$1" ] || return 0
+	json_rest=$value
+	value=
+	while :; do
+		case "$json_rest" in
+			*"$1"*)
+				value=$value${json_rest%%"$1"*}$2
+				json_rest=${json_rest#*"$1"}
+				;;
+			*)
+				value=$value$json_rest
+				return 0
+				;;
+		esac
+	done
+}
 
 agent_json_string() {
-	# Most values need no escaping: quote them with builtins. awk (a pipeline
-	# and an exec per string) only runs for a backslash, quote, tab, CR or LF.
+	# Most values need no escaping: quote them as they are. Only a
+	# backslash, quote, tab, CR or LF goes through agent_json_replace.
 	case "$1" in
-		*\\* | *\"* | *"$AGENT_JSON_TAB"* | *"$AGENT_JSON_CR"* | *"
-"*) ;;
+		*\\* | *\"* | *"$AGENT_JSON_TAB"* | *"$AGENT_JSON_CR"* | *"$AGENT_JSON_LF"*) ;;
 		*)
 			printf '"%s"' "$1"
 			return 0
 			;;
 	esac
-	value=$(printf '%s' "$1" | awk 'BEGIN { ORS="" } {
-		gsub(/\\/, "\\\\");
-		gsub(/"/, "\\\"");
-		gsub(/\t/, "\\t");
-		gsub(/\r/, "\\r");
-		if (NR > 1) {
-			printf "\\n";
-		}
-		printf "%s", $0;
-	}')
+	value=$1
+	agent_json_replace "\\" "\\\\"
+	agent_json_replace '"' '\"'
+	agent_json_replace "$AGENT_JSON_TAB" '\t'
+	agent_json_replace "$AGENT_JSON_CR" '\r'
+	agent_json_replace "$AGENT_JSON_LF" '\n'
 	printf '"%s"' "$value"
 }
 
