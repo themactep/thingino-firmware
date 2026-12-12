@@ -191,7 +191,7 @@ define THINGINO_RAPTOR_INSTALL_HAL_ENV
 	$(foreach v,$(THINGINO_RAPTOR_HAL_ENV),\
 		$(if $(call qstrip,$(BR2_PACKAGE_THINGINO_RAPTOR_$(v))),\
 			$(INSTALL) -d $(TARGET_DIR)/etc/default; \
-			echo 'RSS_$(v)=$(call qstrip,$(BR2_PACKAGE_THINGINO_RAPTOR_$(v)))' \
+			echo 'RSS_I6C_$(v)=$(call qstrip,$(BR2_PACKAGE_THINGINO_RAPTOR_$(v)))' \
 				>> $(TARGET_DIR)/etc/default/raptor$(sep)))
 endef
 
