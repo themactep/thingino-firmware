@@ -200,7 +200,7 @@ before editing. Use `make rebuild-<pkg>` after changing overrides.
 
 ## Style / pre-commit
 
-- `package/thingino-webui/files/www/a/*.js` → formatted with **Prettier**.
+- `package/*/files/www/a/*.js` (minus `vendor*/`) → formatted with **Prettier**.
 - Staged `/bin/sh` scripts → formatted with **shfmt** (`shfmt -w -i 0 -ci`).
 - Staged camera defconfigs → sorted with **`scripts/sort_defconfig.py`**
   (see `docs/dev/pre-commit-hooks.md` for the sort rules).

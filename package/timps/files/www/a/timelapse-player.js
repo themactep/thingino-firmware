@@ -10,7 +10,9 @@
   var DAY_CONCURRENCY = 3;
   var DAY_PREFIX = "day:";
 
-  var $ = function (id) { return document.getElementById(id); };
+  var $ = function (id) {
+    return document.getElementById(id);
+  };
 
   var seqEl = $("tlp-seq");
   var fpsEl = $("tlp-fps");
@@ -49,7 +51,9 @@
   function stampOf(name) {
     var m = /(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})/.exec(name);
     if (!m) return name.replace(/\.jpe?g$/i, "");
-    return m[1] + "-" + m[2] + "-" + m[3] + " " + m[4] + ":" + m[5] + ":" + m[6];
+    return (
+      m[1] + "-" + m[2] + "-" + m[3] + " " + m[4] + ":" + m[5] + ":" + m[6]
+    );
   }
 
   function frameEpochMs(name) {
@@ -77,8 +81,13 @@
   }
 
   function daySeqs(key) {
-    return seqs.filter(function (s) { return dayKeyOf(s.seq) === key; })
-      .map(function (s) { return s.seq; })
+    return seqs
+      .filter(function (s) {
+        return dayKeyOf(s.seq) === key;
+      })
+      .map(function (s) {
+        return s.seq;
+      })
       .sort();
   }
 
@@ -92,7 +101,7 @@
     var fr = frames[i];
     if (!fr || !fr.f) return "";
     var d = fr.d == null ? curSeq : fr.d;
-    return (!d || d === ".") ? fr.f : d + "/" + fr.f;
+    return !d || d === "." ? fr.f : d + "/" + fr.f;
   }
 
   function frameUrl(i) {
@@ -139,7 +148,9 @@
       pfWanted[i] = true;
       if (!prefetched[i] && pfQueue.indexOf(i) === -1) pfQueue.push(i);
     }
-    pfQueue = pfQueue.filter(function (i) { return pfWanted[i]; });
+    pfQueue = pfQueue.filter(function (i) {
+      return pfWanted[i];
+    });
     Object.keys(prefetched).forEach(function (key) {
       if (!pfWanted[key] && prefetched[key].complete) delete prefetched[key];
     });
@@ -164,7 +175,10 @@
   }
 
   function showFrame(i, done) {
-    if (!frames.length) { if (done) done(); return; }
+    if (!frames.length) {
+      if (done) done();
+      return;
+    }
     var n = frames.length;
     idx = ((i % n) + n) % n;
     var url = frameUrl(idx);
@@ -190,7 +204,10 @@
 
   function setPlaying(on) {
     playing = !!on && frames.length > 1;
-    if (timer) { clearTimeout(timer); timer = null; }
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
     playIcon.className = playing ? "bi bi-pause-fill" : "bi bi-play-fill";
     playBtn.title = playing ? "Pause (Space)" : "Play (Space)";
     if (playing) tick();
@@ -201,7 +218,10 @@
     var t0 = Date.now();
     var next = idx + 1;
     if (next >= frames.length) {
-      if (!loopEl.checked) { setPlaying(false); return; }
+      if (!loopEl.checked) {
+        setPlaying(false);
+        return;
+      }
       next = 0;
     }
     showFrame(next, function () {
@@ -228,17 +248,32 @@
   }
 
   function speedHint() {
-    if (!frames.length) { hintEl.innerHTML = "&nbsp;"; return; }
+    if (!frames.length) {
+      hintEl.innerHTML = "&nbsp;";
+      return;
+    }
     var bits = [frames.length + " frame" + (frames.length === 1 ? "" : "s")];
     if (frames.length === 1) {
       bits.push("nothing to animate - showing it as a still");
     } else {
-      var t0 = frameEpochMs(frames[0].f), t1 = frameEpochMs(frames[frames.length - 1].f);
-      var spanS = (t0 != null && t1 != null) ? (t1 - t0) / 1000
-        : (intervalS > 0 ? (frames.length - 1) * intervalS : 0);
-      if (spanS > 0) bits.push("covering ~" + Math.round(spanS / 60) + " min of footage");
+      var t0 = frameEpochMs(frames[0].f),
+        t1 = frameEpochMs(frames[frames.length - 1].f);
+      var spanS =
+        t0 != null && t1 != null
+          ? (t1 - t0) / 1000
+          : intervalS > 0
+            ? (frames.length - 1) * intervalS
+            : 0;
+      if (spanS > 0)
+        bits.push("covering ~" + Math.round(spanS / 60) + " min of footage");
       if (intervalS > 0)
-        bits.push("target ~" + Math.round(fps() * intervalS) + "x real time at " + fps() + " fps");
+        bits.push(
+          "target ~" +
+            Math.round(fps() * intervalS) +
+            "x real time at " +
+            fps() +
+            " fps",
+        );
     }
     if (hintExtra) bits.push(hintExtra);
     hintEl.textContent = bits.join(" · ");
@@ -246,19 +281,28 @@
 
   function fetchSeq(seq) {
     return fetch(CGI + "?seq=" + encodeURIComponent(seq), { cache: "no-store" })
-      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
       .then(function (data) {
-        return (data.frames || []).slice().sort(function (a, b) {
-          return a.f < b.f ? -1 : a.f > b.f ? 1 : 0;
-        }).map(function (fr) {
-          return { f: fr.f, s: fr.s, d: seq };
-        });
+        return (data.frames || [])
+          .slice()
+          .sort(function (a, b) {
+            return a.f < b.f ? -1 : a.f > b.f ? 1 : 0;
+          })
+          .map(function (fr) {
+            return { f: fr.f, s: fr.s, d: seq };
+          });
       });
   }
 
   function applyFrames(list, emptyMsg, hash) {
     frames = list;
-    if (!frames.length) { setEmpty(emptyMsg); return; }
+    if (!frames.length) {
+      setEmpty(emptyMsg);
+      return;
+    }
     idx = 0;
     scrubEl.max = String(frames.length - 1);
     scrubEl.disabled = frames.length < 2;
@@ -278,7 +322,10 @@
     hintExtra = "";
     curSeq = seq;
     var gen = ++loadGen;
-    if (!seq) { setEmpty("Select a sequence."); return; }
+    if (!seq) {
+      setEmpty("Select a sequence.");
+      return;
+    }
     if (seq.indexOf(DAY_PREFIX) === 0) {
       loadDay(seq.slice(DAY_PREFIX.length), gen);
       return;
@@ -289,9 +336,11 @@
     fetchSeq(seq)
       .then(function (list) {
         if (gen !== loadGen) return;
-        applyFrames(list,
+        applyFrames(
+          list,
           "This folder holds no shots (it may have just been pruned). Try Reload.",
-          "#seq=" + seq);
+          "#seq=" + seq,
+        );
       })
       .catch(function (e) {
         if (gen !== loadGen) return;
@@ -302,7 +351,9 @@
   function loadDay(key, gen) {
     var list = daySeqs(key);
     if (!list.length) {
-      setEmpty("No folders left for that day - they may have just been pruned. Try Reload.");
+      setEmpty(
+        "No folders left for that day - they may have just been pruned. Try Reload.",
+      );
       return;
     }
     curSeq = "";
@@ -311,30 +362,48 @@
 
     var parts = new Array(list.length);
     var failed = [];
-    var done = 0, next = 0, inflight = 0;
+    var done = 0,
+      next = 0,
+      inflight = 0;
 
     function progress() {
-      emptyEl.textContent = "Loading " + seqLabel(key) + " - folder " +
-        done + " / " + list.length + "…";
+      emptyEl.textContent =
+        "Loading " +
+        seqLabel(key) +
+        " - folder " +
+        done +
+        " / " +
+        list.length +
+        "…";
     }
 
     function finish() {
-      var all = [], i;
+      var all = [],
+        i;
       for (i = 0; i < list.length; i++)
         if (parts[i] && parts[i].length) all = all.concat(parts[i]);
       var ok = list.length - failed.length;
       hintExtra = "whole day, " + ok + " folder" + (ok === 1 ? "" : "s");
       if (failed.length) {
         failed.sort();
-        var note = "skipped " + failed.length + " unreadable folder" +
-          (failed.length === 1 ? "" : "s") + " (" + failed.join(", ") + ")";
+        var note =
+          "skipped " +
+          failed.length +
+          " unreadable folder" +
+          (failed.length === 1 ? "" : "s") +
+          " (" +
+          failed.join(", ") +
+          ")";
         hintExtra += " · " + note;
         toast("warning", "Whole day: " + note, 6000);
       }
-      applyFrames(all, failed.length === list.length
-        ? "None of that day's folders could be listed. Try Reload."
-        : "That day's folders hold no shots any more. Try Reload.",
-        "#day=" + key);
+      applyFrames(
+        all,
+        failed.length === list.length
+          ? "None of that day's folders could be listed. Try Reload."
+          : "That day's folders hold no shots any more. Try Reload.",
+        "#day=" + key,
+      );
     }
 
     function pump() {
@@ -342,8 +411,13 @@
         (function (slot, seq) {
           inflight++;
           fetchSeq(seq)
-            .then(function (fr) { parts[slot] = fr; })
-            .catch(function () { parts[slot] = []; failed.push(seq); })
+            .then(function (fr) {
+              parts[slot] = fr;
+            })
+            .catch(function () {
+              parts[slot] = [];
+              failed.push(seq);
+            })
             .then(function () {
               inflight--;
               done++;
@@ -363,31 +437,44 @@
 
   function renderSeqs() {
     seqEl.innerHTML = "";
-    var group = null, groupName = null;
-    seqs.slice().reverse().forEach(function (s) {
-      var day = dayOf(s.seq);
-      if (day !== groupName) {
-        groupName = day;
-        group = document.createElement("optgroup");
-        group.label = day;
-        seqEl.appendChild(group);
-        var key = dayKeyOf(s.seq);
-        var members = key ? daySeqs(key) : [];
-        if (members.length > 1) {
-          var all = document.createElement("option");
-          all.value = DAY_PREFIX + key;
-          all.textContent = "Whole day  (" + members.length + " folders, " +
-            dayShots(key) + " shots)";
-          group.appendChild(all);
+    var group = null,
+      groupName = null;
+    seqs
+      .slice()
+      .reverse()
+      .forEach(function (s) {
+        var day = dayOf(s.seq);
+        if (day !== groupName) {
+          groupName = day;
+          group = document.createElement("optgroup");
+          group.label = day;
+          seqEl.appendChild(group);
+          var key = dayKeyOf(s.seq);
+          var members = key ? daySeqs(key) : [];
+          if (members.length > 1) {
+            var all = document.createElement("option");
+            all.value = DAY_PREFIX + key;
+            all.textContent =
+              "Whole day  (" +
+              members.length +
+              " folders, " +
+              dayShots(key) +
+              " shots)";
+            group.appendChild(all);
+          }
         }
-      }
-      var opt = document.createElement("option");
-      opt.value = s.seq;
-      // textContent, not innerHTML: folder names come off the SD card
-      opt.textContent = seqLabel(s.seq) + "  (" + s.frames +
-        " shot" + (s.frames === 1 ? "" : "s") + ")";
-      group.appendChild(opt);
-    });
+        var opt = document.createElement("option");
+        opt.value = s.seq;
+        // textContent, not innerHTML: folder names come off the SD card
+        opt.textContent =
+          seqLabel(s.seq) +
+          "  (" +
+          s.frames +
+          " shot" +
+          (s.frames === 1 ? "" : "s") +
+          ")";
+        group.appendChild(opt);
+      });
   }
 
   function load() {
@@ -395,24 +482,32 @@
     emptyEl.hidden = false;
     emptyEl.textContent = "Scanning the timelapse folder…";
     fetch(CGI, { cache: "no-store" })
-      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
       .then(function (data) {
         seqs = data.seqs || [];
         if (infoEl) infoEl.textContent = data.base || "";
         if (!data.exists) {
           seqEl.innerHTML = '<option value="">No timelapse folder yet</option>';
           seqEl.disabled = true;
-          setEmpty("Nothing recorded yet - " + (data.base || "the timelapse folder") +
-            " does not exist. Enable the timelapse recorder in Settings and give it " +
-            "one interval to write the first shot.");
+          setEmpty(
+            "Nothing recorded yet - " +
+              (data.base || "the timelapse folder") +
+              " does not exist. Enable the timelapse recorder in Settings and give it " +
+              "one interval to write the first shot.",
+          );
           hintEl.innerHTML = "&nbsp;";
           return;
         }
         if (!seqs.length) {
           seqEl.innerHTML = '<option value="">No shots yet</option>';
           seqEl.disabled = true;
-          setEmpty("The timelapse folder exists but holds no shots yet. " +
-            "If the recorder was just enabled, wait one interval and hit Reload.");
+          setEmpty(
+            "The timelapse folder exists but holds no shots yet. " +
+              "If the recorder was just enabled, wait one interval and hit Reload.",
+          );
           hintEl.innerHTML = "&nbsp;";
           return;
         }
@@ -428,7 +523,12 @@
           else if (members.length === 1) pick = members[0];
         } else if (wantSeq) {
           var seq = decodeURIComponent(wantSeq[1]);
-          if (seqs.some(function (s) { return s.seq === seq; })) pick = seq;
+          if (
+            seqs.some(function (s) {
+              return s.seq === seq;
+            })
+          )
+            pick = seq;
         }
         if (!pick) pick = seqs[seqs.length - 1].seq;
         seqEl.value = pick;
@@ -438,32 +538,54 @@
         setEmpty("Failed to scan the timelapse folder: " + (e.message || e));
         toast("danger", "Timelapse listing failed: " + (e.message || e));
       })
-      .finally(function () { reloadBtn.disabled = false; });
+      .finally(function () {
+        reloadBtn.disabled = false;
+      });
 
     if (window.timpsApi) {
-      window.timpsApi.get().then(function (j) {
-        var tl = j && j.timelapse;
-        if (!tl) return;
-        intervalS = parseInt(tl.interval_s, 10) || 0;
-        if (infoEl) {
-          var bits = [];
-          if (intervalS > 0) bits.push("every " + intervalS + "s");
-          bits.push(tl.enabled ? "recording" : "recorder off");
-          if (tl.free_mb != null && tl.free_mb >= 0) bits.push(tl.free_mb + " MB free");
-          infoEl.textContent = bits.join(" · ");
-        }
-        speedHint();
-      }).catch(function () {});
+      window.timpsApi
+        .get()
+        .then(function (j) {
+          var tl = j && j.timelapse;
+          if (!tl) return;
+          intervalS = parseInt(tl.interval_s, 10) || 0;
+          if (infoEl) {
+            var bits = [];
+            if (intervalS > 0) bits.push("every " + intervalS + "s");
+            bits.push(tl.enabled ? "recording" : "recorder off");
+            if (tl.free_mb != null && tl.free_mb >= 0)
+              bits.push(tl.free_mb + " MB free");
+            infoEl.textContent = bits.join(" · ");
+          }
+          speedHint();
+        })
+        .catch(function () {});
     }
   }
 
-  seqEl.addEventListener("change", function () { loadSeq(seqEl.value); });
+  seqEl.addEventListener("change", function () {
+    loadSeq(seqEl.value);
+  });
   fpsEl.addEventListener("change", speedHint);
-  playBtn.addEventListener("click", function () { setPlaying(!playing); });
-  $("tlp-first").addEventListener("click", function () { setPlaying(false); showFrame(0); });
-  $("tlp-last").addEventListener("click", function () { setPlaying(false); showFrame(frames.length - 1); });
-  $("tlp-prev").addEventListener("click", function () { setPlaying(false); showFrame(idx - 1); });
-  $("tlp-next").addEventListener("click", function () { setPlaying(false); showFrame(idx + 1); });
+  playBtn.addEventListener("click", function () {
+    setPlaying(!playing);
+  });
+  $("tlp-first").addEventListener("click", function () {
+    setPlaying(false);
+    showFrame(0);
+  });
+  $("tlp-last").addEventListener("click", function () {
+    setPlaying(false);
+    showFrame(frames.length - 1);
+  });
+  $("tlp-prev").addEventListener("click", function () {
+    setPlaying(false);
+    showFrame(idx - 1);
+  });
+  $("tlp-next").addEventListener("click", function () {
+    setPlaying(false);
+    showFrame(idx + 1);
+  });
   reloadBtn.addEventListener("click", load);
   scrubEl.addEventListener("input", function () {
     showFrame(parseInt(scrubEl.value, 10) || 0);
@@ -474,12 +596,27 @@
     if (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return;
     if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
     switch (ev.key) {
-      case " ": setPlaying(!playing); break;
-      case "ArrowLeft": setPlaying(false); showFrame(idx - 1); break;
-      case "ArrowRight": setPlaying(false); showFrame(idx + 1); break;
-      case "Home": setPlaying(false); showFrame(0); break;
-      case "End": setPlaying(false); showFrame(frames.length - 1); break;
-      default: return;
+      case " ":
+        setPlaying(!playing);
+        break;
+      case "ArrowLeft":
+        setPlaying(false);
+        showFrame(idx - 1);
+        break;
+      case "ArrowRight":
+        setPlaying(false);
+        showFrame(idx + 1);
+        break;
+      case "Home":
+        setPlaying(false);
+        showFrame(0);
+        break;
+      case "End":
+        setPlaying(false);
+        showFrame(frames.length - 1);
+        break;
+      default:
+        return;
     }
     ev.preventDefault();
   });

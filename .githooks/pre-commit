@@ -16,8 +16,8 @@ js_staged_files=$(
 		case "$file" in
 			# Vendored assets ship minified; a shell pattern's * crosses
 			# directory separators, so exclude them explicitly.
-			package/thingino-webui/files/www/a/vendor*/*) continue ;;
-			package/thingino-webui/files/www/a/*.js) printf '%s\n' "$file" ;;
+			package/*/files/www/a/vendor*/*) continue ;;
+			package/*/files/www/a/*.js) printf '%s\n' "$file" ;;
 		esac
 	done
 )

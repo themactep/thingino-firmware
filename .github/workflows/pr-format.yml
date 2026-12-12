@@ -7,7 +7,7 @@ name: pr-format
 #   * do-not-edit manifest      scripts/check-do-not-edit.sh
 #   * /bin/sh formatting        shfmt -d -i 0 -ci  (files with #!/bin/sh)
 #   * shell lint                shellcheck -x      (files whose shebang runs sh/bash)
-#   * webui JS formatting       prettier --check   (package/thingino-webui/files/www/a/*.js)
+#   * webui JS formatting       prettier --check   (package/*/files/www/a/*.js)
 #   * defconfig sort            scripts/sort_defconfig.py --check
 #   * webui plugin manifests    scripts/check-plugins.sh
 #
@@ -167,7 +167,10 @@ jobs:
           while IFS= read -r file; do
             [ -f "$file" ] || continue
             case "$file" in
-              package/thingino-webui/files/www/a/*.js)
+              # Vendored assets ship minified; a shell pattern's * crosses
+              # directory separators, so exclude them explicitly.
+              package/*/files/www/a/vendor*/*) ;;
+              package/*/files/www/a/*.js)
                 npx --yes prettier --check "$file" || failed=1
                 ;;
             esac

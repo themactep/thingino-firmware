@@ -27,11 +27,14 @@
   }
 
   function tryRender() {
-    window.timpsApi.get().then(function (j) {
-      var v = j && j.version;
-      if (!v) return;
-      render(v);
-    }).catch(function () {});
+    window.timpsApi
+      .get()
+      .then(function (j) {
+        var v = j && j.version;
+        if (!v) return;
+        render(v);
+      })
+      .catch(function () {});
   }
 
   if (document.readyState === "loading") {
