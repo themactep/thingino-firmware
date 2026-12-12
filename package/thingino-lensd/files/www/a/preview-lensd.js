@@ -53,7 +53,8 @@
   }
 
   function action(el) {
-    if (el.dataset.dir) return { a: "move", d: DIRECTIONS[el.dataset.dir], s: settings.speed };
+    if (el.dataset.dir)
+      return { a: "move", d: DIRECTIONS[el.dataset.dir], s: settings.speed };
     if (el.dataset.lens) {
       const [a, d] = el.dataset.lens.split("_");
       return { a, d };
@@ -61,7 +62,16 @@
     return null;
   }
 
-  const SECTORS = ["right", "down_right", "down", "down_left", "left", "up_left", "up", "up_right"];
+  const SECTORS = [
+    "right",
+    "down_right",
+    "down",
+    "down_left",
+    "left",
+    "up_left",
+    "up",
+    "up_right",
+  ];
   const INNER = 0.36;
 
   function joystickParams(ev) {
@@ -98,7 +108,10 @@
     const sent = Date.now();
     holdMove().finally(() => {
       if (!holding || seq !== holdSeq) return;
-      holdTimer = setTimeout(() => holdLoop(seq), Math.max(0, REPEAT_MS - (Date.now() - sent)));
+      holdTimer = setTimeout(
+        () => holdLoop(seq),
+        Math.max(0, REPEAT_MS - (Date.now() - sent)),
+      );
     });
   }
 
@@ -110,7 +123,8 @@
   }
 
   function steerHold(params) {
-    if (!holding || (params.d === holdParams.d && params.s === holdParams.s)) return;
+    if (!holding || (params.d === holdParams.d && params.s === holdParams.s))
+      return;
     holdParams = params;
     holdMove();
   }
@@ -267,23 +281,39 @@
 
     li.append(
       nameInput,
-      iconButton("btn-outline-success", "bi-check-lg", "Save the description", () => {
-        const name = nameInput.value.trim();
-        if (!name) {
-          if (typeof showAlert === "function")
-            showAlert("warning", "Enter a description for the preset.", 3000);
-          return;
-        }
-        presetAction({ a: "rename", n: p.id, name }, "Preset renamed.");
-      }),
-      iconButton("btn-outline-secondary", "bi-geo-alt", "Store the current position in this preset", () =>
-        presetAction(
-          { a: "save", n: p.id, name: nameInput.value.trim() || p.description },
-          "Position stored.",
-        ),
+      iconButton(
+        "btn-outline-success",
+        "bi-check-lg",
+        "Save the description",
+        () => {
+          const name = nameInput.value.trim();
+          if (!name) {
+            if (typeof showAlert === "function")
+              showAlert("warning", "Enter a description for the preset.", 3000);
+            return;
+          }
+          presetAction({ a: "rename", n: p.id, name }, "Preset renamed.");
+        },
       ),
-      iconButton("btn-outline-primary", "bi-play-fill", "Move to this preset", () =>
-        send({ a: "goto", n: p.id }),
+      iconButton(
+        "btn-outline-secondary",
+        "bi-geo-alt",
+        "Store the current position in this preset",
+        () =>
+          presetAction(
+            {
+              a: "save",
+              n: p.id,
+              name: nameInput.value.trim() || p.description,
+            },
+            "Position stored.",
+          ),
+      ),
+      iconButton(
+        "btn-outline-primary",
+        "bi-play-fill",
+        "Move to this preset",
+        () => send({ a: "goto", n: p.id }),
       ),
       iconButton("btn-outline-danger", "bi-trash", "Delete preset", () =>
         presetAction({ a: "clear", n: p.id }, "Preset deleted."),
@@ -346,7 +376,8 @@
         reverse_pan: $("#ptz-reverse-pan").checked ? 1 : 0,
         reverse_tilt: $("#ptz-reverse-tilt").checked ? 1 : 0,
       });
-      const reload = status.preview_control_mode !== settings.preview_control_mode;
+      const reload =
+        status.preview_control_mode !== settings.preview_control_mode;
       settings = status;
       if (typeof showAlert === "function")
         showAlert("success", "PTZ settings saved.", 4000);
@@ -381,7 +412,8 @@
     });
 
     document.body.insertAdjacentHTML("beforeend", MODAL_HTML);
-    const host = document.querySelector(".preview-header-actions") || $("#frame");
+    const host =
+      document.querySelector(".preview-header-actions") || $("#frame");
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "btn btn-outline-secondary";
@@ -409,7 +441,11 @@
       const name = $("#ptz-preset-name").value.trim();
       if (!name) {
         if (typeof showAlert === "function")
-          showAlert("warning", "Enter a description for the preset first.", 3000);
+          showAlert(
+            "warning",
+            "Enter a description for the preset first.",
+            3000,
+          );
         return;
       }
       await presetAction({ a: "save", name }, "Preset saved.");
