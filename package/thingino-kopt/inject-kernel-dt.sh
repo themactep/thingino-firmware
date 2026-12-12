@@ -87,6 +87,8 @@
 #                   channel off (low). An active-low pin would light there and
 #                   is left a GPIO, as is a channel the system timer owns. A
 #                   later GPIO write takes the pad back; pwm-ctrl returns it.
+#                   The 4.4 T41 takes the same lights by the same rules as
+#                   kernel options (t41-pwm-channels.py): keep them in step.
 #
 #   V4L2 sensor   - with BR2_SENSOR_1_V4L2, the node of the sensor's mainline
 #                   driver (BR2_SENSOR_1_NAME) on its I2C bus: compatible,

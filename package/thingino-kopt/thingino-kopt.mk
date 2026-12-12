@@ -380,6 +380,23 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_PWM
 	$(call KCONFIG_ENABLE_OPT,CONFIG_PWM_INGENIC_T32)
 endef
 endif
+else ifeq ($(BR2_THINGINO_PWM_ENABLE)$(SOC_FAMILY),yt41)
+# The T41's PWM is a block of its own, not the TCU the SDK's PWM modules
+# drive (they do not build for it): the 4.4 kernel's driver of that block,
+# which takes its channels and their pads at build time. A channel for each
+# light the board's thingino.json puts on a PWM pad (t41-pwm-channels.py);
+# the driver switches the pad to PWM while the channel is on.
+THINGINO_KOPT_T41_PWM_CMD = python3 \
+	$(BR2_EXTERNAL_THINGINO_PATH)/package/thingino-kopt/t41-pwm-channels.py \
+	$(BR2_EXTERNAL_THINGINO_PATH)/$(CAMERA_SUBDIR)/$(CAMERA)/thingino.json
+THINGINO_KOPT_T41_PWM := $(shell $(THINGINO_KOPT_T41_PWM_CMD) 2>/dev/null)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_PWM
+	$(THINGINO_KOPT_T41_PWM_CMD) >/dev/null
+	$(call KCONFIG_ENABLE_OPT,CONFIG_PWM)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_PWM_INGENIC)
+	$(foreach o,$(patsubst +%,%,$(filter +%,$(THINGINO_KOPT_T41_PWM))),$(call KCONFIG_ENABLE_OPT,$(o))$(sep))
+	$(foreach o,$(patsubst -%,%,$(filter -%,$(THINGINO_KOPT_T41_PWM))),$(call KCONFIG_DISABLE_OPT,$(o))$(sep))
+endef
 else ifeq ($(BR2_PACKAGE_THINGINO_KOPT_PWM),y)
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_PWM
 	$(call KCONFIG_ENABLE_OPT,CONFIG_MFD_CORE)
