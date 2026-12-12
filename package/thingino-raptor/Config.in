@@ -269,4 +269,51 @@ config BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES
 
 endmenu
 
+if BR2_SOC_VENDOR_SIGMASTAR
+
+menu "Infinity6C HAL options"
+
+comment "Written at build to /etc/default/raptor; empty keeps the HAL default"
+
+config BR2_PACKAGE_THINGINO_RAPTOR_SCL_RING_DIV
+	string "SCL->VENC ring depth, 1/N frame (1, 2, 4)"
+	help
+	  How much of a frame the ring between the scaler and the main
+	  encoder holds: 4 = a quarter (the HAL default), 2 = a half,
+	  1 = a whole frame. Too shallow and the scaler laps an encoder
+	  busy with the substream or an IDR: frames are lost and the main
+	  stream turns to IDRs. Each step costs width x height x 1.5 / N
+	  of MMA. RSS_SCL_RING_DIV.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_AE_MAX_SHUTTER_US
+	string "AE max shutter, microseconds"
+	help
+	  A ceiling on the auto-exposure's shutter, for night scenes
+	  where motion blur costs more than gain noise. Empty keeps the
+	  sensor tuning's own ceiling, where a dark scene runs on long
+	  exposures and the frame rate drops. 33333 (1/30 s) is a 60 Hz
+	  flicker multiple. RSS_AE_MAX_SHUTTER_US.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_ORIENT_AT
+	string "Where hflip and vflip are applied (isp, sensor)"
+	help
+	  "isp" (the HAL default): the ISP channel's mirror and flip,
+	  which this part takes only when the channel is created.
+	  "sensor": the sensor's own mirror and flip, at bring-up and
+	  live, with no ISP buffer for it; for a board whose sensor is
+	  mounted upside down and whose video memory is small.
+	  RSS_ORIENT_AT.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_SUB_SOURCE
+	string "Where the sub stream comes from (cascade, port)"
+	help
+	  "cascade" (the HAL default): the encoder's main->sub cascade
+	  off the main stream's ring. "port": a scaler port of its own,
+	  bound frame by frame, which keeps no whole main frame of MMA.
+	  RSS_SUB_SOURCE.
+
+endmenu
+
+endif
+
 endif # BR2_PACKAGE_THINGINO_RAPTOR
