@@ -26,9 +26,9 @@ ifeq ($(KERNEL_VERSION),5.10)
 # OpenIPC made to it after that: a vanilla 5.10.61 root, the BSP patch as the
 # second commit, then OpenIPC's seven fixes (nine commits in all). Unlike the
 # MI 2.x families this is vanilla plus a BSP patch rather than a vendor tree.
-# See sigmastar-sdk's infinity6c/PROVENANCE -- that BSP is NOT the one
-# release_0907's modules were built against, and the pairing is argued there
-# rather than assumed.
+# The release-1230 modules in sigmastar-sdk load against it (vermagic
+# "5.10.61 preempt mod_unload ARMv7 thumb2 p2v8"); nothing checks more than
+# that at load time.
 ifeq ($(SOC_FAMILY),infinity6c)
 KERNEL_BRANCH := main
 KERNEL_HASH   := d17f67f1f90259dab41b6b6abb28fb64348d83e9
