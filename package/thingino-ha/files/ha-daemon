@@ -163,11 +163,13 @@ cleanup() {
 	[ -n "${CAMERA_PID:-}" ] && kill "$CAMERA_PID" 2>/dev/null
 	[ -n "${CAMERA_PID:-}" ] && wait "$CAMERA_PID" 2>/dev/null
 
-	# Best-effort offline publish: timeout after 3s so an unreachable
-	# broker (e.g. network down during shutdown) cannot stall us.
+	# Best-effort offline publish, as a fallback: S93ha stop publishes the
+	# retained offline itself after reaping this daemon (#2458), so this
+	# only fires on other shutdown paths. Bounded so an unreachable broker
+	# (e.g. network down during shutdown) cannot stall us.
 	local mpub
 	mpub=$(ha_mpub_cmd daemon)
-	timeout 1 sh -c "$mpub -r -t '${HA_AVAIL_TOPIC}' -m 'offline'" 2>/dev/null
+	timeout 3 sh -c "$mpub -r -t '${HA_AVAIL_TOPIC}' -m 'offline'" 2>/dev/null
 
 	rm -rf "$HA_LOCK_DIR"
 }
