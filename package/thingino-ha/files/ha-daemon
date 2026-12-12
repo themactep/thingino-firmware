@@ -167,7 +167,7 @@ cleanup() {
 	# broker (e.g. network down during shutdown) cannot stall us.
 	local mpub
 	mpub=$(ha_mpub_cmd daemon)
-	timeout 1 sh -c "$mpub -r -t '${HA_AVAIL_TOPIC}' -m 'offline'" 2>/dev/null
+	timeout 3 sh -c "$mpub -r -t '${HA_AVAIL_TOPIC}' -m 'offline'" 2>/dev/null
 
 	rm -rf "$HA_LOCK_DIR"
 }
