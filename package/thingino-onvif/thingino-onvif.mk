@@ -76,6 +76,14 @@ define THINGINO_ONVIF_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 0644 -t $(TARGET_DIR)/var/www/onvif/ptz_service_files \
 		$(@D)/res/ptz_service_files/*
 
+	$(INSTALL) -m 0755 -d $(TARGET_DIR)/var/www/onvif/recording_service_files
+	$(INSTALL) -m 0644 -t $(TARGET_DIR)/var/www/onvif/recording_service_files \
+		$(@D)/res/recording_service_files/*
+
+	$(INSTALL) -m 0755 -d $(TARGET_DIR)/var/www/onvif/search_service_files
+	$(INSTALL) -m 0644 -t $(TARGET_DIR)/var/www/onvif/search_service_files \
+		$(@D)/res/search_service_files/*
+
 	$(INSTALL) -m 0755 -d $(TARGET_DIR)/var/www/onvif/wsd_files
 	$(INSTALL) -m 0644 -t $(TARGET_DIR)/var/www/onvif/wsd_files \
 		$(@D)/res/wsd_files/*
@@ -89,6 +97,8 @@ define THINGINO_ONVIF_INSTALL_TARGET_CMDS
 	ln -sf onvif.cgi $(TARGET_DIR)/var/www/onvif/media_service
 	ln -sf onvif.cgi $(TARGET_DIR)/var/www/onvif/media2_service
 	ln -sf onvif.cgi $(TARGET_DIR)/var/www/onvif/ptz_service
+	ln -sf onvif.cgi $(TARGET_DIR)/var/www/onvif/search_service
+	ln -sf onvif.cgi $(TARGET_DIR)/var/www/onvif/recording_service
 
 	ln -sf /var/www/x/ch0.jpg $(TARGET_DIR)/var/www/onvif/image.cgi
 
