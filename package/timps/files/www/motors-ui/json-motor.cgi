@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck disable=SC1091,SC2046,SC2317,SC2329,SC3043
+# shellcheck disable=SC1091,SC2317,SC2329,SC3043
 
 . /var/www/x/auth.sh
 require_auth
@@ -46,14 +46,41 @@ json_ok() {
 	exit 0
 }
 
-[ -n "$QUERY_STRING" ] && eval $(echo "$QUERY_STRING" | sed "s/&/;/g")
-
+# Decode a value ('+' a space, %XX a byte; a NUL or a final newline is
+# lost). Backslashes are doubled first, so printf %b expands only %XX.
 urldecode() {
-	printf '%b' "$(echo "$1" | sed 's/+/ /g; s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"
+	printf '%b' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/+/ /g; s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"
 }
-[ -n "$description" ] && description=$(urldecode "$description")
-[ -n "$n" ] && n=$(urldecode "$n")
-[ -n "$order" ] && order=$(urldecode "$order")
+
+# d, x, y, n, description and order from the query string: each value is
+# decoded and assigned, never evaluated, and any other key is ignored.
+read_query() {
+	local pair key value IFS='&' noglob=
+	case $- in *f*) noglob=1 ;; esac
+	set -f
+	for pair in $QUERY_STRING; do
+		key=${pair%%=*}
+		value=
+		case "$pair" in
+			*=*) value=${pair#*=} ;;
+		esac
+		case "$value" in
+			*[%+]*) value=$(urldecode "$value") ;;
+		esac
+		case "$key" in
+			d) d=$value ;;
+			x) x=$value ;;
+			y) y=$value ;;
+			n) n=$value ;;
+			description) description=$value ;;
+			order) order=$value ;;
+		esac
+	done
+	[ -n "$noglob" ] || set +f
+}
+
+d='' x='' y='' n='' description='' order=''
+read_query
 
 json_escape() {
 	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
