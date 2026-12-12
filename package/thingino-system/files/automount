@@ -89,13 +89,6 @@ do_mount() {
 }
 
 do_umount() {
-	if lsof | grep -q "$mount_point"; then
-		echo -c 240 -e "- Killing processes that are using $mount_point"
-		lsof | awk "/$mount_point/{print \$1}" | xargs kill -9
-	else
-		echo -c 240 -e "- No processes are using $mount_point"
-	fi
-
 	if grep -qs "^$device_node " /proc/mounts; then
 		if umount -l "$mount_point"; then
 			echo -c 240 -e "- Unmounted $mount_point"
