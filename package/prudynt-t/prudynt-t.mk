@@ -190,6 +190,10 @@ PRUDYNT_LDFLAGS += -lssl -lcrypto -ljuice
 endif
 
 ifeq ($(BR2_PACKAGE_MBEDTLS),y)
+# Declared, not inherited through libdatachannel: prudynt links mbedTLS itself,
+# and without the dependency its per-package sysroot keeps whatever copy a
+# transitive dependency happened to carry.
+PRUDYNT_T_DEPENDENCIES += mbedtls
 PRUDYNT_LDFLAGS += -lmbedtls -lmbedx509 -lmbedcrypto -ljuice
 endif
 endif
