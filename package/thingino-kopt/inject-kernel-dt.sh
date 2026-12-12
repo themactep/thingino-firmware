@@ -27,6 +27,8 @@
 #                   it is skipped. With MSC1 enabled the fragment also names
 #                   the hosts (aliases mmc0 = &msc0, mmc1 = &msc1) on a board
 #                   that does not, so the card slot stays mmcblk0.
+#   [usb]         - "0": the profile has no USB user (THINGINO_USES_USB), so &otg and
+#                   &otg_phy are set to disabled; nothing probes or autoloads.
 #   gpio.mmc_power - the SD slot supply, as a regulator-fixed and the slot's
 #                   vmmc-supply. Same short notation as inject-uboot-mmc-dt.sh:
 #                   a bare int is an active-high pin, an object
@@ -105,7 +107,7 @@
 # with a message, never guessed: no &msc1 node with its pins, no gpio bank
 # label, no pinctrl line on &msc0.
 #
-# Usage: inject-kernel-dt.sh <thingino.json> <linux-dir> [wifi-interface] [bus-width] [dmic] [ethernet] [br2-config]
+# Usage: inject-kernel-dt.sh <thingino.json> <linux-dir> [wifi-interface] [bus-width] [dmic] [ethernet] [br2-config] [usb]
 set -e
 
 JSON="$1"
@@ -115,6 +117,7 @@ BUSW="$4"
 DMIC="$5"
 ETH="$6"
 BR2CFG="$7"
+USB="$8"
 DTSDIR="$LINUX/arch/mips/boot/dts/ingenic"
 
 [ -f "$LINUX/.config" ] && [ -d "$DTSDIR" ] || exit 0
@@ -127,10 +130,10 @@ inc="$name-thingino-board.dtsi"
 rm -f "$DTSDIR/$inc.tmp"
 if [ -f "$JSON" ] || [ -n "$BUSW" ] || [ -n "$DMIC" ] || [ -n "$ETH" ] || [ -f "$BR2CFG" ]; then
 	python3 - "$JSON" "$dts" "$WIFI" "$BUSW" "$DMIC" "$ETH" "$BR2CFG" \
-		"$LINUX/drivers/pinctrl/pinctrl-ingenic.c" >"$DTSDIR/$inc.tmp" <<'PY'
+		"$LINUX/drivers/pinctrl/pinctrl-ingenic.c" "$USB" >"$DTSDIR/$inc.tmp" <<'PY'
 import json, os, re, sys
 
-jpath, dts, wifi, busw, dmic, eth, br2cfg, pinsrc = sys.argv[1:9]
+jpath, dts, wifi, busw, dmic, eth, br2cfg, pinsrc, usb = sys.argv[1:10]
 name = os.path.basename(dts)
 root = json.load(open(jpath)) if os.path.isfile(jpath) else {}
 g = root.get("gpio", {})
@@ -150,6 +153,12 @@ def load(path, seen):
 
 tree = load(dts, set())
 out = []
+
+# ---- no USB user in the profile: the controller and its PHY stay off ----------
+if usb == "0":
+    for lbl in ("otg", "otg_phy"):
+        if re.search(r"^&%s\s*\{" % lbl, tree, re.M):
+            out.append("&%s {\t/* no USB user in the profile */\n\tstatus = \"disabled\";\n};\n" % lbl)
 
 
 def say(msg):

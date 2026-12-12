@@ -797,6 +797,33 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_V4L2_SENSOR
 endef
 endif
 
+################ NO USB #########################
+
+# 7.x image with nothing that needs USB: the controller and its PHY are
+# disabled in the device tree (inject-kernel-dt.sh, from the same variable)
+# and the stack is not built, so no USB module is installed and nothing
+# probes or autoloads. The users are the profile's own choices: DWC2 in any
+# mode, a USB Wi-Fi radio (the interface wifi.mk records for the driver),
+# usbnet, the gadgets, mass storage and the Wyze accessories' USB serial.
+# Deferred, because WIFI_INTERFACE is set by a package parsed after this one.
+THINGINO_USES_USB = $(strip \
+	$(filter y,$(BR2_PACKAGE_THINGINO_KOPT_DWC2) \
+		$(BR2_PACKAGE_USBNET) \
+		$(BR2_PACKAGE_THINGINO_KOPT_GADGET_SERIAL) \
+		$(BR2_PACKAGE_THINGINO_KOPT_GADGET_WEBCAM) \
+		$(BR2_PACKAGE_THINGINO_KOPT_USB_MASS_STORAGE) \
+		$(BR2_PACKAGE_WYZE_ACCESSORY)) \
+	$(if $(filter y,$(BR2_PACKAGE_WIFI)),$(filter usb,$(WIFI_INTERFACE))))
+
+ifeq ($(KERNEL_VERSION_7),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_NO_USB
+	$(if $(THINGINO_USES_USB),,$(call KCONFIG_DISABLE_OPT,CONFIG_USB_DWC2))
+	$(if $(THINGINO_USES_USB),,$(call KCONFIG_DISABLE_OPT,CONFIG_PHY_INGENIC_USB))
+	$(if $(THINGINO_USES_USB),,$(call KCONFIG_DISABLE_OPT,CONFIG_USB_ROLE_SWITCH))
+	$(if $(THINGINO_USES_USB),,$(call KCONFIG_DISABLE_OPT,CONFIG_USB))
+endef
+endif
+
 ################ NO ETHERNET #########################
 
 # 7.4 builds the on-chip MAC into every SoC's generic config. A board without
@@ -868,6 +895,7 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_WIREGUARD_UDP_TUNNEL)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_NO_ETHERNET)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_V4L2_SENSOR)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_NO_USB)
 endef
 
 define THINGINO_KOPT_INSTALL_TARGET_CMDS
