@@ -1,0 +1,88 @@
+config BR2_PACKAGE_THINGINO_LENSD
+	bool "thingino-lensd"
+	# Both install /usr/bin/motors: thingino-motors drives SoC-side steppers,
+	# this a Pelco-D board that keeps its own positions.
+	depends on !BR2_PACKAGE_THINGINO_MOTORS
+	# The autofocus feed (af_mi.c) links the MI libraries.
+	select BR2_PACKAGE_SIGMASTAR_LIB if BR2_SOC_VENDOR_SIGMASTAR
+	help
+	  Daemon for a PTZ head whose pan, tilt, zoom and focus are on a
+	  board of their own: a Pelco-D board on a UART (the SigmaStar
+	  PTZ modules' FUART, /dev/ttyS2), which keeps its own positions
+	  and presets. The mode below says whether this camera has one.
+
+	  On SigmaStar lensd also feeds an autofocus head (the JL12D2's
+	  CAM-YS183, 57600 baud), which runs its own focus search only
+	  if the SoC streams it two focus values from the ISP's AF
+	  statistics once per frame, as the vendor firmware does: lensd
+	  applies the vendor's AF window and filter configuration,
+	  streams those values with the day/night state that moves the
+	  head's IR-cut filter, and passes it commands as to any other.
+
+	  lensctl is its command line and the backend of the ONVIF
+	  server's PTZ section: continuous pan/tilt/zoom, stop, zoom
+	  position, and presets the board stores itself. There is no
+	  pan/tilt position feedback, so a relative move is a timed one,
+	  offered only for a head with a calibration (below), and an
+	  absolute move is a zoom only, steered by the board's zoom
+	  readout, offered only for a head with a zoom calibration. The
+	  web UI's preview gets a pan/tilt pad and zoom and focus
+	  buttons.
+
+if BR2_PACKAGE_THINGINO_LENSD
+
+choice
+	prompt "Lens/PTZ board"
+	default BR2_PACKAGE_THINGINO_LENSD_MODE_OFF
+	help
+	  Written to /etc/default/lensd as LENSD_MODE; S33lensd starts
+	  lensd only when it is not "off". The ONVIF PTZ files and the
+	  web UI's PTZ plugin are installed only when it is not "off".
+
+config BR2_PACKAGE_THINGINO_LENSD_MODE_OFF
+	bool "none (off)"
+	help
+	  No lens/PTZ board. lensd is installed but not started, and
+	  ONVIF and the web UI offer no PTZ.
+
+config BR2_PACKAGE_THINGINO_LENSD_MODE_AF
+	bool "autofocus board (af)"
+	depends on BR2_SOC_VENDOR_SIGMASTAR
+	help
+	  An autofocus head fed per-frame AF data, such as the JL12D2's
+	  CAM-YS183. lensd mirrors ric's day/night pins (raptor.conf
+	  [ircut] gpio_ircut, gpio_ircut2) into the AF frame's day/night
+	  byte, which is what moves the head's IR-cut filter.
+
+config BR2_PACKAGE_THINGINO_LENSD_MODE_PELCO
+	bool "Pelco-D (pelco)"
+	help
+	  A manual-focus Pelco-D head, such as the N803-HS5X's: lensd -P
+	  passes commands to it and needs nothing else.
+
+endchoice
+
+config BR2_PACKAGE_THINGINO_LENSD_MODE
+	string
+	default "af" if BR2_PACKAGE_THINGINO_LENSD_MODE_AF
+	default "pelco" if BR2_PACKAGE_THINGINO_LENSD_MODE_PELCO
+	default "off"
+
+config BR2_PACKAGE_THINGINO_LENSD_HEAD
+	string "Head calibration"
+	depends on !BR2_PACKAGE_THINGINO_LENSD_MODE_OFF
+	help
+	  The head's measured motion: a file of
+	  package/thingino-lensd/files/heads/ without its .conf (ys183
+	  for the JL12D2's head, hs5x for the N803's). Every head file
+	  is installed in /usr/share/lensd/heads/ and this names one as
+	  LENSD_HEAD in /etc/default/lensd.
+
+	  It gives the field of view and the pan and tilt speed at each
+	  Pelco-D speed level, from which lensctl times an ONVIF
+	  RelativeMove (Frigate's autotracking uses the FOV space).
+	  Empty, or a head file without those numbers: RelativeMove is
+	  refused. Its zoom speed (HEAD_ZOOM_UPS) turns on ONVIF
+	  AbsoluteMove of the zoom.
+
+endif
