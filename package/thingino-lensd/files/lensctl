@@ -1,0 +1,355 @@
+#!/bin/sh
+# shellcheck disable=SC3043 # local: busybox ash
+
+if [ "${0##*/}" = motors ]; then
+	case " $* " in
+		*" -d s "*) set -- stop ;;
+		*" -p "*) set -- position ;;
+		*" -b "*) set -- moving ;;
+		*" -R "*) exit 0 ;;
+		*)
+			echo "motors: no stepper motors here and no pan/tilt position; use lensctl" >&2
+			exit 1
+			;;
+	esac
+fi
+
+FIFO=/run/lensd.cmd
+STATUS=/run/lensd.status
+PIDFILE=/run/lensd.pid
+DAEMON=/usr/sbin/lensd
+NAMES=/etc/lensd/presets
+HOME_SET=/etc/lensd/home
+HEADS=/usr/share/lensd/heads
+LENSD_HEAD=
+# shellcheck disable=SC1091 # written at build
+[ -r /etc/default/lensd ] && . /etc/default/lensd
+HEAD_PRESETS=
+# shellcheck disable=SC1090 # the head named at build
+[ -n "$LENSD_HEAD" ] && [ -r "$HEADS/$LENSD_HEAD.conf" ] && . "$HEADS/$LENSD_HEAD.conf"
+case "$HEAD_PRESETS" in '' | *[!0-9]*) HEAD_PRESETS=32 ;; esac
+SLOTS=$((HEAD_PRESETS - 1))
+HOME_PRESET=$HEAD_PRESETS
+
+running() {
+	local pid
+	{ read -r pid <"$PIDFILE" && kill -0 "$pid"; } 2>/dev/null && return 0
+	pidof lensd >/dev/null # started by hand, with no pid file
+}
+
+send() {
+	if ! running; then
+		echo "lensctl: lensd is not running" >&2
+		exit 1
+	fi
+	# A read-write open of a FIFO never blocks, even if lensd just exited.
+	echo "$*" 1<>"$FIFO"
+}
+
+# V = the status file's value of $1
+status_val() {
+	local k v
+	V=
+	[ -r "$STATUS" ] || return 1
+	while IFS='=' read -r k v; do
+		if [ "$k" = "$1" ]; then
+			V=$v
+			return 0
+		fi
+	done <"$STATUS"
+	return 1
+}
+
+# returns once lensd has taken the command (its id in the status file)
+send_wait() {
+	local id="$1" i=0
+	shift
+	send "$@" id="$id"
+	while [ $i -lt 25 ]; do
+		status_val move_id && [ "$V" = "$id" ] && return 0
+		usleep 20000
+		i=$((i + 1))
+	done
+}
+
+sign() {
+	case "$1" in
+		-*[1-9]*) echo - ;;
+		*[1-9]*) echo + ;;
+		*) echo 0 ;;
+	esac
+}
+
+# "-0.x" is 0, not a change
+zoom_pos() {
+	case "$1" in
+		-0 | -0.*) Z=0 ;;
+		'' | .* | *.*.* | *[!0-9.]*) return 1 ;;
+		*) Z=$1 ;;
+	esac
+}
+
+zoom_to() {
+	if ! zoom_pos "$1"; then
+		echo "lensctl: zoom_to: a position 0-65535 expected, not '$1'" >&2
+		exit 1
+	fi
+	send_wait "z$$" zoom_to "$Z"
+}
+
+# lensd -c: what the head file allows ("fov=<h> <v>", "zoom=<keys>")
+head_check() {
+	[ -n "$LENSD_HEAD" ] && [ -r "$HEADS/$LENSD_HEAD.conf" ] || return 2
+	"$DAEMON" -H "$HEADS/$LENSD_HEAD.conf" -c
+}
+
+slot() {
+	case "$1" in
+		'' | *[!0-9]*)
+			echo "lensctl: bad preset slot '$1'" >&2
+			exit 1
+			;;
+	esac
+	if [ "$1" -ge "$SLOTS" ]; then
+		echo "lensctl: preset slots are 0-$((SLOTS - 1))" >&2
+		exit 1
+	fi
+}
+
+usage() {
+	cat <<'EOF'
+lensctl -- drive lensd (a PTZ head's Pelco-D lens board) from the shell.
+It is also the backend the ONVIF server's ptz section runs
+(/usr/share/lensd/onvif-ptz.json).
+
+  lensctl left|right|up|down|up_left|up_right|down_left|down_right [speed] [ms=N]
+  lensctl zoom_in|zoom_out|focus_near|focus_far [ms=N]
+  lensctl stop
+  lensctl reverse <pan 0|1> <tilt 0|1>
+                       turn the head the other way on an axis, for every
+                       caller (a camera mounted upside down); until lensd
+                       restarts: the PTZ settings page keeps it
+  lensctl pan <x> | tilt <y> | pantilt <x> <y>
+                       ONVIF continuous moves: the sign picks the direction,
+                       the size (0-1) the speed (stock's floor(10|v|) + 1)
+  lensctl rel <pan_deg> <tilt_deg> [zoom] [speed 0-1]
+                       ONVIF RelativeMove: lensd times the move from the
+                       head's measured speeds (see below); a zoom term
+                       (units, the translation times 65535) zooms by that
+                       much after the pan and tilt legs, through zoom_to
+  lensctl zoom_to <0-65535>
+                       zoom to a position: lensd steers the zoom by the
+                       board's zoom readout until it stands within
+                       HEAD_ZOOM_TOL of it (below); returns once lensd has
+                       taken it, and `moving` says 1 until it is there
+  lensctl abs <pan> <tilt> <zoom> [pt_speed] [zoom_speed]
+                       ONVIF AbsoluteMove: zoom_to the zoom; pan and tilt
+                       have no position and are ignored (see below)
+  lensctl head         the head's wide-end FOV "<h> <v>" in degrees, or exit 2
+                       when it has no complete calibration (lensd -c)
+  lensctl head zoom    the head's zoom_to tuning as lensd's arguments, or
+                       exit 2 when it has none (no absolute zoom)
+  lensctl position     0,0,<zoom 0-65535> (pan and tilt have no feedback)
+  lensctl moving       1 or 0
+  lensctl status       lensd's status file
+  lensctl presets      <slot>,0,0,<name> per stored preset
+  lensctl preset_set <slot> [name] | preset_goto <slot> | preset_clear <slot>
+  lensctl preset_rename <slot> <name>   rename only; the position stays
+  lensctl home | home_set
+  lensctl slots        how many preset slots this head has
+
+The board stores positions in presets 1 to HEAD_PRESETS only (the head
+file; 32 when it does not say): the JL12D2's board ignores a set or call of
+33, and some higher numbers are functions (35/36 scan margins, 38 area scan,
+41 cruise, 64, 92/94 human trace, 107, 255); the N803's keeps 1-16. Preset
+slots are board presets 1 to HEAD_PRESETS-1, and home is board preset
+HEAD_PRESETS.
+The board keeps the positions; the names live in $NAMES. Calling an empty
+board preset does nothing, so `home` refuses (exit 2) until home_set has
+stored one; $HOME_SET records which board preset holds it, and a marker
+for any other preset (an older lensctl used the ignored 33) does not count.
+
+The head has no pan/tilt position feedback, so a relative move is a timed
+one. LENSD_HEAD in /etc/default/lensd names the head's calibration file,
+/usr/share/lensd/heads/<head>.conf, which S33lensd hands to lensd (-H); lensd
+reads it once and does the arithmetic below itself. It sets:
+  HEAD_FOV        "<h> <v>": the field of view at the wide end, degrees
+  HEAD_PAN_DPS    pan top speed, degrees per second, at speed levels 1-10
+  HEAD_PAN_DEAD_MS  ten times (ms) from the frame to the first motion; < 0
+                  when the head runs on past the stop. Default all 0.
+  HEAD_PAN_RAMP_MS  ten times (ms) to reach the top speed at an even
+                  acceleration. Default all 0.
+  HEAD_TILT_DPS, HEAD_TILT_DEAD_MS, HEAD_TILT_RAMP_MS  the same for tilt
+  HEAD_SETTLE_MS  "moving" this long after a relative move's stop
+  HEAD_PRESET_MS  "moving" this long after a preset call (the board sends
+                  no moving flag for one): the longest recall measured
+  HEAD_RECALL     "<base_ms> <pan_dps> <tilt_dps> <margin_ms> [min_ms]": how the
+                  board recalls (all axes at once, at these speeds; the
+                  zoom by HEAD_ZOOM_UPS). With it lensd holds a recall only
+                  for the way back from where it sent the head, when it
+                  knows that (never under min_ms); HEAD_PRESET_MS otherwise.
+  HEAD_PRESETS    the board presets the head keeps, 1 to this (default 32)
+  HEAD_QUERY      0: no position query (FF 01 9A): a head that never answers
+                  it and, after it, ignores move frames for seconds (the
+                  N803's). Default: lensd asks after each stop.
+  HEAD_ZOOM_FOV   "<zoom>:<h> ...", the horizontal FOV at zoom positions
+                  (0-65535, rising); a relative move is scaled by it.
+                  Empty: the wide-end FOV at every zoom.
+A move of d degrees at top speed v, dead time L and ramp R then takes
+L + R/2 + d/v, or L + the square root of 2dR/v when it ends inside the ramp;
+never under 40 ms. Without the FOV and both speed lists, rel refuses and
+S33lensd leaves ONVIF RelativeMove off.
+
+zoom_to needs a board that reports its zoom position (the position query)
+and the head file's zoom keys:
+  HEAD_ZOOM_UPS     the zoom's speed in position units per second, one
+                    number or "<pos>:<ups> ..." (pos rising) for a speed
+                    that changes along the range. Without it zoom_to refuses
+                    and S33lensd leaves ONVIF AbsoluteMove off.
+  HEAD_ZOOM_DEAD_MS how much longer a zoom command runs than the zoom moves
+  HEAD_ZOOM_TICK_MS the board moves the zoom in ticks this long: a target
+                    within half a tick (at the speed there) is done
+  HEAD_ZOOM_TOL     done within this many units of the target
+  HEAD_ZOOM_MAX_MS  give up (stop) after this long
+  HEAD_ZOOM_STEP    a relative zoom in (a RelativeMove's zoom term) narrows
+                    the view (HEAD_ZOOM_FOV) at most this many times, e.g.
+                    1.5; empty: as far as asked
+Whole numbers; lensd has defaults for the last four. Each move is a timed
+zoom from these, then a reading (~0.6 s: the board answers the position
+query that late), then the next move if it is not there yet.
+HEAD_SETTLE_MS holds "moving" past the end, as for rel.
+
+ONVIF AbsoluteMove (abs): the server passes pan and tilt in machine units
+and the zoom as 0-65535, and fills an axis the request leaves out with 0.
+Frigate's zoom-only request arrives as "0 0 <zoom>". With no pan/tilt
+position, pan and tilt are ignored; a request with a pan or tilt but zoom 0
+is taken for a pan/tilt-only one, which leaves the zoom alone, and does
+nothing (exit 2).
+
+Called as motors (/usr/bin/motors is a link to this script): the camera has
+no stepper motors, but Thingino's ONVIF server turns PTZ on only when
+/bin/motors exists, and it and the agent make a few motors calls directly.
+EOF
+}
+
+case "$1" in
+	left | right | up | down | up_left | up_right | down_left | down_right | \
+		zoom_in | zoom_out | focus_near | focus_far | query | raw | trace | reverse)
+		send "$@"
+		;;
+	stop)
+		# ONVIF says which axes ("all", "pantilt", "zoom"); a Pelco-D stop is all.
+		send stop
+		;;
+	pan | tilt)
+		send "$1" "${2:-0}"
+		;;
+	pantilt)
+		send pantilt "${2:-0}" "${3:-0}"
+		;;
+	rel)
+		send_wait "r$$" move_rel "${2:-0}" "${3:-0}" "${4:-0}" "${5:-1}"
+		;;
+	zoom_to)
+		zoom_to "$2"
+		;;
+	abs)
+		if [ "$(sign "$2")$(sign "$3")" != 00 ] && [ "$(sign "$4")" = 0 ]; then
+			echo "lensctl: abs: no pan/tilt position; a pan/tilt-only move does nothing" >&2
+			exit 2
+		fi
+		zoom_to "$4"
+		;;
+	head)
+		if ! h=$(head_check); then
+			echo "lensctl: no head calibration (LENSD_HEAD=\"$LENSD_HEAD\")" >&2
+			exit 2
+		fi
+		case "$2" in
+			zoom) v=$(echo "$h" | sed -n 's/^zoom=//p') ;;
+			*) v=$(echo "$h" | sed -n 's/^fov=//p') ;;
+		esac
+		if [ -z "$v" ]; then
+			echo "lensctl: no ${2:+$2 }calibration in $LENSD_HEAD" >&2
+			exit 2
+		fi
+		echo "$v"
+		;;
+	position)
+		status_val zoom
+		[ "${V:--1}" -ge 0 ] 2>/dev/null || V=0
+		echo "0,0,$V"
+		;;
+	moving)
+		status_val moving
+		echo "${V:-0}"
+		;;
+	status)
+		while IFS= read -r l; do
+			echo "$l"
+		done <"$STATUS"
+		;;
+	presets)
+		[ -f "$NAMES" ] || exit 0
+		sort -t, -k1,1n "$NAMES" | while IFS=, read -r n name; do
+			echo "$n,0,0,$name"
+		done
+		;;
+	preset_set)
+		slot "$2"
+		n=$2
+		shift 2
+		name=$*
+		send preset_set $((n + 1))
+		mkdir -p "${NAMES%/*}"
+		{
+			grep -v "^$n," "$NAMES" 2>/dev/null
+			echo "$n,${name:-Preset $n}"
+		} >"$NAMES.tmp" && mv "$NAMES.tmp" "$NAMES"
+		;;
+	preset_goto)
+		slot "$2"
+		send_wait "g$$" preset_goto $(($2 + 1))
+		;;
+	preset_clear)
+		slot "$2"
+		send preset_clear $(($2 + 1))
+		if [ -f "$NAMES" ]; then
+			grep -v "^$2," "$NAMES" >"$NAMES.tmp"
+			mv "$NAMES.tmp" "$NAMES"
+		fi
+		;;
+	preset_rename)
+		slot "$2"
+		n=$2
+		shift 2
+		grep -q "^$n," "$NAMES" 2>/dev/null || {
+			echo "lensctl: no preset in slot $n" >&2
+			exit 1
+		}
+		{
+			grep -v "^$n," "$NAMES"
+			echo "$n,${*:-Preset $n}"
+		} >"$NAMES.tmp" && mv "$NAMES.tmp" "$NAMES"
+		;;
+	home)
+		read -r h <"$HOME_SET" 2>/dev/null
+		if [ "$h" != "$HOME_PRESET" ]; then
+			echo "lensctl: no home position stored yet (lensctl home_set)" >&2
+			exit 2
+		fi
+		send_wait "g$$" preset_goto $HOME_PRESET
+		;;
+	slots)
+		echo "$SLOTS"
+		;;
+	home_set)
+		send preset_set $HOME_PRESET
+		mkdir -p "${HOME_SET%/*}"
+		echo $HOME_PRESET >"$HOME_SET"
+		;;
+	*)
+		usage >&2
+		exit 1
+		;;
+esac

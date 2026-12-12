@@ -1,0 +1,152 @@
+#!/bin/sh
+
+DAEMON=/usr/sbin/lensd
+PIDFILE=/run/lensd.pid
+NAME=lensd
+LENSD_MODE=off
+LENSD_ARGS=""
+# shellcheck disable=SC1091 # written at build
+[ -r /etc/default/lensd ] && . /etc/default/lensd
+HEADS=/usr/share/lensd/heads
+ONVIF_CONFIG=/etc/onvif.json
+ONVIF_PTZ=/usr/share/lensd/onvif-ptz.json
+
+onvif_ptz() {
+	[ -f "$ONVIF_CONFIG" ] && [ -f "$ONVIF_PTZ" ] || return 0
+	jct "$ONVIF_CONFIG" import "$ONVIF_PTZ" >/dev/null 2>&1
+	if ! /usr/sbin/lensctl head zoom >/dev/null 2>&1; then
+		jct "$ONVIF_CONFIG" del ptz.jump_to_abs >/dev/null 2>&1
+		jct "$ONVIF_CONFIG" del ptz.jump_to_abs_speed >/dev/null 2>&1
+	fi
+	if fov=$(/usr/sbin/lensctl head 2>/dev/null); then
+		# shellcheck disable=SC2086 # two numbers, checked by lensctl
+		printf '{"ptz":{"fov_pan":%s,"fov_tilt":%s}}\n' $fov >/run/lensd-fov.json
+		jct "$ONVIF_CONFIG" import /run/lensd-fov.json >/dev/null 2>&1
+		rm -f /run/lensd-fov.json
+	else
+		jct "$ONVIF_CONFIG" del ptz.jump_to_rel >/dev/null 2>&1
+		jct "$ONVIF_CONFIG" del ptz.jump_to_rel_speed >/dev/null 2>&1
+	fi
+}
+
+RAPTOR_CONF=/etc/raptor.conf
+ric_pin() {
+	v=$(awk -v want="$1" '
+		function trim(s) { sub(/^[ \t\r]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+		{ line = trim($0) }
+		line == "" || line ~ /^[#;]/ { next }
+		substr(line, 1, 1) == "[" { e = index(line, "]"); sec = tolower(trim(substr(line, 2, e - 2))); next }
+		sec == "ircut" && index(line, "=") {
+			e = index(line, "=")
+			if (tolower(trim(substr(line, 1, e - 1))) != want) next
+			val = trim(substr(line, e + 1))
+			sub(/[ \t]+#.*$/, "", val)
+		}
+		END { print val }' "$RAPTOR_CONF" 2>/dev/null | tr -d '"')
+	case "$v" in
+		"" | *[!0-9]*) return 1 ;;
+	esac
+	echo "$v"
+}
+
+ric_state() {
+	raptorctl ric status 2>/dev/null | grep -o '"state":"[a-z]*"' | sed 's/.*:"//; s/"//'
+}
+
+# ric says "day" until its first decision, about 7 s after it starts; wait
+# for one until ric has run RIC_DECIDE_S, inside raptor's 10 s hook limit
+RIC_DECIDE_S=9
+ric_deciding() {
+	pid=$(pidof ric) || return 1
+	# ric's age: its start time against awk's own (field 22, in 1/100 s)
+	awk -v max="$RIC_DECIDE_S" 'NR == 1 { t = $22 } NR == 2 { exit !($22 - t < max * 100) }' \
+		"/proc/${pid%% *}/stat" /proc/self/stat 2>/dev/null || return 1
+	raptorctl ric status 2>/dev/null | grep -q '"mode":"auto"'
+}
+
+mode_args() {
+	MODE_ARGS=
+	case "$LENSD_MODE" in
+		af)
+			d=$(ric_pin gpio_ircut) && MODE_ARGS="-d $d"
+			n=$(ric_pin gpio_ircut2) && MODE_ARGS="$MODE_ARGS -n $n"
+			s=$(ric_state)
+			i=0
+			while [ "$s" = day ] && [ "$i" -lt 18 ] && ric_deciding; do
+				usleep 500000
+				i=$((i + 1))
+				s=$(ric_state)
+			done
+			case "$s" in
+				day | night) MODE_ARGS="$MODE_ARGS -m $s" ;;
+			esac
+			;;
+		pelco)
+			MODE_ARGS="-P"
+			;;
+	esac
+}
+
+start() {
+	case "$LENSD_MODE" in
+		af | pelco) ;;
+		off) return 0 ;;
+		*)
+			echo "$NAME: unknown LENSD_MODE '$LENSD_MODE' in /etc/default/lensd" >&2
+			return 1
+			;;
+	esac
+	[ -x "$DAEMON" ] || return 0
+	onvif_ptz
+	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+		echo "$NAME already running"
+		return 0
+	fi
+	mode_args
+	if [ -n "$LENSD_HEAD" ] && [ -r "$HEADS/$LENSD_HEAD.conf" ]; then
+		MODE_ARGS="$MODE_ARGS -H $HEADS/$LENSD_HEAD.conf"
+	fi
+	[ "$(jct /etc/thingino.json get lensd.reverse_pan 2>/dev/null)" = true ] && MODE_ARGS="$MODE_ARGS -X"
+	[ "$(jct /etc/thingino.json get lensd.reverse_tilt 2>/dev/null)" = true ] && MODE_ARGS="$MODE_ARGS -Y"
+	echo "Starting $NAME ($LENSD_MODE $MODE_ARGS)..."
+	# shellcheck disable=SC2086 # argument lists
+	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- $MODE_ARGS $LENSD_ARGS
+}
+
+# Wait for the exit: raptor needs lensd gone before rvd stops.
+stop() {
+	pid=$(cat "$PIDFILE" 2>/dev/null)
+	[ -n "$pid" ] || pid=$(pidof lensd)
+	rm -f "$PIDFILE"
+	[ -n "$pid" ] || return 0
+	echo "Stopping $NAME..."
+	kill "$pid" 2>/dev/null
+	i=0
+	while [ "$i" -lt 30 ] && kill -0 "$pid" 2>/dev/null; do
+		usleep 100000
+		i=$((i + 1))
+	done
+	if kill -0 "$pid" 2>/dev/null; then
+		kill -9 "$pid" 2>/dev/null
+	fi
+	return 0
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart)
+		stop
+		start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}" >&2
+		exit 1
+		;;
+esac
+
+exit 0

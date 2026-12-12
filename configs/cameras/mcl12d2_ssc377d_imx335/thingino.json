@@ -1,0 +1,10 @@
+{
+  "gpio": {
+    "ir850": {
+      "pwm_channel": 4
+    },
+    "white": {
+      "pwm_channel": 0
+    }
+  }
+}
