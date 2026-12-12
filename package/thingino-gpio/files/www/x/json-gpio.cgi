@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck disable=SC1091,SC2046,SC2154
+# shellcheck disable=SC1091,SC2154,SC3043
 
 # Check authentication
 . /var/www/x/auth.sh
@@ -48,14 +48,35 @@ json_ok() {
 	exit 0
 }
 
+# n and s from the query string: each value is assigned, never evaluated,
+# and any other key is ignored.
+read_query() {
+	local pair key value IFS='&' noglob=
+	case $- in *f*) noglob=1 ;; esac
+	set -f
+	for pair in $1; do
+		key=${pair%%=*}
+		value=
+		case "$pair" in
+			*=*) value=${pair#*=} ;;
+		esac
+		case "$key" in
+			n) n=$value ;;
+			s) s=$value ;;
+		esac
+	done
+	[ -n "$noglob" ] || set +f
+}
+n='' s=''
+
 # @params: n - name, s - state
 if [ "$REQUEST_METHOD" = "POST" ]; then
 	if [ -n "$CONTENT_LENGTH" ] && [ "$CONTENT_LENGTH" -gt 0 ]; then
 		CONTENT=$(dd bs=1 count="$CONTENT_LENGTH" 2>/dev/null)
-		eval $(echo "$CONTENT" | sed "s/&/;/g")
+		read_query "$CONTENT"
 	fi
 else
-	eval $(echo "$QUERY_STRING" | sed "s/&/;/g")
+	read_query "$QUERY_STRING"
 fi
 
 [ -z "$n" ] && json_error "Required parameter 'n' is not set"
