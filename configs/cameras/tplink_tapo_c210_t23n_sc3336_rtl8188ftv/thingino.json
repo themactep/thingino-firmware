@@ -29,20 +29,21 @@
     "gpio_switch": -1,
     "gpio_tilt": "",
     "homing": true,
-    "invert_x": 0,
-    "invert_y": 0,
+    "invert_x": false,
+    "invert_y": true,
     "is_spi": true,
+    "module_params": "drive_mode=7",
     "presets": [
       {
         "id": 0,
-        "x": 1854,
-        "y": 1024,
+        "x": 3925,
+        "y": 900,
         "description": "Home"
       }
     ],
     "speed_pan": 430,
     "speed_tilt": 430,
-    "steps_pan": 3709,
-    "steps_tilt": 2048
+    "steps_pan": 7850,
+    "steps_tilt": 1800
   }
 }
