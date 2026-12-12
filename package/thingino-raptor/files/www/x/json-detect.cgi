@@ -1,0 +1,30 @@
+#!/bin/sh
+# shellcheck disable=SC1091  # auth.sh is installed on the camera, not in the build tree
+. /var/www/x/auth.sh
+require_auth
+
+printf 'Status: 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\nretry: 15000\n\n'
+
+last=
+n=0
+while :; do
+	r=$(raptorctl rvd ivs-detections 2>/dev/null) || break
+	case "$r" in
+		*'"detections":['*) ;;
+		*) break ;;
+	esac
+	w=${r#*\"width\":}
+	w=${w%%[!0-9]*}
+	h=${r#*\"height\":}
+	h=${h%%[!0-9]*}
+	d=${r#*\"detections\":}
+	d=${d%\}*}
+	if [ "$d" != "$last" ] || [ $((n % 10)) = 0 ]; then
+		printf 'data: {"running":true,"width":%s,"height":%s,"detections":%s}\n\n' "${w:-0}" "${h:-0}" "$d" || exit 0
+		last=$d
+	fi
+	n=$((n + 1))
+	usleep 300000 2>/dev/null || sleep 1
+done
+printf 'data: {"running":false}\n\n'
+exit 0
