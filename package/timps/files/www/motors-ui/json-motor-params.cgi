@@ -35,7 +35,8 @@ read_post_data() {
 		# be a shell name, and the value is assigned, never evaluated.
 		local body pair key value
 		body=$(dd bs=1 count="$CONTENT_LENGTH" 2>/dev/null)
-		local IFS='&'
+		local IFS='&' noglob=
+		case $- in *f*) noglob=1 ;; esac
 		set -f
 		for pair in $body; do
 			key=${pair%%=*}
@@ -51,7 +52,7 @@ read_post_data() {
 			esac
 			eval "POST_$key=\$value"
 		done
-		set +f
+		[ -n "$noglob" ] || set +f
 	fi
 }
 
@@ -77,7 +78,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 	esac
 
 	case "$POST_speed_pan" in
-		'' | *[!0-9]*) ;;
+		'' | *[!0-9]* | 0?*) ;;
 		*)
 			if [ "$POST_speed_pan" != "$speed_pan_val" ]; then
 				jct "$MOTORS_CONFIG" set motors.speed_pan "$POST_speed_pan" >/dev/null 2>&1
@@ -88,7 +89,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 	esac
 
 	case "$POST_speed_tilt" in
-		'' | *[!0-9]*) ;;
+		'' | *[!0-9]* | 0?*) ;;
 		*)
 			if [ "$POST_speed_tilt" != "$speed_tilt_val" ]; then
 				jct "$MOTORS_CONFIG" set motors.speed_tilt "$POST_speed_tilt" >/dev/null 2>&1
