@@ -219,6 +219,16 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/json-detect.cgi \
 			$(TARGET_DIR)/var/www/x/json-detect.cgi; \
 	fi
+	if [ "$(BR2_PACKAGE_THINGINO_RAPTOR_RMR)" = "y" ]; then \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/raptor-record.webui.json \
+			$(TARGET_DIR)/var/www/a/plugins/raptor-record.webui.json; \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/tool-recording.html \
+			$(TARGET_DIR)/var/www/tool-recording.html; \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/tool-recording.js \
+			$(TARGET_DIR)/var/www/a/tool-recording.js; \
+		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/json-recording.cgi \
+			$(TARGET_DIR)/var/www/x/json-recording.cgi; \
+	fi
 	if [ "$(BR2_PACKAGE_THINGINO_RAPTOR_WEBTORRENT)" = "y" ]; then \
 		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/raptor-webtorrent.webui.json \
 			$(TARGET_DIR)/var/www/a/plugins/raptor-webtorrent.webui.json; \
