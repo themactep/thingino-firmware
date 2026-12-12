@@ -83,9 +83,19 @@ pause_recorder() {
 }
 
 resume_recorder() {
+	[ "$sdlog_was_on" = true ] && /etc/init.d/S97sdlog start >/dev/null 2>&1
 	[ "$rec_was_on" = true ] || return 0
 	echo -c 240 -e "- Resume recording"
 	raptorctl rmr enable >/dev/null 2>&1
+}
+
+# sdlog's logread writes to the card: its open file keeps the old file
+# system referenced after the lazy unmount, and the new table is refused.
+sdlog_was_on=false
+pause_sdlog() {
+	[ -f /run/sdlog.pid ] || return 0
+	sdlog_was_on=true
+	/etc/init.d/S97sdlog stop >/dev/null 2>&1
 }
 
 unmount_partition() {
@@ -174,6 +184,7 @@ if [ -z "$device_name" ]; then
 fi
 
 pause_recorder
+pause_sdlog
 trap resume_recorder EXIT
 unmount_partition "/mnt/${device_name}p1"
 [ "$LAYOUT" = dashcam ] && unmount_partition "/mnt/${device_name}p2"
