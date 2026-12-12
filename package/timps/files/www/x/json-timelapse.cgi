@@ -68,8 +68,7 @@ if [ -n "$SEQ" ]; then
 	printf '{"base":"%s","seq":"%s","frames":[' "$(esc "$BASE")" "$(esc "$SEQ")"
 	LC_ALL=C ls -lnA "$D" 2>/dev/null | awk '
 function escape(str) {
-  gsub(/\\/, "\\\\", str)
-  gsub(/"/, "\\\"", str)
+  gsub(/[\\"]/, "\\\\&", str)
   gsub(/[\001-\037\177]/, "", str)
   return str
 }
