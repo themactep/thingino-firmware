@@ -1,0 +1,37 @@
+#!/bin/sh
+# shellcheck disable=SC2046,SC2086
+
+# mdev -d owns uevents from here on: it has to listen before anything below
+# loads dwc2, or the first USB device announces itself to nobody.
+# The scan after it covers devices that existed before the daemon did.
+# Filesystem modules named in modules.d/30-storage (A1) load first: the
+# automount rule mounts with "-t auto", which only tries what is already in
+# /proc/filesystems, and a card seen before S11modules would stay unmounted.
+start() {
+	echo -c 15 "Loading drivers by modalias"
+	if [ -r /etc/modules.d/30-storage ]; then
+		for m in $(cat /etc/modules.d/30-storage); do
+			modprobe -q "$m"
+		done
+	fi
+	mdev -d
+	modprobe -qab $(cat $(find /sys/devices -name modalias -type f) </dev/null 2>/dev/null | sort -u)
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		true
+		;;
+	restart)
+		start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac
+
+exit 0

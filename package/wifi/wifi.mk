@@ -194,16 +194,20 @@ define WIFI_INSTALL_TARGET_CMDS
 	# Load the driver in the early module phase so the radio boots its
 	# firmware while the ISP is still idle; under the running pipeline its
 	# loader loses the bus and loops. The 7.4 kernel builds the USB host
-	# controller as a module, which has to come first.
+	# controller as a module, which S10modalias has already loaded.
 	if [ -n "$(filter usb pcie,$(WIFI_INTERFACE))" ] && \
 	   [ -n "$(WLAN_MODULE_NAME)" ]; then \
 		$(INSTALL) -d $(TARGET_DIR)/etc/modules.d; \
 		: > $(TARGET_DIR)/etc/modules.d/05-wifi; \
-		if [ "$(WIFI_INTERFACE)" = usb ] && [ "$(KERNEL_VERSION_7)" = y ]; then \
-			echo dwc2 >> $(TARGET_DIR)/etc/modules.d/05-wifi; \
-		fi; \
 		echo "$(WLAN_MODULE_NAME) $(WLAN_MODULE_OPTS)" >> \
 			$(TARGET_DIR)/etc/modules.d/05-wifi; \
+	fi
+
+	# S36wireless loads the radio driver with its own options and at its own
+	# time; the alias pass must not get there first.
+	if [ "$(KERNEL_VERSION_7)" = y ] && [ -n "$(WLAN_MODULE_NAME)" ]; then \
+		mkdir -p $(TARGET_DIR)/etc/modprobe.d; \
+		echo "blacklist $(WLAN_MODULE_NAME)" > $(TARGET_DIR)/etc/modprobe.d/wifi.conf; \
 	fi
 
 	# mdev starts the wireless stack when wlan0 appears after boot

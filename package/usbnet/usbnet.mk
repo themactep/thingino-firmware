@@ -125,9 +125,9 @@ define USBNET_LINUX_CONFIG_FIXUPS
 	$(call USBNET_LINUX_CONFIG_FIXUPS_CDC_NCM)
 endef
 
-# The host-side drivers above are modules. mdev has no MODALIAS rule and nothing
-# else modprobes them, so list them for S11modules or a plugged-in adapter would
-# never get a driver.
+# The host-side drivers above are modules. Without modalias loading (3.10/4.4)
+# nothing modprobes them, so list them for S11modules or a plugged-in adapter
+# would never get a driver. 7.x loads them from the adapter's USB alias.
 USBNET_MODULES = \
 	$(if $(BR2_PACKAGE_USBNET_CDC_ETHER),cdc_ether) \
 	$(if $(BR2_PACKAGE_USBNET_CDC_NCM),cdc_ncm) \
@@ -137,9 +137,9 @@ USBNET_MODULES = \
 	$(if $(BR2_PACKAGE_USBNET_RNDIS),rndis_host)
 
 define USBNET_INSTALL_MODULE_LIST
-	$(if $(strip $(USBNET_MODULES)), \
+	$(if $(filter y,$(KERNEL_VERSION_7)),,$(if $(strip $(USBNET_MODULES)), \
 		mkdir -p $(TARGET_DIR)/etc/modules.d; \
-		printf '%s\n' $(USBNET_MODULES) > $(TARGET_DIR)/etc/modules.d/50-usbnet)
+		printf '%s\n' $(USBNET_MODULES) > $(TARGET_DIR)/etc/modules.d/50-usbnet))
 endef
 USBNET_POST_INSTALL_TARGET_HOOKS += USBNET_INSTALL_MODULE_LIST
 

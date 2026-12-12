@@ -23,7 +23,14 @@ define THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS_NAND
 	$(call KCONFIG_ENABLE_OPT,CONFIG_FEATURE_VOLUMEID_UBIFS)
 endef
 
+# modprobe ignores "blacklist" without this, and the alias pass would load
+# every driver the profile loads by hand with its own options.
+define THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS_MODALIAS
+	$(call KCONFIG_ENABLE_OPT,CONFIG_FEATURE_MODPROBE_BLACKLIST)
+endef
+
 define THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS
+	$(if $(filter y,$(KERNEL_VERSION_7)),$(call THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS_MODALIAS))
 	$(if $(filter y,$(BR2_PACKAGE_THINGINO_SYSTEM_SWAP) $(BR2_PACKAGE_THINGINO_SYSTEM_ZRAM)),$(call THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS_SWAP))
 	$(if $(filter y,$(BR2_THINGINO_FLASH_NAND)),$(call THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS_NAND))
 endef
@@ -59,8 +66,10 @@ define THINGINO_SYSTEM_INSTALL_TARGET_CMDS
 		mkdir -p $(TARGET_DIR)/usr/lib/mdev; \
 		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/automount \
 			$(TARGET_DIR)/usr/lib/mdev/automount; \
-		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/S30mdev \
-			$(TARGET_DIR)/etc/init.d/S30mdev; \
+		if [ "$(KERNEL_VERSION_7)" != "y" ]; then \
+			$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/S30mdev \
+				$(TARGET_DIR)/etc/init.d/S30mdev; \
+		fi; \
 	fi
 
 	if [ "$(BR2_THINGINO_SDCARD)" = "y" ]; then \
@@ -80,35 +89,37 @@ define THINGINO_SYSTEM_INSTALL_TARGET_CMDS
 			$(TARGET_DIR)/etc/init.d/S12swap; \
 	fi
 
+	# 7.x loads drivers by modalias: mdev -d, a MODALIAS rule in mdev.conf
+	# and one modprobe pass over every modalias already in sysfs. It
+	# replaces S30mdev (SD automount, scan only). mdev.conf and the
+	# modprobe.d blacklist are written by scripts/rootfs_script.sh.
+	if [ "$(KERNEL_VERSION_7)" = "y" ]; then \
+		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/S10modalias \
+			$(TARGET_DIR)/etc/init.d/S10modalias; \
+	fi
+
 	# The A1 keeps USB and its disk filesystems out of the kernel image -
 	# nothing mounts a disk or talks USB before userspace, and that is what
-	# lets the kernel fit the 1600 KiB partition. None of it autoloads.
-	# dwc2 is a platform driver behind a modular usbcore, and mdev has no
-	# $$MODALIAS rule, so no USB device is ever probed on its own; it goes
-	# first so the bus exists. /usr/lib/mdev/automount then mounts with
-	# "mount -t auto", which only tries filesystems already listed in
-	# /proc/filesystems, so ext4 and vfat have to be resident before the
-	# first disk appears. modprobe pulls usbcore/usb-common in behind
-	# usb-storage, jbd2/mbcache behind ext4, and fat behind vfat.
+	# lets the kernel fit the 1600 KiB partition. Without modalias loading
+	# (3.10/4.4) dwc2 is a platform driver nobody probes, so it goes first
+	# so the bus exists, and usb-storage is listed too. /usr/lib/mdev/automount
+	# then mounts with "mount -t auto", which only tries filesystems already
+	# listed in /proc/filesystems, so ext4 and vfat have to be resident before
+	# the first disk appears on every kernel: no modalias names a filesystem.
+	# modprobe pulls usbcore/usb-common in behind usb-storage, jbd2/mbcache
+	# behind ext4, and fat behind vfat.
 	if [ "$(SOC_FAMILY)" = "a1" ]; then \
 		mkdir -p $(TARGET_DIR)/etc/modules.d; \
-		{ echo "dwc2"; \
+		{ if [ "$(KERNEL_VERSION_7)" != "y" ]; then \
+			  echo "dwc2"; \
+		  fi; \
 		  echo "ext4"; \
 		  echo "vfat"; \
-		  if [ "$(BR2_PACKAGE_THINGINO_KOPT_USB_MASS_STORAGE)" = "y" ]; then \
+		  if [ "$(KERNEL_VERSION_7)" != "y" ] && \
+		     [ "$(BR2_PACKAGE_THINGINO_KOPT_USB_MASS_STORAGE)" = "y" ]; then \
 			  echo "usb-storage"; \
 		  fi; \
 		} > $(TARGET_DIR)/etc/modules.d/30-storage; \
-	fi
-
-	# On 7.x dwc2 is a module, as on the A1, and nothing probes it on its
-	# own (see above): without this line no USB host exists, so a USB
-	# Ethernet adapter never appears. It sorts before the usbnet and Wi-Fi
-	# lists, which need the bus.
-	if [ "$(KERNEL_VERSION_7)" = "y" ] && \
-	   [ "$(BR2_PACKAGE_THINGINO_KOPT_DWC2)" = "y" ]; then \
-		mkdir -p $(TARGET_DIR)/etc/modules.d; \
-		echo "dwc2" > $(TARGET_DIR)/etc/modules.d/04-dwc2; \
 	fi
 
 	# Platform utilities. One block per vendor, each installing out of its own

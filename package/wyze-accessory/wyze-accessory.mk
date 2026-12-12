@@ -37,9 +37,11 @@ define WYZE_ACCESSORY_INSTALL_TARGET_CMDS_FLOODLIGHT
 	$(INSTALL) -D -m 0755 $(WYZE_ACCESSORY_PKGDIR)/files/floodlight_ctl \
 		$(TARGET_DIR)/usr/sbin/floodlight_ctl
 
-	$(INSTALL) -m 0755 -d $(TARGET_DIR)/etc/modules.d
-	echo ch341 >> $(TARGET_DIR)/etc/modules.d/50-accessory
-	echo snd-usb-audio >> $(TARGET_DIR)/etc/modules.d/50-accessory
+	if [ "$(KERNEL_VERSION_7)" != y ]; then \
+		$(INSTALL) -m 0755 -d $(TARGET_DIR)/etc/modules.d; \
+		echo ch341 >> $(TARGET_DIR)/etc/modules.d/50-accessory; \
+		echo snd-usb-audio >> $(TARGET_DIR)/etc/modules.d/50-accessory; \
+	fi
 endef
 
 define WYZE_ACCESSORY_INSTALL_TARGET_CMDS_SPOTLIGHT
@@ -71,16 +73,20 @@ define WYZE_ACCESSORY_INSTALL_TARGET_CMDS_LAMP_SOCKET
 endef
 
 define WYZE_ACCESSORY_INSTALL_TARGET_CMDS_CH341
-	$(INSTALL) -m 0755 -d $(TARGET_DIR)/etc/modules.d
-	echo ch341 >> $(TARGET_DIR)/etc/modules.d/50-accessory
+	if [ "$(KERNEL_VERSION_7)" != y ]; then \
+		$(INSTALL) -m 0755 -d $(TARGET_DIR)/etc/modules.d; \
+		echo ch341 >> $(TARGET_DIR)/etc/modules.d/50-accessory; \
+	fi
 endef
 
 define WYZE_ACCESSORY_INSTALL_TARGET_CMDS_CAR
 	$(INSTALL) -D -m 0755 $(WYZE_ACCESSORY_PKGDIR)/files/car_control \
 		$(TARGET_DIR)/usr/sbin/car_control
 
-	$(INSTALL) -m 0755 -d $(TARGET_DIR)/etc/modules.d
-	echo cp210x >> $(TARGET_DIR)/etc/modules.d/50-accessory
+	if [ "$(KERNEL_VERSION_7)" != y ]; then \
+		$(INSTALL) -m 0755 -d $(TARGET_DIR)/etc/modules.d; \
+		echo cp210x >> $(TARGET_DIR)/etc/modules.d/50-accessory; \
+	fi
 endef
 
 define WYZE_ACCESSORY_LINUX_CONFIG_FIXUPS_FLOODLIGHT
