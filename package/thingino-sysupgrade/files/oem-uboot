@@ -1,0 +1,2 @@
+This camera boots from its vendor's U-Boot. sysupgrade writes only a kernel
+(uImage) or a rootfs (squashfs) here, to the partition of that name.

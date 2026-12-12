@@ -67,6 +67,11 @@ flash_full() {
 	return 0
 }
 
+# A board that boots from its vendor's U-Boot (see sysupgrade). Read before
+# the flash, which may rewrite the rootfs the marker is on.
+oem_uboot=""
+[ -f /usr/share/sysupgrade/oem-uboot ] && oem_uboot="true"
+
 WATCHDOG_DEV="${WATCHDOG_DEV:-/dev/watchdog}"
 wd_stop_flag="/tmp/sysupgrade/wd.stop"
 wd_active=""
@@ -220,6 +225,14 @@ go_reboot() {
 		echo wdt > /proc/jz/reset/reset
 	fi
 	sleep 2
+	if [ -n "$oem_uboot" ]; then
+		# reboot -f may not reset these boards once the rootfs is
+		# rewritten: arm the watchdog unfed, so the hardware resets.
+		disarm_watchdog
+		[ -c "$WATCHDOG_DEV" ] && command exec 3>"$WATCHDOG_DEV"
+		reboot -f
+		while :; do :; done
+	fi
 	reboot -f
 }
 
