@@ -15,8 +15,8 @@
  
  #include "ustream-ssl.h"
  #include "ustream-internal.h"
-@@ -143,18 +146,29 @@
- 
+@@ -145,17 +148,28 @@
+ #if MBEDTLS_VERSION_MAJOR < 4
  static int _random(void *ctx, unsigned char *out, size_t len)
  {
 -#ifdef linux
@@ -24,17 +24,16 @@
 -		return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
 -#else
 -	static FILE *f;
--
--	if (!f)
--		f = fopen("/dev/urandom", "r");
--	if (!f || fread(out, len, 1, f) != 1)
 +#if defined(linux) && !defined(__UCLIBC__)
 +	ssize_t r;
 +
 +	do {
 +		r = getrandom(out, len, 0);
 +	} while (r == -1 && errno == EINTR);
-+
+ 
+-	if (!f)
+-		f = fopen("/dev/urandom", "r");
+-	if (!f || fread(out, len, 1, f) != 1)
 +	if (r == (ssize_t)len)
 +		return 0;
 +
