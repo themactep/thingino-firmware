@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck disable=SC1091,SC2046,SC2086,SC2329,SC3057
+# shellcheck disable=SC1091,SC2086,SC2329,SC3043,SC3057
 
 # Check authentication
 . /var/www/x/auth.sh
@@ -47,13 +47,34 @@ json_ok() {
 	exit 0
 }
 
+# ts from the query string: each value is assigned, never evaluated,
+# and any other key is ignored.
+read_query() {
+	local pair key value IFS='&' noglob=
+	case $- in *f*) noglob=1 ;; esac
+	set -f
+	for pair in $1; do
+		key=${pair%%=*}
+		value=
+		case "$pair" in
+			*=*) value=${pair#*=} ;;
+		esac
+		case "$key" in
+			ts) ts=$value ;;
+		esac
+	done
+	[ -n "$noglob" ] || set +f
+}
+
 wlanap_enabled="$(jct /etc/thingino.json get wlan_ap.enabled 2>/dev/null)"
 if [ "true" = "$wlanap_enabled" ]; then
-	[ -n "$QUERY_STRING" ] && eval $(echo "$QUERY_STRING" | sed "s/&/;/g")
+	ts=''
+	read_query "$QUERY_STRING"
 	now=$(date +%s)
 	ys=31557600
 
 	[ -z "$ts" ] && json_error "Missing required parameter 'ts'"
+	case "$ts" in *[!0-9]*) json_error "Invalid parameter 'ts'" ;; esac
 	ts=$(((ts + 999) / 1000))
 
 	[ "$ts" -lt $now ] && json_error "Cannot go back in time: $ts"
