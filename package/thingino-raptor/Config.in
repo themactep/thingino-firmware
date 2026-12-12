@@ -206,13 +206,14 @@ config BR2_PACKAGE_THINGINO_RAPTOR_IVS_JZDL
 
 config BR2_PACKAGE_THINGINO_RAPTOR_IVS_OJZDL
 	bool "ojzdl (open, no libjzdl or libstdc++)"
+	depends on BR2_SOC_FAMILY = "t31"
 	help
 	  ojzdl, an open runtime for JZDL models built into raptor-hal
 	  (OJZDL=1). Same detections as libjzdl, bit for bit. Adds
 	  about 33KB to rvd (about 15KB compressed); no libjzdl.m.so
-	  or libstdc++. MXU2 vector kernels on the T31, plain C on
-	  other SoCs. On the T31 a YOLOv5 detection takes about as
-	  long as with libjzdl (247 vs 244ms).
+	  or libstdc++. T31 only: it runs on MXU2 vector kernels, and
+	  raptor-hal refuses OJZDL=1 on other SoCs. A YOLOv5 detection
+	  takes about as long as with libjzdl (247 vs 244ms).
 
 endchoice
 
