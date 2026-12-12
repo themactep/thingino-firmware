@@ -1,0 +1,21 @@
+{
+  "name": "raptor-detect",
+  "label": "Raptor IVS detection",
+  "apiVersion": 1,
+  "scripts": [],
+  "styles": [],
+  "preview": {
+    "scripts": [
+      "/a/detect-overlay.js",
+      "/a/preview-detect.js"
+    ],
+    "html": "<canvas id=\"detect-overlay\" class=\"position-absolute\" style=\"display:none;pointer-events:none\"></canvas>"
+  },
+  "featureFlags": {
+    "detect": true
+  },
+  "pages": [],
+  "cgi": [
+    "/x/json-detect.cgi"
+  ]
+}
