@@ -1,0 +1,24 @@
+{
+  "ipud": {
+    "enabled": false,
+    "source": "builtin",
+    "sd_dir": "/mnt/mmcblk0p1/ipud",
+    "sd_model": "",
+    "firmware": "",
+    "model": "",
+    "labels": "",
+    "report": "person,car",
+    "score": 0.4,
+    "iou": 0.45,
+    "max_fps": 10,
+    "hold_ms": 3000,
+    "mqtt": false,
+    "mqtt_topic": "",
+    "mqtt_interval_ms": 500,
+    "onvif": false,
+    "ha": false,
+    "frigate": false,
+    "frigate_url": "",
+    "frigate_camera": ""
+  }
+}

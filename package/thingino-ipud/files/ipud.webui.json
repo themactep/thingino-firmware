@@ -1,0 +1,21 @@
+{
+  "name": "ipud",
+  "label": "IPU object detection",
+  "apiVersion": 1,
+  "scripts": [],
+  "styles": [],
+  "preview": {
+    "scripts": [
+      "/a/detect-overlay.js",
+      "/a/preview-ipud.js"
+    ],
+    "html": "<canvas id=\"ipud-overlay\" class=\"position-absolute\" style=\"display:none;pointer-events:none\"></canvas>"
+  },
+  "featureFlags": {
+    "ipud": true
+  },
+  "pages": [],
+  "cgi": [
+    "/x/json-ipud.cgi"
+  ]
+}
