@@ -42,15 +42,14 @@ SIGMASTAR_LIBC := uclibc
 SIGMASTAR_GCC  := 9.1.0
 SIGMASTAR_KREL := 5.10.61
 
-# This drop ships its own sensor drivers and sigmastar-sdk must not build over
-# them. ms_cus_sensor gained fields since 0907, so a driver compiled from the
-# sensor-src in that repository writes pCus_sensor_GetVideoResNum at 2620 while
-# this mi.ko reads 2624. Nothing fails at load; MI_SNR_QueryResCount just
-# returns success with zero modes. Only imx335 and imx307 exist prebuilt.
+# This drop ships its own imx335 and imx307 drivers. A driver must be built
+# against framework headers that match this mi.ko: ms_cus_sensor gained fields
+# since release 0907, and a driver built against 0907's layout writes
+# pCus_sensor_GetVideoResNum at 2620 while this mi.ko reads 2624. Nothing fails
+# at load; MI_SNR_QueryResCount just returns success with zero modes.
 #
-# The sensor-src headers that match this mi.ko (the ones before fe5d953) come
-# from sigmastar-sensor-headers, so the other sensors can be built against
-# 1230. BR2_SIGMASTAR_SENSOR_SOURCE builds them, and sigmastar-sdk then puts
+# The headers that match come from sigmastar-sensor-headers, so the other
+# sensors can be built against 1230. BR2_SIGMASTAR_SENSOR_SOURCE builds them, and sigmastar-sdk then puts
 # the drop's prebuilt imx335 and imx307 back over the source-built ones. Every
 # camera defconfig sets it, so each image carries the same driver set. It must
 # be in the defconfig: this file reads it from the defconfig included as a

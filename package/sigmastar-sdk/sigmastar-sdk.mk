@@ -16,19 +16,19 @@
 ################################################################################
 
 SIGMASTAR_SDK_SITE_METHOD = git
-# SigmaStar MI kernel/firmware payload, hosted under the thingino org
-# (redistributed from the public johnchia/sigmastar-sdk drop).
+# The release-1230 kernel-side payload (redistributed from the public
+# johnchia/sigmastar-sdk drop, which took it from a camera's shipped firmware)
+# and our sensor drivers, hosted under the thingino org.
 SIGMASTAR_SDK_SITE = https://github.com/thingino/sigmastar-sdk
 SIGMASTAR_SDK_SITE_BRANCH = main
-SIGMASTAR_SDK_VERSION = 00e83259e3128793aa24639f2c56e787167e15af
-# The repository is GPL-2.0+ for its own packaging and for sensor_config.c
-# (MODULE_LICENSE("GPL")). The prebuilt MI modules and the SigmaStar sensor
-# drivers in it are SigmaStar's: drv_sensor_common.h builds the drivers as
-# MODULE_LICENSE("Proprietary"), and no public licence covers either. The
-# GC8613 driver (0001) is GPL-2.0. The SC438HAI driver (0002) was started
-# from an SDK driver and is counted with them.
-SIGMASTAR_SDK_LICENSE = GPL-2.0+ (repository packaging, sensor_config.c), GPL-2.0 (sensor_gc8613_mipi.c), PROPRIETARY (prebuilt MI modules, SigmaStar sensor drivers, sensor_sc438hai_mipi.c)
-
+SIGMASTAR_SDK_VERSION = 53c09af6ec7d9c089d13a45134b502318f84678c
+# The sensor drivers and the Makefile in the repository, and the GC8613 driver
+# patched in (0001), are GPL-2.0. The prebuilt modules (mi.ko and two sensor
+# modules) and the firmware and tuning files are SigmaStar's, and no public
+# licence covers them. The SC438HAI driver (0002) was started from an SDK
+# driver and is counted with them.
+SIGMASTAR_SDK_LICENSE = GPL-2.0 (sensor drivers, Makefile, sensor_gc8613_mipi.c), PROPRIETARY (prebuilt mi.ko and sensor modules, firmware and tuning files, sensor_sc438hai_mipi.c)
+SIGMASTAR_SDK_LICENSE_FILES = LICENSE
 SIGMASTAR_SDK_DEPENDENCIES = linux
 
 # Two kernel releases that must agree, from two different places.
@@ -79,8 +79,8 @@ SIGMASTAR_SDK_KMOD = $(SIGMASTAR_SDK_FAMILY)/kmod-$(SIGMASTAR_KREL)-$(SIGMASTAR_
 SIGMASTAR_SDK_BLOB = $(SIGMASTAR_SDK_FAMILY)/$(1)/$(SIGMASTAR_DROP)
 
 # Sensor drivers. Source-built for every drop whose headers are available, which
-# is why this is family-keyed rather than drop-keyed -- see the repo's
-# PROVENANCE for the one case where it is not enough.
+# is why this is family-keyed rather than drop-keyed -- see
+# soc/sigmastar/infinity6c.mk for the one case where it is not enough.
 #
 # Every driver the family has is built and installed. Selecting one is a runtime
 # decision made by load_sigmastar from the U-Boot `sensor` variable; narrowing
@@ -97,19 +97,18 @@ SIGMASTAR_SDK_BLOB = $(SIGMASTAR_SDK_FAMILY)/$(1)/$(SIGMASTAR_DROP)
 ifneq ($(SIGMASTAR_SENSOR),prebuilt)
 SIGMASTAR_SDK_MODULE_SUBDIRS = $(SOC_FAMILY)/sensor-src
 SIGMASTAR_SDK_MODULE_MAKE_OPTS = \
-	SENSOR_VERSION=$(SOC_FAMILY) \
 	INSTALL_MOD_DIR=$(SOC_VENDOR) \
 	KSRC=$(LINUX_DIR)
 endif
 
-# Infinity6C's sensor-src, at this pin, carries release_0907's framework
-# headers, which do not match the 1230 drop's mi.ko. The ones that do come from
-# sigmastar-sensor-headers (see there) and replace them before the drivers
-# build. Config.in selects that package with BR2_SIGMASTAR_SENSOR_SOURCE.
+# The repository carries no framework headers: the drivers build against
+# sigmastar-sensor-headers' (see there), copied into sensor-src/include before
+# the build. Config.in selects that package with BR2_SIGMASTAR_SENSOR_SOURCE.
 ifeq ($(BR2_PACKAGE_SIGMASTAR_SENSOR_HEADERS),y)
 SIGMASTAR_SDK_DEPENDENCIES += sigmastar-sensor-headers
 ifeq ($(SOC_FAMILY),infinity6c)
 define SIGMASTAR_SDK_SENSOR_HEADERS
+	$(INSTALL) -d -m 0755 $(@D)/infinity6c/sensor-src/include
 	$(INSTALL) -m 0644 -t $(@D)/infinity6c/sensor-src/include \
 		$(STAGING_DIR)/usr/share/sigmastar-sensor-headers/infinity6c/*.h
 endef

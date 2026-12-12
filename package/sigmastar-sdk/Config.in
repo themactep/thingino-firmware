@@ -6,8 +6,8 @@ config BR2_PACKAGE_SIGMASTAR_SDK
 	# The 1230-matching sensor headers for the sensor-src build.
 	select BR2_PACKAGE_SIGMASTAR_SENSOR_HEADERS if BR2_SIGMASTAR_SENSOR_SOURCE
 	help
-	  The kernel side of the SigmaStar vendor stack: the prebuilt mi_*
-	  and mhal kernel modules, the sensor drivers built from source for
+	  The kernel side of the SigmaStar vendor stack: the prebuilt media
+	  module (mi.ko), the sensor drivers built from source for
 	  the configured Infinity family, the ISP tuning blobs and the VENC
 	  firmware.
 
