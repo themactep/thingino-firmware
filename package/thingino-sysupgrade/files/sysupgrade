@@ -95,6 +95,12 @@ backup_file="$workdir/backup.bin"
 
 SD_CARD_ROOT="/mnt/mmcblk0p1"
 
+# On a board that boots from its vendor's U-Boot (BR2_PACKAGE_THINGINO_SYSUPGRADE_OEM_UBOOT),
+# only a kernel or a rootfs is written, to the partition of that name.
+OEM_UBOOT_MARKER="/usr/share/sysupgrade/oem-uboot"
+oem_uboot=""
+[ -f "$OEM_UBOOT_MARKER" ] && oem_uboot="true"
+
 self=$(realpath $0)
 selfupdate="true"
 bbapplets="date dd echo flash_eraseall flashcp killall pidof reboot rm sh sleep sync tail watchdog wc"
@@ -150,6 +156,18 @@ die() {
 
 bye() {
 	die "\n\n\tMaybe next time..."
+}
+
+oem_uboot_refuse() {
+	echo_c 160 "$1"
+	echo "This camera boots from its vendor's U-Boot. sysupgrade writes a kernel"
+	echo "(uImage) or a rootfs (squashfs) here, from a file or a URL:"
+	echo "  sysupgrade -k <uImage | URL>"
+	echo "  sysupgrade -r <rootfs.squashfs | URL>"
+	echo "The bootloader, full images and GitHub releases are not written here."
+	[ -x /usr/sbin/thingino-update ] &&
+		echo "A vendor upgrade image, or a revert to the vendor firmware: thingino-update -h"
+	cleanup 1
 }
 
 report_size() {
@@ -220,6 +238,11 @@ check_free_space() {
 }
 
 available_free_space() {
+	# a ramfs /tmp (a kernel without CONFIG_SHMEM) has no size: RAM is the limit
+	if [ "0" = "$(df -m $dl_dir | awk 'NR==2{print $2}')" ]; then
+		echo $(($(awk '/^MemAvailable:/{print $2}' /proc/meminfo) * 1024))
+		return
+	fi
 	echo $(($(df -m $dl_dir | awk 'NR==2{print $4}') * 1024 * 1024))
 }
 
@@ -308,7 +331,9 @@ handle_payload() {
 		die "Cannot change directory to $dl_dir"
 	fi
 
-	if [ "local" = "$upgrade" ]; then
+	# A URL given to -k or -r is the source, as with no flag; GitHub only
+	# when no file or URL was given.
+	if [ "local" = "$upgrade" ] || { [ -n "$url" ] && [ "$GITHUB_URL" != "$url" ]; }; then
 		echo_c 112 "\nUpgrade from a provided file"
 		case "$1" in
 			http://* | https://*)
@@ -482,6 +507,9 @@ Where:
   --backup|-B  create config backup before flashing
   -x      do not update the script
   -h      this help"
+	[ -n "$oem_uboot" ] && echo "
+This camera boots from its vendor's U-Boot: only -k and -r, and a kernel
+(uImage) or rootfs (squashfs) file or URL, are taken here."
 	exit 0
 }
 
@@ -533,7 +561,7 @@ for arg in "$@"; do
 done
 
 ORIGINAL_ARG="$@"
-while getopts "b:Bd:fhkrpxt:" flag; do
+while getopts "bBd:fhkrpxt:" flag; do
 	case "$flag" in
 		b)
 			upgrade="boot"
@@ -631,6 +659,17 @@ if [ -n "$target_branch" ] && [ "full" != "$upgrade" ]; then
 	die "Target branch (-t) is only supported for full upgrades (-f)."
 fi
 
+# Vendor's U-Boot: no bootloader, full image or GitHub release (laid out for
+# Thingino's U-Boot), and no self-update.
+if [ -n "$oem_uboot" ]; then
+	case "$upgrade" in
+		boot) oem_uboot_refuse "No bootloader upgrade on this camera." ;;
+		full) oem_uboot_refuse "No full upgrade on this camera." ;;
+	esac
+	[ -n "$1" ] || oem_uboot_refuse "No upgrade from GitHub on this camera: name a file or a URL."
+	selfupdate="false"
+fi
+
 # For all modes that receive a local file, move it into the workdir.
 # Handle URL arguments and no-argument (GitHub default) cases too.
 case "$1" in
@@ -726,12 +765,6 @@ if [ "full" = "$upgrade" ]; then
 	done
 	echo -e "\n\n"
 fi
-
-trap cleanup 2 6 15
-
-case "$upgrade" in
-	full | part | local | boot | rootfs | kernel) handle_payload "$@" ;;
-esac
 
 # Shared helper: parse squashfs superblock and split rootfs + data from a
 # file that starts with ROOTFS_MAGIC.  Sets $workdir/rootfs.bin (and
@@ -840,6 +873,12 @@ dump_config_backup() {
 }
 # --- end helpers ---
 
+trap cleanup 2 6 15
+
+case "$upgrade" in
+	full | part | local | boot | rootfs | kernel) handle_payload "$@" ;;
+esac
+
 # upgrade bootloader only
 if [ "boot" = "$upgrade" ]; then
 	echo_c 112 "\nUpgrading bootloader"
@@ -849,6 +888,7 @@ if [ "boot" = "$upgrade" ]; then
 	# Extract boot partition; size from mtd0 (skip "all" if present)
 	boot_sz=$(get_mtd_size boot)
 	[ -z "$boot_sz" ] && die "Boot partition not found in /proc/mtd"
+	boot_sz=$((boot_sz))
 	boot_kb=$((boot_sz / 1024))
 	dd if="$fw_file" of="$workdir/boot.bin" bs=1024 count=$boot_kb 2>/dev/null
 	truncate -s ${boot_sz} "$workdir/boot.bin"
@@ -860,7 +900,7 @@ if [ "boot" = "$upgrade" ]; then
 	# If the file has data beyond the boot partition, flash it as env (mtd1)
 	fw_sz=$(stat -c%s "$fw_file")
 	if [ "$fw_sz" -gt "$boot_sz" ]; then
-		env_sz=$(get_mtd_size env)
+		env_sz=$(($(get_mtd_size env)))
 		env_kb=$((env_sz / 1024))
 		dd if="$fw_file" of="$workdir/env.bin" bs=1024 skip=$boot_kb count=$env_kb 2>/dev/null
 		truncate -s ${env_sz} "$workdir/env.bin"
@@ -878,8 +918,35 @@ fi
 # Pre-validate input magic for flagged modes that extract from full image
 img_magic=$(xxd -l 4 -p "$fw_file")
 
+# Vendor's U-Boot: a kernel or a rootfs, written whole by stage 2 to the
+# partition of that name; -k and -r check that the file is what they name.
+if [ -n "$oem_uboot" ]; then
+	case "$img_magic" in
+		"$KERNEL_MAGIC") oem_part="kernel" ;;
+		"$ROOTFS_MAGIC") oem_part="rootfs" ;;
+		*)
+			image_starts_with_bootloader "$fw_file" &&
+				oem_uboot_refuse "$1 starts with a bootloader: a full image is not written on this camera."
+			oem_uboot_refuse "$1 is neither a kernel (uImage) nor a rootfs (squashfs)."
+			;;
+	esac
+	case "$upgrade" in
+		kernel | rootfs)
+			[ "$upgrade" = "$oem_part" ] ||
+				oem_uboot_refuse "$1 is a $oem_part image, not a $upgrade image."
+			;;
+	esac
+	mtd_dev=$(get_mtd_dev $oem_part)
+	[ -n "$mtd_dev" ] || die "No $oem_part partition in /proc/mtd"
+	part_size=$(($(get_mtd_size $oem_part)))
+	file_size=$(stat -c%s "$fw_file")
+	[ "$file_size" -gt "$part_size" ] &&
+		die "File $fw_file ($file_size) is larger than $mtd_dev partition ($part_size)!"
+	echo "Writing $oem_part to /dev/$mtd_dev; the boot and data partitions are kept"
+fi
+
 # kernel-only: extract kernel partition from full image
-if [ "kernel" = "$upgrade" ]; then
+if [ "kernel" = "$upgrade" ] && [ -z "$oem_uboot" ]; then
 	echo_c 112 "\nUpgrading kernel"
 	kdev=$(get_mtd_dev kernel)
 	[ -z "$kdev" ] && die "Kernel partition not found in /proc/mtd"
@@ -899,7 +966,7 @@ if [ "kernel" = "$upgrade" ]; then
 fi
 
 # rootfs-only: extract rootfs + data from full image, or flash pre-trimmed / standalone squashfs
-if [ "rootfs" = "$upgrade" ]; then
+if [ "rootfs" = "$upgrade" ] && [ -z "$oem_uboot" ]; then
 	clone_app /bin/busybox
 	if [ -c /dev/watchdog ]; then
 		if pidof watchdog >/dev/null 2>&1; then

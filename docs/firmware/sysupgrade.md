@@ -150,6 +150,34 @@ Anything else → aborts with an error.
 > known to be correct (padded to partition size by `fw_ota.sh` on the host).
 > Validation is done at build time when the partition files are produced.
 
+## Cameras on their vendor's U-Boot
+
+Some cameras keep the U-Boot they shipped with: it loads the kernel and the
+rootfs from fixed partitions, and its boot partition holds data of the board's
+own (the MAC, on some). Their profiles set
+`BR2_PACKAGE_THINGINO_SYSUPGRADE_OEM_UBOOT=y`, which installs
+`/usr/share/sysupgrade/oem-uboot`. With that file present:
+
+| Input | Action |
+|---|---|
+| `-k <uImage or URL>`, or a uImage file or URL | written whole to the `kernel` partition |
+| `-r <squashfs or URL>`, or a squashfs file or URL | written whole to the `rootfs` partition |
+| `-f`, `-b`, a file that starts with a bootloader, `-k` or `-r` with no file | refused, before anything is fetched or written |
+
+- Partitions are found by name in `/proc/mtd`; the boot partition and the
+  `data` partition (the overlay) are never written.
+- The script does not update itself from GitHub.
+- Stage 2 writes the partition. Its reboot stops the watchdog feeder, arms the
+  watchdog and does not feed it, so the chip resets even if `reboot -f` does
+  not.
+- The web UI's upgrade page hides the GitHub update and takes an uploaded
+  kernel or rootfs.
+- On the SigmaStar cameras, `thingino-update` writes a kernel and a rootfs
+  together, before one reboot, from the vendor's upgrade image (ANJOY888, or
+  the N803-HS5X's ABUF): an update from the image the vendor's web uploader
+  takes, and the revert to the vendor's firmware, whose kernel and rootfs
+  must change together. `thingino-update -h` has its options.
+
 ## Config Backup (`--backup` / `-B`)
 
 Stores selected config files to the raw 64KB backup partition (mtd2) before flashing.

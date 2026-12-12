@@ -34,7 +34,7 @@
         <div class="card-body">
           <div class="row">
 
-            <div class="col-6">
+            <div class="col-6" id="otaSection">
               <h4>Thingino OTA update</h4>
               <small>Fetch the latest signed image from GitHub and run sysupgrade with the selected scope.</small>
               <div class="vstack gap-2 mb-3">
@@ -62,7 +62,7 @@
 
             <div class="col-3">
               <h4>Manual sysupgrade image</h4>
-              <small>Upload and flash a verified .bin file.</small>
+              <small id="uploadHint">Upload and flash a verified .bin file.</small>
               <p>
                 <label for="firmwareInput">Firmware image</label>
                 <input type="file" class="form-control" id="firmwareInput" accept=".bin,.img,.gz">

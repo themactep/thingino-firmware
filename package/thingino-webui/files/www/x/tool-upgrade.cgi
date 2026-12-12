@@ -9,6 +9,10 @@ API_PATH="/x/tool-upgrade.cgi"
 UPLOAD_TARGET="/tmp/fw-web.bin"
 SYSUPGRADE_BIN="/sbin/sysupgrade"
 OTA_PRE_COMMAND="touch /tmp/webupgrade;"
+# A camera on its vendor's U-Boot (BR2_PACKAGE_THINGINO_SYSUPGRADE_OEM_UBOOT):
+# sysupgrade takes an uploaded kernel or rootfs there, and nothing from GitHub.
+OEM_UBOOT="false"
+[ -f /usr/share/sysupgrade/oem-uboot ] && OEM_UBOOT="true"
 
 REQUEST_ACTION=""
 REQUEST_PARTITION=""
@@ -209,6 +213,7 @@ build_state_payload() {
     "command": "$(json_escape "$SYSUPGRADE_BIN")",
     "notes": "Uses sysupgrade to fetch the latest Thingino release from GitHub."
   },
+  "oem_uboot": $OEM_UBOOT,
   "upload": {
     "target": "$(json_escape "$UPLOAD_TARGET")",
     "pre_command": "$(json_escape "$OTA_PRE_COMMAND")",
@@ -273,6 +278,7 @@ handle_partition_download() {
 
 ota_command_for_option() {
 	local option="$1" flag=""
+	[ "$OEM_UBOOT" = "true" ] && return 1
 	case "$(printf '%s' "$option" | tr 'A-Z' 'a-z')" in
 		bootloader) flag="-b" ;;
 		'' | full) flag="-f" ;;

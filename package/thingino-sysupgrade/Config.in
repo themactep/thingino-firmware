@@ -2,3 +2,18 @@ config BR2_PACKAGE_THINGINO_SYSUPGRADE
 	bool "thingino-sysupgrade"
 	help
 	  Enables FOTA (firmware-over-the-air) support package
+
+config BR2_PACKAGE_THINGINO_SYSUPGRADE_OEM_UBOOT
+	bool "The camera boots from its vendor's U-Boot"
+	depends on BR2_PACKAGE_THINGINO_SYSUPGRADE
+	help
+	  Set in the profile of a camera that keeps its vendor's U-Boot,
+	  which loads the kernel and rootfs from fixed partitions and
+	  keeps the board's own data (its MAC, on some boards) in the
+	  boot partition.
+
+	  sysupgrade then writes only a kernel (uImage) or a rootfs
+	  (squashfs), to the partition of that name, from a file or a
+	  URL, and refuses the bootloader, full images and GitHub
+	  releases. The web UI's upgrade page offers the same.
+	  Installs /usr/share/sysupgrade/oem-uboot.
