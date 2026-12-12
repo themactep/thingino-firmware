@@ -1,0 +1,34 @@
+#!/bin/sh
+
+case "$1 $2" in
+	"mode Active") value=true ;;
+	"mode Idle") value=false ;;
+	*)
+		echo "usage: $0 mode Active|Idle" >&2
+		exit 2
+		;;
+esac
+
+body=$(mktemp /tmp/onvif-recording-control.XXXXXX) || exit 1
+printf '{"autostart":%s}\n' "$value" >"$body"
+agentctl set-setting storage/autostart "$body" >/dev/null
+rc=$?
+rm -f "$body"
+[ "$rc" -eq 0 ] || exit "$rc"
+
+# wait up to 15 s for rmr to report the new state, or to stop
+end=$(($(date +%s) + 15))
+while [ "$(date +%s)" -lt "$end" ]; do
+	if pidof rmr >/dev/null 2>&1; then
+		status=$(raptorctl rmr status 2>/dev/null | tr -d ' \r\n')
+		case "$status" in
+			*"\"enabled\":$value"*) break ;;
+			*'"enabled":'*) ;;
+			'{'*) [ "$value" = true ] && break ;;
+		esac
+	elif [ "$value" = false ]; then
+		break
+	fi
+	sleep 0.2 2>/dev/null || usleep 200000 2>/dev/null || sleep 1
+done
+exit 0

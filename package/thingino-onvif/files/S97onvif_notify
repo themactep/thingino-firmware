@@ -5,6 +5,7 @@ DAEMON="/usr/sbin/onvif_notify_server"
 PIDFILE="/run/onvif_notify_server.pid"
 DAEMON_ARGS="-c /etc/onvif.json -p $PIDFILE"
 MOTION="/run/motion"
+ONVIF_CGI="/var/www/onvif/onvif.cgi"
 PORTAL_MODE_FLAG="/run/portal_mode"
 
 start_daemon() {
@@ -64,6 +65,9 @@ start() {
 	fi
 
 	[ -d "$MOTION" ] || mkdir -p $MOTION
+
+	# the Recording Control jobs the daemon makes JobState events for
+	[ -x "$ONVIF_CGI" ] && "$ONVIF_CGI" -c /etc/onvif.json -r >/dev/null 2>&1
 
 	# shellcheck disable=SC2086
 	start_daemon $DAEMON_ARGS
