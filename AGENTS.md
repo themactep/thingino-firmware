@@ -200,7 +200,7 @@ before editing. Use `make rebuild-<pkg>` after changing overrides.
 
 ## Style / pre-commit
 
-- `package/*/files/www/a/*.js` (minus `vendor*/`) → formatted with **Prettier**.
+- `package/*/files/www/*.js` (minus `vendor*/`) → formatted with **Prettier** (pinned 3.10.2).
 - Staged `/bin/sh` scripts → formatted with **shfmt** (`shfmt -w -i 0 -ci`).
 - Staged camera defconfigs → sorted with **`scripts/sort_defconfig.py`**
   (see `docs/dev/pre-commit-hooks.md` for the sort rules).

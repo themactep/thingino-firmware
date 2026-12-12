@@ -2,6 +2,9 @@
 
 set -e
 
+# Pinned so the hook and pr-format.yml format with the same Prettier.
+PRETTIER_VERSION=3.10.2
+
 # Additions are how a generated baseline enters the tree (a U-Boot or
 # kernel version bump adds a new 0001), so only edits are guarded.
 do_not_edit_files=$(git diff --cached --name-only --diff-filter=MCR)
@@ -17,17 +20,17 @@ js_staged_files=$(
 			# Vendored assets ship minified; a shell pattern's * crosses
 			# directory separators, so exclude them explicitly.
 			package/*/files/www/a/vendor*/*) continue ;;
-			package/*/files/www/a/*.js) printf '%s\n' "$file" ;;
+			package/*/files/www/*.js) printf '%s\n' "$file" ;;
 		esac
 	done
 )
 
 if [ -n "$js_staged_files" ]; then
-	echo "pre-commit: formatting staged web UI JavaScript files with Prettier"
+	echo "pre-commit: formatting staged web UI JavaScript files with Prettier $PRETTIER_VERSION"
 
 	echo "$js_staged_files" | while IFS= read -r file; do
 		[ -n "$file" ] || continue
-		npx --yes prettier --write -- "$file"
+		npx --yes prettier@"$PRETTIER_VERSION" --write -- "$file"
 		git add -- "$file"
 	done
 fi
