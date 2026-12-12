@@ -25,7 +25,6 @@ include $(THINGINO_OVERRIDE_DIR)/package/thingino-ethernet/busybox-ifplugd-overr
 include $(THINGINO_OVERRIDE_DIR)/package/thingino-freetype/freetype-override.mk
 include $(THINGINO_OVERRIDE_DIR)/package/thingino-libcurl/libcurl-override.mk
 include $(THINGINO_OVERRIDE_DIR)/package/thingino-libopenssl/libopenssl-override.mk
-include $(THINGINO_OVERRIDE_DIR)/package/thingino-libwebsockets/libwebsockets-override.mk
 include $(THINGINO_OVERRIDE_DIR)/package/thingino-live555/live555-override.mk
 include $(THINGINO_OVERRIDE_DIR)/package/thingino-mbedtls/mbedtls-override.mk
 include $(THINGINO_OVERRIDE_DIR)/package/thingino-mosquitto-212/mosquitto-override.mk
