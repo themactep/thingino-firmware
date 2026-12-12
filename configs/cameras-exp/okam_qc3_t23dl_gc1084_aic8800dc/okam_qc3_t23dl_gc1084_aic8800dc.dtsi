@@ -15,10 +15,11 @@
 		compatible = "gpio-keys";
 		label = "gpio-keys";
 
+		/* Reset key PB26 (OEM vp_gpio, device-checked). */
 		reset {
 			label = "reset";
 			linux,code = <KEY_ENTER>;
-			gpios = <&gpa 6 GPIO_ACTIVE_LOW INGENIC_GPIO_PULLUP>;
+			gpios = <&gpb 26 GPIO_ACTIVE_LOW INGENIC_GPIO_PULLUP>;
 		};
 	};
 };
