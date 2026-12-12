@@ -1,0 +1,160 @@
+From e5c4ed23416637ba4fddc61952df3ed55c89f367 Mon Sep 17 00:00:00 2001
+From: Andy <andylee77@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:25:29 -0500
+Subject: [PATCH 08/10] fault: an unknown operation is ter:ActionNotSupported
+ when adv_fault_if_unknown is set
+
+With adv_fault_if_unknown set, an operation no handler serves got
+ter:Action/ter:ActionFailed, the fault for an operation that was tried
+and failed. Core 5.8.2.2 gives env:Receiver/ter:ActionNotSupported for
+an operation the device does not implement, and clients (and the ONVIF
+test tool, DEVICE-1-1-9) tell the two apart. send_action_not_supported_fault()
+is the function of the same name in roleoroleo/onvif_simple_server,
+with its subcode ter:NotSupported. The default stays as it is (ce5200d):
+with the switch off, unknown operations still get an empty success.
+
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
+ src/device_service.c   |  2 +-
+ src/deviceio_service.c |  2 +-
+ src/events_service.c   |  2 +-
+ src/fault.c            | 15 +++++++++++++++
+ src/fault.h            |  1 +
+ src/imaging_service.c  |  2 +-
+ src/media2_service.c   |  2 +-
+ src/media_service.c    |  2 +-
+ src/ptz_service.c      |  2 +-
+ 9 files changed, 23 insertions(+), 7 deletions(-)
+
+diff --git a/src/device_service.c b/src/device_service.c
+index e4c09f8..9768ad1 100644
+--- a/src/device_service.c
++++ b/src/device_service.c
+@@ -1531,7 +1531,7 @@ int device_set_user()
+ int device_unsupported(const char *method)
+ {
+     if (service_ctx.adv_fault_if_unknown == 1)
+-        send_action_failed_fault("device_service", -1);
++        send_action_not_supported_fault("device_service");
+     else
+         send_empty_response("tds", (char *) method);
+     return -1;
+diff --git a/src/deviceio_service.c b/src/deviceio_service.c
+index 11debbe..b985514 100644
+--- a/src/deviceio_service.c
++++ b/src/deviceio_service.c
+@@ -317,7 +317,7 @@ int deviceio_set_relay_output_state()
+ int deviceio_unsupported(const char *method)
+ {
+     if (service_ctx.adv_fault_if_unknown == 1)
+-        send_action_failed_fault("deviceio_service", -1);
++        send_action_not_supported_fault("deviceio_service");
+     else
+         send_empty_response("tmd", (char *) method);
+     return -1;
+diff --git a/src/events_service.c b/src/events_service.c
+index 5ef23ea..6e47cc8 100644
+--- a/src/events_service.c
++++ b/src/events_service.c
+@@ -1414,7 +1414,7 @@ int events_set_synchronization_point()
+ int events_unsupported(const char *method)
+ {
+     if (service_ctx.adv_fault_if_unknown == 1)
+-        send_action_failed_fault("events_service", -1);
++        send_action_not_supported_fault("events_service");
+     else
+         send_empty_response("tev", (char *) method);
+     return -1;
+diff --git a/src/fault.c b/src/fault.c
+index b088b36..9d74d6a 100644
+--- a/src/fault.c
++++ b/src/fault.c
+@@ -128,6 +128,21 @@ int send_action_failed_fault(char *service, int code)
+     send_fault(service, "Receiver", "ter:Action", "ter:ActionFailed", "Action failed", error_string);
+ }
+ 
++/**
++ * An operation the service does not implement: env:Receiver/
++ * ter:ActionNotSupported (Core 5.8.2.2), in the form of
++ * roleoroleo/onvif_simple_server's function of the same name.
++ */
++int send_action_not_supported_fault(char *service)
++{
++    return send_fault(service,
++                      "Receiver",
++                      "ter:ActionNotSupported",
++                      "ter:NotSupported",
++                      "Optional Action Not Implemented",
++                      "The requested action is not implemented by the device.");
++}
++
+ /**
+  * The Digest challenge of every 401 (RFC 7616 3.3): MD5, the algorithm
+  * RFC 2617 clients know, with qop=auth; http_digest_check() also takes a
+diff --git a/src/fault.h b/src/fault.h
+index 5e43a41..d84b41a 100644
+--- a/src/fault.h
++++ b/src/fault.h
+@@ -22,6 +22,7 @@ int send_fault(char *service, char *rec_send, char *subcode, char *subcode_ex, c
+ int send_pull_messages_fault(char *timeout, char *message_limit);
+ int send_action_failed_fault(char *service, int code);
+ int send_authentication_error();
++int send_action_not_supported_fault(char *service);
+ int send_authentication_error_stale(int stale);
+ int send_authentication_challenge();
+ 
+diff --git a/src/imaging_service.c b/src/imaging_service.c
+index 5151740..e663367 100644
+--- a/src/imaging_service.c
++++ b/src/imaging_service.c
+@@ -1570,7 +1570,7 @@ int imaging_set_current_preset()
+ int imaging_unsupported(const char *method)
+ {
+     if (service_ctx.adv_fault_if_unknown == 1)
+-        send_action_failed_fault("imaging_service", -1);
++        send_action_not_supported_fault("imaging_service");
+     else
+         send_empty_response("timg", (char *) method);
+     return -1;
+diff --git a/src/media2_service.c b/src/media2_service.c
+index d13ea4e..576a028 100644
+--- a/src/media2_service.c
++++ b/src/media2_service.c
+@@ -1937,7 +1937,7 @@ int media2_set_audio_output_configuration()
+ int media2_unsupported(const char *method)
+ {
+     if (service_ctx.adv_fault_if_unknown == 1)
+-        send_action_failed_fault("media2_service", -1);
++        send_action_not_supported_fault("media2_service");
+     else
+         send_empty_response("tr2", (char *) method);
+     return -1;
+diff --git a/src/media_service.c b/src/media_service.c
+index 771af47..c4cab0a 100644
+--- a/src/media_service.c
++++ b/src/media_service.c
+@@ -2423,7 +2423,7 @@ int media_set_synchronization_point()
+ int media_unsupported(const char *method)
+ {
+     if (service_ctx.adv_fault_if_unknown == 1)
+-        send_action_failed_fault("media_service", -1);
++        send_action_not_supported_fault("media_service");
+     else
+         send_empty_response("trt", (char *) method);
+     return -1;
+diff --git a/src/ptz_service.c b/src/ptz_service.c
+index 6fcd439..757b572 100644
+--- a/src/ptz_service.c
++++ b/src/ptz_service.c
+@@ -3029,7 +3029,7 @@ int ptz_remove_preset()
+ int ptz_unsupported(const char *method)
+ {
+     if (service_ctx.adv_fault_if_unknown == 1)
+-        send_action_failed_fault("ptz_service", -1);
++        send_action_not_supported_fault("ptz_service");
+     else
+         send_empty_response("tptz", (char *) method);
+     return -1;
+-- 
+2.47.3
+

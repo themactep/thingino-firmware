@@ -1,0 +1,290 @@
+From 4252872587071068f79ccb6c51a79d3dacfc3845 Mon Sep 17 00:00:00 2001
+From: Andy <andylee77@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:21:11 -0500
+Subject: [PATCH 07/10] ptz: fault an unknown profile token and an out-of-range
+ absolute position
+
+Every PTZ operation checked only that a ProfileToken element was
+present, so GetStatus, Stop, the moves and the preset calls ran for any
+token (the PTZ service faults ter:NoProfile for it). SetPreset alone
+compared it with the media profiles; the others now do the same.
+
+AbsoluteMove and MoveAndStartTracking converted any position into
+machine units, an x of 5 in the generic space included, and handed it
+to the backend. A position outside its space's advertised range
+(generic -1..1, the spherical space's configured pan/tilt range, zoom
+0..1, to the four decimals GetNode advertises) now gets
+ter:InvalidPosition before anything moves (PTZ 5.3.1, PTZ-3-1-2).
+
+container_test.sh's "AbsoluteMove with valid coordinates" sent pan 1850
+and tilt 500 in the generic space and expected success; it now sends a
+position inside the space. Its 9999 case already expected
+InvalidPosition.
+
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
+ container_test.sh |  2 +-
+ src/ptz_service.c | 87 +++++++++++++++++++++++++++++++++++++++--------
+ 2 files changed, 73 insertions(+), 16 deletions(-)
+
+diff --git a/container_test.sh b/container_test.sh
+index 5116083..fb92bc8 100755
+--- a/container_test.sh
++++ b/container_test.sh
+@@ -1167,7 +1167,7 @@ digest_input = nonce + created.encode('utf-8') + password.encode('utf-8')
+ digest = hashlib.sha1(digest_input).digest()
+ digest_b64 = base64.b64encode(digest).decode('utf-8')
+ tpl = open('tests/soap_templates/ptz_absolute_move.xml', 'r').read()
+-soap = tpl.format(username=username, digest=digest_b64, nonce=nonce_b64, created=created, pan='1850.0', tilt='500.0', space='http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace')
++soap = tpl.format(username=username, digest=digest_b64, nonce=nonce_b64, created=created, pan='0.5', tilt='0.25', space='http://www.onvif.org/ver10/tptz/PanTiltSpaces/PositionGenericSpace')
+ print(soap)
+ PY
+ )
+diff --git a/src/ptz_service.c b/src/ptz_service.c
+index 93dbab1..6fcd439 100644
+--- a/src/ptz_service.c
++++ b/src/ptz_service.c
+@@ -41,6 +41,37 @@
+ extern service_context_t service_ctx;
+ presets_t presets;
+ 
++/* The request's ProfileToken names one of the media profiles (the PTZ
++ * service's operations fault ter:NoProfile otherwise); only its presence
++ * was checked before. */
++static int ptz_profile_exists(void)
++{
++    const char *token = get_element("ProfileToken", "Body");
++    int i;
++
++    if (token == NULL)
++        return 0;
++    for (i = 0; i < service_ctx.profiles_num; i++) {
++        if (service_ctx.profiles[i].name && strcasecmp(service_ctx.profiles[i].name, token) == 0)
++            return 1;
++    }
++    return 0;
++}
++
++/* An absolute position outside its space's range: ter:InvalidPosition
++ * (PTZ service 5.3.1), before anything moves. GetNode advertises the
++ * ranges with four decimals (%.4f), so a bound is honoured to that
++ * precision. */
++static int ptz_position_out_of_range(double v, double lo, double hi)
++{
++    return (v < lo - 1e-4) || (v > hi + 1e-4);
++}
++
++static void ptz_send_invalid_position(void)
++{
++    send_fault("ptz_service", "Sender", "ter:InvalidArgVal", "ter:InvalidPosition", "Invalid position", "The requested position is out of bounds");
++}
++
+ int ptz_supports_zoom()
+ {
+     if (service_ctx.ptz_node.enable == 0) {
+@@ -935,7 +966,7 @@ int ptz_get_presets()
+     long size, total_size;
+ 
+     node = get_element_ptr(NULL, "ProfileToken", "Body");
+-    if (node == NULL) {
++    if ((node == NULL) || !ptz_profile_exists()) {
+         send_fault("ptz_service",
+                    "Sender",
+                    "ter:InvalidArgVal",
+@@ -1071,7 +1102,7 @@ int ptz_goto_preset()
+     mxml_node_t *node;
+ 
+     node = get_element_ptr(NULL, "ProfileToken", "Body");
+-    if (node == NULL) {
++    if ((node == NULL) || !ptz_profile_exists()) {
+         send_fault("ptz_service",
+                    "Sender",
+                    "ter:InvalidArgVal",
+@@ -1141,7 +1172,7 @@ int ptz_goto_home_position()
+     mxml_node_t *node;
+ 
+     node = get_element_ptr(NULL, "ProfileToken", "Body");
+-    if (node == NULL) {
++    if ((node == NULL) || !ptz_profile_exists()) {
+         send_fault("ptz_service",
+                    "Sender",
+                    "ter:InvalidArgVal",
+@@ -1189,7 +1220,7 @@ int ptz_continuous_move()
+     log_debug("PTZ: ContinuousMove called");
+ 
+     node = get_element_ptr(NULL, "ProfileToken", "Body");
+-    if (node == NULL) {
++    if ((node == NULL) || !ptz_profile_exists()) {
+         send_fault("ptz_service",
+                    "Sender",
+                    "ter:InvalidArgVal",
+@@ -1424,7 +1455,7 @@ int ptz_relative_move()
+     int zoom_present = 0;
+ 
+     node = get_element_ptr(NULL, "ProfileToken", "Body");
+-    if (node == NULL) {
++    if ((node == NULL) || !ptz_profile_exists()) {
+         send_fault("ptz_service",
+                    "Sender",
+                    "ter:InvalidArgVal",
+@@ -1658,7 +1689,7 @@ int ptz_absolute_move()
+     mxml_node_t *node;
+ 
+     node = get_element_ptr(NULL, "ProfileToken", "Body");
+-    if (node == NULL) {
++    if ((node == NULL) || !ptz_profile_exists()) {
+         send_fault("ptz_service",
+                    "Sender",
+                    "ter:InvalidArgVal",
+@@ -1697,6 +1728,10 @@ int ptz_absolute_move()
+                 if ((x != NULL) && (y != NULL)) {
+                     double pan_onvif = atof(x);
+                     double tilt_onvif = atof(y);
++                    if (ptz_position_out_of_range(pan_onvif, -1.0, 1.0) || ptz_position_out_of_range(tilt_onvif, -1.0, 1.0)) {
++                        ptz_send_invalid_position();
++                        return -5;
++                    }
+                     // Apply reverse if needed (in ONVIF space before conversion)
+                     ptz_apply_reverse(&pan_onvif, &tilt_onvif);
+                     // Convert from ONVIF units to machine units (generic space: -1 to 1)
+@@ -1722,6 +1757,11 @@ int ptz_absolute_move()
+                 if ((x != NULL) && (y != NULL)) {
+                     double pan_onvif = atof(x);
+                     double tilt_onvif = atof(y);
++                    if (ptz_position_out_of_range(pan_onvif, service_ctx.ptz_node.pan_min, service_ctx.ptz_node.pan_max)
++                        || ptz_position_out_of_range(tilt_onvif, service_ctx.ptz_node.tilt_min, service_ctx.ptz_node.tilt_max)) {
++                        ptz_send_invalid_position();
++                        return -5;
++                    }
+                     // Apply reverse if needed (in ONVIF space before conversion)
+                     ptz_apply_reverse(&pan_onvif, &tilt_onvif);
+                     // Convert from ONVIF units to machine units (spherical space: pan_min/max, tilt_min/max)
+@@ -1766,6 +1806,10 @@ int ptz_absolute_move()
+             z = get_attribute(zoom_node, "x");
+             if (z != NULL) {
+                 double zoom_onvif = atof(z);
++                if (ptz_position_out_of_range(zoom_onvif, 0.0, 1.0)) {
++                    ptz_send_invalid_position();
++                    return -5;
++                }
+                 // Convert from ONVIF units (0.0 to 1.0) to machine units
+                 dz = ptz_onvif_to_machine_units(zoom_onvif, service_ctx.ptz_node.min_step_z, service_ctx.ptz_node.max_step_z, 0.0, 1.0, false, false);
+                 zoom_present = 1;
+@@ -1858,7 +1902,7 @@ int ptz_stop()
+     int zoom = 1;
+ 
+     node = get_element_ptr(NULL, "ProfileToken", "Body");
+-    if (node == NULL) {
++    if ((node == NULL) || !ptz_profile_exists()) {
+         send_fault("ptz_service",
+                    "Sender",
+                    "ter:InvalidArgVal",
+@@ -1924,7 +1968,7 @@ int ptz_get_status()
+     mxml_node_t *node;
+ 
+     node = get_element_ptr(NULL, "ProfileToken", "Body");
+-    if (node == NULL) {
++    if ((node == NULL) || !ptz_profile_exists()) {
+         send_fault("ptz_service",
+                    "Sender",
+                    "ter:InvalidArgVal",
+@@ -2178,7 +2222,7 @@ int ptz_set_preset()
+     int presets_total_number;
+ 
+     node = get_element_ptr(NULL, "ProfileToken", "Body");
+-    if (node == NULL) {
++    if ((node == NULL) || !ptz_profile_exists()) {
+         send_fault("ptz_service", "Sender", "ter:InvalidArgVal", "ter:NoProfile", "No profile", "The requested profile token does not exist");
+         return -1;
+     }
+@@ -2342,7 +2386,7 @@ int ptz_set_home_position()
+     mxml_node_t *node;
+ 
+     node = get_element_ptr(NULL, "ProfileToken", "Body");
+-    if (node == NULL) {
++    if ((node == NULL) || !ptz_profile_exists()) {
+         send_fault("ptz_service",
+                    "Sender",
+                    "ter:InvalidArgVal",
+@@ -2381,7 +2425,7 @@ int ptz_send_auxiliary_command()
+ {
+     mxml_node_t *node;
+     node = get_element_ptr(NULL, "ProfileToken", "Body");
+-    if (node == NULL) {
++    if ((node == NULL) || !ptz_profile_exists()) {
+         send_fault("ptz_service",
+                    "Sender",
+                    "ter:InvalidArgVal",
+@@ -2417,7 +2461,7 @@ int ptz_get_preset_tours()
+ {
+     mxml_node_t *node;
+     node = get_element_ptr(NULL, "ProfileToken", "Body");
+-    if (node == NULL) {
++    if ((node == NULL) || !ptz_profile_exists()) {
+         send_fault("ptz_service",
+                    "Sender",
+                    "ter:InvalidArgVal",
+@@ -2477,7 +2521,7 @@ int ptz_get_preset_tour()
+ {
+     mxml_node_t *node;
+     node = get_element_ptr(NULL, "ProfileToken", "Body");
+-    if (node == NULL) {
++    if ((node == NULL) || !ptz_profile_exists()) {
+         send_fault("ptz_service",
+                    "Sender",
+                    "ter:InvalidArgVal",
+@@ -2773,7 +2817,7 @@ int ptz_move_and_start_tracking()
+     char sys_command[MAX_LEN];
+ 
+     node = get_element_ptr(NULL, "ProfileToken", "Body");
+-    if (node == NULL) {
++    if ((node == NULL) || !ptz_profile_exists()) {
+         send_fault("ptz_service",
+                    "Sender",
+                    "ter:InvalidArgVal",
+@@ -2825,6 +2869,10 @@ int ptz_move_and_start_tracking()
+                     if (x && y) {
+                         double pan_onvif = atof(x);
+                         double tilt_onvif = atof(y);
++                        if (ptz_position_out_of_range(pan_onvif, -1.0, 1.0) || ptz_position_out_of_range(tilt_onvif, -1.0, 1.0)) {
++                            ptz_send_invalid_position();
++                            return -5;
++                        }
+                         // Apply reverse if needed (in ONVIF space before conversion)
+                         ptz_apply_reverse(&pan_onvif, &tilt_onvif);
+                         // Convert from ONVIF units to machine units (generic space: -1 to 1)
+@@ -2848,6 +2896,11 @@ int ptz_move_and_start_tracking()
+                     if (x && y) {
+                         double pan_onvif = atof(x);
+                         double tilt_onvif = atof(y);
++                        if (ptz_position_out_of_range(pan_onvif, service_ctx.ptz_node.pan_min, service_ctx.ptz_node.pan_max)
++                            || ptz_position_out_of_range(tilt_onvif, service_ctx.ptz_node.tilt_min, service_ctx.ptz_node.tilt_max)) {
++                            ptz_send_invalid_position();
++                            return -5;
++                        }
+                         // Apply reverse if needed (in ONVIF space before conversion)
+                         ptz_apply_reverse(&pan_onvif, &tilt_onvif);
+                         // Convert from ONVIF units to machine units (spherical space: pan_min/max, tilt_min/max)
+@@ -2891,6 +2944,10 @@ int ptz_move_and_start_tracking()
+                 const char *z = get_attribute(zm, "x");
+                 if (z) {
+                     double zoom_onvif = atof(z);
++                    if (ptz_position_out_of_range(zoom_onvif, 0.0, 1.0)) {
++                        ptz_send_invalid_position();
++                        return -5;
++                    }
+                     // Convert from ONVIF units to machine units
+                     dz = ptz_onvif_to_machine_units(zoom_onvif,
+                                                     service_ctx.ptz_node.min_step_z,
+@@ -2929,7 +2986,7 @@ int ptz_remove_preset()
+     mxml_node_t *node;
+ 
+     node = get_element_ptr(NULL, "ProfileToken", "Body");
+-    if (node == NULL) {
++    if ((node == NULL) || !ptz_profile_exists()) {
+         send_fault("ptz_service",
+                    "Sender",
+                    "ter:InvalidArgVal",
+-- 
+2.47.3
+

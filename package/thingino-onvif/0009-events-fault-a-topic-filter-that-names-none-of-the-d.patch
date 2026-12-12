@@ -1,0 +1,134 @@
+From dcdf09f4bd6aa5b8c4eb767e1e081c626629b03c Mon Sep 17 00:00:00 2001
+From: Andy <andylee77@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 00:28:00 -0500
+Subject: [PATCH 09/10] events: fault a topic filter that names none of the
+ device's topics
+
+CreatePullPointSubscription and Subscribe stored any TopicExpression,
+so a filter on a topic the device does not have made a subscription
+that never delivers anything. WS-BaseNotification 4.2 has
+wsnt:TopicNotSupportedFault for it (Event test spec EVENT-3-1-22).
+
+The check uses the is_topic_in_expression() the notify server filters
+with, on copies with every namespace prefix taken off (a client may
+bind the topic namespace to another prefix than tns1:, or prefix every
+level), so it refuses only an expression that matches no configured
+topic. An expression too long to store is left alone, as before: it is
+stored empty and delivers every event. The fault template now declares
+the wsnt namespace.
+
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
+ res/generic_files/Fault.xml |  1 +
+ src/events_service.c        | 69 +++++++++++++++++++++++++++++++++++++
+ 2 files changed, 70 insertions(+)
+
+diff --git a/res/generic_files/Fault.xml b/res/generic_files/Fault.xml
+index c091588..85df7bb 100644
+--- a/res/generic_files/Fault.xml
++++ b/res/generic_files/Fault.xml
+@@ -3,6 +3,7 @@
+               xmlns:wsa5="http://www.w3.org/2005/08/addressing"
+               xmlns:wsrf-rw="http://docs.oasis-open.org/wsrf/rw-2"
+               xmlns:wsntw="http://docs.oasis-open.org/wsn/bw-2"
++              xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2"
+               xmlns:ter="http://www.onvif.org/ver10/error">
+     <SOAP-ENV:Header>
+         <wsa5:MessageID>urn:uuid:%UUID%</wsa5:MessageID>
+diff --git a/src/events_service.c b/src/events_service.c
+index 6e47cc8..761c8d8 100644
+--- a/src/events_service.c
++++ b/src/events_service.c
+@@ -70,6 +70,57 @@ int events_get_service_capabilities()
+                epullpoint);
+ }
+ 
++/* A copy of a topic path with every namespace prefix taken off its levels
++ * ("tns1:VideoSource/tns1:MotionAlarm" and "tns:VideoSource/MotionAlarm"
++ * both become "VideoSource/MotionAlarm"), so that the check below does not
++ * depend on the prefix a client binds the topic namespace to. */
++static void strip_topic_prefixes(const char *in, char *out, size_t size)
++{
++    size_t o = 0;
++    const char *seg = in;
++
++    while (*in && o + 1 < size) {
++        if ((*in == '/') || (*in == '|')) {
++            out[o++] = *in++;
++            seg = in;
++            continue;
++        }
++        if (*in == ':') {
++            /* drop the prefix written since the start of this level */
++            o -= (size_t) (in - seg);
++            in++;
++            seg = in;
++            continue;
++        }
++        out[o++] = *in++;
++    }
++    out[o] = '\0';
++}
++
++/* A TopicExpression filter that names none of the device's topics gets
++ * wsnt:TopicNotSupportedFault (WS-BaseNotification 4.2, EVENT-3-1-22)
++ * instead of a subscription that never delivers anything. Prefixes are
++ * compared without their names; an expression too long to store is left
++ * alone (it is stored empty, which delivers every event). */
++static int topic_expression_supported(const char *te)
++{
++    char expr[MAX_LEN];
++    char topic[MAX_LEN];
++    int i;
++
++    if ((te == NULL) || (te[0] == '\0') || (strlen(te) >= MAX_LEN - 1))
++        return 1;
++    strip_topic_prefixes(te, expr, sizeof(expr));
++    for (i = 0; i < service_ctx.events_num && i < MAX_EVENTS; i++) {
++        if (service_ctx.events[i].topic == NULL)
++            continue;
++        strip_topic_prefixes(service_ctx.events[i].topic, topic, sizeof(topic));
++        if (is_topic_in_expression(expr, topic))
++            return 1;
++    }
++    return 0;
++}
++
+ int events_create_pull_point_subscription()
+ {
+     const char *element;
+@@ -103,6 +154,15 @@ int events_create_pull_point_subscription()
+         te = get_element("TopicExpression", "Body");
+         mc = get_element("MessageContent", "Body");
+     }
++    if (!topic_expression_supported(te)) {
++        send_fault("events_service",
++                   "Sender",
++                   "wsnt:TopicNotSupportedFault",
++                   "wsnt:TopicNotSupportedFault",
++                   "Topic not supported",
++                   "The topic expression matches no topic of this device");
++        return -4;
++    }
+ 
+     time(&now);
+     itt = get_element("InitialTerminationTime", "Body");
+@@ -606,6 +666,15 @@ int events_subscribe()
+         te = get_element("TopicExpression", "Body");
+         mc = get_element("MessageContent", "Body");
+     }
++    if (!topic_expression_supported(te)) {
++        send_fault("events_service",
++                   "Sender",
++                   "wsnt:TopicNotSupportedFault",
++                   "wsnt:TopicNotSupportedFault",
++                   "Topic not supported",
++                   "The topic expression matches no topic of this device");
++        return -4;
++    }
+ 
+     time(&now);
+     itt = get_element("InitialTerminationTime", "Body");
+-- 
+2.47.3
+
