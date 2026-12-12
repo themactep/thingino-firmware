@@ -162,7 +162,10 @@ jobs:
           while IFS= read -r file; do
             [ -f "$file" ] || continue
             case "$file" in
-              package/thingino-webui/files/www/a/*.js)
+              # Vendored assets ship minified; a shell pattern's * crosses
+              # directory separators, so exclude them explicitly.
+              package/*/files/www/a/vendor*/*) ;;
+              package/*/files/www/a/*.js)
                 npx --yes prettier --check "$file" || failed=1
                 ;;
             esac
