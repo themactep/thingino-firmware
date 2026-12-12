@@ -1,6 +1,6 @@
-From 98849089aeb0e04ed47bcad0c04606d33846f2e0 Mon Sep 17 00:00:00 2001
+From 8b73f7322e2c928c574dc7a9d1b83423c30c9dbe Mon Sep 17 00:00:00 2001
 From: Paul Philippov <paul@themactep.com>
-Date: Mon, 21 Jul 2026 17:00:00 -0400
+Date: Tue, 21 Jul 2026 17:00:00 -0400
 Subject: [PATCH] Use /etc/subzeroclaw for config+skills, /tmp for logs
 
 On embedded systems, writing to $HOME is discouraged. Switch the
@@ -16,13 +16,13 @@ in config_load since the defaults no longer reference it.
 
 Signed-off-by: Paul Philippov <paul@themactep.com>
 ---
- README.md         | 28 ++++++++++++++--------------
+ README.md         | 26 +++++++++++++-------------
  config.example    |  6 +++---
- src/subzeroclaw.c | 16 ++++++----------
- 3 files changed, 23 insertions(+), 27 deletions(-)
+ src/subzeroclaw.c | 12 +++++-------
+ 3 files changed, 21 insertions(+), 23 deletions(-)
 
 diff --git a/README.md b/README.md
-index bd1258f..c47d0b7 100644
+index 3861908..beea923 100644
 --- a/README.md
 +++ b/README.md
 @@ -19,9 +19,9 @@ Every agentic runtime does the same thing: read a skill, call an LLM, execute to
@@ -38,7 +38,7 @@ index bd1258f..c47d0b7 100644
  ```
  
  The agent reads the skill into its system prompt, receives input, and autonomously calls tools until the task is complete. When context grows, the router signals it and the agent seals the old turns **asynchronously** (append-only, in the background) — it never pauses to compact (see "Routing & compaction via unhardcoded").
-@@ -33,8 +33,8 @@ git clone https://github.com/genlayerlabs/subzeroclaw
+@@ -46,8 +46,8 @@ git clone https://github.com/genlayerlabs/subzeroclaw
  cd subzeroclaw
  make                          # builds the 55KB binary in ~0.5s
  
@@ -49,7 +49,7 @@ index bd1258f..c47d0b7 100644
  # SubZeroClaw is designed to run on an unhardcoded router: a consumer key (llmr_,
  # minted in the router dashboard) and the router endpoint. The model is not a
  # dedicated key — it rides in request_extra as BARE JSON; "policy:auto" lets the
-@@ -111,10 +111,10 @@ Since the LLM has a shell, it has `git`, `curl`, `himalaya`, `signal-cli`, `ffmp
+@@ -127,10 +127,10 @@ Since the LLM has a shell, it has `git`, `curl`, `himalaya`, `signal-cli`, `ffmp
  
  ## Skills
  
@@ -62,7 +62,7 @@ index bd1258f..c47d0b7 100644
  ## Backup Agent
  You monitor /home/pi/data every hour.
  - Run `rsync -avz /home/pi/data pi@nas:/backup/`
-@@ -140,9 +140,9 @@ Requires `libcjson-dev` or uses vendored cJSON automatically.
+@@ -157,9 +157,9 @@ Requires `libcjson-dev` or uses vendored cJSON automatically.
  ## Setup
  
  ```bash
@@ -74,7 +74,7 @@ index bd1258f..c47d0b7 100644
  # Against an unhardcoded router (the supported mode): consumer key + endpoint.
  api_key  = "llmr_your-unhardcoded-consumer-key"
  endpoint = "https://YOUR-UNHARDCODED-ROUTER/v1/chat/completions"
-@@ -215,7 +215,7 @@ unguarded by design; it only keeps the runtime's own credential out of it.)
+@@ -232,7 +232,7 @@ unguarded by design; it only keeps the runtime's own credential out of it.)
  
  ## Session logging
  
@@ -83,8 +83,8 @@ index bd1258f..c47d0b7 100644
  
  ```
  === f850c58ddd4ae72a Sun Feb 16 16:30:01 2026
-@@ -233,8 +233,8 @@ Every session gets a random hex ID. All input, output, tool calls, and results a
- | `request_extra` | (none) | the loop JSON merged into every request body — carries the `model`, and against an unhardcoded router the routing `policy_ir` |
+@@ -253,8 +253,8 @@ Every session gets a random hex ID. All input, output, tool calls, and results a
+ | `decision_context_bytes` | 18000 | Selection threshold in decision mode, 4096–24000 bytes |
  | `compact_extra` | (none) | the compaction JSON — `keep_recent` + the cheap summariser `policy_ir`; unset disables compaction |
  | `endpoint` | `https://openrouter.ai/api/v1/chat/completions` | API endpoint (point it at an unhardcoded router for routing/cache/compaction) |
 -| `skills_dir` | `~/.subzeroclaw/skills` | Path to skill markdown files |
@@ -94,8 +94,17 @@ index bd1258f..c47d0b7 100644
  | `max_turns` | 200 | Max tool-call loops per input |
  
  ## Troubleshooting
+@@ -262,7 +262,7 @@ Every session gets a random hex ID. All input, output, tool calls, and results a
+ | Symptom | Fix |
+ |---------|-----|
+ | `curl: command not found` or no response from the model | The runtime shells out to `curl` for API calls. Install it: `sudo apt install curl`. |
+-| `401 Unauthorized` from the endpoint | Missing or invalid key. Check `api_key` in `~/.subzeroclaw/config` or the `SUBZEROCLAW_API_KEY` env var. |
++| `401 Unauthorized` from the endpoint | Missing or invalid key. Check `api_key` in `/etc/subzeroclaw/config` or the `SUBZEROCLAW_API_KEY` env var. |
+ | Model never calls tools / loops without progress | Use a model that supports tool calling (set it in `request_extra`) — not every model does. |
+ | `make` fails on a fresh Pi | Install a compiler: `sudo apt install build-essential`. The vendored cJSON is used automatically when `libcjson-dev` is absent. |
+ 
 diff --git a/config.example b/config.example
-index 2348738..d67bfa7 100644
+index c55ffbd..7283630 100644
 --- a/config.example
 +++ b/config.example
 @@ -1,5 +1,5 @@
@@ -105,7 +114,7 @@ index 2348738..d67bfa7 100644
  # These are exactly the keys the runtime parses (see config_parse_line in
  # src/subzeroclaw.c); anything else in this file is ignored.
  
-@@ -27,6 +27,6 @@ request_extra = {"model":"policy:auto","policy_ir":["policy", "..."]}
+@@ -27,8 +27,8 @@ request_extra = {"model":"policy:auto","policy_ir":["policy", "..."]}
  # rule as request_extra. Unset => no compaction.
  # compact_extra = {"keep_recent": 8, "policy_ir": ["policy", "..."]}
  
@@ -114,11 +123,13 @@ index 2348738..d67bfa7 100644
 +# skills_dir = "/etc/subzeroclaw/skills"
 +# log_dir    = "/tmp/subzeroclaw/logs"
  # max_turns  = 200
+ 
+ # Optional decision-model controller. Set economy_extra for a single decision
 diff --git a/src/subzeroclaw.c b/src/subzeroclaw.c
-index 0fd2ef8..cf9319b 100644
+index b799f95..c5c69e0 100644
 --- a/src/subzeroclaw.c
 +++ b/src/subzeroclaw.c
-@@ -36,16 +36,14 @@ static void config_parse_line(Config *cfg, const char *key, const char *val) {
+@@ -45,17 +45,15 @@ static void config_parse_line(Config *cfg, const char *key, const char *val) {
  }
  
  int config_load(Config *cfg) {
@@ -131,14 +142,24 @@ index 0fd2ef8..cf9319b 100644
 +    snprintf(cfg->skills_dir, MAX_PATH,  "/etc/subzeroclaw/skills");
 +    snprintf(cfg->log_dir,    MAX_PATH,  "/tmp/subzeroclaw/logs");
      cfg->max_turns = 200;
+     cfg->decision_context_bytes = 18000;
  
      char path[MAX_PATH];
 -    snprintf(path, MAX_PATH, "%s/.subzeroclaw/config", home);
 +    snprintf(path, MAX_PATH, "/etc/subzeroclaw/config");
      FILE *f = fopen(path, "r");
      if (f) {
-         char line[2048];
-@@ -597,7 +595,7 @@ static char *read_turn(FILE *f, int delim) {
+         char line[MAX_EXTRA + 128];
+@@ -78,7 +76,7 @@ int config_load(Config *cfg) {
+     if ((v = getenv("SUBZEROCLAW_API_KEY")))  snprintf(cfg->api_key,  MAX_VALUE, "%s", v);
+     if ((v = getenv("SUBZEROCLAW_ENDPOINT"))) snprintf(cfg->endpoint, MAX_VALUE, "%s", v);
+     /* Per-agent skills dir from the orchestrator (genswarms wrapper exports this).
+-       Overrides the config-file / default ~/.subzeroclaw/skills so each agent in a
++       Overrides the config-file / default /etc/subzeroclaw/skills so each agent in a
+        swarm loads its OWN configured skill instead of the host default. */
+     if ((v = getenv("SUBZEROCLAW_SKILLS"))) snprintf(cfg->skills_dir, MAX_PATH, "%s", v);
+     if ((v = getenv("SUBZEROCLAW_REQUEST_EXTRA"))) snprintf(cfg->request_extra, MAX_EXTRA, "%s", v);
+@@ -697,7 +695,7 @@ static char *read_turn(FILE *f, int delim) {
  int main(int argc, char **argv) {
      if (argc > 1 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) {
          fprintf(stderr, "SubZeroClaw — skill-driven agentic runtime\n"
@@ -147,5 +168,3 @@ index 0fd2ef8..cf9319b 100644
          return 0;
      }
      Config cfg;
--- 
-2.47.3
