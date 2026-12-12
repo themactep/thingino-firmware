@@ -7,7 +7,7 @@ name: pr-format
 #   * do-not-edit manifest      scripts/check-do-not-edit.sh
 #   * /bin/sh formatting        shfmt -d -i 0 -ci  (files with #!/bin/sh)
 #   * shell lint                shellcheck -x      (files with #!/bin/sh|bash)
-#   * webui JS formatting       prettier --check   (package/*/files/www/a/*.js)
+#   * webui JS formatting       prettier --check   (package/*/files/www/*.js)
 #   * defconfig sort            scripts/sort_defconfig.py --check
 #   * webui plugin manifests    scripts/check-plugins.sh
 #
@@ -30,6 +30,7 @@ concurrency:
 
 env:
   SHFMT_VERSION: 3.13.1
+  PRETTIER_VERSION: 3.10.2
   # Pin shellcheck so CI matches local dev and shfmt-style determinism.
   # Distro apt versions (0.9.0) emit false-ish SC2015/SC2317 findings that
   # don't appear on 0.11.0 but still fail the job.
@@ -179,13 +180,13 @@ jobs:
               # directory separators, so exclude them explicitly. vendor*
               # covers both a/vendor and the reduced a/vendor-lite.
               package/*/files/www/a/vendor*/*) continue ;;
-              package/*/files/www/a/*.js)
-                npx --yes prettier --check "$file" || failed=1
+              package/*/files/www/*.js)
+                npx --yes prettier@${PRETTIER_VERSION} --check "$file" || failed=1
                 ;;
             esac
           done < /tmp/changed-files-format.txt
           if [ "$failed" -eq 1 ]; then
-            echo "Run 'npx --yes prettier --write <file>' to fix."
+            echo "Run 'npx --yes prettier@${PRETTIER_VERSION} --write <file>' to fix."
             exit 1
           fi
           echo "Changed webui JavaScript files are Prettier-formatted."
