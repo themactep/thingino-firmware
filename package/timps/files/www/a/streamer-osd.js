@@ -55,11 +55,20 @@
 
   var STREAM_NAME = { 0: "Main stream", 1: "Substream" };
   var LIVE_LEAVES = [
-    "enabled", "text", "x", "y", "font_size",
-    "color", "transparency", "outline", "outline_color",
+    "enabled",
+    "text",
+    "x",
+    "y",
+    "font_size",
+    "color",
+    "transparency",
+    "outline",
+    "outline_color",
   ];
 
-  function $id(id) { return document.getElementById(id); }
+  function $id(id) {
+    return document.getElementById(id);
+  }
 
   function toast(type, message, ms) {
     if (typeof window.showAlert === "function")
@@ -90,8 +99,11 @@
     var rgb = /^#?([0-9a-f]{6})/i.exec(hex || "");
     if (!rgb) return null;
     var a = Math.min(255, Math.max(0, isNaN(alpha) ? 255 : alpha));
-    return "0x" + a.toString(16).padStart(2, "0").toUpperCase() +
-      rgb[1].toUpperCase();
+    return (
+      "0x" +
+      a.toString(16).padStart(2, "0").toUpperCase() +
+      rgb[1].toUpperCase()
+    );
   }
 
   // signed coordinate (negative = from the right/bottom edge) <-> the
@@ -164,7 +176,9 @@
       var ok = leafSupported(leaf);
       f.classList.toggle("disabled", !ok);
       var inputs = f.querySelectorAll("input, select, button");
-      Array.prototype.forEach.call(inputs, function (el) { el.disabled = !ok; });
+      Array.prototype.forEach.call(inputs, function (el) {
+        el.disabled = !ok;
+      });
     });
   }
 
@@ -218,92 +232,93 @@
 
   var CARD_HTML =
     '<div class="card-header d-flex flex-wrap align-items-center gap-2">' +
-      '<span class="badge text-bg-secondary osd-index"></span>' +
-      '<div class="form-check form-switch m-0" data-leaf="enabled">' +
-        '<input class="form-check-input osd-enabled" type="checkbox" role="switch">' +
-      '</div>' +
-      '<select class="form-select form-select-sm osd-type" style="width:auto" ' +
-        'data-leaf="type" disabled ' +
-        'title="Switching an overlay between text and logo needs a streamer update (coming soon)">' +
-        '<option value="text">Text</option>' +
-        '<option value="logo">Logo</option>' +
-      '</select>' +
-      '<span class="osd-status badge text-bg-secondary">Off</span>' +
-      '<div class="ms-auto d-flex align-items-center gap-2">' +
-        '<label class="small text-body-secondary mb-0">Apply to</label>' +
-        '<select class="form-select form-select-sm osd-scope" style="width:auto">' +
-          '<option value="this"></option>' +
-          '<option value="both">Both streams</option>' +
-        '</select>' +
-        '<button type="button" class="btn btn-sm btn-outline-danger osd-remove" ' +
-          'title="Remove overlay"><i class="bi bi-trash"></i></button>' +
-      '</div>' +
-    '</div>' +
+    '<span class="badge text-bg-secondary osd-index"></span>' +
+    '<div class="form-check form-switch m-0" data-leaf="enabled">' +
+    '<input class="form-check-input osd-enabled" type="checkbox" role="switch">' +
+    "</div>" +
+    '<select class="form-select form-select-sm osd-type" style="width:auto" ' +
+    'data-leaf="type" disabled ' +
+    'title="Switching an overlay between text and logo needs a streamer update (coming soon)">' +
+    '<option value="text">Text</option>' +
+    '<option value="logo">Logo</option>' +
+    "</select>" +
+    '<span class="osd-status badge text-bg-secondary">Off</span>' +
+    '<div class="ms-auto d-flex align-items-center gap-2">' +
+    '<label class="small text-body-secondary mb-0">Apply to</label>' +
+    '<select class="form-select form-select-sm osd-scope" style="width:auto">' +
+    '<option value="this"></option>' +
+    '<option value="both">Both streams</option>' +
+    "</select>" +
+    '<button type="button" class="btn btn-sm btn-outline-danger osd-remove" ' +
+    'title="Remove overlay"><i class="bi bi-trash"></i></button>' +
+    "</div>" +
+    "</div>" +
     '<div class="card-body">' +
-      '<div class="osd-text-body">' +
-        '<p class="mb-2" data-leaf="text">' +
-          '<label class="form-label mb-1">Text / template</label>' +
-          '<input type="text" class="form-control osd-text" ' +
-            'placeholder="e.g. %F %T  or  {hostname}">' +
-          '<span class="form-text">strftime %codes plus {hostname}/{ip}/{uptime}/{fps}/{bitrate} placeholders</span>' +
-        '</p>' +
-        '<div class="row g-2">' +
-          '<div class="col-6 col-md-3" data-leaf="font_size">' +
-            '<label class="form-label mb-1">Font size</label>' +
-            '<input type="number" min="8" max="256" class="form-control osd-fontsize">' +
-          '</div>' +
-          '<div class="col-6 col-md-3" data-leaf="outline">' +
-            '<label class="form-label mb-1">Outline</label>' +
-            '<input type="number" min="0" max="64" class="form-control osd-outline">' +
-          '</div>' +
-          '<div class="col-6 col-md-3" data-leaf="color">' +
-            '<label class="form-label mb-1">Color</label>' +
-            '<div class="d-flex align-items-center gap-1">' +
-              '<input type="color" class="form-control form-control-color osd-fill">' +
-              '<input type="range" min="0" max="255" step="1" class="form-range osd-fill-alpha" title="Color alpha">' +
-            '</div>' +
-          '</div>' +
-          '<div class="col-6 col-md-3" data-leaf="outline_color">' +
-            '<label class="form-label mb-1">Outline color</label>' +
-            '<div class="d-flex align-items-center gap-1">' +
-              '<input type="color" class="form-control form-control-color osd-stroke">' +
-              '<input type="range" min="0" max="255" step="1" class="form-range osd-stroke-alpha" title="Outline alpha">' +
-            '</div>' +
-          '</div>' +
-        '</div>' +
-      '</div>' +
-      '<div class="osd-logo-body">' +
-        '<p class="mb-2 text-body-secondary"><i class="bi bi-image me-1"></i>' +
-          'Logo overlay. The image file is set in the streamer configuration; ' +
-          'position and transparency are editable here.</p>' +
-      '</div>' +
-      '<div class="row g-2 mt-1 align-items-end">' +
-        '<div class="col-12 col-md-6" data-leaf="x">' +
-          '<label class="form-label mb-1">Position</label>' +
-          '<div class="input-group input-group-sm">' +
-            '<select class="form-select osd-x-anchor" style="max-width:6rem">' +
-              '<option value="start">Left +</option>' +
-              '<option value="end">Right -</option>' +
-            '</select>' +
-            '<input type="number" min="0" class="form-control osd-x-mag" placeholder="x">' +
-            '<select class="form-select osd-y-anchor" style="max-width:6rem">' +
-              '<option value="start">Top +</option>' +
-              '<option value="end">Bottom -</option>' +
-            '</select>' +
-            '<input type="number" min="0" class="form-control osd-y-mag" placeholder="y">' +
-          '</div>' +
-          '<span class="form-text">distance in px from the chosen edges</span>' +
-        '</div>' +
-        '<div class="col-12 col-md-6" data-leaf="transparency">' +
-          '<label class="form-label mb-1">Transparency ' +
-            '<span class="osd-trans-val text-body-secondary"></span></label>' +
-          '<input type="range" min="0" max="255" step="1" class="form-range osd-trans">' +
-        '</div>' +
-      '</div>' +
-      '<div class="osd-both-note alert alert-info py-1 px-2 mt-2 mb-0 small d-none">' +
-        '<i class="bi bi-link-45deg me-1"></i>Also applied to ' + STREAM_NAME[OTHER] +
-      '</div>' +
-    '</div>';
+    '<div class="osd-text-body">' +
+    '<p class="mb-2" data-leaf="text">' +
+    '<label class="form-label mb-1">Text / template</label>' +
+    '<input type="text" class="form-control osd-text" ' +
+    'placeholder="e.g. %F %T  or  {hostname}">' +
+    '<span class="form-text">strftime %codes plus {hostname}/{ip}/{uptime}/{fps}/{bitrate} placeholders</span>' +
+    "</p>" +
+    '<div class="row g-2">' +
+    '<div class="col-6 col-md-3" data-leaf="font_size">' +
+    '<label class="form-label mb-1">Font size</label>' +
+    '<input type="number" min="8" max="256" class="form-control osd-fontsize">' +
+    "</div>" +
+    '<div class="col-6 col-md-3" data-leaf="outline">' +
+    '<label class="form-label mb-1">Outline</label>' +
+    '<input type="number" min="0" max="64" class="form-control osd-outline">' +
+    "</div>" +
+    '<div class="col-6 col-md-3" data-leaf="color">' +
+    '<label class="form-label mb-1">Color</label>' +
+    '<div class="d-flex align-items-center gap-1">' +
+    '<input type="color" class="form-control form-control-color osd-fill">' +
+    '<input type="range" min="0" max="255" step="1" class="form-range osd-fill-alpha" title="Color alpha">' +
+    "</div>" +
+    "</div>" +
+    '<div class="col-6 col-md-3" data-leaf="outline_color">' +
+    '<label class="form-label mb-1">Outline color</label>' +
+    '<div class="d-flex align-items-center gap-1">' +
+    '<input type="color" class="form-control form-control-color osd-stroke">' +
+    '<input type="range" min="0" max="255" step="1" class="form-range osd-stroke-alpha" title="Outline alpha">' +
+    "</div>" +
+    "</div>" +
+    "</div>" +
+    "</div>" +
+    '<div class="osd-logo-body">' +
+    '<p class="mb-2 text-body-secondary"><i class="bi bi-image me-1"></i>' +
+    "Logo overlay. The image file is set in the streamer configuration; " +
+    "position and transparency are editable here.</p>" +
+    "</div>" +
+    '<div class="row g-2 mt-1 align-items-end">' +
+    '<div class="col-12 col-md-6" data-leaf="x">' +
+    '<label class="form-label mb-1">Position</label>' +
+    '<div class="input-group input-group-sm">' +
+    '<select class="form-select osd-x-anchor" style="max-width:6rem">' +
+    '<option value="start">Left +</option>' +
+    '<option value="end">Right -</option>' +
+    "</select>" +
+    '<input type="number" min="0" class="form-control osd-x-mag" placeholder="x">' +
+    '<select class="form-select osd-y-anchor" style="max-width:6rem">' +
+    '<option value="start">Top +</option>' +
+    '<option value="end">Bottom -</option>' +
+    "</select>" +
+    '<input type="number" min="0" class="form-control osd-y-mag" placeholder="y">' +
+    "</div>" +
+    '<span class="form-text">distance in px from the chosen edges</span>' +
+    "</div>" +
+    '<div class="col-12 col-md-6" data-leaf="transparency">' +
+    '<label class="form-label mb-1">Transparency ' +
+    '<span class="osd-trans-val text-body-secondary"></span></label>' +
+    '<input type="range" min="0" max="255" step="1" class="form-range osd-trans">' +
+    "</div>" +
+    "</div>" +
+    '<div class="osd-both-note alert alert-info py-1 px-2 mt-2 mb-0 small d-none">' +
+    '<i class="bi bi-link-45deg me-1"></i>Also applied to ' +
+    STREAM_NAME[OTHER] +
+    "</div>" +
+    "</div>";
 
   function buildCard(item, data) {
     data = data || {};
@@ -320,12 +335,17 @@
     var type = data.type === "logo" ? "logo" : "text";
     card.querySelector(".osd-type").value = type;
     card.setAttribute("data-type", type);
-    card.querySelector(".osd-text-body").classList.toggle("d-none", type === "logo");
-    card.querySelector(".osd-logo-body").classList.toggle("d-none", type !== "logo");
+    card
+      .querySelector(".osd-text-body")
+      .classList.toggle("d-none", type === "logo");
+    card
+      .querySelector(".osd-logo-body")
+      .classList.toggle("d-none", type !== "logo");
 
     card.querySelector(".osd-enabled").checked = !!Number(data.enabled);
     if (type !== "logo") {
-      if (data.text !== undefined) card.querySelector(".osd-text").value = data.text;
+      if (data.text !== undefined)
+        card.querySelector(".osd-text").value = data.text;
       if (data.font_size !== undefined)
         card.querySelector(".osd-fontsize").value = data.font_size;
       if (data.outline !== undefined)
@@ -347,7 +367,7 @@
     var py = posToAnchor(data.y);
     card.querySelector(".osd-y-anchor").value = py.anchor;
     card.querySelector(".osd-y-mag").value = py.mag;
-    var tr = (data.transparency === undefined) ? 255 : Number(data.transparency);
+    var tr = data.transparency === undefined ? 255 : Number(data.transparency);
     card.querySelector(".osd-trans").value = tr;
     card.querySelector(".osd-trans-val").textContent = "(" + tr + ")";
 
@@ -366,7 +386,8 @@
   }
 
   function itemsIdentical(item) {
-    var a = itemData[0][item], b = itemData[1][item];
+    var a = itemData[0][item],
+      b = itemData[1][item];
     if (!a || !b) return false;
     return LIVE_LEAVES.every(function (k) {
       return String(a[k]) === String(b[k]);
@@ -437,30 +458,36 @@
     }
     ["osd-fill", "osd-fill-alpha"].forEach(function (cls) {
       var el = card.querySelector("." + cls);
-      if (el) el.addEventListener("change", function () {
-        var c = fillColor();
-        if (c) push({ color: c }, el);
-      });
+      if (el)
+        el.addEventListener("change", function () {
+          var c = fillColor();
+          if (c) push({ color: c }, el);
+        });
     });
     ["osd-stroke", "osd-stroke-alpha"].forEach(function (cls) {
       var el = card.querySelector("." + cls);
-      if (el) el.addEventListener("change", function () {
-        var c = strokeColor();
-        if (c) push({ outline_color: c }, el);
-      });
+      if (el)
+        el.addEventListener("change", function () {
+          var c = strokeColor();
+          if (c) push({ outline_color: c }, el);
+        });
     });
 
     // position: any of the four widgets pushes the combined {x,y}
-    ["osd-x-anchor", "osd-x-mag", "osd-y-anchor", "osd-y-mag"].forEach(function (cls) {
-      var el = card.querySelector("." + cls);
-      if (el) el.addEventListener("change", function () {
-        push(readPosition(card), el);
-      });
-    });
+    ["osd-x-anchor", "osd-x-mag", "osd-y-anchor", "osd-y-mag"].forEach(
+      function (cls) {
+        var el = card.querySelector("." + cls);
+        if (el)
+          el.addEventListener("change", function () {
+            push(readPosition(card), el);
+          });
+      },
+    );
 
     var trans = card.querySelector(".osd-trans");
     trans.addEventListener("input", function () {
-      card.querySelector(".osd-trans-val").textContent = "(" + trans.value + ")";
+      card.querySelector(".osd-trans-val").textContent =
+        "(" + trans.value + ")";
     });
     trans.addEventListener("change", function () {
       var v = parseInt(trans.value, 10);
@@ -494,14 +521,18 @@
     var addBtn = $id("osd-add-item");
     if (addBtn) addBtn.disabled = count >= MAX_OSD;
     var counter = $id("osd-slot-count");
-    if (counter) counter.textContent = count + " of " + MAX_OSD + " overlays used";
+    if (counter)
+      counter.textContent = count + " of " + MAX_OSD + " overlays used";
   }
 
   function addItem() {
     var shown = shownItems();
     var idx = -1;
     for (var i = 0; i < MAX_OSD; i++) {
-      if (!shown[i]) { idx = i; break; }
+      if (!shown[i]) {
+        idx = i;
+        break;
+      }
     }
     if (idx < 0) return;
     // seed a fresh card from whatever the streamer currently holds at that
@@ -533,8 +564,12 @@
   }
 
   function inUse(it) {
-    return it && (Number(it.enabled) ||
-      (it.text && String(it.text).length) || it.type === "logo");
+    return (
+      it &&
+      (Number(it.enabled) ||
+        (it.text && String(it.text).length) ||
+        it.type === "logo")
+    );
   }
 
   function load() {
@@ -614,8 +649,12 @@
       if (key !== "osd.enabled" && key.indexOf(SEC + ".") !== 0) return;
     }
     var ae = document.activeElement;
-    if (ae && (ae.tagName === "INPUT" || ae.tagName === "SELECT" ||
-      ae.tagName === "TEXTAREA"))
+    if (
+      ae &&
+      (ae.tagName === "INPUT" ||
+        ae.tagName === "SELECT" ||
+        ae.tagName === "TEXTAREA")
+    )
       return;
     load();
   }

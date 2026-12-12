@@ -35,7 +35,9 @@
     // once from the thingino daynight config CGI for the chart reference lines.
     async fetchThresholds() {
       try {
-        const res = await fetch("/x/json-config-daynight.cgi", { cache: "no-store" });
+        const res = await fetch("/x/json-config-daynight.cgi", {
+          cache: "no-store",
+        });
         if (!res.ok) return;
         const cfg = await res.json();
         const nt = parseInt(cfg.total_gain_night_threshold, 10);

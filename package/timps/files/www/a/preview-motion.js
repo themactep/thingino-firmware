@@ -41,14 +41,14 @@
   const btn = document.getElementById("ms-motion");
   if (!video || !canvas || !btn) return;
 
-  let base = null;   // http://<host>:<port>
+  let base = null; // http://<host>:<port>
   let token = null;
-  let es = null;     // EventSource (push mode)
-  let esErrors = 0;  // consecutive errors since the last successful open
+  let es = null; // EventSource (push mode)
+  let esErrors = 0; // consecutive errors since the last successful open
   let fellBack = false; // once true, stay in polling mode
-  let timer = null;  // polling fallback interval
+  let timer = null; // polling fallback interval
   let busy = false;
-  let last = null;   // last motion status object (or null)
+  let last = null; // last motion status object (or null)
   let on = sessionStorage.getItem("ms.motionOverlay") !== "0";
 
   function setBtn() {
@@ -62,17 +62,22 @@
     // the canvas; never rely on the canvas alone (it may still be display:none)
     const bw = video.clientWidth || canvas.clientWidth;
     const bh = video.clientHeight || canvas.clientHeight;
-    const vw = video.videoWidth, vh = video.videoHeight;
+    const vw = video.videoWidth,
+      vh = video.videoHeight;
     if (!bw || !bh) return null;
     if (!vw || !vh) return { x: 0, y: 0, w: bw, h: bh }; // no metadata yet
     const scale = Math.min(bw / vw, bh / vh);
-    const w = vw * scale, h = vh * scale;
+    const w = vw * scale,
+      h = vh * scale;
     return { x: (bw - w) / 2, y: (bh - h) / 2, w, h };
   }
 
   function clear() {
     canvas.style.display = "none";
-    if (rafId != null) { cancelAnimationFrame(rafId); rafId = null; }
+    if (rafId != null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
   }
 
   /* motion "afterglow": timps reports a cell active only on the frame it moved,
@@ -80,7 +85,7 @@
    * last active and keep drawing it - fading out over HOLD_MS - so movement is
    * actually visible. A rAF loop animates the fade between motion events. */
   const HOLD_MS = 1200;
-  let holds = null;   // Float64Array: last-active timestamp per cell
+  let holds = null; // Float64Array: last-active timestamp per cell
   let holdN = 0;
   let rafId = null;
 
@@ -88,7 +93,10 @@
     if (!st || !Array.isArray(st.active) || !(st.cols > 0) || !(st.rows > 0))
       return;
     const n = st.cols * st.rows;
-    if (!holds || holdN !== n) { holds = new Float64Array(n); holdN = n; }
+    if (!holds || holdN !== n) {
+      holds = new Float64Array(n);
+      holdN = n;
+    }
     const now = performance.now();
     for (let i = 0; i < n && i < st.active.length; i++)
       if (st.active[i]) holds[i] = now;
@@ -112,8 +120,14 @@
   }
 
   function draw(st) {
-    if (!on || !st || !st.available || !st.enabled ||
-        !(st.cols > 0) || !(st.rows > 0)) {
+    if (
+      !on ||
+      !st ||
+      !st.available ||
+      !st.enabled ||
+      !(st.cols > 0) ||
+      !(st.rows > 0)
+    ) {
       clear();
       return;
     }
@@ -122,7 +136,10 @@
     // never become visible (chicken-and-egg deadlock).
     canvas.style.display = "";
     const rect = contentRect();
-    if (!rect || rect.w < 8 || rect.h < 8) { clear(); return; }
+    if (!rect || rect.w < 8 || rect.h < 8) {
+      clear();
+      return;
+    }
     // match the canvas backing store to its CSS size (device pixels)
     const dpr = window.devicePixelRatio || 1;
     const cw = Math.round(canvas.clientWidth * dpr);
@@ -144,10 +161,11 @@
         const idx = r * cols + c;
         const age = holds && idx < holdN ? now - holds[idx] : Infinity;
         if (age >= HOLD_MS) continue;
-        const k = 1 - age / HOLD_MS;            // 1 -> 0 fade factor
+        const k = 1 - age / HOLD_MS; // 1 -> 0 fade factor
         const x0 = rect.x + (c * rect.w) / cols;
         const y0 = rect.y + (r * rect.h) / rows;
-        const w = rect.w / cols, h = rect.h / rows;
+        const w = rect.w / cols,
+          h = rect.h / rows;
         ctx.fillStyle = "rgba(255, 40, 40, " + (0.38 * k).toFixed(3) + ")";
         ctx.fillRect(x0, y0, w, h);
         ctx.strokeStyle = "rgba(255, 70, 70, " + (0.9 * k).toFixed(3) + ")";
@@ -186,7 +204,10 @@
 
   async function tick() {
     if (document.hidden) return;
-    if (!on) { clear(); return; }
+    if (!on) {
+      clear();
+      return;
+    }
     if (busy) return;
     busy = true;
     try {
@@ -205,19 +226,26 @@
   }
 
   function stopPoll() {
-    if (timer) { clearInterval(timer); timer = null; }
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
   }
 
   /* ---- push path: EventSource on /events?stream=motion ---- */
 
   function stopPush() {
-    if (es) { es.close(); es = null; }
+    if (es) {
+      es.close();
+      es = null;
+    }
   }
 
   function startPush() {
     if (es || fellBack || !window.EventSource) return;
-    es = new EventSource(base + "/events?stream=motion&token=" +
-                         encodeURIComponent(token));
+    es = new EventSource(
+      base + "/events?stream=motion&token=" + encodeURIComponent(token),
+    );
     es.addEventListener("motion", (e) => {
       esErrors = 0;
       try {
@@ -228,13 +256,18 @@
       noteActive(last);
       ensureAnim();
     });
-    es.onopen = () => { esErrors = 0; };
+    es.onopen = () => {
+      esErrors = 0;
+    };
     es.onerror = () => {
       // EventSource reconnects on its own (server retry: 3000); only give
       // up for good - old timpsd without /events, events.enabled=0 - after
       // several consecutive failures without a single event in between
       esErrors++;
-      if (esErrors >= ES_MAX_ERRORS || (es && es.readyState === EventSource.CLOSED)) {
+      if (
+        esErrors >= ES_MAX_ERRORS ||
+        (es && es.readyState === EventSource.CLOSED)
+      ) {
         fellBack = true;
         stopPush();
         startPoll(); // nothing regresses: back to the 4 Hz poller
@@ -248,7 +281,10 @@
   }
 
   function resume() {
-    if (fellBack) { tick(); return; }
+    if (fellBack) {
+      tick();
+      return;
+    }
     startPush();
     draw(last);
   }
@@ -271,7 +307,8 @@
     token = info.token;
     let host = location.hostname || "127.0.0.1";
     if (host.indexOf(":") >= 0 && host[0] !== "[") host = "[" + host + "]"; // raw IPv6
-    base = (info.tls ? "https" : "http") + "://" + host + ":" + (info.port || 8880);
+    base =
+      (info.tls ? "https" : "http") + "://" + host + ":" + (info.port || 8880);
 
     // probe once: only offer the overlay when this build HAS motion support
     let st;
@@ -297,7 +334,10 @@
 
     // prefer the push stream; fall back to polling when it cannot work
     if (window.EventSource) startPush();
-    else { fellBack = true; startPoll(); }
+    else {
+      fellBack = true;
+      startPoll();
+    }
 
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) pause();

@@ -36,7 +36,9 @@
     image_vflip: "vflip",
   };
 
-  function $id(id) { return document.getElementById(id); }
+  function $id(id) {
+    return document.getElementById(id);
+  }
 
   function toast(type, message, ms) {
     if (typeof window.showAlert === "function")
@@ -95,7 +97,9 @@
       var el = $id(id);
       if (!el) return;
       setEnabled(id, false); // disabled until caps confirm support
-      el.addEventListener("change", function () { send(id); });
+      el.addEventListener("change", function () {
+        send(id);
+      });
       // double-click resets a numeric field to the midpoint of its range
       if (el.type !== "checkbox" && el.tagName !== "SELECT") {
         el.addEventListener("dblclick", function () {
@@ -172,7 +176,10 @@
 
   function onConfigEvent(type, data) {
     if (!data) return;
-    if (data.resync) { load(); return; } // this client lapped an eviction
+    if (data.resync) {
+      load();
+      return;
+    } // this client lapped an eviction
     var id = REVERSE[data.key];
     if (!id) return;
     var el = $id(id);

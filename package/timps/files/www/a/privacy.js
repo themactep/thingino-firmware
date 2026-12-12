@@ -16,15 +16,17 @@
 
   if (!document.body || document.body.id !== "page-config-privacy") return;
 
-  var MIN = 8;                 // smallest mask edge, stream px
+  var MIN = 8; // smallest mask edge, stream px
   var maxRegions = 4;
   var streamIdx = 0;
-  var streamW = 1920, streamH = 1080;
-  var applyBoth = false;       // mirror every change onto the other stream
-  var otherW = 0, otherH = 0;  // other stream's resolution (for scaling)
-  var regions = [];            // [{enabled,x,y,w,h,color}] in STREAM coords
+  var streamW = 1920,
+    streamH = 1080;
+  var applyBoth = false; // mirror every change onto the other stream
+  var otherW = 0,
+    otherH = 0; // other stream's resolution (for scaling)
+  var regions = []; // [{enabled,x,y,w,h,color}] in STREAM coords
   var selected = -1;
-  var dragging = false;        // true while a box move/resize drag is live
+  var dragging = false; // true while a box move/resize drag is live
 
   var stage = document.getElementById("pm-stage");
   var img = document.getElementById("pm-img");
@@ -55,7 +57,7 @@
 
   function scale() {
     var dw = img.clientWidth || stage.clientWidth || 1;
-    var dh = img.clientHeight || (dw * streamH / streamW);
+    var dh = img.clientHeight || (dw * streamH) / streamW;
     return { sx: dw / streamW, sy: dh / streamH, dw: dw, dh: dh };
   }
 
@@ -65,20 +67,28 @@
     r.x = Math.max(0, Math.min(W - r.w, Math.round(r.x)));
     r.y = Math.max(0, Math.min(H - r.h, Math.round(r.y)));
   }
-  function clampRegion(r) { clampRegionTo(r, streamW, streamH); }
+  function clampRegion(r) {
+    clampRegionTo(r, streamW, streamH);
+  }
 
   function send(n) {
     var r = regions[n];
-    var payload = {}; payload[streamIdx] = {};
+    var payload = {};
+    payload[streamIdx] = {};
     payload[streamIdx][n] = {
       enabled: r.enabled ? 1 : 0,
-      x: r.x, y: r.y, w: r.w, h: r.h, color: r.color,
+      x: r.x,
+      y: r.y,
+      w: r.w,
+      h: r.h,
+      color: r.color,
     };
     // "apply to both": mirror the mask onto the other stream, scaled to its
     // resolution (streams differ, e.g. 1920x1080 main vs 640x360 sub).
     if (applyBoth && otherW > 0 && otherH > 0) {
-      var o = 1 - streamIdx;               // only two video streams
-      var fx = otherW / streamW, fy = otherH / streamH;
+      var o = 1 - streamIdx; // only two video streams
+      var fx = otherW / streamW,
+        fy = otherH / streamH;
       // scale, then clamp against the OTHER stream's bounds + MIN so the mirror
       // can't round past its width/height or shrink below the minimum edge.
       var mr = { x: r.x * fx, y: r.y * fy, w: r.w * fx, h: r.h * fy };
@@ -86,7 +96,10 @@
       payload[o] = {};
       payload[o][n] = {
         enabled: r.enabled ? 1 : 0,
-        x: mr.x, y: mr.y, w: mr.w, h: mr.h,
+        x: mr.x,
+        y: mr.y,
+        w: mr.w,
+        h: mr.h,
         color: r.color,
       };
     }
@@ -100,7 +113,11 @@
 
   function renderBoxes() {
     // drop existing boxes (keep img + noimg)
-    Array.prototype.slice.call(stage.querySelectorAll(".pm-box")).forEach(function (b) { b.remove(); });
+    Array.prototype.slice
+      .call(stage.querySelectorAll(".pm-box"))
+      .forEach(function (b) {
+        b.remove();
+      });
     var s = scale();
     regions.forEach(function (r, n) {
       if (!r.enabled || r.w <= 0 || r.h <= 0) return;
@@ -109,7 +126,9 @@
       box.dataset.n = String(n);
       positionBox(box, r, s);
       box.innerHTML =
-        '<span class="pm-tag">Mask ' + (n + 1) + "</span>" +
+        '<span class="pm-tag">Mask ' +
+        (n + 1) +
+        "</span>" +
         '<div class="pm-handle"></div>';
       stage.appendChild(box);
       wireBox(box, n);
@@ -133,15 +152,35 @@
         '<div class="card-body p-2">' +
         '<div class="d-flex align-items-center gap-2 mb-1">' +
         '<div class="form-check form-switch mb-0">' +
-        '<input class="form-check-input" type="checkbox" id="pm-en-' + n + '"' + (r.enabled ? " checked" : "") + ">" +
-        '<label class="form-check-label small" for="pm-en-' + n + '">Mask ' + (n + 1) + "</label></div>" +
-        '<input type="color" class="form-control form-control-color form-control-sm" id="pm-col-' + n + '" value="' + c.rgb + '" title="Fill color">' +
-        '<input type="number" class="form-control form-control-sm" style="max-width:5rem" id="pm-al-' + n + '" min="0" max="255" value="' + c.alpha + '" title="Alpha">' +
-        '<button type="button" class="btn btn-outline-danger btn-sm ms-auto" id="pm-del-' + n + '" title="Disable mask"><i class="bi bi-trash"></i></button>' +
+        '<input class="form-check-input" type="checkbox" id="pm-en-' +
+        n +
+        '"' +
+        (r.enabled ? " checked" : "") +
+        ">" +
+        '<label class="form-check-label small" for="pm-en-' +
+        n +
+        '">Mask ' +
+        (n + 1) +
+        "</label></div>" +
+        '<input type="color" class="form-control form-control-color form-control-sm" id="pm-col-' +
+        n +
+        '" value="' +
+        c.rgb +
+        '" title="Fill color">' +
+        '<input type="number" class="form-control form-control-sm" style="max-width:5rem" id="pm-al-' +
+        n +
+        '" min="0" max="255" value="' +
+        c.alpha +
+        '" title="Alpha">' +
+        '<button type="button" class="btn btn-outline-danger btn-sm ms-auto" id="pm-del-' +
+        n +
+        '" title="Disable mask"><i class="bi bi-trash"></i></button>' +
         "</div>" +
         '<div class="row g-1">' +
-        coord("pm-x-" + n, "X", r.x) + coord("pm-y-" + n, "Y", r.y) +
-        coord("pm-w-" + n, "W", r.w) + coord("pm-h-" + n, "H", r.h) +
+        coord("pm-x-" + n, "X", r.x) +
+        coord("pm-y-" + n, "Y", r.y) +
+        coord("pm-w-" + n, "W", r.w) +
+        coord("pm-h-" + n, "H", r.h) +
         "</div></div>";
       list.appendChild(card);
       wireListRow(n);
@@ -149,8 +188,17 @@
   }
 
   function coord(id, label, val) {
-    return '<div class="col-3"><label class="form-label small mb-0" for="' + id + '">' + label +
-      '</label><input type="number" min="0" class="form-control form-control-sm" id="' + id + '" value="' + val + '"></div>';
+    return (
+      '<div class="col-3"><label class="form-label small mb-0" for="' +
+      id +
+      '">' +
+      label +
+      '</label><input type="number" min="0" class="form-control form-control-sm" id="' +
+      id +
+      '" value="' +
+      val +
+      '"></div>'
+    );
   }
 
   function render() {
@@ -178,15 +226,31 @@
     select(n);
     var s = scale();
     var r = regions[n];
-    var start = { px: ev.clientX, py: ev.clientY, x: r.x, y: r.y, w: r.w, h: r.h };
+    var start = {
+      px: ev.clientX,
+      py: ev.clientY,
+      x: r.x,
+      y: r.y,
+      w: r.w,
+      h: r.h,
+    };
     var box = stage.querySelector('.pm-box[data-n="' + n + '"]');
-    try { ev.target.setPointerCapture(ev.pointerId); } catch (e) { /* ok */ }
+    try {
+      ev.target.setPointerCapture(ev.pointerId);
+    } catch (e) {
+      /* ok */
+    }
 
     function move(e) {
       var ddx = (e.clientX - start.px) / s.sx;
       var ddy = (e.clientY - start.py) / s.sy;
-      if (mode === "move") { r.x = start.x + ddx; r.y = start.y + ddy; }
-      else { r.w = start.w + ddx; r.h = start.h + ddy; }
+      if (mode === "move") {
+        r.x = start.x + ddx;
+        r.y = start.y + ddy;
+      } else {
+        r.w = start.w + ddx;
+        r.h = start.h + ddy;
+      }
       clampRegion(r);
       if (box) positionBox(box, r, s);
       syncCoordInputs(n);
@@ -194,7 +258,11 @@
     function up(e) {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
-      try { ev.target.releasePointerCapture(e.pointerId); } catch (er) { /* ok */ }
+      try {
+        ev.target.releasePointerCapture(e.pointerId);
+      } catch (er) {
+        /* ok */
+      }
       dragging = false;
       send(n);
     }
@@ -204,47 +272,68 @@
 
   function syncCoordInputs(n) {
     var r = regions[n];
-    setVal("pm-x-" + n, r.x); setVal("pm-y-" + n, r.y);
-    setVal("pm-w-" + n, r.w); setVal("pm-h-" + n, r.h);
+    setVal("pm-x-" + n, r.x);
+    setVal("pm-y-" + n, r.y);
+    setVal("pm-w-" + n, r.w);
+    setVal("pm-h-" + n, r.h);
   }
-  function setVal(id, v) { var el = document.getElementById(id); if (el) el.value = v; }
+  function setVal(id, v) {
+    var el = document.getElementById(id);
+    if (el) el.value = v;
+  }
 
   function select(n) {
     selected = n;
-    Array.prototype.slice.call(stage.querySelectorAll(".pm-box")).forEach(function (b) {
-      b.classList.toggle("sel", b.dataset.n === String(n));
-    });
-    Array.prototype.slice.call(list.querySelectorAll(".card")).forEach(function (c, i) {
-      c.classList.toggle("border-warning", i === n);
-    });
+    Array.prototype.slice
+      .call(stage.querySelectorAll(".pm-box"))
+      .forEach(function (b) {
+        b.classList.toggle("sel", b.dataset.n === String(n));
+      });
+    Array.prototype.slice
+      .call(list.querySelectorAll(".card"))
+      .forEach(function (c, i) {
+        c.classList.toggle("border-warning", i === n);
+      });
   }
 
   function wireListRow(n) {
     var r = regions[n];
     var en = document.getElementById("pm-en-" + n);
-    if (en) en.addEventListener("change", function () {
-      r.enabled = en.checked ? 1 : 0;
-      if (r.enabled && (r.w < MIN || r.h < MIN)) defaultRect(r);
-      send(n); render(); select(n);
-    });
+    if (en)
+      en.addEventListener("change", function () {
+        r.enabled = en.checked ? 1 : 0;
+        if (r.enabled && (r.w < MIN || r.h < MIN)) defaultRect(r);
+        send(n);
+        render();
+        select(n);
+      });
     var colEl = document.getElementById("pm-col-" + n);
     var alEl = document.getElementById("pm-al-" + n);
     function colorChanged() {
       r.color = colorToTimps(colEl && colEl.value, alEl && alEl.value);
-      send(n); renderBoxes();
+      send(n);
+      renderBoxes();
     }
     if (colEl) colEl.addEventListener("change", colorChanged);
     if (alEl) alEl.addEventListener("change", colorChanged);
     var del = document.getElementById("pm-del-" + n);
-    if (del) del.addEventListener("click", function () {
-      r.enabled = 0; send(n); render();
-    });
+    if (del)
+      del.addEventListener("click", function () {
+        r.enabled = 0;
+        send(n);
+        render();
+      });
     ["x", "y", "w", "h"].forEach(function (k) {
       var el = document.getElementById("pm-" + k + "-" + n);
       if (!el) return;
       el.addEventListener("change", function () {
-        var v = parseInt(el.value, 10); if (isNaN(v)) return;
-        r[k] = v; clampRegion(r); send(n); render(); select(n);
+        var v = parseInt(el.value, 10);
+        if (isNaN(v)) return;
+        r[k] = v;
+        clampRegion(r);
+        send(n);
+        render();
+        select(n);
       });
     });
   }
@@ -257,13 +346,23 @@
   }
 
   function addMask() {
-    var n = regions.findIndex(function (r) { return !r.enabled; });
-    if (n < 0) { toast("warning", "All " + maxRegions + " masks are in use on this stream."); return; }
+    var n = regions.findIndex(function (r) {
+      return !r.enabled;
+    });
+    if (n < 0) {
+      toast(
+        "warning",
+        "All " + maxRegions + " masks are in use on this stream.",
+      );
+      return;
+    }
     var r = regions[n];
     r.enabled = 1;
     if (!r.color) r.color = "0xFF000000";
     defaultRect(r);
-    send(n); render(); select(n);
+    send(n);
+    render();
+    select(n);
   }
 
   /* ---- snapshot ---- */
@@ -273,10 +372,20 @@
 
   function setSnapshot() {
     window.timpsApi.token().then(function (tok) {
-      var url = window.timpsApi.base() + "/snapshot.jpg?chn=" + streamIdx +
-        (tok ? "&token=" + encodeURIComponent(tok) : "") + "&_=" + Date.now();
-      img.onload = function () { if (noimg) noimg.classList.add("d-none"); renderBoxes(); };
-      img.onerror = function () { if (noimg) noimg.classList.remove("d-none"); };
+      var url =
+        window.timpsApi.base() +
+        "/snapshot.jpg?chn=" +
+        streamIdx +
+        (tok ? "&token=" + encodeURIComponent(tok) : "") +
+        "&_=" +
+        Date.now();
+      img.onload = function () {
+        if (noimg) noimg.classList.add("d-none");
+        renderBoxes();
+      };
+      img.onerror = function () {
+        if (noimg) noimg.classList.remove("d-none");
+      };
       img.src = url;
     });
   }
@@ -335,59 +444,91 @@
   }
 
   function load() {
-    if (!window.timpsApi) { markUnavailable("timps-api.js not loaded."); return; }
-    window.timpsApi.get().then(function (json) {
-      var caps = (json.caps && json.caps.privacy) || null;
-      if (caps && caps.available === 0) { markUnavailable(); return; }
-      if (caps && caps.max_regions > 0) maxRegions = Math.min(caps.max_regions, 8);
-      var maxSpan = document.getElementById("privacy-max");
-      if (maxSpan) maxSpan.textContent = String(maxRegions);
+    if (!window.timpsApi) {
+      markUnavailable("timps-api.js not loaded.");
+      return;
+    }
+    window.timpsApi
+      .get()
+      .then(function (json) {
+        var caps = (json.caps && json.caps.privacy) || null;
+        if (caps && caps.available === 0) {
+          markUnavailable();
+          return;
+        }
+        if (caps && caps.max_regions > 0)
+          maxRegions = Math.min(caps.max_regions, 8);
+        var maxSpan = document.getElementById("privacy-max");
+        if (maxSpan) maxSpan.textContent = String(maxRegions);
 
-      var v = (json.video && (json.video[streamIdx] || json.video[String(streamIdx)])) || {};
-      if (v.width > 0 && v.height > 0) { streamW = v.width; streamH = v.height; }
-      stage.style.aspectRatio = streamW + " / " + streamH;
+        var v =
+          (json.video &&
+            (json.video[streamIdx] || json.video[String(streamIdx)])) ||
+          {};
+        if (v.width > 0 && v.height > 0) {
+          streamW = v.width;
+          streamH = v.height;
+        }
+        stage.style.aspectRatio = streamW + " / " + streamH;
 
-      // other stream's resolution, for the "apply to both" scaling
-      var ovi = 1 - streamIdx;
-      var ov = (json.video && (json.video[ovi] || json.video[String(ovi)])) || {};
-      otherW = ov.width > 0 ? ov.width : 0;
-      otherH = ov.height > 0 ? ov.height : 0;
+        // other stream's resolution, for the "apply to both" scaling
+        var ovi = 1 - streamIdx;
+        var ov =
+          (json.video && (json.video[ovi] || json.video[String(ovi)])) || {};
+        otherW = ov.width > 0 ? ov.width : 0;
+        otherH = ov.height > 0 ? ov.height : 0;
 
-      var priv = (json.privacy && (json.privacy[streamIdx] || json.privacy[String(streamIdx)])) || {};
-      regions = [];
-      for (var n = 0; n < maxRegions; n++) {
-        var r = priv[n] || priv[String(n)] || {};
-        regions.push({
-          enabled: Number(r.enabled) || 0,
-          x: Number(r.x) || 0, y: Number(r.y) || 0,
-          w: Number(r.w) || 0, h: Number(r.h) || 0,
-          color: r.color || "0xFF000000",
+        var priv =
+          (json.privacy &&
+            (json.privacy[streamIdx] || json.privacy[String(streamIdx)])) ||
+          {};
+        regions = [];
+        for (var n = 0; n < maxRegions; n++) {
+          var r = priv[n] || priv[String(n)] || {};
+          regions.push({
+            enabled: Number(r.enabled) || 0,
+            x: Number(r.x) || 0,
+            y: Number(r.y) || 0,
+            w: Number(r.w) || 0,
+            h: Number(r.h) || 0,
+            color: r.color || "0xFF000000",
+          });
+        }
+        selected = regions.findIndex(function (r) {
+          return r.enabled;
         });
-      }
-      selected = regions.findIndex(function (r) { return r.enabled; });
-      markAvailable();
-      setSnapshot();
-      render();
-    }).catch(function (err) {
-      console.warn("timps unreachable:", err);
-      markUnavailable("The streamer is not reachable; reload once it is running.");
-    });
+        markAvailable();
+        setSnapshot();
+        render();
+      })
+      .catch(function (err) {
+        console.warn("timps unreachable:", err);
+        markUnavailable(
+          "The streamer is not reachable; reload once it is running.",
+        );
+      });
   }
 
   /* ---- live sync: another open tab/client editing a mask on this stream --- */
 
   function onConfigEvent(type, data) {
     if (!data) return;
-    if (data.resync) { load(); return; }
+    if (data.resync) {
+      load();
+      return;
+    }
     var m = /^privacy(\d+)\.(\d+)\.(\w+)$/.exec(data.key || "");
     if (!m) return;
-    var s = Number(m[1]), n = Number(m[2]), leaf = m[3];
+    var s = Number(m[1]),
+      n = Number(m[2]),
+      leaf = m[3];
     if (s !== streamIdx || n < 0 || n >= regions.length || dragging) return;
     var ae = document.activeElement;
     // don't fight the user mid-drag/mid-edit of this same mask's list row
     if (ae && ae.id && ae.id.indexOf("pm-") === 0) return;
     var r = regions[n];
-    if (leaf === "enabled") r.enabled = (data.value === "1" || data.value === "true") ? 1 : 0;
+    if (leaf === "enabled")
+      r.enabled = data.value === "1" || data.value === "true" ? 1 : 0;
     else if (leaf === "x" || leaf === "y" || leaf === "w" || leaf === "h")
       r[leaf] = parseInt(data.value, 10) || 0;
     else if (leaf === "color") r.color = data.value;
@@ -395,24 +536,32 @@
     render();
   }
 
-  if (streamSel) streamSel.addEventListener("change", function () {
-    streamIdx = parseInt(streamSel.value, 10) || 0;
-    load();
-  });
+  if (streamSel)
+    streamSel.addEventListener("change", function () {
+      streamIdx = parseInt(streamSel.value, 10) || 0;
+      load();
+    });
   if (addBtn) addBtn.addEventListener("click", addMask);
   if (reloadBtn) reloadBtn.addEventListener("click", load);
   var bothChk = document.getElementById("pm-both");
-  if (bothChk) bothChk.addEventListener("change", function () {
-    applyBoth = bothChk.checked;
-    // Enabling mirrors the current masks onto the other stream immediately, but
-    // ONLY the enabled ones: mirroring disabled slots would push enabled:0 onto
-    // the other stream and wipe masks that exist only there.
-    if (applyBoth) {
-      var any = false;
-      regions.forEach(function (r, n) { if (r.enabled) { send(n); any = true; } });
-      if (any) toast("info", "Enabled masks mirrored onto the other stream.", 2500);
-    }
-  });
+  if (bothChk)
+    bothChk.addEventListener("change", function () {
+      applyBoth = bothChk.checked;
+      // Enabling mirrors the current masks onto the other stream immediately, but
+      // ONLY the enabled ones: mirroring disabled slots would push enabled:0 onto
+      // the other stream and wipe masks that exist only there.
+      if (applyBoth) {
+        var any = false;
+        regions.forEach(function (r, n) {
+          if (r.enabled) {
+            send(n);
+            any = true;
+          }
+        });
+        if (any)
+          toast("info", "Enabled masks mirrored onto the other stream.", 2500);
+      }
+    });
   window.addEventListener("resize", renderBoxes);
   if (window.timpsApi) window.timpsApi.events("config", onConfigEvent);
 

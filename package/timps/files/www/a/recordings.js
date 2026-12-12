@@ -33,9 +33,21 @@
   function labelFor(rel, mtime) {
     var m = /(\d{8})T(\d{2})(\d{2})(\d{2})/.exec(rel);
     if (m) {
-      var d = m[1], H = m[3] ? m[2] : "";
-      return d.slice(0, 4) + "-" + d.slice(4, 6) + "-" + d.slice(6, 8) +
-        " " + m[2] + ":" + m[3] + ":" + m[4];
+      var d = m[1],
+        H = m[3] ? m[2] : "";
+      return (
+        d.slice(0, 4) +
+        "-" +
+        d.slice(4, 6) +
+        "-" +
+        d.slice(6, 8) +
+        " " +
+        m[2] +
+        ":" +
+        m[3] +
+        ":" +
+        m[4]
+      );
     }
     if (mtime) return new Date(Number(mtime) * 1000).toLocaleString();
     return rel;
@@ -52,21 +64,32 @@
     if (title) title.textContent = label;
     if (!modal && window.bootstrap) modal = new window.bootstrap.Modal(modalEl);
     if (modal) modal.show();
-    video.play().catch(function () { /* user can press play */ });
+    video.play().catch(function () {
+      /* user can press play */
+    });
   }
 
   function del(rel, tr) {
     if (!window.confirm("Delete this recording?\n" + rel)) return;
     fetch(url("del", rel), { cache: "no-store" })
-      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-      .then(function () { if (tr) tr.remove(); toast("success", "Recording deleted.", 2500); })
-      .catch(function (e) { toast("danger", "Delete failed: " + (e.message || e)); });
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(function () {
+        if (tr) tr.remove();
+        toast("success", "Recording deleted.", 2500);
+      })
+      .catch(function (e) {
+        toast("danger", "Delete failed: " + (e.message || e));
+      });
   }
 
   function render(files) {
     listEl.innerHTML = "";
     if (!files.length) {
-      listEl.innerHTML = '<tr><td colspan="4" class="text-secondary">No recordings found.</td></tr>';
+      listEl.innerHTML =
+        '<tr><td colspan="4" class="text-secondary">No recordings found.</td></tr>';
       return;
     }
     files.forEach(function (f) {
@@ -79,7 +102,9 @@
       playBtn.className = "btn btn-sm btn-primary me-1";
       playBtn.innerHTML = '<i class="bi bi-play-fill"></i>';
       playBtn.title = "Play";
-      playBtn.addEventListener("click", function () { play(f.file, label); });
+      playBtn.addEventListener("click", function () {
+        play(f.file, label);
+      });
 
       var dl = document.createElement("a");
       dl.className = "btn btn-sm btn-outline-secondary me-1";
@@ -92,11 +117,16 @@
       delBtn.className = "btn btn-sm btn-outline-danger";
       delBtn.innerHTML = '<i class="bi bi-trash"></i>';
       delBtn.title = "Delete";
-      delBtn.addEventListener("click", function () { del(f.file, tr); });
+      delBtn.addEventListener("click", function () {
+        del(f.file, tr);
+      });
 
-      actions.appendChild(playBtn); actions.appendChild(dl); actions.appendChild(delBtn);
+      actions.appendChild(playBtn);
+      actions.appendChild(dl);
+      actions.appendChild(delBtn);
 
-      var tdWhen = document.createElement("td"); tdWhen.textContent = label;
+      var tdWhen = document.createElement("td");
+      tdWhen.textContent = label;
       var tdSeg = document.createElement("td");
       // textContent, not innerHTML: the segment name comes from the SD card and
       // must never be interpreted as HTML (stored-XSS otherwise).
@@ -104,37 +134,59 @@
       segSpan.className = "text-secondary small";
       segSpan.textContent = f.file;
       tdSeg.appendChild(segSpan);
-      var tdSize = document.createElement("td"); tdSize.className = "text-end"; tdSize.textContent = human(f.size);
+      var tdSize = document.createElement("td");
+      tdSize.className = "text-end";
+      tdSize.textContent = human(f.size);
 
-      tr.appendChild(tdWhen); tr.appendChild(tdSeg); tr.appendChild(tdSize); tr.appendChild(actions);
+      tr.appendChild(tdWhen);
+      tr.appendChild(tdSeg);
+      tr.appendChild(tdSize);
+      tr.appendChild(actions);
       listEl.appendChild(tr);
     });
   }
 
   function load() {
-    listEl.innerHTML = '<tr><td colspan="4" class="text-secondary">Loading…</td></tr>';
+    listEl.innerHTML =
+      '<tr><td colspan="4" class="text-secondary">Loading…</td></tr>';
     fetch(LIST, { cache: "no-store" })
-      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
       .then(function (data) {
         render(data.files || []);
-        if (infoEl) infoEl.textContent = (data.files || []).length + " segment(s) · " + (data.base || "");
+        if (infoEl)
+          infoEl.textContent =
+            (data.files || []).length + " segment(s) · " + (data.base || "");
       })
       .catch(function (e) {
-        listEl.innerHTML = '<tr><td colspan="4" class="text-danger">Failed to list recordings: ' +
-          (e.message || e) + "</td></tr>";
+        listEl.innerHTML =
+          '<tr><td colspan="4" class="text-danger">Failed to list recordings: ' +
+          (e.message || e) +
+          "</td></tr>";
       });
     // free space (best effort)
     if (window.timpsApi) {
-      window.timpsApi.get().then(function (j) {
-        var fm = j && j.record && j.record.free_mb;
-        if (infoEl && fm != null && fm >= 0) infoEl.textContent += " · " + fm + " MB free";
-      }).catch(function () {});
+      window.timpsApi
+        .get()
+        .then(function (j) {
+          var fm = j && j.record && j.record.free_mb;
+          if (infoEl && fm != null && fm >= 0)
+            infoEl.textContent += " · " + fm + " MB free";
+        })
+        .catch(function () {});
     }
   }
 
-  if (modalEl) modalEl.addEventListener("hidden.bs.modal", function () {
-    if (video) { video.pause(); video.removeAttribute("src"); video.load(); }
-  });
+  if (modalEl)
+    modalEl.addEventListener("hidden.bs.modal", function () {
+      if (video) {
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+      }
+    });
   if (reloadBtn) reloadBtn.addEventListener("click", load);
 
   if (document.readyState === "loading")

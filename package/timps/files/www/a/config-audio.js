@@ -42,7 +42,10 @@
     audio_mic_high_pass_filter: { key: "high_pass", live: false },
     audio_mic_agc_enabled: { key: "agc", live: false },
     audio_mic_agc_target_level_dbfs: { key: "agc_target_dbfs", live: false },
-    audio_mic_agc_compression_gain_db: { key: "agc_compression_db", live: false },
+    audio_mic_agc_compression_gain_db: {
+      key: "agc_compression_db",
+      live: false,
+    },
     audio_mic_noise_suppression: { key: "ns", live: false },
     audio_mic_format: { key: "codec", live: false },
     audio_mic_sample_rate: { key: "samplerate", live: false },
@@ -70,10 +73,7 @@
   // by the pipeline (not a settable AO attribute) and stereo capture is not
   // supported. Speaker volume/gain ARE live now (see FIELD_MAP), so they are
   // no longer here.
-  var UNSUPPORTED = [
-    "audio_spk_sample_rate",
-    "audio_force_stereo",
-  ];
+  var UNSUPPORTED = ["audio_spk_sample_rate", "audio_force_stereo"];
 
   // page codec names <-> timps canonical codec spelling. The page options
   // timps cannot encode (G726/OPUS/PCM) are disabled in wireControls().
@@ -93,7 +93,9 @@
     REVERSE["audio." + FIELD_MAP[id].key] = id;
   });
 
-  function $id(id) { return document.getElementById(id); }
+  function $id(id) {
+    return document.getElementById(id);
+  }
 
   function toast(type, message, ms) {
     if (typeof window.showAlert === "function")
@@ -129,7 +131,11 @@
     var values = null;
     if (select.dataset.optionValues) {
       values = select.dataset.optionValues
-        .split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+        .split(",")
+        .map(function (s) {
+          return s.trim();
+        })
+        .filter(Boolean);
     } else if (select.dataset.rangeMin && select.dataset.rangeMax) {
       var min = Number(select.dataset.rangeMin);
       var max = Number(select.dataset.rangeMax);
@@ -183,17 +189,24 @@
     var audio = {};
     audio[map.key] = value;
     el.classList.add("opacity-75");
-    var done = function () { el.classList.remove("opacity-75"); };
+    var done = function () {
+      el.classList.remove("opacity-75");
+    };
     var fail = function (err) {
       console.error("timps set failed:", err);
       toast("danger", "Failed to apply setting: " + (err.message || err));
     };
     if (map.live) {
-      window.timpsApi.setDebounced({ audio: audio }, 150).catch(fail).then(done);
+      window.timpsApi
+        .setDebounced({ audio: audio }, 150)
+        .catch(fail)
+        .then(done);
     } else {
       window.timpsApi
         .set({ audio: audio })
-        .then(function () { restartHint(); }, fail)
+        .then(function () {
+          restartHint();
+        }, fail)
         .then(done);
     }
   }
@@ -214,7 +227,9 @@
           .catch(function (err) {
             toast("danger", "Play failed: " + (err.message || err));
           })
-          .then(function () { playBtn.classList.remove("opacity-75"); });
+          .then(function () {
+            playBtn.classList.remove("opacity-75");
+          });
       });
     if (stopBtn)
       stopBtn.addEventListener("click", function () {
@@ -230,7 +245,10 @@
     var wrap = $id("spk-test-wrap");
     if (!wrap) return;
     var play = (caps && caps.play) || {};
-    if (!play.available) { wrap.classList.add("d-none"); return; }
+    if (!play.available) {
+      wrap.classList.add("d-none");
+      return;
+    }
     wrap.classList.remove("d-none");
     var sel = $id("audio_spk_test_sound");
     if (sel && sel.dataset.soundsReady !== "1") {
@@ -266,11 +284,15 @@
       var el = $id(id);
       if (!el) return;
       setEnabled(id, false); // disabled until timps confirms support
-      el.addEventListener("change", function () { send(id); });
+      el.addEventListener("change", function () {
+        send(id);
+      });
     });
 
     // speaker sampling + stereo capture: no control surface, keep greyed out
-    UNSUPPORTED.forEach(function (id) { setEnabled(id, false); });
+    UNSUPPORTED.forEach(function (id) {
+      setEnabled(id, false);
+    });
 
     wireTestSound();
 
@@ -291,7 +313,9 @@
     if (reloadBtn) {
       reloadBtn.addEventListener("click", function () {
         reloadBtn.disabled = true;
-        load(true).then(function () { reloadBtn.disabled = false; });
+        load(true).then(function () {
+          reloadBtn.disabled = false;
+        });
       });
     }
   }
@@ -346,7 +370,9 @@
           json.caps.backchannel &&
           json.caps.backchannel.available
         );
-        BC_FIELDS.forEach(function (id) { setEnabled(id, bcAvailable); });
+        BC_FIELDS.forEach(function (id) {
+          setEnabled(id, bcAvailable);
+        });
 
         applyPlayCaps(json.caps);
         var bcNote = $id("timps-no-bc-note");
@@ -385,7 +411,10 @@
   // anyway once they let go and post their own change
   function onConfigEvent(type, data) {
     if (!data) return;
-    if (data.resync) { load(false); return; }
+    if (data.resync) {
+      load(false);
+      return;
+    }
     var id = REVERSE[data.key];
     if (!id) return;
     var el = $id(id);

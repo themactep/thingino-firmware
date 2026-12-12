@@ -41,7 +41,9 @@
   var LEGACY = "/x/json-config-daynight.cgi"; // board script config (controls only)
   var CONTROLS = ["color", "ircut", "ir850", "ir940", "white"];
 
-  var $ = function (id) { return document.getElementById(id); };
+  var $ = function (id) {
+    return document.getElementById(id);
+  };
 
   var reloadBtn = $("photosensing-reload");
   var saveBtn = $("save-prudynt-config");
@@ -58,52 +60,72 @@
     var mode = sel ? sel.value : "sensor";
     var timeF = $("daynight_time_fields");
     var sunF = $("daynight_sun_fields");
-    if (timeF) timeF.hidden = (mode !== "time");
-    if (sunF) sunF.hidden = (mode !== "sun");
+    if (timeF) timeF.hidden = mode !== "time";
+    if (sunF) sunF.hidden = mode !== "sun";
   }
 
   /* ---- timps part: enabled + gain thresholds + override mode ---------- */
 
   var NUM_FIELDS = [
-    "total_gain_night_threshold", "total_gain_day_threshold",
-    "sun_latitude", "sun_longitude",
-    "sun_sunrise_offset_min", "sun_sunset_offset_min",
+    "total_gain_night_threshold",
+    "total_gain_day_threshold",
+    "sun_latitude",
+    "sun_longitude",
+    "sun_sunrise_offset_min",
+    "sun_sunset_offset_min",
   ];
   var STR_FIELDS = ["time_night_start", "time_day_start"];
 
   function fillTimps(dn) {
     dn = dn || {};
     var en = $("daynight_enabled");
-    if (en) en.checked = (dn.enabled === true || dn.enabled === 1);
+    if (en) en.checked = dn.enabled === true || dn.enabled === 1;
 
     var mode = $("daynight_mode");
     if (mode && typeof dn.dn_mode === "string") mode.value = dn.dn_mode;
 
     // gain thresholds + adaptive/boot tunables are rounded ints; the rest
     // keep their given value
-    ["total_gain_night_threshold", "total_gain_day_threshold",
-     "day_gain_pct", "baseline_delay_s", "night_reconfirm_s",
-     "boot_settle_s", "boot_settle_max_s", "boot_stable_pct"].forEach(function (k) {
+    [
+      "total_gain_night_threshold",
+      "total_gain_day_threshold",
+      "day_gain_pct",
+      "baseline_delay_s",
+      "night_reconfirm_s",
+      "boot_settle_s",
+      "boot_settle_max_s",
+      "boot_stable_pct",
+    ].forEach(function (k) {
       var el = $("daynight_" + k);
       if (!el) return;
       var v = dn[k];
-      el.value = (v === null || typeof v === "undefined") ? "" : Math.round(v);
+      el.value = v === null || typeof v === "undefined" ? "" : Math.round(v);
     });
 
     // read-only adaptive-baseline feedback (only meaningful in night mode;
     // timps reports -1 when none is in effect)
     var nb = $("daynight_night_baseline");
     var dt = $("daynight_day_trigger");
-    if (nb) nb.textContent = (typeof dn.night_baseline === "number" && dn.night_baseline >= 0)
-      ? Math.round(dn.night_baseline) : "-";
-    if (dt) dt.textContent = (typeof dn.day_trigger === "number" && dn.day_trigger >= 0)
-      ? Math.round(dn.day_trigger) : "-";
-    ["sun_latitude", "sun_longitude",
-     "sun_sunrise_offset_min", "sun_sunset_offset_min"].forEach(function (k) {
+    if (nb)
+      nb.textContent =
+        typeof dn.night_baseline === "number" && dn.night_baseline >= 0
+          ? Math.round(dn.night_baseline)
+          : "-";
+    if (dt)
+      dt.textContent =
+        typeof dn.day_trigger === "number" && dn.day_trigger >= 0
+          ? Math.round(dn.day_trigger)
+          : "-";
+    [
+      "sun_latitude",
+      "sun_longitude",
+      "sun_sunrise_offset_min",
+      "sun_sunset_offset_min",
+    ].forEach(function (k) {
       var el = $("daynight_" + k);
       if (!el) return;
       var v = dn[k];
-      el.value = (v === null || typeof v === "undefined") ? "" : v;
+      el.value = v === null || typeof v === "undefined" ? "" : v;
     });
     STR_FIELDS.forEach(function (k) {
       var el = $("daynight_" + k);
@@ -127,9 +149,16 @@
     var mode = $("daynight_mode");
     if (mode) out.mode = mode.value;
 
-    ["total_gain_night_threshold", "total_gain_day_threshold",
-     "day_gain_pct", "baseline_delay_s", "night_reconfirm_s",
-     "boot_settle_s", "boot_settle_max_s", "boot_stable_pct"].forEach(function (k) {
+    [
+      "total_gain_night_threshold",
+      "total_gain_day_threshold",
+      "day_gain_pct",
+      "baseline_delay_s",
+      "night_reconfirm_s",
+      "boot_settle_s",
+      "boot_settle_max_s",
+      "boot_stable_pct",
+    ].forEach(function (k) {
       var el = $("daynight_" + k);
       if (!el) return;
       var v = parseInt(el.value, 10);
@@ -144,12 +173,12 @@
     ["sun_sunrise_offset_min", "sun_sunset_offset_min"].forEach(function (k) {
       var el = $("daynight_" + k);
       if (!el || el.value === "") return;
-      var v = parseInt(el.value, 10);      // negatives allowed
+      var v = parseInt(el.value, 10); // negatives allowed
       if (!isNaN(v)) out[k] = v;
     });
     STR_FIELDS.forEach(function (k) {
       var el = $("daynight_" + k);
-      if (el && el.value) out[k] = el.value;   // "HH:MM"
+      if (el && el.value) out[k] = el.value; // "HH:MM"
     });
     return out;
   }
@@ -158,11 +187,12 @@
 
   function fillLegacy(dn) {
     dn = dn || {};
-    if (dn.controls) CONTROLS.forEach(function (c) {
-      var el = $("daynight_controls_" + c);
-      if (el && Object.prototype.hasOwnProperty.call(dn.controls, c))
-        el.checked = !!dn.controls[c];
-    });
+    if (dn.controls)
+      CONTROLS.forEach(function (c) {
+        var el = $("daynight_controls_" + c);
+        if (el && Object.prototype.hasOwnProperty.call(dn.controls, c))
+          el.checked = !!dn.controls[c];
+      });
   }
 
   function collectLegacy() {
@@ -176,10 +206,16 @@
 
   function loadLegacy() {
     return fetch(LEGACY, { cache: "no-store" })
-      .then(function (res) { return res.ok ? res.json() : null; })
-      .then(function (data) { if (data) fillLegacy(data); })
+      .then(function (res) {
+        return res.ok ? res.json() : null;
+      })
+      .then(function (data) {
+        if (data) fillLegacy(data);
+      })
       .catch(function () {
-        console.warn("[photosensing] " + LEGACY + " unavailable - controls not loaded");
+        console.warn(
+          "[photosensing] " + LEGACY + " unavailable - controls not loaded",
+        );
       });
   }
 
@@ -197,34 +233,61 @@
 
   function load() {
     if (reloadBtn) reloadBtn.disabled = true;
-    var t = window.timpsApi.get().then(function (json) {
-      fillTimps(json && json.daynight);
-    }).catch(function (e) {
-      toast("danger", "Unable to load timps day/night settings: " + (e.message || e));
-    });
+    var t = window.timpsApi
+      .get()
+      .then(function (json) {
+        fillTimps(json && json.daynight);
+      })
+      .catch(function (e) {
+        toast(
+          "danger",
+          "Unable to load timps day/night settings: " + (e.message || e),
+        );
+      });
     Promise.allSettled([t, loadLegacy()]).then(function () {
-      if (typeof window.attachSliderButtons === "function") window.attachSliderButtons();
+      if (typeof window.attachSliderButtons === "function")
+        window.attachSliderButtons();
       if (reloadBtn) reloadBtn.disabled = false;
     });
   }
 
   function save(ev) {
-    if (ev) { ev.preventDefault(); ev.stopImmediatePropagation(); }
+    if (ev) {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+    }
     if (saveBtn) saveBtn.disabled = true;
-    window.timpsApi.set({ daynight: collectTimps() }).then(function () {
-      // controls stay on the board-script backend; best-effort
-      return saveLegacy().catch(function (e) {
-        toast("warning", "Photosensing saved to timps.conf, but controls not saved (" +
-          (e.message || e) + ").", 6000);
+    window.timpsApi
+      .set({ daynight: collectTimps() })
+      .then(function () {
+        // controls stay on the board-script backend; best-effort
+        return saveLegacy().catch(function (e) {
+          toast(
+            "warning",
+            "Photosensing saved to timps.conf, but controls not saved (" +
+              (e.message || e) +
+              ").",
+            6000,
+          );
+        });
+      })
+      .then(function () {
+        toast(
+          "success",
+          "Photosensing settings saved (live in timps.conf).",
+          4000,
+        );
+        load();
+      })
+      .catch(function (e) {
+        toast(
+          "danger",
+          "Failed to save photosensing settings: " + (e.message || e),
+        );
+      })
+      .finally(function () {
+        if (saveBtn) saveBtn.disabled = false;
       });
-    }).then(function () {
-      toast("success", "Photosensing settings saved (live in timps.conf).", 4000);
-      load();
-    }).catch(function (e) {
-      toast("danger", "Failed to save photosensing settings: " + (e.message || e));
-    }).finally(function () {
-      if (saveBtn) saveBtn.disabled = false;
-    });
   }
 
   /* ---- live sync: another open tab/client changing a timps field ------- */
@@ -232,7 +295,8 @@
   var TIMPS_REVERSE = {
     "daynight.enabled": "daynight_enabled",
     "daynight.mode": "daynight_mode",
-    "daynight.total_gain_night_threshold": "daynight_total_gain_night_threshold",
+    "daynight.total_gain_night_threshold":
+      "daynight_total_gain_night_threshold",
     "daynight.total_gain_day_threshold": "daynight_total_gain_day_threshold",
     "daynight.time_night_start": "daynight_time_night_start",
     "daynight.time_day_start": "daynight_time_day_start",
@@ -244,21 +308,24 @@
 
   function onConfigEvent(type, data) {
     if (!data) return;
-    if (data.resync) { load(); return; }
+    if (data.resync) {
+      load();
+      return;
+    }
     var id = TIMPS_REVERSE[data.key];
     if (!id) return;
     var el = $(id);
     // don't fight the user mid-edit on this same field
     if (!el || document.activeElement === el) return;
     if (id === "daynight_enabled") {
-      el.checked = (data.value === "1" || data.value === "true");
+      el.checked = data.value === "1" || data.value === "true";
     } else if (id === "daynight_mode") {
       el.value = data.value;
       syncModeUI();
     } else if (data.key.indexOf("threshold") !== -1) {
       el.value = Math.round(Number(data.value));
     } else {
-      el.value = data.value;   // times ("HH:MM"), lat/long, offsets
+      el.value = data.value; // times ("HH:MM"), lat/long, offsets
     }
   }
 

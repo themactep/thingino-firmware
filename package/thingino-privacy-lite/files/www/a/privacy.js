@@ -175,9 +175,7 @@
     streamIds.forEach((streamId) => {
       const el = $(`#privacy${streamId}_enabled`);
       if (el) {
-        el.addEventListener("change", () =>
-          handleEnabledChange(streamId),
-        );
+        el.addEventListener("change", () => handleEnabledChange(streamId));
       }
     });
   }

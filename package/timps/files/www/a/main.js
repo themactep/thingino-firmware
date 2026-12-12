@@ -598,7 +598,10 @@ function toggleRecording(channel) {
       console.error("Recording toggle error", err);
       if (button) button.classList.remove("pending");
       if (typeof showAlert === "function")
-        showAlert("danger", "Failed to toggle recording: " + (err.message || err));
+        showAlert(
+          "danger",
+          "Failed to toggle recording: " + (err.message || err),
+        );
     });
 }
 
@@ -633,7 +636,9 @@ function togglePrivacy(state) {
             payload[s][n] = { enabled: state ? 1 : 0 };
           });
         });
-        return Object.keys(payload).length ? api.set({ privacy: payload }) : null;
+        return Object.keys(payload).length
+          ? api.set({ privacy: payload })
+          : null;
       }),
     )
     .then(() => updateHeartbeatUi({ privacy_enabled: state ? 1 : 0 }))
@@ -727,7 +732,10 @@ function toggleAudio(device, state) {
   if (device !== "microphone") {
     disableAudioButton(device, "No speaker output on timps");
     if (typeof window.showOverlayMessage === "function")
-      window.showOverlayMessage("The timps streamer has no speaker output.", "info");
+      window.showOverlayMessage(
+        "The timps streamer has no speaker output.",
+        "info",
+      );
     return;
   }
 

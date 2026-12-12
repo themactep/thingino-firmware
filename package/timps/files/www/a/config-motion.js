@@ -73,8 +73,16 @@
   /* limit each axis so cols*rows <= max_cells (given the OTHER axis' value) */
   function rebuildAxisLimits(cols, rows) {
     if (!maxCells) return;
-    const colLimit = Math.min(MAX_AXIS, Math.max(1, Math.floor(maxCells / rows)), maxCells);
-    const rowLimit = Math.min(MAX_AXIS, Math.max(1, Math.floor(maxCells / cols)), maxCells);
+    const colLimit = Math.min(
+      MAX_AXIS,
+      Math.max(1, Math.floor(maxCells / rows)),
+      maxCells,
+    );
+    const rowLimit = Math.min(
+      MAX_AXIS,
+      Math.max(1, Math.floor(maxCells / cols)),
+      maxCells,
+    );
     fillAxis(els.cols, colLimit, cols);
     fillAxis(els.rows, rowLimit, rows);
   }
@@ -113,7 +121,8 @@
     const rows = typeof mo.rows === "number" && mo.rows > 0 ? mo.rows : 1;
     rebuildAxisLimits(cols, rows);
     // timps reports enabled as 0/1; the old bridge used true/false - accept both
-    if (els.enabled && mo.enabled !== undefined) els.enabled.checked = !!Number(mo.enabled);
+    if (els.enabled && mo.enabled !== undefined)
+      els.enabled.checked = !!Number(mo.enabled);
     if (els.stream && typeof mo.monitor_stream === "number")
       els.stream.value = String(mo.monitor_stream);
     if (els.sens && typeof mo.sensitivity === "number") {
@@ -135,7 +144,8 @@
       const mo = json && json.motion;
       // caps.motion carries available/max_cells too; merge as a fallback
       if (mo && json.caps && json.caps.motion) {
-        if (mo.available === undefined) mo.available = json.caps.motion.available;
+        if (mo.available === undefined)
+          mo.available = json.caps.motion.available;
         if (!mo.max_cells) mo.max_cells = json.caps.motion.max_cells;
       }
       if (!mo) throw new Error("no motion data from streamer");
@@ -158,17 +168,26 @@
       if (json && json.motion) applyMotion(json.motion);
     } catch (err) {
       console.error(`Failed to update motion.${key}`, err);
-      showAlert("danger", `Failed to update ${key.replace(/_/g, " ")}: ${err.message || err}`);
+      showAlert(
+        "danger",
+        `Failed to update ${key.replace(/_/g, " ")}: ${err.message || err}`,
+      );
     }
   }
 
   function bind() {
     if (els.enabled)
-      els.enabled.addEventListener("change", () => saveMotion("enabled", els.enabled.checked));
+      els.enabled.addEventListener("change", () =>
+        saveMotion("enabled", els.enabled.checked),
+      );
     if (els.cols)
-      els.cols.addEventListener("change", () => saveMotion("cols", Number(els.cols.value)));
+      els.cols.addEventListener("change", () =>
+        saveMotion("cols", Number(els.cols.value)),
+      );
     if (els.rows)
-      els.rows.addEventListener("change", () => saveMotion("rows", Number(els.rows.value)));
+      els.rows.addEventListener("change", () =>
+        saveMotion("rows", Number(els.rows.value)),
+      );
     if (els.stream)
       els.stream.addEventListener("change", () =>
         saveMotion("monitor_stream", Number(els.stream.value)),
@@ -188,7 +207,10 @@
   // of patching one field - cheap (one GET) and always internally consistent.
   function onConfigEvent(type, data) {
     if (!data || loading) return;
-    if (!data.resync && (typeof data.key !== "string" || data.key.indexOf("motion.") !== 0))
+    if (
+      !data.resync &&
+      (typeof data.key !== "string" || data.key.indexOf("motion.") !== 0)
+    )
       return;
     const ae = document.activeElement;
     if (ae && controls.indexOf(ae) >= 0) return; // don't fight the user mid-edit

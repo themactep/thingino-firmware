@@ -22,8 +22,11 @@
   var body = document.body;
   if (!body) return;
   var idx =
-    body.id === "page-streamer-main" ? 0 :
-    body.id === "page-streamer-substream" ? 1 : -1;
+    body.id === "page-streamer-main"
+      ? 0
+      : body.id === "page-streamer-substream"
+        ? 1
+        : -1;
   if (idx < 0) return;
 
   var P = "stream" + idx + "_"; // page field id prefix
@@ -46,10 +49,18 @@
   };
 
   // page codec/mode spelling <-> timps canonical (lowercase) spelling
-  function codecToTimps(v) { return String(v).toLowerCase(); }        // H264 -> h264
-  function codecFromTimps(v) { return String(v).toUpperCase(); }      // h264 -> H264
-  function rcToTimps(v) { return String(v).toLowerCase(); }           // CAPPED_VBR -> capped_vbr
-  function rcFromTimps(v) { return String(v).toUpperCase(); }         // capped_vbr -> CAPPED_VBR
+  function codecToTimps(v) {
+    return String(v).toLowerCase();
+  } // H264 -> h264
+  function codecFromTimps(v) {
+    return String(v).toUpperCase();
+  } // h264 -> H264
+  function rcToTimps(v) {
+    return String(v).toLowerCase();
+  } // CAPPED_VBR -> capped_vbr
+  function rcFromTimps(v) {
+    return String(v).toUpperCase();
+  } // capped_vbr -> CAPPED_VBR
 
   // per-SoC encoder capability (same matrix streamer-config.js used)
   var SOC_MODE = {
@@ -64,23 +75,34 @@
     c100: ["CBR", "VBR", "FIXQP", "CAPPED_VBR", "CAPPED_QUALITY"],
   };
   var SOC_FMT = {
-    t10: ["H264"], t20: ["H264"], t21: ["H264"], t23: ["H264"],
-    t30: ["H264", "H265"], t31: ["H264", "H265"], t40: ["H264", "H265"],
-    t41: ["H264", "H265"], c100: ["H264", "H265"],
+    t10: ["H264"],
+    t20: ["H264"],
+    t21: ["H264"],
+    t23: ["H264"],
+    t30: ["H264", "H265"],
+    t31: ["H264", "H265"],
+    t40: ["H264", "H265"],
+    t41: ["H264", "H265"],
+    c100: ["H264", "H265"],
   };
   var DEF_MODE = ["CBR", "VBR", "FIXQP", "CAPPED_VBR", "CAPPED_QUALITY"];
   var DEF_FMT = ["H264", "H265"];
 
   function socFamily(soc) {
     if (!soc) return null;
-    var m = String(soc).toLowerCase().match(/^(t\d+|c\d+)/);
+    var m = String(soc)
+      .toLowerCase()
+      .match(/^(t\d+|c\d+)/);
     return m ? m[1] : null;
   }
 
-  function $id(id) { return document.getElementById(id); }
+  function $id(id) {
+    return document.getElementById(id);
+  }
 
   function toast(type, message, ms) {
-    if (typeof window.showAlert === "function") window.showAlert(type, message, ms);
+    if (typeof window.showAlert === "function")
+      window.showAlert(type, message, ms);
     else console.log("[streamer-encoder]", type + ":", message);
   }
 
@@ -116,7 +138,8 @@
     var soc =
       (window.thinginoUIConfig &&
         window.thinginoUIConfig.device &&
-        window.thinginoUIConfig.device.soc) || null;
+        window.thinginoUIConfig.device.soc) ||
+      null;
     var fam = socFamily(soc);
     fillSelect($id(P + "mode"), (fam && SOC_MODE[fam]) || DEF_MODE);
     fillSelect($id(P + "format"), (fam && SOC_FMT[fam]) || DEF_FMT);
@@ -127,7 +150,8 @@
     var el = $id(P + suffix);
     if (!el) return undefined;
     if (map.type === "bool") return el.checked ? 1 : 0;
-    if (map.type === "codec") return el.value ? codecToTimps(el.value) : undefined;
+    if (map.type === "codec")
+      return el.value ? codecToTimps(el.value) : undefined;
     if (map.type === "rc") return el.value ? rcToTimps(el.value) : undefined;
     if (map.type === "str") return el.value;
     var n = parseInt(el.value, 10);
@@ -149,7 +173,9 @@
         console.error("timps set failed:", err);
         toast("danger", "Failed to save setting: " + (err.message || err));
       })
-      .then(function () { if (el) el.classList.remove("opacity-75"); });
+      .then(function () {
+        if (el) el.classList.remove("opacity-75");
+      });
   }
 
   function sendAudio() {
@@ -162,7 +188,9 @@
         console.error("timps set failed:", err);
         toast("danger", "Failed to save setting: " + (err.message || err));
       })
-      .then(function () { el.classList.remove("opacity-75"); });
+      .then(function () {
+        el.classList.remove("opacity-75");
+      });
   }
 
   function populate(suffix, map, video) {
@@ -187,10 +215,14 @@
 
   function onConfigEvent(type, data) {
     if (!data) return;
-    if (data.resync) { load(); return; }
+    if (data.resync) {
+      load();
+      return;
+    }
     if (data.key === "audio.enabled") {
       var au = $id(P + "audio_enabled");
-      if (au && document.activeElement !== au) au.checked = !!Number(data.value);
+      if (au && document.activeElement !== au)
+        au.checked = !!Number(data.value);
       return;
     }
     var suffix = REVERSE[data.key];
@@ -208,7 +240,9 @@
       var el = $id(P + suffix);
       if (!el) return;
       setEnabled(P + suffix, false); // enabled once timps answers
-      el.addEventListener("change", function () { send(suffix, FIELD_MAP[suffix]); });
+      el.addEventListener("change", function () {
+        send(suffix, FIELD_MAP[suffix]);
+      });
     });
 
     // "Audio in stream" has no per-stream key in timps (audio is global);

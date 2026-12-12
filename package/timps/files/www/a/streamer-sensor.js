@@ -14,7 +14,8 @@
   if (!document.body || document.body.id !== "page-streamer-sensor") return;
 
   function toast(type, message, ms) {
-    if (typeof window.showAlert === "function") window.showAlert(type, message, ms);
+    if (typeof window.showAlert === "function")
+      window.showAlert(type, message, ms);
     else console.log("[streamer-sensor]", type + ":", message);
   }
 

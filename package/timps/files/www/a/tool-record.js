@@ -17,20 +17,22 @@
     return;
   }
 
-  var $ = function (id) { return document.getElementById(id); };
+  var $ = function (id) {
+    return document.getElementById(id);
+  };
 
   // field id -> {key, type}. type: bool | int | str
   var FIELDS = [
-    { id: "rec_enabled",  key: "enabled",     type: "bool" },
-    { id: "rec_dir",      key: "dir",         type: "str"  },
-    { id: "rec_name",     key: "name",        type: "str"  },
-    { id: "rec_audio",    key: "audio",       type: "bool" },
-    { id: "rec_mode",     key: "mode",        type: "int"  },
-    { id: "rec_channel",  key: "channel",     type: "int"  },
-    { id: "rec_segment",  key: "segment_s",   type: "int"  },
-    { id: "rec_preroll",  key: "pre_roll_s",  type: "int"  },
-    { id: "rec_postroll", key: "post_roll_s", type: "int"  },
-    { id: "rec_minfree",  key: "min_free_mb", type: "int"  },
+    { id: "rec_enabled", key: "enabled", type: "bool" },
+    { id: "rec_dir", key: "dir", type: "str" },
+    { id: "rec_name", key: "name", type: "str" },
+    { id: "rec_audio", key: "audio", type: "bool" },
+    { id: "rec_mode", key: "mode", type: "int" },
+    { id: "rec_channel", key: "channel", type: "int" },
+    { id: "rec_segment", key: "segment_s", type: "int" },
+    { id: "rec_preroll", key: "pre_roll_s", type: "int" },
+    { id: "rec_postroll", key: "post_roll_s", type: "int" },
+    { id: "rec_minfree", key: "min_free_mb", type: "int" },
   ];
 
   // reverse of FIELDS (timps "record.<key>" -> page field id), so another
@@ -38,7 +40,9 @@
   // next reload. "active" (manual start/stop) is not covered: it never goes
   // through the config-sync push, only the settings fields below do.
   var REVERSE = {};
-  FIELDS.forEach(function (f) { REVERSE["record." + f.key] = f.id; });
+  FIELDS.forEach(function (f) {
+    REVERSE["record." + f.key] = f.id;
+  });
 
   var form = $("recForm");
   var reloadBtn = $("rec-reload");
@@ -52,10 +56,14 @@
 
   function setStatus(rec) {
     if (!statusEl) return;
-    if (!rec || !rec.available) { statusEl.textContent = "Recorder not available in this build."; return; }
+    if (!rec || !rec.available) {
+      statusEl.textContent = "Recorder not available in this build.";
+      return;
+    }
     var bits = [];
     bits.push(rec.recording ? "recording now" : "idle");
-    if (rec.free_mb != null && rec.free_mb >= 0) bits.push(rec.free_mb + " MB free");
+    if (rec.free_mb != null && rec.free_mb >= 0)
+      bits.push(rec.free_mb + " MB free");
     if (rec.recording && rec.file) bits.push(rec.file);
     statusEl.textContent = bits.join(" · ");
   }
@@ -66,7 +74,7 @@
       var el = $(f.id);
       if (!el) return;
       var v = rec[f.key];
-      if (f.type === "bool") el.checked = (v === true || v === 1);
+      if (f.type === "bool") el.checked = v === true || v === 1;
       else if (v === null || typeof v === "undefined") el.value = "";
       else el.value = v;
     });
@@ -101,40 +109,64 @@
 
   function load() {
     if (reloadBtn) reloadBtn.disabled = true;
-    window.timpsApi.get().then(function (json) {
-      fill(json && json.record);
-      setStatus(json && json.record);
-      motionHint(json);
-    }).catch(function (e) {
-      toast("danger", "Unable to load recorder settings: " + (e.message || e));
-    }).finally(function () {
-      if (reloadBtn) reloadBtn.disabled = false;
-    });
+    window.timpsApi
+      .get()
+      .then(function (json) {
+        fill(json && json.record);
+        setStatus(json && json.record);
+        motionHint(json);
+      })
+      .catch(function (e) {
+        toast(
+          "danger",
+          "Unable to load recorder settings: " + (e.message || e),
+        );
+      })
+      .finally(function () {
+        if (reloadBtn) reloadBtn.disabled = false;
+      });
   }
 
   function save(ev) {
     if (ev) ev.preventDefault();
     if (saveBtn) saveBtn.disabled = true;
-    window.timpsApi.set({ record: collect() }).then(function () {
-      toast("success", "Recorder settings saved to timps.conf (applies to the next clip).", 4000);
-      load();
-    }).catch(function (e) {
-      toast("danger", "Failed to save recorder settings: " + (e.message || e));
-    }).finally(function () {
-      if (saveBtn) saveBtn.disabled = false;
-    });
+    window.timpsApi
+      .set({ record: collect() })
+      .then(function () {
+        toast(
+          "success",
+          "Recorder settings saved to timps.conf (applies to the next clip).",
+          4000,
+        );
+        load();
+      })
+      .catch(function (e) {
+        toast(
+          "danger",
+          "Failed to save recorder settings: " + (e.message || e),
+        );
+      })
+      .finally(function () {
+        if (saveBtn) saveBtn.disabled = false;
+      });
   }
 
   function onConfigEvent(type, data) {
     if (!data) return;
-    if (data.resync) { load(); return; }
+    if (data.resync) {
+      load();
+      return;
+    }
     var id = REVERSE[data.key];
     if (!id) return;
-    var f = FIELDS.find(function (x) { return x.id === id; });
+    var f = FIELDS.find(function (x) {
+      return x.id === id;
+    });
     var el = $(id);
     // don't fight the user mid-edit on this same field
     if (!f || !el || document.activeElement === el) return;
-    if (f.type === "bool") el.checked = (data.value === "1" || data.value === "true");
+    if (f.type === "bool")
+      el.checked = data.value === "1" || data.value === "true";
     else el.value = data.value;
   }
 

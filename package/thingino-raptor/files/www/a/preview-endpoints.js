@@ -97,7 +97,7 @@
       { label: "MJPEG Ch0", url: withToken(origin() + "/x/ch0.mjpg") },
       { label: "MJPEG Ch1", url: withToken(origin() + "/x/ch1.mjpg") },
       { label: "Snapshot Ch0", url: withToken(origin() + "/x/ch0.jpg") },
-      { label: "Snapshot Ch1", url: withToken(origin() + "/x/ch1.jpg") }
+      { label: "Snapshot Ch1", url: withToken(origin() + "/x/ch1.jpg") },
     );
 
     if (list) list.innerHTML = "";

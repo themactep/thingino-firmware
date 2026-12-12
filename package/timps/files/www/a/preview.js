@@ -578,8 +578,16 @@ async function loadMotorParams() {
 function buildPreviewMsg(c) {
   const msg = { image: {}, stream0: {}, stream1: {} };
   if (c.image) {
-    ["hflip", "vflip", "wb_bgain", "wb_rgain", "ae_compensation", "core_wb_mode"]
-      .forEach((k) => { if (c.image[k] !== undefined) msg.image[k] = c.image[k]; });
+    [
+      "hflip",
+      "vflip",
+      "wb_bgain",
+      "wb_rgain",
+      "ae_compensation",
+      "core_wb_mode",
+    ].forEach((k) => {
+      if (c.image[k] !== undefined) msg.image[k] = c.image[k];
+    });
   }
   if (c.motion && c.motion.enabled !== undefined)
     msg.motion = { enabled: c.motion.enabled };
@@ -625,14 +633,21 @@ async function loadConfig() {
 async function sendToEndpoint(payload) {
   if (!window.timpsApi || !payload || typeof payload !== "object") return;
   const out = {};
-  if (payload.image && typeof payload.image === "object") out.image = payload.image;
-  if (payload.motion && typeof payload.motion === "object") out.motion = payload.motion;
+  if (payload.image && typeof payload.image === "object")
+    out.image = payload.image;
+  if (payload.motion && typeof payload.motion === "object")
+    out.motion = payload.motion;
   [0, 1].forEach((n) => {
     const s = payload["stream" + n];
     if (s && typeof s === "object") {
       const v = {};
-      Object.keys(s).forEach((k) => { if (k !== "osd") v[k] = s[k]; });
-      if (Object.keys(v).length) { out.video = out.video || {}; out.video[n] = v; }
+      Object.keys(s).forEach((k) => {
+        if (k !== "osd") v[k] = s[k];
+      });
+      if (Object.keys(v).length) {
+        out.video = out.video || {};
+        out.video[n] = v;
+      }
     }
   });
   if (!Object.keys(out).length) return;
@@ -1151,63 +1166,63 @@ async function sendImagingUpdate(field, value, element) {
 // Skipped on the native image page: a/streamer-image.js wires these controls
 // to timps /control directly (this handler would POST to json-imaging.cgi).
 if (!nativeImagePage)
-imagingFields.forEach((field) => {
-  const input = $(`#${field}`);
-  const slider = $(`#${field}-slider`);
+  imagingFields.forEach((field) => {
+    const input = $(`#${field}`);
+    const slider = $(`#${field}-slider`);
 
-  // Handle text input changes
-  if (input) {
-    input.addEventListener("change", (ev) => {
-      const value = parseInt(ev.target.value);
-      if (!isNaN(value)) {
-        sendImagingUpdate(field, value, ev.target);
-      }
-    });
+    // Handle text input changes
+    if (input) {
+      input.addEventListener("change", (ev) => {
+        const value = parseInt(ev.target.value);
+        if (!isNaN(value)) {
+          sendImagingUpdate(field, value, ev.target);
+        }
+      });
 
-    // Double-click on input to reset to default
-    input.addEventListener("dblclick", (ev) => {
-      const min = Number(ev.target.dataset.min ?? 0);
-      const max = Number(ev.target.dataset.max ?? 255);
-      const midpoint = Math.round((min + max) / 2);
-      const defaultValue = ev.target.dataset.defaultValue;
-      const targetValue = Number.isFinite(Number(defaultValue))
-        ? Number(defaultValue)
-        : midpoint;
-      ev.target.value = targetValue;
-      updateImagingLabel(field, targetValue);
-      sendImagingUpdate(field, targetValue, ev.target);
-    });
-  }
+      // Double-click on input to reset to default
+      input.addEventListener("dblclick", (ev) => {
+        const min = Number(ev.target.dataset.min ?? 0);
+        const max = Number(ev.target.dataset.max ?? 255);
+        const midpoint = Math.round((min + max) / 2);
+        const defaultValue = ev.target.dataset.defaultValue;
+        const targetValue = Number.isFinite(Number(defaultValue))
+          ? Number(defaultValue)
+          : midpoint;
+        ev.target.value = targetValue;
+        updateImagingLabel(field, targetValue);
+        sendImagingUpdate(field, targetValue, ev.target);
+      });
+    }
 
-  // Handle modal slider input (live update)
-  if (slider) {
-    slider.addEventListener("input", (ev) => {
-      updateImagingLabel(field, ev.target.value);
-    });
+    // Handle modal slider input (live update)
+    if (slider) {
+      slider.addEventListener("input", (ev) => {
+        updateImagingLabel(field, ev.target.value);
+      });
 
-    // Handle slider change (on release)
-    slider.addEventListener("change", (ev) => {
-      const value = parseInt(ev.target.value);
-      if (!isNaN(value)) {
-        sendImagingUpdate(field, value, ev.target);
-      }
-    });
+      // Handle slider change (on release)
+      slider.addEventListener("change", (ev) => {
+        const value = parseInt(ev.target.value);
+        if (!isNaN(value)) {
+          sendImagingUpdate(field, value, ev.target);
+        }
+      });
 
-    // Double-click on slider to reset to default
-    slider.addEventListener("dblclick", (ev) => {
-      const min = Number(ev.target.min ?? 0);
-      const max = Number(ev.target.max ?? 255);
-      const midpoint = Math.round((min + max) / 2);
-      const defaultValue = ev.target.dataset.defaultValue;
-      const targetValue = Number.isFinite(Number(defaultValue))
-        ? Number(defaultValue)
-        : midpoint;
-      ev.target.value = targetValue;
-      updateImagingLabel(field, targetValue);
-      sendImagingUpdate(field, targetValue, ev.target);
-    });
-  }
-});
+      // Double-click on slider to reset to default
+      slider.addEventListener("dblclick", (ev) => {
+        const min = Number(ev.target.min ?? 0);
+        const max = Number(ev.target.max ?? 255);
+        const midpoint = Math.round((min + max) / 2);
+        const defaultValue = ev.target.dataset.defaultValue;
+        const targetValue = Number.isFinite(Number(defaultValue))
+          ? Number(defaultValue)
+          : midpoint;
+        ev.target.value = targetValue;
+        updateImagingLabel(field, targetValue);
+        sendImagingUpdate(field, targetValue, ev.target);
+      });
+    }
+  });
 
 // Streamer controls
 function coerceStreamValue(param, el) {
@@ -1247,28 +1262,30 @@ function saveStreamValue(streamId, param) {
 // timps /control directly, so this must not also wire them (double submit +
 // bridge). On other pages there are no stream fields, so this is inert.
 if (!nativeEncoderPage)
-[0, 1].forEach((streamId) => {
-  stream_params.forEach((param) => {
-    const el = $(`#stream${streamId}_${param}`);
-    if (el) {
-      el.addEventListener("change", () => saveStreamValue(streamId, param));
-      el.disabled = true;
-    }
+  [0, 1].forEach((streamId) => {
+    stream_params.forEach((param) => {
+      const el = $(`#stream${streamId}_${param}`);
+      if (el) {
+        el.addEventListener("change", () => saveStreamValue(streamId, param));
+        el.disabled = true;
+      }
 
-    // Also handle modal slider if it exists
-    const slider = $(`#stream${streamId}_${param}-slider`);
-    if (slider) {
-      slider.addEventListener("input", (ev) => {
-        // Update the text input while dragging
-        if (el) el.value = ev.target.value;
-        const sliderValue = $(`#stream${streamId}_${param}-slider-value`);
-        if (sliderValue) sliderValue.textContent = ev.target.value;
-      });
-      slider.addEventListener("change", () => saveStreamValue(streamId, param));
-      slider.disabled = true;
-    }
+      // Also handle modal slider if it exists
+      const slider = $(`#stream${streamId}_${param}-slider`);
+      if (slider) {
+        slider.addEventListener("input", (ev) => {
+          // Update the text input while dragging
+          if (el) el.value = ev.target.value;
+          const sliderValue = $(`#stream${streamId}_${param}-slider-value`);
+          if (sliderValue) sliderValue.textContent = ev.target.value;
+        });
+        slider.addEventListener("change", () =>
+          saveStreamValue(streamId, param),
+        );
+        slider.disabled = true;
+      }
+    });
   });
-});
 
 // OSD controls
 function sendOsdUpdate(streamId, osdPayload) {
@@ -1311,176 +1328,176 @@ function setFont(streamId) {
 // OSD pages: a/streamer-osd.js wires these controls to timps /control
 // directly (these handlers would POST to the json-prudynt.cgi bridge).
 if (!nativeOsdPage)
-[0, 1].forEach((streamId) => {
-  // Configuration for OSD controls
-  const osdControls = [
-    {
-      id: "enabled",
-      handler: (e) => sendOsdUpdate(streamId, { enabled: e.target.checked }),
-    },
-    { id: "fontsize", handler: () => setFont(streamId) },
-    { id: "strokesize", handler: () => setFont(streamId) },
-    {
-      id: "logo_enabled",
-      handler: (e) =>
-        sendOsdUpdate(streamId, { logo: { enabled: e.target.checked } }),
-    },
-    {
-      id: "logo_position",
-      handler: (e) =>
-        sendOsdUpdate(streamId, { logo: { position: e.target.value } }),
-    },
-    {
-      id: "time_enabled",
-      handler: (e) =>
-        sendOsdUpdate(streamId, { time: { enabled: e.target.checked } }),
-    },
-    {
-      id: "time_format",
-      handler: (e) =>
-        sendOsdUpdate(streamId, { time: { format: e.target.value } }),
-    },
-    {
-      id: "time_position",
-      handler: (e) =>
-        sendOsdUpdate(streamId, { time: { position: e.target.value } }),
-    },
-    {
-      id: "time_fillcolor",
-      handler: () =>
-        sendOsdUpdate(streamId, {
-          time: { fill_color: osdColorValue(streamId, "time_fillcolor") },
-        }),
-    },
-    {
-      id: "time_fillcolor-alpha",
-      handler: () =>
-        sendOsdUpdate(streamId, {
-          time: { fill_color: osdColorValue(streamId, "time_fillcolor") },
-        }),
-    },
-    {
-      id: "time_strokecolor",
-      handler: () =>
-        sendOsdUpdate(streamId, {
-          time: { stroke_color: osdColorValue(streamId, "time_strokecolor") },
-        }),
-    },
-    {
-      id: "time_strokecolor-alpha",
-      handler: () =>
-        sendOsdUpdate(streamId, {
-          time: { stroke_color: osdColorValue(streamId, "time_strokecolor") },
-        }),
-    },
-    {
-      id: "uptime_enabled",
-      handler: (e) =>
-        sendOsdUpdate(streamId, { uptime: { enabled: e.target.checked } }),
-    },
-    {
-      id: "uptime_position",
-      handler: (e) =>
-        sendOsdUpdate(streamId, { uptime: { position: e.target.value } }),
-    },
-    {
-      id: "uptime_fillcolor",
-      handler: () =>
-        sendOsdUpdate(streamId, {
-          uptime: { fill_color: osdColorValue(streamId, "uptime_fillcolor") },
-        }),
-    },
-    {
-      id: "uptime_fillcolor-alpha",
-      handler: () =>
-        sendOsdUpdate(streamId, {
-          uptime: { fill_color: osdColorValue(streamId, "uptime_fillcolor") },
-        }),
-    },
-    {
-      id: "uptime_strokecolor",
-      handler: () =>
-        sendOsdUpdate(streamId, {
-          uptime: {
-            stroke_color: osdColorValue(streamId, "uptime_strokecolor"),
-          },
-        }),
-    },
-    {
-      id: "uptime_strokecolor-alpha",
-      handler: () =>
-        sendOsdUpdate(streamId, {
-          uptime: {
-            stroke_color: osdColorValue(streamId, "uptime_strokecolor"),
-          },
-        }),
-    },
-    {
-      id: "usertext_enabled",
-      handler: (e) =>
-        sendOsdUpdate(streamId, { usertext: { enabled: e.target.checked } }),
-    },
-    {
-      id: "usertext_format",
-      handler: (e) =>
-        sendOsdUpdate(streamId, { usertext: { format: e.target.value } }),
-    },
-    {
-      id: "usertext_position",
-      handler: (e) =>
-        sendOsdUpdate(streamId, { usertext: { position: e.target.value } }),
-    },
-    {
-      id: "usertext_fillcolor",
-      handler: () =>
-        sendOsdUpdate(streamId, {
-          usertext: {
-            fill_color: osdColorValue(streamId, "usertext_fillcolor"),
-          },
-        }),
-    },
-    {
-      id: "usertext_fillcolor-alpha",
-      handler: () =>
-        sendOsdUpdate(streamId, {
-          usertext: {
-            fill_color: osdColorValue(streamId, "usertext_fillcolor"),
-          },
-        }),
-    },
-    {
-      id: "usertext_strokecolor",
-      handler: () =>
-        sendOsdUpdate(streamId, {
-          usertext: {
-            stroke_color: osdColorValue(streamId, "usertext_strokecolor"),
-          },
-        }),
-    },
-    {
-      id: "usertext_strokecolor-alpha",
-      handler: () =>
-        sendOsdUpdate(streamId, {
-          usertext: {
-            stroke_color: osdColorValue(streamId, "usertext_strokecolor"),
-          },
-        }),
-    },
-  ];
+  [0, 1].forEach((streamId) => {
+    // Configuration for OSD controls
+    const osdControls = [
+      {
+        id: "enabled",
+        handler: (e) => sendOsdUpdate(streamId, { enabled: e.target.checked }),
+      },
+      { id: "fontsize", handler: () => setFont(streamId) },
+      { id: "strokesize", handler: () => setFont(streamId) },
+      {
+        id: "logo_enabled",
+        handler: (e) =>
+          sendOsdUpdate(streamId, { logo: { enabled: e.target.checked } }),
+      },
+      {
+        id: "logo_position",
+        handler: (e) =>
+          sendOsdUpdate(streamId, { logo: { position: e.target.value } }),
+      },
+      {
+        id: "time_enabled",
+        handler: (e) =>
+          sendOsdUpdate(streamId, { time: { enabled: e.target.checked } }),
+      },
+      {
+        id: "time_format",
+        handler: (e) =>
+          sendOsdUpdate(streamId, { time: { format: e.target.value } }),
+      },
+      {
+        id: "time_position",
+        handler: (e) =>
+          sendOsdUpdate(streamId, { time: { position: e.target.value } }),
+      },
+      {
+        id: "time_fillcolor",
+        handler: () =>
+          sendOsdUpdate(streamId, {
+            time: { fill_color: osdColorValue(streamId, "time_fillcolor") },
+          }),
+      },
+      {
+        id: "time_fillcolor-alpha",
+        handler: () =>
+          sendOsdUpdate(streamId, {
+            time: { fill_color: osdColorValue(streamId, "time_fillcolor") },
+          }),
+      },
+      {
+        id: "time_strokecolor",
+        handler: () =>
+          sendOsdUpdate(streamId, {
+            time: { stroke_color: osdColorValue(streamId, "time_strokecolor") },
+          }),
+      },
+      {
+        id: "time_strokecolor-alpha",
+        handler: () =>
+          sendOsdUpdate(streamId, {
+            time: { stroke_color: osdColorValue(streamId, "time_strokecolor") },
+          }),
+      },
+      {
+        id: "uptime_enabled",
+        handler: (e) =>
+          sendOsdUpdate(streamId, { uptime: { enabled: e.target.checked } }),
+      },
+      {
+        id: "uptime_position",
+        handler: (e) =>
+          sendOsdUpdate(streamId, { uptime: { position: e.target.value } }),
+      },
+      {
+        id: "uptime_fillcolor",
+        handler: () =>
+          sendOsdUpdate(streamId, {
+            uptime: { fill_color: osdColorValue(streamId, "uptime_fillcolor") },
+          }),
+      },
+      {
+        id: "uptime_fillcolor-alpha",
+        handler: () =>
+          sendOsdUpdate(streamId, {
+            uptime: { fill_color: osdColorValue(streamId, "uptime_fillcolor") },
+          }),
+      },
+      {
+        id: "uptime_strokecolor",
+        handler: () =>
+          sendOsdUpdate(streamId, {
+            uptime: {
+              stroke_color: osdColorValue(streamId, "uptime_strokecolor"),
+            },
+          }),
+      },
+      {
+        id: "uptime_strokecolor-alpha",
+        handler: () =>
+          sendOsdUpdate(streamId, {
+            uptime: {
+              stroke_color: osdColorValue(streamId, "uptime_strokecolor"),
+            },
+          }),
+      },
+      {
+        id: "usertext_enabled",
+        handler: (e) =>
+          sendOsdUpdate(streamId, { usertext: { enabled: e.target.checked } }),
+      },
+      {
+        id: "usertext_format",
+        handler: (e) =>
+          sendOsdUpdate(streamId, { usertext: { format: e.target.value } }),
+      },
+      {
+        id: "usertext_position",
+        handler: (e) =>
+          sendOsdUpdate(streamId, { usertext: { position: e.target.value } }),
+      },
+      {
+        id: "usertext_fillcolor",
+        handler: () =>
+          sendOsdUpdate(streamId, {
+            usertext: {
+              fill_color: osdColorValue(streamId, "usertext_fillcolor"),
+            },
+          }),
+      },
+      {
+        id: "usertext_fillcolor-alpha",
+        handler: () =>
+          sendOsdUpdate(streamId, {
+            usertext: {
+              fill_color: osdColorValue(streamId, "usertext_fillcolor"),
+            },
+          }),
+      },
+      {
+        id: "usertext_strokecolor",
+        handler: () =>
+          sendOsdUpdate(streamId, {
+            usertext: {
+              stroke_color: osdColorValue(streamId, "usertext_strokecolor"),
+            },
+          }),
+      },
+      {
+        id: "usertext_strokecolor-alpha",
+        handler: () =>
+          sendOsdUpdate(streamId, {
+            usertext: {
+              stroke_color: osdColorValue(streamId, "usertext_strokecolor"),
+            },
+          }),
+      },
+    ];
 
-  // Fields start disabled and are only re-enabled when the streamer's echo
-  // contains them. The timps json-prudynt.cgi bridge echoes each stream's
-  // OWN overlay set (timps keeps them per-stream) including
-  // stroke_size/stroke_color (mapped to the timps text outline), so all
-  // controls un-grey. With prudynt every field is echoed as before.
-  osdControls.forEach(({ id, handler }) => {
-    const el = $(`#osd${streamId}_${id}`);
-    if (el) {
-      el.addEventListener("change", handler);
-      el.disabled = true;
-    }
+    // Fields start disabled and are only re-enabled when the streamer's echo
+    // contains them. The timps json-prudynt.cgi bridge echoes each stream's
+    // OWN overlay set (timps keeps them per-stream) including
+    // stroke_size/stroke_color (mapped to the timps text outline), so all
+    // controls un-grey. With prudynt every field is echoed as before.
+    osdControls.forEach(({ id, handler }) => {
+      const el = $(`#osd${streamId}_${id}`);
+      if (el) {
+        el.addEventListener("change", handler);
+        el.disabled = true;
+      }
+    });
   });
-});
 
 // Image controls (WB and AE)
 function saveImageValue(param) {
@@ -1572,7 +1589,9 @@ if (saveConfigBtn) {
         4000,
       );
     } else {
-      alert("Settings are applied live and already saved to the streamer configuration.");
+      alert(
+        "Settings are applied live and already saved to the streamer configuration.",
+      );
     }
   });
 }
