@@ -25,7 +25,9 @@
     image_vflip: "vflip",
   };
 
-  function $id(id) { return document.getElementById(id); }
+  function $id(id) {
+    return document.getElementById(id);
+  }
 
   function toast(type, message, ms) {
     if (typeof window.showAlert === "function")
@@ -42,11 +44,13 @@
     el.disabled = !on;
     var wrap = el.closest("[data-f]");
     if (wrap) wrap.classList.toggle("d-none", !on);
-    if (on) delete unsupported[id]; else unsupported[id] = true;
+    if (on) delete unsupported[id];
+    else unsupported[id] = true;
   }
 
   function showValue(id) {
-    var o = $id(id + "-v"), el = $id(id);
+    var o = $id(id + "-v"),
+      el = $id(id);
     if (o && el) o.textContent = el.value;
   }
 
@@ -58,41 +62,66 @@
       if (w && !unsupported[id]) w.classList.toggle("d-none", !manual);
     });
     var note = $id("img-wb-note");
-    if (note) note.textContent = manual || unsupported.image_wb_rgain ? "" :
-      "Red/blue gain apply in Manual or Custom mode.";
+    if (note)
+      note.textContent =
+        manual || unsupported.image_wb_rgain
+          ? ""
+          : "Red/blue gain apply in Manual or Custom mode.";
   }
 
   function hideCustomWb() {
-    var soc = window.thinginoUIConfig && window.thinginoUIConfig.device &&
+    var soc =
+      window.thinginoUIConfig &&
+      window.thinginoUIConfig.device &&
       window.thinginoUIConfig.device.soc;
-    var m = soc && String(soc).toLowerCase().match(/^(t10|t20|t30)/);
+    var m =
+      soc &&
+      String(soc)
+        .toLowerCase()
+        .match(/^(t10|t20|t30)/);
     var sel = $id("image_core_wb_mode");
     if (!m || !sel) return;
     Array.prototype.forEach.call(sel.options, function (o) {
-      if (o.value === "9") { o.hidden = true; o.disabled = true; }
+      if (o.value === "9") {
+        o.hidden = true;
+        o.disabled = true;
+      }
     });
   }
 
   function hideSepia() {
-    var soc = window.thinginoUIConfig && window.thinginoUIConfig.device &&
+    var soc =
+      window.thinginoUIConfig &&
+      window.thinginoUIConfig.device &&
       window.thinginoUIConfig.device.soc;
     var sel = $id("image_colorfx");
     if (!sel || (soc && /^t20/i.test(String(soc)))) return;
     Array.prototype.forEach.call(sel.options, function (o) {
-      if (o.value === "2") { o.hidden = true; o.disabled = true; }
+      if (o.value === "2") {
+        o.hidden = true;
+        o.disabled = true;
+      }
     });
   }
 
   function effectsCard() {
     var card = $id("img-effects-card");
-    if (card) card.classList.toggle("d-none",
-      !!(unsupported.image_colorfx && unsupported.image_scene));
+    if (card)
+      card.classList.toggle(
+        "d-none",
+        !!(unsupported.image_colorfx && unsupported.image_scene),
+      );
   }
 
   function renderUnsupported() {
-    var names = Object.keys(unsupported).map(function (id) { return LABEL[id] || id; });
+    var names = Object.keys(unsupported).map(function (id) {
+      return LABEL[id] || id;
+    });
     var el = $id("img-unsupported");
-    if (el) el.textContent = names.length ? "Not supported on this camera: " + names.join(", ") + "." : "";
+    if (el)
+      el.textContent = names.length
+        ? "Not supported on this camera: " + names.join(", ") + "."
+        : "";
   }
 
   function populate(id, value) {
@@ -112,8 +141,10 @@
   function applyCorrections(r) {
     var corr = r && r.corrections;
     if (!corr) return;
-    if (corr["image.temper_strength"] !== undefined &&
-        corr["image.sinter_strength"] !== undefined)
+    if (
+      corr["image.temper_strength"] !== undefined &&
+      corr["image.sinter_strength"] !== undefined
+    )
       delete corr["image.temper_strength"];
     Object.keys(corr).forEach(function (k) {
       var id = REVERSE[k];
@@ -148,23 +179,31 @@
       });
   }
 
-  function isManual(v) { return v === "1" || v === "9"; }
+  function isManual(v) {
+    return v === "1" || v === "9";
+  }
 
   function wbEnterManual(el) {
     el.classList.add("opacity-75");
-    window.timpsApi.get().then(function (json) {
-      var live = json.image && json.image.wb_live;
-      var image = { core_wb_mode: parseInt(el.value, 10) };
-      if (live) {
-        image.wb_rgain = live.rgain;
-        image.wb_bgain = live.bgain;
-        populate("image_wb_rgain", live.rgain);
-        populate("image_wb_bgain", live.bgain);
-      }
-      return window.timpsApi.set({ image: image });
-    }).then(applyCorrections, function (err) {
-      toast("danger", "Failed to apply setting: " + (err.message || err));
-    }).then(function () { el.classList.remove("opacity-75"); });
+    window.timpsApi
+      .get()
+      .then(function (json) {
+        var live = json.image && json.image.wb_live;
+        var image = { core_wb_mode: parseInt(el.value, 10) };
+        if (live) {
+          image.wb_rgain = live.rgain;
+          image.wb_bgain = live.bgain;
+          populate("image_wb_rgain", live.rgain);
+          populate("image_wb_bgain", live.bgain);
+        }
+        return window.timpsApi.set({ image: image });
+      })
+      .then(applyCorrections, function (err) {
+        toast("danger", "Failed to apply setting: " + (err.message || err));
+      })
+      .then(function () {
+        el.classList.remove("opacity-75");
+      });
   }
 
   function wireControls() {
@@ -175,9 +214,13 @@
       var lab = document.querySelector('label[for="' + id + '"]');
       LABEL[id] = lab ? lab.textContent.replace(/\s+\d*\s*$/, "").trim() : id;
       el.disabled = true;
-      el.addEventListener("input", function () { showValue(id); });
+      el.addEventListener("input", function () {
+        showValue(id);
+      });
       if (id === "image_core_wb_mode")
-        el.addEventListener("focus", function () { wbPrev = el.value; });
+        el.addEventListener("focus", function () {
+          wbPrev = el.value;
+        });
       el.addEventListener("change", function () {
         if (id === "image_core_wb_mode") {
           var from = wbPrev;
@@ -191,7 +234,10 @@
         el.addEventListener("dblclick", function () {
           var min = Number(el.min || 0);
           var max = Number(el.max || 255);
-          el.value = el.dataset.default !== undefined ? el.dataset.default : Math.round((min + max) / 2);
+          el.value =
+            el.dataset.default !== undefined
+              ? el.dataset.default
+              : Math.round((min + max) / 2);
           showValue(id);
           send(id);
         });
@@ -249,7 +295,10 @@
 
   function onConfigEvent(type, data) {
     if (!data) return;
-    if (data.resync) { load(); return; }
+    if (data.resync) {
+      load();
+      return;
+    }
     var id = REVERSE[data.key];
     if (!id) return;
     var el = $id(id);
