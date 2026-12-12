@@ -16,6 +16,8 @@
   "use strict";
 
   const PARAMS_ENDPOINT = "/x/json-motor-params.cgi";
+  // the modal is the one reader of the mounting position (two agent calls)
+  const PARAMS_URL = `${PARAMS_ENDPOINT}?mounting=1`;
   const MOTOR_ENDPOINT = "/x/json-motor.cgi";
 
   function normalizeControlMode(value) {
@@ -23,13 +25,13 @@
   }
 
   async function loadParams() {
-    const res = await fetch(PARAMS_ENDPOINT, { cache: "no-store" });
+    const res = await fetch(PARAMS_URL, { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json();
   }
 
   async function saveParams(fields) {
-    const res = await fetch(PARAMS_ENDPOINT, {
+    const res = await fetch(PARAMS_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(fields).toString(),
@@ -86,6 +88,15 @@
     "        </ul>" +
     '        <div class="tab-content pt-3">' +
     '          <div class="tab-pane fade show active" id="ptz-settings-pane" role="tabpanel" aria-labelledby="ptz-settings-tab">' +
+    '            <p class="row">' +
+    '              <label class="form-label col-4" for="ptz-mounting">Mounting position</label>' +
+    '              <select class="form-select col" id="ptz-mounting">' +
+    '                <option value="down">Base down (standing)</option>' +
+    '                <option value="up">Base up (hanging, picture turned 180\u00b0)</option>' +
+    '                <option value="custom" disabled>Custom (one flip set on the Image page)</option>' +
+    '                <option value="unknown" disabled>Unknown (the streamer did not answer)</option>' +
+    "              </select>" +
+    "            </p>" +
     '            <p class="row">' +
     '              <label class="form-label col-4" for="ptz-preview-control-mode">Preview controls</label>' +
     '              <select class="form-select col" id="ptz-preview-control-mode">' +
@@ -281,7 +292,17 @@
   }
 
   // -- settings -----------------------------------------------------------
+  // The mounting position as loaded, so a save sends it only when changed.
+  let loadedMounting = null;
+
   function populateSettings(data) {
+    const mounting = $("#ptz-mounting");
+    if (mounting) {
+      const known = ["down", "up", "custom"].includes(data.mounting);
+      loadedMounting = known ? data.mounting : null;
+      mounting.value = known ? data.mounting : "unknown";
+      mounting.disabled = !known;
+    }
     const mode = $("#ptz-preview-control-mode");
     if (mode) mode.value = normalizeControlMode(data.preview_control_mode);
     const pan = $("#ptz-speed-pan");
@@ -310,6 +331,14 @@
     }
 
     const fields = { preview_control_mode: mode };
+    const mounting = $("#ptz-mounting");
+    if (
+      mounting &&
+      !mounting.disabled &&
+      mounting.value !== loadedMounting &&
+      (mounting.value === "down" || mounting.value === "up")
+    )
+      fields.mounting = mounting.value;
     if (pan !== "") fields.speed_pan = pan;
     if (tilt !== "") fields.speed_tilt = tilt;
 
@@ -323,6 +352,13 @@
           window.motorParams.speed_pan = data.speed_pan;
         if (data.speed_tilt !== undefined)
           window.motorParams.speed_tilt = data.speed_tilt;
+      }
+      if (data.mounting !== undefined) loadedMounting = data.mounting;
+      if (fields.mounting && data.mounting !== fields.mounting) {
+        if (typeof showAlert === "function")
+          showAlert("warning", "The mounting position was not changed.", 6000);
+        if (data.mounting !== undefined) populateSettings(data);
+        return;
       }
       if (typeof showAlert === "function")
         showAlert("success", "PTZ settings saved.", 4000);

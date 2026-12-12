@@ -214,6 +214,19 @@ agent_write_exit() {
 	fi
 }
 
+# After a successful set-setting or apply-config, run each executable here
+# with the command and the setting's path or the config file; never fails.
+AGENT_HOOK_DIR=/usr/libexec/agent/on-change.d
+
+agent_run_hooks() {
+	[ -d "$AGENT_HOOK_DIR" ] || return 0
+	for hook in "$AGENT_HOOK_DIR"/*; do
+		[ -x "$hook" ] || continue
+		env -i PATH="$PATH" "$hook" "$@" </dev/null >/dev/null 2>&1 || true
+	done
+	return 0
+}
+
 case "$command" in
 	set-setting | apply-config | record | privacy | daynight | service | restart-streamer)
 		agent_mark_changed start
@@ -267,7 +280,9 @@ case "$command" in
 			echo "usage: agentctl set-setting <path> <json-file>" >&2
 			exit 1
 		}
-		agent_set_setting "$path" "$body_file"
+		agent_set_setting "$path" "$body_file" || exit
+		# the adapter may have reused $path
+		agent_run_hooks set-setting "$1"
 		;;
 	apply-config)
 		body_file=$1
@@ -275,7 +290,8 @@ case "$command" in
 			echo "usage: agentctl apply-config <json-file>" >&2
 			exit 1
 		}
-		agent_apply_config "$body_file"
+		agent_apply_config "$body_file" || exit
+		agent_run_hooks apply-config "$1"
 		;;
 	snapshot)
 		agent_snapshot "$@"

@@ -145,6 +145,9 @@ define THINGINO_MOTORS_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_PKGDIR)/files/ptz-ctrl \
 		$(TARGET_DIR)/usr/sbin/ptz-ctrl
 
+	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_PKGDIR)/files/agent-on-change \
+		$(TARGET_DIR)/usr/libexec/agent/on-change.d/50-motors
+
 	$(THINGINO_MOTORS_INSTALL_JSON_CMDS)
 
 	$(THINGINO_MOTORS_INSTALL_WWW_CMDS)
