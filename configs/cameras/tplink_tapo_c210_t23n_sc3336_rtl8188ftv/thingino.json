@@ -32,6 +32,7 @@
     "invert_x": false,
     "invert_y": true,
     "is_spi": true,
+    "module_params": "drive_mode=7",
     "presets": [
       {
         "id": 0,
