@@ -22,7 +22,8 @@ read_post_data() {
 		# be a shell name, and the value is assigned, never evaluated.
 		local body pair key value
 		body=$(dd bs=1 count="$CONTENT_LENGTH" 2>/dev/null)
-		local IFS='&'
+		local IFS='&' noglob=
+		case $- in *f*) noglob=1 ;; esac
 		set -f
 		for pair in $body; do
 			key=${pair%%=*}
@@ -38,7 +39,7 @@ read_post_data() {
 			esac
 			eval "POST_$key=\$value"
 		done
-		set +f
+		[ -n "$noglob" ] || set +f
 	fi
 }
 
@@ -85,6 +86,16 @@ json_ok() {
 			;;
 	esac
 	exit 0
+}
+
+# A whole number of at most 9 digits, no leading zero (the kernel reads the
+# steps as hmaxstep=0900, octal); empty too when $2 is set.
+is_count() {
+	case "$1" in
+		'') [ -n "$2" ] ;;
+		*[!0-9]* | 0?*) return 1 ;;
+		*) [ ${#1} -le 9 ] ;;
+	esac
 }
 
 motors_set_value() {
@@ -162,17 +173,26 @@ handle_post() {
 			"$gpio_tilt_1" "$gpio_tilt_2" "$gpio_tilt_3" "$gpio_tilt_4"; do
 			case "$pin" in
 				-1) ;;
-				*[!0-9]*) json_error "Motor GPIO pins must be numbers or -1" ;;
+				*) is_count "$pin" || json_error "Motor GPIO pins must be numbers or -1" ;;
 			esac
 		done
 	fi
 
-	if [ "0$steps_pan_value" -le 0 ] || [ "0$steps_tilt_value" -le 0 ]; then
+	# Whole numbers: S59motor passes the steps and position on unquoted, and
+	# json-motor-params.cgi prints these into its JSON as numbers
+	if ! is_count "$steps_pan_value" || [ "$steps_pan_value" -eq 0 ] ||
+		! is_count "$steps_tilt_value" || [ "$steps_tilt_value" -eq 0 ]; then
 		json_error "Motor max steps must be positive"
 	fi
-
-	if [ "0$accel_pan_value" -lt 0 ] || [ "0$accel_tilt_value" -lt 0 ]; then
-		json_error "Motor acceleration must be zero or positive"
+	if ! is_count "$speed_pan_value" empty || ! is_count "$speed_tilt_value" empty; then
+		json_error "Motor speeds must be whole numbers"
+	fi
+	if ! is_count "$accel_pan_value" || ! is_count "$accel_tilt_value"; then
+		json_error "Motor acceleration must be a whole number"
+	fi
+	if ! is_count "${pos_0_x#-}" empty || ! is_count "${pos_0_y#-}" empty ||
+		[ "${pos_0_x%0}" = - ] || [ "${pos_0_y%0}" = - ]; then
+		json_error "Motor initial position must be whole numbers"
 	fi
 
 	case "$motion_driver_value" in
