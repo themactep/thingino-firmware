@@ -898,11 +898,87 @@ function updateNetworkRestartNotice(pending, force) {
 
 window.updateNetworkRestartNotice = updateNetworkRestartNotice;
 
+const StreamerRestartDismissKey = "thingino.streamerRestartDismissed";
+let streamerRestartedAt = 0;
+
+function streamerRestartDismissed() {
+  try {
+    return sessionStorage.getItem(StreamerRestartDismissKey) === "1";
+  } catch (err) {
+    return false;
+  }
+}
+
+function setStreamerRestartDismissed(value) {
+  try {
+    if (value) sessionStorage.setItem(StreamerRestartDismissKey, "1");
+    else sessionStorage.removeItem(StreamerRestartDismissKey);
+  } catch (err) {
+    /* ignore unavailable sessionStorage */
+  }
+}
+
+function updateStreamerRestartNotice(pending) {
+  const existing = document.getElementById("streamer-restart-notice");
+  if (!pending) {
+    if (existing) existing.remove();
+    setStreamerRestartDismissed(false);
+    return;
+  }
+  // A heartbeat built before the restart may still say pending.
+  if (existing || streamerRestartDismissed()) return;
+  if (Date.now() - streamerRestartedAt < 15000) return;
+
+  const container =
+    document.querySelector("main > .container") ||
+    document.querySelector("main") ||
+    document.body;
+  if (!container) return;
+
+  const notice = document.createElement("div");
+  notice.id = "streamer-restart-notice";
+  notice.className =
+    "alert alert-warning d-flex align-items-center gap-2 shadow-sm mb-3";
+  notice.setAttribute("role", "alert");
+  notice.innerHTML =
+    '<i class="bi bi-exclamation-triangle-fill"></i>' +
+    '<div class="flex-grow-1">Streamer settings changed. Restart the streamer to apply them.</div>' +
+    '<button type="button" class="btn btn-sm btn-warning">Restart streamer</button>' +
+    '<button type="button" class="btn-close" aria-label="Dismiss"></button>';
+  const restartBtn = notice.querySelector(".btn-warning");
+  restartBtn.addEventListener("click", async () => {
+    restartBtn.disabled = true;
+    restartBtn.textContent = "Restarting...";
+    try {
+      const res = await fetch("/x/restart-streamer.cgi", { cache: "no-store" });
+      const body = await res.json();
+      if (!res.ok || body.error) throw new Error("the camera refused");
+      streamerRestartedAt = Date.now();
+      notice.remove();
+    } catch (err) {
+      restartBtn.disabled = false;
+      restartBtn.textContent = "Restart streamer";
+      notice.querySelector(".flex-grow-1").textContent =
+        "The streamer did not restart (" + err.message + "). Try again.";
+    }
+  });
+  notice.querySelector(".btn-close").addEventListener("click", () => {
+    setStreamerRestartDismissed(true);
+    notice.remove();
+  });
+  container.insertBefore(notice, container.firstChild);
+}
+window.updateStreamerRestartNotice = updateStreamerRestartNotice;
+
 function updateHeartbeatUi(json) {
   if (!json) return;
 
   if (typeof json.network_restart_pending !== "undefined") {
     updateNetworkRestartNotice(json.network_restart_pending === true);
+  }
+
+  if (typeof json.streamer_restart_pending !== "undefined") {
+    updateStreamerRestartNotice(json.streamer_restart_pending === true);
   }
 
   const hasBrightness =
