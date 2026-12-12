@@ -1067,7 +1067,7 @@
 	};
 };
 
-/* Status LEDs: red on PB7 (GPIO 39), blue on PB6 (GPIO 38), active high.
+/* Status LEDs: red on PB7 (GPIO 39), blue on PB6 (GPIO 38), active low.
  * gpio-leds exposes them as /sys/class/leds/led_r and led_b for the led tool.
  */
 / {
@@ -1076,13 +1076,13 @@
 
 		led_r {
 			label = "led_r";
-			gpios = <0x05 0x07 0x00 0x00>;
+			gpios = <0x05 0x07 0x01 0x00>;
 			default-state = "off";
 		};
 
 		led_b {
 			label = "led_b";
-			gpios = <0x05 0x06 0x00 0x00>;
+			gpios = <0x05 0x06 0x01 0x00>;
 			default-state = "off";
 		};
 	};
