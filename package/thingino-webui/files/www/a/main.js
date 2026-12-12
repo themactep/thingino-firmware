@@ -1002,6 +1002,10 @@ window.updateStreamerRestartNotice = updateStreamerRestartNotice;
 function updateHeartbeatUi(json) {
   if (!json) return;
 
+  document.dispatchEvent(
+    new CustomEvent("thingino:heartbeat", { detail: json }),
+  );
+
   if (typeof json.network_restart_pending !== "undefined") {
     updateNetworkRestartNotice(json.network_restart_pending === true);
   }
