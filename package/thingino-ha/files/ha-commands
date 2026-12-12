@@ -31,10 +31,15 @@ MSUB=$(ha_msub_cmd cmd)
 # mosquitto 1.5 and its absence causes mosquitto_sub to exit immediately on
 # older embedded builds, triggering the infinite reconnect loop.
 MSUB="$MSUB -v"
-# LWT: broker notifies HA immediately if this connection drops (no retain).
-# mosquitto_sub reconnects in place without exiting, so ha-daemon's restart
-# path never sees a transient drop; ha-daemon re-asserts 'online' on a timer.
-MSUB="$MSUB --will-topic ${HA_AVAIL_TOPIC} --will-payload offline --will-qos 1"
+# LWT: broker notifies HA immediately if this connection drops. Retained
+# so an ungraceful death (panic, power loss, SIGKILL sweep) leaves a
+# retained 'offline' that survives broker/HA restarts instead of the
+# stale retained 'online' from the last timer assert. The re-assert
+# timer overwrites it within one interval once the subscriber
+# reconnects. Two windows stay uncovered by design: before the
+# subscriber first connects (ha-discovery owns that assert) and the
+# graceful-stop path (owned by S93ha/ha-daemon cleanup).
+MSUB="$MSUB --will-topic ${HA_AVAIL_TOPIC} --will-payload offline --will-qos 1 --will-retain"
 MSUB="$MSUB -t 'cameras/${HA_CAMERA_ID}/+/set'"
 
 # ---------------------------------------------------------------------------
