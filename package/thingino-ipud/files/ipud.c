@@ -65,21 +65,21 @@ static int to_objs(const cfg_t *c, const yolo_det *d, int n, float iw, float ih,
  * is re-created. */
 static void bind_heads(yolo_head *h, int nh, const ipu_rt *rt)
 {
-    for (int k = 0; k < nh; k++) h[k].data = rt->out.tensor[k].data[0];
+    for (int k = 0; k < nh; k++) h[k].data = rt->out.tensors[k].virt[0];
 }
 
 static size_t out_size(const ipu_rt *rt)
 {
     size_t n = 0;
-    for (unsigned k = 0; k < rt->desc.outCnt; k++) n += rt->desc.outDesc[k].bufSize;
+    for (unsigned k = 0; k < rt->desc.n_out; k++) n += rt->desc.out[k].bytes;
     return n;
 }
 
 static void out_copy(const ipu_rt *rt, unsigned char *dst)
 {
-    for (unsigned k = 0; k < rt->desc.outCnt; k++) {
-        memcpy(dst, rt->out.tensor[k].data[0], rt->desc.outDesc[k].bufSize);
-        dst += rt->desc.outDesc[k].bufSize;
+    for (unsigned k = 0; k < rt->desc.n_out; k++) {
+        memcpy(dst, rt->out.tensors[k].virt[0], rt->desc.out[k].bytes);
+        dst += rt->desc.out[k].bytes;
     }
 }
 
@@ -87,10 +87,10 @@ static long out_diff(const ipu_rt *rt, const unsigned char *ref)
 {
     long diff = 0;
     if (!ref) return -1;
-    for (unsigned k = 0; k < rt->desc.outCnt; k++) {
-        const unsigned char *o = rt->out.tensor[k].data[0];
-        for (unsigned b = 0; b < rt->desc.outDesc[k].bufSize; b++) diff += ref[b] != o[b];
-        ref += rt->desc.outDesc[k].bufSize;
+    for (unsigned k = 0; k < rt->desc.n_out; k++) {
+        const unsigned char *o = rt->out.tensors[k].virt[0];
+        for (unsigned b = 0; b < rt->desc.out[k].bytes; b++) diff += ref[b] != o[b];
+        ref += rt->desc.out[k].bytes;
     }
     return diff;
 }
@@ -99,12 +99,12 @@ static long out_diff(const ipu_rt *rt, const unsigned char *ref)
  * UV contiguous), mode 2 both planes. */
 static int invoke_zc(ipu_rt *rt, const scl_frame *fr, int mode)
 {
-    MI_IPU_Tensor keep = rt->in.tensor[0];
-    rt->in.tensor[0].data[0] = fr->y;
-    rt->in.tensor[0].phyAddr[0] = fr->phy_y;
-    if (mode == 2) { rt->in.tensor[0].data[1] = fr->uv; rt->in.tensor[0].phyAddr[1] = fr->phy_uv; }
+    MI_IPU_Tensor keep = rt->in.tensors[0];
+    rt->in.tensors[0].virt[0] = fr->y;
+    rt->in.tensors[0].phys[0] = fr->phy_y;
+    if (mode == 2) { rt->in.tensors[0].virt[1] = fr->uv; rt->in.tensors[0].phys[1] = fr->phy_uv; }
     int r = ipu_rt_invoke(rt);
-    rt->in.tensor[0] = keep;
+    rt->in.tensors[0] = keep;
     return r;
 }
 
@@ -192,25 +192,25 @@ int main(int argc, char **argv)
         return df_fail(&c.fe, c.fw ? "the IPU refused the firmware or the model (a model built for another SGS release?)"
                                    : "the IPU refused the model (a model built for another SGS release?)");
     }
-    const MI_IPU_TensorDesc *in = &rt.desc.inDesc[0];
-    unsigned in_h = in->shape[1], in_w = in->shape[2];
-    int nh = (int)rt.desc.outCnt;
+    const MI_IPU_TensorDesc *in = &rt.desc.in[0];
+    unsigned in_h = in->dims[1], in_w = in->dims[2];
+    int nh = (int)rt.desc.n_out;
     yolo_head heads[3];
-    if (in->format != 1 || nh < 1 || nh > 3) {
-        lg(LOG_ERR, "model: want an NV12 input and 1-3 anchor-based heads (fmt %u, %d outputs)", in->format, nh);
+    if (in->fmt != 1 || nh < 1 || nh > 3) {
+        lg(LOG_ERR, "model: want an NV12 input and 1-3 anchor-based heads (fmt %u, %d outputs)", in->fmt, nh);
         ipu_rt_close(&rt);
         return df_fail(&c.fe, "the model is not an NV12 YOLO model with 1-3 heads");
     }
     for (int k = 0; k < nh; k++) {
-        const MI_IPU_TensorDesc *d = &rt.desc.outDesc[k];
+        const MI_IPU_TensorDesc *d = &rt.desc.out[k];
         yolo_head *h = &heads[k];
         memset(h, 0, sizeof *h);
-        if (d->dimension != 5) { ipu_rt_close(&rt); return df_fail(&c.fe, "the model's heads are not anchor-based [1,na,H,W,5+nc]"); }
-        h->data = rt.out.tensor[k].data[0];
+        if (d->ndim != 5) { ipu_rt_close(&rt); return df_fail(&c.fe, "the model's heads are not anchor-based [1,na,H,W,5+nc]"); }
+        h->data = rt.out.tensors[k].virt[0];
         h->elem = 2;
-        h->na = (int)d->shape[1]; h->h = (int)d->shape[2]; h->w = (int)d->shape[3]; h->nch = (int)d->shape[4];
-        h->inner = (int)(d->bufSize / (unsigned)(h->na * h->h * h->w * h->elem));
-        h->scale = d->scalar; h->zp = d->zeroPnt;
+        h->na = (int)d->dims[1]; h->h = (int)d->dims[2]; h->w = (int)d->dims[3]; h->nch = (int)d->dims[4];
+        h->inner = (int)(d->bytes / (unsigned)(h->na * h->h * h->w * h->elem));
+        h->scale = d->q_scale; h->zp = d->q_zero;
         h->stride = (int)in_w / h->w;
         int lvl = h->stride == 8 ? 0 : h->stride == 16 ? 1 : 2;
         memcpy(h->anchors, yolo_v5_default_anchors[lvl], sizeof h->anchors);
@@ -221,8 +221,8 @@ int main(int argc, char **argv)
     if (keep && *keep) df_parse_keep(&c.fe, keep);
     lg(LOG_INFO, "model %s: %ux%u NV12 in, %d heads, %d classes, variable buffer %u B; IPU firmware %s",
        c.model, in_w, in_h, nh, heads[0].nch - 5, rt.dynbuf, c.fw ? c.fw : "none");
-    lg(LOG_DEBUG, "input tensor va %p/%p pa 0x%llx/0x%llx", rt.in.tensor[0].data[0], rt.in.tensor[0].data[1],
-       rt.in.tensor[0].phyAddr[0], rt.in.tensor[0].phyAddr[1]);
+    lg(LOG_DEBUG, "input tensor va %p/%p pa 0x%llx/0x%llx", rt.in.tensors[0].virt[0], rt.in.tensors[0].virt[1],
+       rt.in.tensors[0].phys[0], rt.in.tensors[0].phys[1]);
 
     if (scl_src_load(&src)) { ipu_rt_close(&rt); return df_fail(&c.fe, "the MI SCL library could not be loaded"); }
     df_t *fe = df_open(&c.fe);
@@ -331,7 +331,7 @@ int main(int argc, char **argv)
                 lg(LOG_INFO, "zero-copy self-test without an input buffer: Invoke=%d, %ld of %zu output bytes differ",
                    r2, diff, tot);
                 if (!r2 && !diff) {
-                    lg(LOG_INFO, "input buffer dropped (%u B of MMA)", rt.desc.inDesc[0].bufSize);
+                    lg(LOG_INFO, "input buffer dropped (%u B of MMA)", rt.desc.in[0].bytes);
                 } else if (ipu_rt_rechannel(&rt, 1)) {
                     fatal = "the IPU channel could not be re-created";
                 } else {
@@ -363,7 +363,7 @@ int main(int argc, char **argv)
             if (packed) {
                 ipu_rt_load_nv12(&rt, fr.y, in_w, in_h, 0);
             } else {
-                unsigned char *dst = rt.in.tensor[0].data[0];
+                unsigned char *dst = rt.in.tensors[0].virt[0];
                 for (unsigned y = 0; y < in_h; y++) memcpy(dst + (size_t)y * in_w, fr.y + (size_t)y * fr.stride_y, in_w);
                 dst += (size_t)in_w * in_h;
                 for (unsigned y = 0; y < in_h / 2; y++) memcpy(dst + (size_t)y * in_w, fr.uv + (size_t)y * fr.stride_uv, in_w);

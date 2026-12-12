@@ -50,8 +50,8 @@ static int load_libs(ipu_rt *rt)
 }
 
 /* One channel on the model. MI_IPU_ChnAttr's second and third words are the
- * output and input buffer depths (SigmaStar's u32OutputBufDepth,
- * u32InputBufDepth; divinus calls them usrDepth and bufDepth). Input depth 0:
+ * output and input buffer depths (out_depth and in_depth; SigmaStar's
+ * u32OutputBufDepth and u32InputBufDepth). Input depth 0:
  * MI allocates no input buffer and every Invoke brings its own (zero copy). */
 static int chn_open(ipu_rt *rt, unsigned int in_depth)
 {
@@ -59,7 +59,7 @@ static int chn_open(ipu_rt *rt, unsigned int in_depth)
     int r;
 
     memset(&ca, 0, sizeof ca);
-    ca.usrDepth = 1; ca.bufDepth = in_depth; ca.maxBatch = 1;
+    ca.out_depth = 1; ca.in_depth = in_depth; ca.batch_max = 1;
     if ((r = rt->CreateCHN(&rt->chn, &ca, read_cb, (char *)rt->model))) {
         /* 54: "Model version doesn't match this platform" (README.md) */
         fprintf(stderr, "ipu: CreateCHN(%s) = %d\n", rt->model, r); return -1;
@@ -77,7 +77,7 @@ static int chn_open(ipu_rt *rt, unsigned int in_depth)
         }
         rt->in_ok = 1;
     } else {
-        rt->in.count = rt->desc.inCnt;
+        rt->in.n = rt->desc.n_in;
     }
     if ((r = rt->GetOutputTensors(rt->chn, &rt->out))) {
         fprintf(stderr, "ipu: GetOutputTensors = %d\n", r); return -1;
@@ -117,7 +117,7 @@ int ipu_rt_open(ipu_rt *rt, const char *fw, const char *model, unsigned int dynb
     if ((r = rt->SysInit(0))) { fprintf(stderr, "ipu: MI_SYS_Init = %d\n", r); return -1; }
     rt->sys_ok = 1;
 
-    /* The model's variable buffer sets DevAttr.maxDynBufSize: too small and
+    /* The model's variable buffer sets DevAttr.work_buf_bytes: too small and
      * Invoke fails (9), too big and it holds MMA for nothing. On drop 1230
      * GetOfflineModeStaticInfo(readFn, path, info) reads the model header and
      * fills a 92-byte info; word 0 is the variable buffer (0x196000 for the
@@ -134,8 +134,8 @@ int ipu_rt_open(ipu_rt *rt, const char *fw, const char *model, unsigned int dynb
 
     MI_IPU_DevAttr dev;
     memset(&dev, 0, sizeof dev);
-    dev.maxDynBufSize = rt->dynbuf;
-    dev.yuv420Walign = 2; dev.yuv420Halign = 2; dev.rgbWalign = 1;
+    dev.work_buf_bytes = rt->dynbuf;
+    dev.yuv_w_align = 2; dev.yuv_h_align = 2; dev.rgb_w_align = 1;
     if ((r = rt->CreateDevice(&dev, read_cb, (char *)fw, fw_size))) {
         fprintf(stderr, "ipu: CreateDevice(%s) = %d\n", *fw ? fw : "no firmware", r); return -1;
     }
@@ -147,14 +147,14 @@ int ipu_rt_open(ipu_rt *rt, const char *fw, const char *model, unsigned int dynb
 int ipu_rt_invoke(ipu_rt *rt)
 {
     if (rt->cache_mode & 1)
-        for (unsigned i = 0; i < rt->desc.inCnt && i < 60; i++)
-            if (rt->in.tensor[i].data[0])
-                rt->FlushInvCache(rt->in.tensor[i].data[0], rt->desc.inDesc[i].bufSize);
+        for (unsigned i = 0; i < rt->desc.n_in && i < 60; i++)
+            if (rt->in.tensors[i].virt[0])
+                rt->FlushInvCache(rt->in.tensors[i].virt[0], rt->desc.in[i].bytes);
     int r = rt->Invoke(rt->chn, &rt->in, &rt->out);
     if (!r && (rt->cache_mode & 2))
-        for (unsigned i = 0; i < rt->desc.outCnt && i < 60; i++)
-            if (rt->out.tensor[i].data[0])
-                rt->FlushInvCache(rt->out.tensor[i].data[0], rt->desc.outDesc[i].bufSize);
+        for (unsigned i = 0; i < rt->desc.n_out && i < 60; i++)
+            if (rt->out.tensors[i].virt[0])
+                rt->FlushInvCache(rt->out.tensors[i].virt[0], rt->desc.out[i].bytes);
     return r;
 }
 
@@ -176,31 +176,31 @@ void ipu_rt_close(ipu_rt *rt)
 
 static void dump1(const char *tag, unsigned i, const MI_IPU_TensorDesc *d)
 {
-    printf("%s[%u] %-28s fmt=%u dim=%u shape=[", tag, i, d->name, d->format, d->dimension);
-    for (unsigned k = 0; k < d->dimension && k < 10; k++)
-        printf(k ? ",%u" : "%u", d->shape[k]);
+    printf("%s[%u] %-28s fmt=%u dim=%u shape=[", tag, i, d->name, d->fmt, d->ndim);
+    for (unsigned k = 0; k < d->ndim && k < 10; k++)
+        printf(k ? ",%u" : "%u", d->dims[k]);
     printf("] inner=%u scale=%.8g zp=%lld buf=%u abuf=%d walign=%u halign=%u nchw=%d\n",
-           d->innerMost, (double)d->scalar, d->zeroPnt, d->bufSize, d->alignedBufSize,
-           d->inWalign, d->inHalign, d->nchwModeOn);
+           d->inner_bytes, (double)d->q_scale, d->q_zero, d->bytes, d->aligned_bytes,
+           d->w_align, d->h_align, d->nchw);
 }
 
 void ipu_rt_dump_desc(const ipu_rt *rt)
 {
-    for (unsigned i = 0; i < rt->desc.inCnt && i < 60; i++) dump1("IN ", i, &rt->desc.inDesc[i]);
-    for (unsigned i = 0; i < rt->desc.outCnt && i < 60; i++) dump1("OUT", i, &rt->desc.outDesc[i]);
+    for (unsigned i = 0; i < rt->desc.n_in && i < 60; i++) dump1("IN ", i, &rt->desc.in[i]);
+    for (unsigned i = 0; i < rt->desc.n_out && i < 60; i++) dump1("OUT", i, &rt->desc.out[i]);
 }
 
 int ipu_rt_load_nv12(ipu_rt *rt, const unsigned char *nv12, unsigned int w, unsigned int h,
                      int swap_uv)
 {
-    const MI_IPU_TensorDesc *d = &rt->desc.inDesc[0];
-    unsigned char *dst = rt->in.tensor[0].data[0];
-    if (!rt->desc.inCnt || !dst) return -1;
+    const MI_IPU_TensorDesc *d = &rt->desc.in[0];
+    unsigned char *dst = rt->in.tensors[0].virt[0];
+    if (!rt->desc.n_in || !dst) return -1;
 
     /* The input row stride: bufSize = stride * h * 3/2 for NV12. A packed
      * 800x480 model input has bufSize 576000, so stride == w there. */
-    unsigned int stride = (unsigned int)((unsigned long long)d->bufSize * 2 / 3 / h);
-    if (stride < w) { fprintf(stderr, "ipu: input %ux%u does not fit buf %u\n", w, h, d->bufSize); return -1; }
+    unsigned int stride = (unsigned int)((unsigned long long)d->bytes * 2 / 3 / h);
+    if (stride < w) { fprintf(stderr, "ipu: input %ux%u does not fit buf %u\n", w, h, d->bytes); return -1; }
 
     for (unsigned y = 0; y < h; y++)
         memcpy(dst + (size_t)y * stride, nv12 + (size_t)y * w, w);

@@ -18,7 +18,7 @@ SCL output port (model size, NV12) -> MI_IPU_Invoke -> YOLOv5 decode + NMS -> si
 - **Inference.** `libmi_ipu.so` from the SigmaStar drop, dlopened after its MI
   dependencies, after `MI_SYS_Init(0)`. `CreateDevice` opens the IPU (it also
   takes a firmware file, which this runtime never reads: below), `CreateCHN`
-  loads the compiled model. `DevAttr.maxDynBufSize` must cover the model's
+  loads the compiled model. `DevAttr.work_buf_bytes` must cover the model's
   variable buffer; ipud reads it from the model header with
   `MI_IPU_GetOfflineModeStaticInfo` (word 0 of a 92-byte info on this drop). The
   model must be compiled for the runtime the drop carries: a model from an older
@@ -44,7 +44,7 @@ SCL output port (model size, NV12) -> MI_IPU_Invoke -> YOLOv5 decode + NMS -> si
   with a 10 a second cap; at full rate depth 1 holds ipud to about 15 a second,
   depth 2 (three frames) keeps 24-25. ipud picks 1 for a cap of 12 or less.
 - **Decode.** Anchor-based YOLOv5 heads `[1, 3, H, W, 5 + nc]` of quantised
-  logits (`real = (q - zeroPnt) * scalar`), decoded the v6+ way
+  logits (`real = (q - q_zero) * q_scale`), decoded the v6+ way
   (`xy = (2s - 0.5 + grid) * stride`, `wh = (2s)^2 * anchor`, score =
   `sig(obj) * sig(best class)`), the stock YOLOv5 anchors, then per-class NMS.
 
@@ -58,7 +58,7 @@ SCL output port (model size, NV12) -> MI_IPU_Invoke -> YOLOv5 decode + NMS -> si
   copies out a 488-byte `MI_SYS_BufInfo_t`; `MI_SYS_GetFd(port*, int*)` takes
   none either, `MI_SYS_SetChnOutputPortDepth` does. The frame fields' offsets in
   that struct are in `scl_src.c`.
-- The output descriptor's `innerMost` is in bytes (22 for 11 INT16 channels).
+- The output descriptor's `inner_bytes` is in bytes (22 for 11 INT16 channels).
 - The drop's `libmi_ipu.so` never reads the IPU firmware file `CreateDevice` is
   given. On an SSC378DE camera an empty and an all-zero file ran the model just
   as SigmaStar's Infinity6E firmware file did, and no read moved the file's

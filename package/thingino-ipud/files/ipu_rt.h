@@ -30,7 +30,7 @@ typedef struct {
      * before Invoke, 2 = invalidate the outputs after it. README.md says which
      * the 1230 runtime needs. */
     int cache_mode;
-    unsigned int dynbuf;            /* DevAttr.maxDynBufSize as used */
+    unsigned int dynbuf;            /* DevAttr.work_buf_bytes as used */
     const char *model;              /* for CreateCHN's read callback */
     unsigned int in_depth;          /* the channel's input buffer depth */
 
@@ -41,7 +41,7 @@ typedef struct {
 } ipu_rt;
 
 /* fw: the IPU firmware file for CreateDevice, or NULL or "" for none (the
- * Infinity6C runtime never reads it). dynbuf: DevAttr.maxDynBufSize, >= the
+ * Infinity6C runtime never reads it). dynbuf: DevAttr.work_buf_bytes, >= the
  * model's variable buffer (0 = read it from the model header, else 4 MiB). */
 int  ipu_rt_open(ipu_rt *rt, const char *fw, const char *model, unsigned int dynbuf);
 int  ipu_rt_invoke(ipu_rt *rt);
