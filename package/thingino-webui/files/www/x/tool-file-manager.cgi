@@ -10,7 +10,7 @@ json_escape() {
 		-e 's/\\/\\\\/g' \
 		-e 's/"/\\"/g' \
 		-e 's/	/\\t/g' \
-		-e "s/\r/\\r/g" \
+		-e 's/\r/\\r/g' \
 		-e "s/\n/\\n/g"
 }
 
@@ -168,17 +168,24 @@ list_entries() {
 	local target="$1" json
 	[ -d "$target" ] || return 1
 
-	json=$(LC_ALL=C ls -lnA "$target" 2>/dev/null | awk -v base="$target" '
+	json=$(LC_ALL=C ls -lnA "$target" 2>/dev/null | base="$target" awk '
 BEGIN {
+  base = ENVIRON["base"]
   dir_count = 0
   file_count = 0
 }
-function escape(str) {
-  gsub(/\\/, "\\\\", str)
-  gsub(/"/, "\\\"", str)
-  gsub(/\t/, "\\t", str)
-  gsub(/\r/, "\\r", str)
-  gsub(/\n/, "\\n", str)
+# BusyBox awk drops a backslash in a gsub replacement unless & follows it
+function escape(str,  out, c) {
+  out = ""
+  while (match(str, /[\\"\t\r\n]/)) {
+    c = substr(str, RSTART, 1)
+    if (c == "\t") c = "t"
+    else if (c == "\r") c = "r"
+    else if (c == "\n") c = "n"
+    out = out substr(str, 1, RSTART - 1) "\\" c
+    str = substr(str, RSTART + 1)
+  }
+  str = out str
   gsub(/[\001-\010\013\014\016-\037\177]/, "?", str)
   return str
 }
