@@ -4,6 +4,11 @@ config BR2_PACKAGE_LIBDATACHANNEL
 	select BR2_PACKAGE_USRSCTP
 	select BR2_PACKAGE_PLOG
 	select BR2_PACKAGE_LIBSRTP
+	# libdatachannel's DTLS path needs mbedTLS's RFC 5764 use_srtp extension.
+	# Do not select mbedTLS itself here: thingino-ustream-ssl selects OpenSSL
+	# when mbedTLS is off, and two conditional selects settle on both TLS
+	# libraries being built.
+	select BR2_PACKAGE_MBEDTLS_DTLS_SRTP if BR2_PACKAGE_MBEDTLS
 	depends on BR2_TOOLCHAIN_HAS_THREADS
 	depends on !BR2_STATIC_LIBS
 	help
