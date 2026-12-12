@@ -581,6 +581,22 @@ agent_isp_json() {
 	cat "$_isp_cache" 2>/dev/null
 }
 
+agent_image_ranges_json() {
+	command -v jct >/dev/null 2>&1 || return 0
+	[ -n "$(agent_isp_json)" ] || return 0
+	jct "/tmp/agent-raptor-isp.$AGENT_TMP_ID" get caps 2>/dev/null | tr -d '\n\t '
+}
+
+agent_image_capabilities() {
+	ranges=$(agent_image_ranges_json)
+	printf '{"brightness":true,"contrast":true,"saturation":true,"sharpness":true,"anti_flicker":true,"hflip":true,"vflip":true'
+	[ -n "$ranges" ] && printf ',"ranges":%s' "$ranges"
+	case "$(agent_wb_json)" in
+		*'"not supported"'*) printf ',"wb":false' ;;
+	esac
+	printf '}'
+}
+
 agent_image_raw() {
 	key=$1
 	isp=$(agent_isp_json)
@@ -1898,7 +1914,7 @@ agent_get_capabilities() {
 		all)
 			printf '{'
 			printf '"backend":{"name":"raptor"},'
-			printf '"image":{"brightness":true,"contrast":true,"saturation":true,"sharpness":true,"anti_flicker":true,"hflip":true,"vflip":true},'
+			printf '"image":%s,' "$(agent_image_capabilities)"
 			printf '"motion":{"enabled":true,"sensitivity":true,"cooldown_time":true},'
 			printf '"daynight":{"enabled":%s,"force_mode":%s,"modes":["auto","day","night"]},' \
 				"$(agent_json_bool "$(agent_has_daynight)")" \
@@ -1917,7 +1933,8 @@ agent_get_capabilities() {
 			printf '}\n'
 			;;
 		image)
-			printf '{"brightness":true,"contrast":true,"saturation":true,"sharpness":true,"anti_flicker":true,"hflip":true,"vflip":true}\n'
+			agent_image_capabilities
+			printf '\n'
 			;;
 		motion)
 			printf '{"enabled":true,"sensitivity":true,"cooldown_time":true}\n'
