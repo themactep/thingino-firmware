@@ -15,7 +15,9 @@
       sc.onload = function () {
         window.timpsApi
           ? resolve(window.timpsApi)
-          : reject(new Error("timps-api.js loaded but window.timpsApi missing"));
+          : reject(
+              new Error("timps-api.js loaded but window.timpsApi missing"),
+            );
       };
       sc.onerror = function () {
         reject(new Error("failed to load timps-api.js"));
@@ -107,7 +109,9 @@
               payload[s][n] = { enabled: state ? 1 : 0 };
             });
           });
-          return Object.keys(payload).length ? api.set({ privacy: payload }) : null;
+          return Object.keys(payload).length
+            ? api.set({ privacy: payload })
+            : null;
         });
       })
       .then(function () {
@@ -135,7 +139,10 @@
     if (device !== "microphone") {
       disableAudioButton(device, "No speaker output on timps");
       if (typeof window.showOverlayMessage === "function")
-        window.showOverlayMessage("The timps streamer has no speaker output.", "info");
+        window.showOverlayMessage(
+          "The timps streamer has no speaker output.",
+          "info",
+        );
       return;
     }
 
@@ -174,10 +181,12 @@
         if (text) {
           try {
             console.log(window.ts ? window.ts() : "", "<===", text);
-          } catch (e) {
-          }
+          } catch (e) {}
         }
-        window.updateHeartbeatUi({ daynight_mode: mode, daynight_enabled: false });
+        window.updateHeartbeatUi({
+          daynight_mode: mode,
+          daynight_enabled: false,
+        });
       })
       .catch(function (err) {
         console.error("DayNight toggle error", err);

@@ -15,7 +15,9 @@
     done = true;
 
     fetch("/x/json-chime-status.cgi")
-      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        return r.json();
+      })
       .then(function (data) {
         if (data.configured === false) {
           var banner = document.createElement("div");

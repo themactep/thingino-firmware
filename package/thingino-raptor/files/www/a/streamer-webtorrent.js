@@ -68,7 +68,7 @@
     if (!wtAvailable) {
       setStatus(
         "WebTorrent sharing is not built into this firmware or is disabled.",
-        "warning"
+        "warning",
       );
     }
     const wt = data.webtorrent || {};
@@ -144,10 +144,17 @@
       params.set("enabled", isChecked(wtEnabled) ? "true" : "false");
       params.set("tracker", wtLoaded.tracker || "");
       params.set("stun_server", wtLoaded.stun_server || "");
-      params.set("stun_port", wtLoaded.stun_port == null ? "" : String(wtLoaded.stun_port));
+      params.set(
+        "stun_port",
+        wtLoaded.stun_port == null ? "" : String(wtLoaded.stun_port),
+      );
       params.set(
         "tls_verify",
-        wtLoaded.tls_verify == null ? "true" : boolFromValue(wtLoaded.tls_verify) ? "true" : "false"
+        wtLoaded.tls_verify == null
+          ? "true"
+          : boolFromValue(wtLoaded.tls_verify)
+            ? "true"
+            : "false",
       );
       params.set("viewer_url", wtLoaded.viewer_url || "");
       params.set("share_key", wtLoaded.share_key || "");
@@ -223,7 +230,7 @@
       // enabled=false on a cold start and required a second click).
       await post(
         buildParams({ action: "save_restart" }),
-        "Saving and restarting the streamer (up to about 10 seconds)..."
+        "Saving and restarting the streamer (up to about 10 seconds)...",
       );
       // rwd answers status as soon as its socket is up, but the share
       // subsystem (torrent session + tracker announce) can lag behind.
@@ -240,15 +247,12 @@
   async function rotateShare() {
     const confirmed = confirm(
       "Rotate to a new pinned share key? The streamer restarts, live " +
-        "viewers are disconnected, and the old link stops working."
+        "viewers are disconnected, and the old link stops working.",
     );
     if (!confirmed) return;
     toggleButton(wtRotate, true, "Rotating...");
     try {
-      await post(
-        buildParams({ action: "rotate" }),
-        "Rotating share key..."
-      );
+      await post(buildParams({ action: "rotate" }), "Rotating share key...");
     } finally {
       toggleButton(wtRotate, false);
     }

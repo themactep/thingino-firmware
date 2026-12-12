@@ -58,13 +58,17 @@
     if (!bw || !bh) return null;
     if (!vw || !vh) return { x: 0, y: 0, w: bw, h: bh };
     const scale = Math.min(bw / vw, bh / vh);
-    const w = vw * scale, h = vh * scale;
+    const w = vw * scale,
+      h = vh * scale;
     return { x: (bw - w) / 2, y: (bh - h) / 2, w, h };
   }
 
   function clear() {
     canvas.style.display = "none";
-    if (rafId != null) { cancelAnimationFrame(rafId); rafId = null; }
+    if (rafId != null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
   }
 
   const HOLD_MS = 1200;
@@ -76,7 +80,10 @@
     if (!st || !Array.isArray(st.active) || !(st.cols > 0) || !(st.rows > 0))
       return;
     const n = st.cols * st.rows;
-    if (!holds || holdN !== n) { holds = new Float64Array(n); holdN = n; }
+    if (!holds || holdN !== n) {
+      holds = new Float64Array(n);
+      holdN = n;
+    }
     const now = performance.now();
     for (let i = 0; i < n && i < st.active.length; i++)
       if (st.active[i]) holds[i] = now;
@@ -99,14 +106,23 @@
   }
 
   function draw(st) {
-    if (!on || !st || !st.available || !st.enabled ||
-        !(st.cols > 0) || !(st.rows > 0)) {
+    if (
+      !on ||
+      !st ||
+      !st.available ||
+      !st.enabled ||
+      !(st.cols > 0) ||
+      !(st.rows > 0)
+    ) {
       clear();
       return;
     }
     canvas.style.display = "";
     const rect = contentRect();
-    if (!rect || rect.w < 8 || rect.h < 8) { clear(); return; }
+    if (!rect || rect.w < 8 || rect.h < 8) {
+      clear();
+      return;
+    }
     const dpr = window.devicePixelRatio || 1;
     const cw = Math.round(canvas.clientWidth * dpr);
     const chh = Math.round(canvas.clientHeight * dpr);
@@ -128,7 +144,8 @@
         const k = 1 - age / HOLD_MS;
         const x0 = rect.x + (c * rect.w) / cols;
         const y0 = rect.y + (r * rect.h) / rows;
-        const w = rect.w / cols, h = rect.h / rows;
+        const w = rect.w / cols,
+          h = rect.h / rows;
         ctx.fillStyle = "rgba(255, 40, 40, " + (0.38 * k).toFixed(3) + ")";
         ctx.fillRect(x0, y0, w, h);
         ctx.strokeStyle = "rgba(255, 70, 70, " + (0.9 * k).toFixed(3) + ")";
@@ -164,7 +181,10 @@
 
   async function tick() {
     if (document.hidden) return;
-    if (!on) { clear(); return; }
+    if (!on) {
+      clear();
+      return;
+    }
     if (busy) return;
     if (performance.now() < nextPollAt) return;
     busy = true;
@@ -174,7 +194,8 @@
       nextPollAt = 0;
     } catch (e) {
       pollFails++;
-      nextPollAt = performance.now() +
+      nextPollAt =
+        performance.now() +
         Math.min(POLL_MAX_BACKOFF_MS, POLL_MS * Math.pow(2, pollFails));
       last = null;
     }
@@ -190,28 +211,38 @@
   }
 
   function stopPoll() {
-    if (timer) { clearInterval(timer); timer = null; }
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
   }
 
   function stopPush() {
-    if (es) { es.close(); es = null; }
+    if (es) {
+      es.close();
+      es = null;
+    }
   }
 
   function startPush() {
     if (es || fellBack || !window.timpsApi) return;
-    es = window.timpsApi.events("motion", (t, d) => {
-      esErrors = 0;
-      last = d;
-      applyAvailability(last);
-      noteActive(last);
-      ensureAnim();
-    }, (err, fatal) => {
-      if (++esErrors >= ES_MAX_ERRORS || fatal) {
-        fellBack = true;
-        stopPush();
-        startPoll();
-      }
-    });
+    es = window.timpsApi.events(
+      "motion",
+      (t, d) => {
+        esErrors = 0;
+        last = d;
+        applyAvailability(last);
+        noteActive(last);
+        ensureAnim();
+      },
+      (err, fatal) => {
+        if (++esErrors >= ES_MAX_ERRORS || fatal) {
+          fellBack = true;
+          stopPush();
+          startPoll();
+        }
+      },
+    );
   }
 
   function pause() {
@@ -219,7 +250,10 @@
   }
 
   function resume() {
-    if (fellBack) { tick(); return; }
+    if (fellBack) {
+      tick();
+      return;
+    }
     startPush();
     draw(last);
   }
@@ -250,7 +284,11 @@
     });
 
     let st = null;
-    for (let delay = 1000; !stopped; delay = Math.min(PROBE_MAX_BACKOFF_MS, delay * 2)) {
+    for (
+      let delay = 1000;
+      !stopped;
+      delay = Math.min(PROBE_MAX_BACKOFF_MS, delay * 2)
+    ) {
       try {
         st = await poll();
         break;
@@ -274,7 +312,10 @@
     video.addEventListener("loadedmetadata", () => draw(last));
 
     if (window.EventSource && window.timpsApi) startPush();
-    else { fellBack = true; startPoll(); }
+    else {
+      fellBack = true;
+      startPoll();
+    }
 
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) pause();

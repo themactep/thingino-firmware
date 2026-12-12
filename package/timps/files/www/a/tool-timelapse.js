@@ -7,19 +7,23 @@
     return;
   }
 
-  var $ = function (id) { return document.getElementById(id); };
+  var $ = function (id) {
+    return document.getElementById(id);
+  };
 
   var FIELDS = [
-    { id: "tl_enabled",  key: "enabled",    type: "bool" },
-    { id: "tl_dir",      key: "dir",        type: "str"  },
-    { id: "tl_name",     key: "name",       type: "str"  },
-    { id: "tl_channel",  key: "channel",    type: "int"  },
-    { id: "tl_interval", key: "interval_s", type: "int"  },
-    { id: "tl_keepdays", key: "keep_days",  type: "int"  },
+    { id: "tl_enabled", key: "enabled", type: "bool" },
+    { id: "tl_dir", key: "dir", type: "str" },
+    { id: "tl_name", key: "name", type: "str" },
+    { id: "tl_channel", key: "channel", type: "int" },
+    { id: "tl_interval", key: "interval_s", type: "int" },
+    { id: "tl_keepdays", key: "keep_days", type: "int" },
   ];
 
   var REVERSE = {};
-  FIELDS.forEach(function (f) { REVERSE["timelapse." + f.key] = f.id; });
+  FIELDS.forEach(function (f) {
+    REVERSE["timelapse." + f.key] = f.id;
+  });
 
   var form = $("tlForm");
   var reloadBtn = $("tl-reload");
@@ -33,11 +37,18 @@
 
   function setStatus(tl) {
     if (!statusEl) return;
-    if (!tl || !tl.available) { statusEl.textContent = "Timelapse not available in this build."; return; }
+    if (!tl || !tl.available) {
+      statusEl.textContent = "Timelapse not available in this build.";
+      return;
+    }
     var bits = [];
     bits.push(tl.enabled ? "running" : "off");
-    if (tl.count > 0) bits.push(tl.count + " shot" + (tl.count === 1 ? "" : "s") + " since start");
-    if (tl.free_mb != null && tl.free_mb >= 0) bits.push(tl.free_mb + " MB free");
+    if (tl.count > 0)
+      bits.push(
+        tl.count + " shot" + (tl.count === 1 ? "" : "s") + " since start",
+      );
+    if (tl.free_mb != null && tl.free_mb >= 0)
+      bits.push(tl.free_mb + " MB free");
     if (tl.last_file) bits.push(tl.last_file);
     statusEl.textContent = bits.join(" · ");
   }
@@ -48,7 +59,7 @@
       var el = $(f.id);
       if (!el) return;
       var v = tl[f.key];
-      if (f.type === "bool") el.checked = (v === true || v === 1);
+      if (f.type === "bool") el.checked = v === true || v === 1;
       else if (v === null || typeof v === "undefined") el.value = "";
       else el.value = v;
     });
@@ -68,53 +79,86 @@
 
   function load() {
     if (reloadBtn) reloadBtn.disabled = true;
-    window.timpsApi.get().then(function (json) {
-      fill(json && json.timelapse);
-      setStatus(json && json.timelapse);
-    }).catch(function (e) {
-      toast("danger", "Unable to load timelapse settings: " + (e.message || e));
-    }).finally(function () {
-      if (reloadBtn) reloadBtn.disabled = false;
-    });
+    window.timpsApi
+      .get()
+      .then(function (json) {
+        fill(json && json.timelapse);
+        setStatus(json && json.timelapse);
+      })
+      .catch(function (e) {
+        toast(
+          "danger",
+          "Unable to load timelapse settings: " + (e.message || e),
+        );
+      })
+      .finally(function () {
+        if (reloadBtn) reloadBtn.disabled = false;
+      });
   }
 
   function save(ev) {
     if (ev) ev.preventDefault();
     if (saveBtn) saveBtn.disabled = true;
-    window.timpsApi.set({ timelapse: collect() }).then(function (r) {
-      var corr = r && r.corrections;
-      if (corr) Object.keys(corr).forEach(function (k) {
-        var id = REVERSE[k];
-        if (id) applyKV(id, corr[k]);
+    window.timpsApi
+      .set({ timelapse: collect() })
+      .then(function (r) {
+        var corr = r && r.corrections;
+        if (corr)
+          Object.keys(corr).forEach(function (k) {
+            var id = REVERSE[k];
+            if (id) applyKV(id, corr[k]);
+          });
+        corr = window.timpsApi.takeCorrections(r);
+        var needReload = r && (r.rejected > 0 || r.truncated);
+        if (r && r.rejected > 0)
+          toast(
+            "warning",
+            "Saved, but the streamer refused " +
+              r.rejected +
+              " value(s) (empty or invalid).",
+            6000,
+          );
+        else if (corr)
+          toast(
+            "info",
+            "Saved. " + window.timpsApi.correctionsText(corr) + ".",
+            6000,
+          );
+        else
+          toast(
+            "success",
+            "Timelapse settings saved to timps.conf (applied live).",
+            4000,
+          );
+        if (needReload) load();
+      })
+      .catch(function (e) {
+        toast(
+          "danger",
+          "Failed to save timelapse settings: " + (e.message || e),
+        );
+      })
+      .finally(function () {
+        if (saveBtn) saveBtn.disabled = false;
       });
-      corr = window.timpsApi.takeCorrections(r);
-      var needReload = r && (r.rejected > 0 || r.truncated);
-      if (r && r.rejected > 0)
-        toast("warning", "Saved, but the streamer refused " + r.rejected +
-          " value(s) (empty or invalid).", 6000);
-      else if (corr)
-        toast("info", "Saved. " + window.timpsApi.correctionsText(corr) + ".", 6000);
-      else
-        toast("success", "Timelapse settings saved to timps.conf (applied live).", 4000);
-      if (needReload) load();
-    }).catch(function (e) {
-      toast("danger", "Failed to save timelapse settings: " + (e.message || e));
-    }).finally(function () {
-      if (saveBtn) saveBtn.disabled = false;
-    });
   }
 
   function applyKV(id, value) {
-    var f = FIELDS.find(function (x) { return x.id === id; });
+    var f = FIELDS.find(function (x) {
+      return x.id === id;
+    });
     var el = $(id);
     if (!f || !el) return;
-    if (f.type === "bool") el.checked = (value === "1" || value === "true");
+    if (f.type === "bool") el.checked = value === "1" || value === "true";
     else el.value = value;
   }
 
   function onConfigEvent(type, data) {
     if (!data) return;
-    if (data.resync) { load(); return; }
+    if (data.resync) {
+      load();
+      return;
+    }
     var id = REVERSE[data.key];
     var el = id ? $(id) : null;
     if (!el || document.activeElement === el) return;
