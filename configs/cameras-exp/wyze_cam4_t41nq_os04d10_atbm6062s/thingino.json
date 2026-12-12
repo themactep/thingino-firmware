@@ -6,7 +6,6 @@
     "led_r": 39,
     "led_w": 48,
     "mmc_cd": 58,
-    "mmc_en": 57,
     "mmc_power": {
       "pin": 61,
       "active_low": false
