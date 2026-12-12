@@ -15,7 +15,9 @@
       sc.onload = function () {
         window.timpsApi
           ? resolve(window.timpsApi)
-          : reject(new Error("timps-api.js loaded but window.timpsApi missing"));
+          : reject(
+              new Error("timps-api.js loaded but window.timpsApi missing"),
+            );
       };
       sc.onerror = function () {
         reject(new Error("failed to load timps-api.js"));
@@ -107,7 +109,9 @@
               payload[s][n] = { enabled: state ? 1 : 0 };
             });
           });
-          return Object.keys(payload).length ? api.set({ privacy: payload }) : null;
+          return Object.keys(payload).length
+            ? api.set({ privacy: payload })
+            : null;
         });
       })
       .then(function () {
@@ -128,7 +132,8 @@
     if (reason) button.title = reason;
   }
 
-  var CH1_OFF = "The substream is off on this camera (video1.enabled = 0, applies after a timps restart)";
+  var CH1_OFF =
+    "The substream is off on this camera (video1.enabled = 0, applies after a timps restart)";
   var ch1Off = false;
 
   function markSubstreamOff() {
@@ -158,17 +163,23 @@
       pv.setAttribute("data-stream", "ch0");
       if (window.restartStreamPreview) window.restartStreamPreview();
     }
-    Array.prototype.forEach.call(document.querySelectorAll("select[data-stream-select]"), function (sel) {
-      var o = sel.querySelector('option[value="1"]');
-      if (!o || o.disabled) return;
-      o.disabled = true;
-      o.title = CH1_OFF;
-      o.textContent += " - off";
-      if (sel.getAttribute("data-stream-select") === "follow" && sel.value === "1") {
-        sel.value = "0";
-        sel.dispatchEvent(new Event("change"));
-      }
-    });
+    Array.prototype.forEach.call(
+      document.querySelectorAll("select[data-stream-select]"),
+      function (sel) {
+        var o = sel.querySelector('option[value="1"]');
+        if (!o || o.disabled) return;
+        o.disabled = true;
+        o.title = CH1_OFF;
+        o.textContent += " - off";
+        if (
+          sel.getAttribute("data-stream-select") === "follow" &&
+          sel.value === "1"
+        ) {
+          sel.value = "0";
+          sel.dispatchEvent(new Event("change"));
+        }
+      },
+    );
   }
 
   var spkSupported = false;
@@ -225,10 +236,12 @@
         if (text) {
           try {
             console.log(window.ts ? window.ts() : "", "<===", text);
-          } catch (e) {
-          }
+          } catch (e) {}
         }
-        window.updateHeartbeatUi({ daynight_mode: mode, daynight_enabled: false });
+        window.updateHeartbeatUi({
+          daynight_mode: mode,
+          daynight_enabled: false,
+        });
       })
       .catch(function (err) {
         console.error("DayNight toggle error", err);

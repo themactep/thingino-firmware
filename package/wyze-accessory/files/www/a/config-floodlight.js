@@ -83,7 +83,9 @@
 
   async function setBrightness(value) {
     try {
-      render(await apiFetch({ action: "set-brightness", brightness: Number(value) }));
+      render(
+        await apiFetch({ action: "set-brightness", brightness: Number(value) }),
+      );
     } catch (err) {
       showMsg("Failed to save brightness: " + err.message, "danger");
       loadConfig();
@@ -92,7 +94,13 @@
 
   async function setMotion(enabled, duration) {
     try {
-      render(await apiFetch({ action: "set-motion", enabled: enabled, duration: Number(duration) }));
+      render(
+        await apiFetch({
+          action: "set-motion",
+          enabled: enabled,
+          duration: Number(duration),
+        }),
+      );
       showMsg("Motion activation saved.", "success", 3000);
     } catch (err) {
       showMsg("Failed to save motion settings: " + err.message, "danger");

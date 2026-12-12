@@ -1148,8 +1148,11 @@
   // pushes the cover every frame, but the restart makes the switch reliable).
   let lastPrivacy = null;
   window.setInterval(() => {
-    fetch("/x/agent.cgi?agent_path=" +
-      encodeURIComponent("/api/v1/runtime/heartbeat"), { cache: "no-store" })
+    fetch(
+      "/x/agent.cgi?agent_path=" +
+        encodeURIComponent("/api/v1/runtime/heartbeat"),
+      { cache: "no-store" },
+    )
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!d || typeof d.privacy_enabled === "undefined") return;

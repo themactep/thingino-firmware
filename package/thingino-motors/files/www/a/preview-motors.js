@@ -132,9 +132,9 @@ function bindKeyboardControls() {
     ArrowRight: "r",
   };
   const keyToStep = {
-    "1": "small",
-    "2": "medium",
-    "3": "large",
+    1: "small",
+    2: "medium",
+    3: "large",
   };
 
   document.addEventListener("keydown", (ev) => {
@@ -203,7 +203,10 @@ document.addEventListener("DOMContentLoaded", async function () {
         // Plain: continuous while held.
         moveMotor(dir, currentStepName);
         stopHold();
-        holdInterval = setInterval(() => moveMotor(dir, currentStepName), HOLD_INTERVAL_MS);
+        holdInterval = setInterval(
+          () => moveMotor(dir, currentStepName),
+          HOLD_INTERVAL_MS,
+        );
       }
     };
 
