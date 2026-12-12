@@ -73,7 +73,8 @@
 
     const rect = img.getBoundingClientRect();
     const sw = (lastData && lastData.sw) || img.naturalWidth || rect.width || 1;
-    const sh = (lastData && lastData.sh) || img.naturalHeight || rect.height || 1;
+    const sh =
+      (lastData && lastData.sh) || img.naturalHeight || rect.height || 1;
     const scale = Math.min(rect.width / sw, rect.height / sh);
     const vis = visualSettings();
     const baseFs =

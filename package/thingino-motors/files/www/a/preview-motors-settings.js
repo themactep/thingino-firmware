@@ -153,7 +153,8 @@
 
     const nameInput = document.createElement("input");
     nameInput.type = "text";
-    nameInput.className = "form-control form-control-sm flex-grow-1 preset-name";
+    nameInput.className =
+      "form-control form-control-sm flex-grow-1 preset-name";
     nameInput.value = p.description || "";
     nameInput.maxLength = 64;
     nameInput.placeholder = `Preset ${p.id}`;
@@ -207,12 +208,8 @@
       runPresetAction("pu", { n: p.id, description, x, y });
     });
 
-    moveBtn.addEventListener("click", () =>
-      runPresetAction("pr", { n: p.id }),
-    );
-    delBtn.addEventListener("click", () =>
-      runPresetAction("pd", { n: p.id }),
-    );
+    moveBtn.addEventListener("click", () => runPresetAction("pr", { n: p.id }));
+    delBtn.addEventListener("click", () => runPresetAction("pd", { n: p.id }));
 
     li.addEventListener("dragover", (e) => {
       if (e.dataTransfer && e.dataTransfer.types.includes("text/plain")) {
@@ -239,9 +236,7 @@
     const from = currentPresets.findIndex(
       (p) => String(p.id) === draggedNumber,
     );
-    const to = currentPresets.findIndex(
-      (p) => String(p.id) === targetNumber,
-    );
+    const to = currentPresets.findIndex((p) => String(p.id) === targetNumber);
     if (from === -1 || to === -1 || from === to) return;
 
     const moved = currentPresets.splice(from, 1)[0];
@@ -383,7 +378,11 @@
         const description = $("#ptz-preset-name").value.trim();
         if (!description) {
           if (typeof showAlert === "function")
-            showAlert("warning", "Enter a description for the preset first.", 3000);
+            showAlert(
+              "warning",
+              "Enter a description for the preset first.",
+              3000,
+            );
           return;
         }
         await runPresetAction("ps", { description });

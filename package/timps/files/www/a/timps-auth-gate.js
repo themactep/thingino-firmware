@@ -40,8 +40,12 @@
   timer = setTimeout(reveal, REVEAL_MS);
 
   try {
-    var ctl = typeof AbortController === "function" ? new AbortController() : null;
-    if (ctl) setTimeout(function () { ctl.abort(); }, REVEAL_MS);
+    var ctl =
+      typeof AbortController === "function" ? new AbortController() : null;
+    if (ctl)
+      setTimeout(function () {
+        ctl.abort();
+      }, REVEAL_MS);
 
     fetch("/x/session-status.cgi", {
       cache: "no-store",

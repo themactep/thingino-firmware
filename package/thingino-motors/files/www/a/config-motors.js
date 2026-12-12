@@ -465,7 +465,8 @@
 
       const nameInput = document.createElement("input");
       nameInput.type = "text";
-      nameInput.className = "form-control form-control-sm flex-grow-1 preset-name";
+      nameInput.className =
+        "form-control form-control-sm flex-grow-1 preset-name";
       nameInput.value = p.description || "";
       nameInput.maxLength = 64;
       nameInput.placeholder = `Preset ${p.id}`;
@@ -556,16 +557,12 @@
         const message = payload && payload.error && payload.error.message;
         throw new Error(message || `HTTP ${res.status}`);
       }
-      const status =
-        (payload.message && payload.message.status) || "OK";
+      const status = (payload.message && payload.message.status) || "OK";
       showAlert("success", status, 3000);
       await loadPresets();
     } catch (err) {
       console.error(`Preset action ${action} failed`, err);
-      showAlert(
-        "danger",
-        `Preset action failed: ${err.message || err}`,
-      );
+      showAlert("danger", `Preset action failed: ${err.message || err}`);
     }
   }
 

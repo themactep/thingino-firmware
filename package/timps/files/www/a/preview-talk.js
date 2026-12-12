@@ -28,16 +28,29 @@
   }
   let stopped = false;
 
-  let ws = null, ctx = null, spn = null, src = null, sink = null, mic = null;
+  let ws = null,
+    ctx = null,
+    spn = null,
+    src = null,
+    sink = null,
+    mic = null;
   let state = "idle";
-  let pending = null, pendN = 0, frameSamples = 0;
+  let pending = null,
+    pendN = 0,
+    frameSamples = 0;
   let errTimer = null;
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function say(msg, isErr) {
-    if (!statusEl) { if (isErr) console.warn("[talk] " + msg); return; }
-    if (errTimer) { clearTimeout(errTimer); errTimer = null; }
+    if (!statusEl) {
+      if (isErr) console.warn("[talk] " + msg);
+      return;
+    }
+    if (errTimer) {
+      clearTimeout(errTimer);
+      errTimer = null;
+    }
     statusEl.textContent = msg || "";
     statusEl.style.display = msg ? "" : "none";
     statusEl.classList.toggle("text-danger", !!isErr);
@@ -50,9 +63,12 @@
     btn.classList.toggle("btn-danger", state === "talking");
     btn.classList.toggle("btn-outline-secondary", state !== "talking");
     btn.disabled = state === "connecting";
-    btn.title = state === "talking" ? "Stop talking"
-              : state === "connecting" ? "Connecting the talk channel..."
-              : "Talk to the camera (microphone -> camera speaker)";
+    btn.title =
+      state === "talking"
+        ? "Stop talking"
+        : state === "connecting"
+          ? "Connecting the talk channel..."
+          : "Talk to the camera (microphone -> camera speaker)";
   }
 
   function showBtn() {
@@ -61,15 +77,15 @@
   }
 
   function ulawEncode(f) {
-    let s = (f < -1 ? -1 : f > 1 ? 1 : f) * 32767 | 0;
+    let s = ((f < -1 ? -1 : f > 1 ? 1 : f) * 32767) | 0;
     const sign = (s >> 8) & 0x80;
     if (sign) s = -s;
     if (s > 32635) s = 32635;
     s += 132;
     let exp = 7;
     for (let m = 0x4000; (s & m) === 0 && exp > 0; m >>= 1) exp--;
-    const mant = (s >> (exp + 3)) & 0x0F;
-    return ~(sign | (exp << 4) | mant) & 0xFF;
+    const mant = (s >> (exp + 3)) & 0x0f;
+    return ~(sign | (exp << 4) | mant) & 0xff;
   }
 
   function bufSizeFor(rate) {
@@ -79,12 +95,40 @@
   }
 
   function teardown() {
-    if (spn) { try { spn.disconnect(); } catch (e) {} spn.onaudioprocess = null; spn = null; }
-    if (src) { try { src.disconnect(); } catch (e) {} src = null; }
-    if (sink) { try { sink.disconnect(); } catch (e) {} sink = null; }
-    if (mic) { try { mic.getTracks().forEach((t) => t.stop()); } catch (e) {} mic = null; }
-    if (ctx) { try { ctx.close(); } catch (e) {} ctx = null; }
-    pending = null; pendN = 0; frameSamples = 0;
+    if (spn) {
+      try {
+        spn.disconnect();
+      } catch (e) {}
+      spn.onaudioprocess = null;
+      spn = null;
+    }
+    if (src) {
+      try {
+        src.disconnect();
+      } catch (e) {}
+      src = null;
+    }
+    if (sink) {
+      try {
+        sink.disconnect();
+      } catch (e) {}
+      sink = null;
+    }
+    if (mic) {
+      try {
+        mic.getTracks().forEach((t) => t.stop());
+      } catch (e) {}
+      mic = null;
+    }
+    if (ctx) {
+      try {
+        ctx.close();
+      } catch (e) {}
+      ctx = null;
+    }
+    pending = null;
+    pendN = 0;
+    frameSamples = 0;
   }
 
   function stop(msg, isErr) {
@@ -94,7 +138,10 @@
       ws = null;
       w.onopen = w.onmessage = w.onerror = w.onclose = null;
       try {
-        if (w.readyState === WebSocket.OPEN || w.readyState === WebSocket.CONNECTING)
+        if (
+          w.readyState === WebSocket.OPEN ||
+          w.readyState === WebSocket.CONNECTING
+        )
           w.close(1000, "bye");
       } catch (e) {}
     }
@@ -134,21 +181,37 @@
       stop("Microphone denied or unavailable.", true);
       return;
     }
-    if (stopped) { stop(""); return; }
+    if (stopped) {
+      stop("");
+      return;
+    }
 
     const AC = window.AudioContext || window.webkitAudioContext;
     try {
       ctx = new AC({ sampleRate: 8000 });
     } catch (e) {
-      try { ctx = new AC(); } catch (e2) { stop("No Web Audio support.", true); return; }
+      try {
+        ctx = new AC();
+      } catch (e2) {
+        stop("No Web Audio support.", true);
+        return;
+      }
     }
-    if (!ctx.createScriptProcessor) { stop("No Web Audio support.", true); return; }
+    if (!ctx.createScriptProcessor) {
+      stop("No Web Audio support.", true);
+      return;
+    }
     // iOS starts contexts suspended; only a click handler may resume them
-    try { await ctx.resume(); } catch (e) {}
+    try {
+      await ctx.resume();
+    } catch (e) {}
 
     const rate = Math.round(ctx.sampleRate);
     if (RATES_OK.indexOf(rate) < 0) {
-      stop("Browser audio rate " + rate + " Hz is not supported by the camera.", true);
+      stop(
+        "Browser audio rate " + rate + " Hz is not supported by the camera.",
+        true,
+      );
       return;
     }
     frameSamples = Math.round((rate * FRAME_MS) / 1000);
@@ -156,7 +219,8 @@
     pending = new Uint8Array(frameSamples * 4);
     pendN = 0;
 
-    const url = wsBase + "/talk?token=" + encodeURIComponent(token) + "&rate=" + rate;
+    const url =
+      wsBase + "/talk?token=" + encodeURIComponent(token) + "&rate=" + rate;
     try {
       ws = new WebSocket(url);
     } catch (e) {
@@ -185,7 +249,8 @@
           grown.set(pending.subarray(0, pendN));
           pending = grown;
         }
-        for (let i = 0; i < inBuf.length; i++) pending[pendN++] = ulawEncode(inBuf[i]);
+        for (let i = 0; i < inBuf.length; i++)
+          pending[pendN++] = ulawEncode(inBuf[i]);
         flushFrames();
       };
 
@@ -199,17 +264,24 @@
       try {
         const j = JSON.parse(ev.data);
         if (j && j.rate && j.rate !== rate)
-          console.warn("[talk] server negotiated " + j.rate + " Hz, we sent " + rate);
+          console.warn(
+            "[talk] server negotiated " + j.rate + " Hz, we sent " + rate,
+          );
       } catch (e) {}
     };
 
-    ws.onerror = () => { if (ws) stop("Talk channel failed.", true); };
+    ws.onerror = () => {
+      if (ws) stop("Talk channel failed.", true);
+    };
 
     ws.onclose = (ev) => {
       if (!ws) return;
-      const why = ev.code === 1008 ? "Another talker holds the camera speaker."
-                : ev.code === 1001 ? "Talk channel timed out."
-                : "Talk channel closed (" + ev.code + ").";
+      const why =
+        ev.code === 1008
+          ? "Another talker holds the camera speaker."
+          : ev.code === 1001
+            ? "Talk channel timed out."
+            : "Talk channel closed (" + ev.code + ").";
       stop(why, ev.code !== 1000);
     };
   }
@@ -227,8 +299,11 @@
     });
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
-    const mode = (data && data.caps && data.caps.backchannel &&
-                  data.caps.backchannel.talk_ws) | 0;
+    const mode =
+      (data &&
+        data.caps &&
+        data.caps.backchannel &&
+        data.caps.backchannel.talk_ws) | 0;
     if (!mode) return false;
     return mode >= 2 || tls;
   }
@@ -256,14 +331,21 @@
     base = sch + "://" + host + ":" + port;
     wsBase = (tls ? "wss" : "ws") + "://" + host + ":" + port;
 
-    window.addEventListener("pagehide", () => { stopped = true; stop(""); });
+    window.addEventListener("pagehide", () => {
+      stopped = true;
+      stop("");
+    });
 
     if (!window.WebSocket) return;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
     if (!(window.AudioContext || window.webkitAudioContext)) return;
 
     let usable = false;
-    for (let delay = 1000; !stopped; delay = Math.min(PROBE_MAX_BACKOFF_MS, delay * 2)) {
+    for (
+      let delay = 1000;
+      !stopped;
+      delay = Math.min(PROBE_MAX_BACKOFF_MS, delay * 2)
+    ) {
       try {
         usable = await probe();
         break;
