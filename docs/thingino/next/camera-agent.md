@@ -88,7 +88,7 @@ Recommended groups:
 - `POST /actions/snapshot`
 - `POST /actions/record`
 - `POST /actions/reboot`
-- `POST /actions/streamer/restart`
+- `POST /actions/streamer/restart`, also `POST /actions/services/streaming/restart`
 - `GET /events`
 
 ## Device model
@@ -157,9 +157,14 @@ Example response shape:
   "status": "accepted",
   "applied": ["image.brightness"],
   "staged": ["streams[0].codec"],
-  "restart_required": ["streamer"]
+  "restart_required": ["streaming"]
 }
 ```
+
+`restart_required` names services as `POST /actions/services/{service}/restart`
+does: the streamer stack is `streaming`. On raptor, a staged save also sets the
+WebUI heartbeat's `streamer_restart_pending` to `true` until the whole stack
+has started again, and every page shows a notice with a restart button.
 
 ## Actions
 

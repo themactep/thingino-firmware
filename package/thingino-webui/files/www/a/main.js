@@ -189,6 +189,15 @@ async function agentJsonRequest(path, options = {}) {
     }
   }
 
+  if (
+    response.ok &&
+    payload &&
+    Array.isArray(payload.restart_required) &&
+    payload.restart_required.includes("streaming")
+  ) {
+    updateStreamerRestartNotice(true, true);
+  }
+
   if (!response.ok) {
     const message =
       (payload && payload.error && payload.error.message) ||
@@ -898,11 +907,107 @@ function updateNetworkRestartNotice(pending, force) {
 
 window.updateNetworkRestartNotice = updateNetworkRestartNotice;
 
+const StreamerRestartDismissKey = "thingino.streamerRestartDismissed";
+// Set by a restart from the notice: heartbeats built before it may still say
+// pending, so they are ignored until the first one that does not.
+let streamerRestartHeld = false;
+
+function streamerRestartDismissed() {
+  try {
+    return sessionStorage.getItem(StreamerRestartDismissKey) === "1";
+  } catch (err) {
+    return false;
+  }
+}
+
+function setStreamerRestartDismissed(value) {
+  try {
+    if (value) sessionStorage.setItem(StreamerRestartDismissKey, "1");
+    else sessionStorage.removeItem(StreamerRestartDismissKey);
+  } catch (err) {
+    /* ignore unavailable sessionStorage */
+  }
+}
+
+// force: a save just staged a change, which shows the notice again even if
+// it was dismissed or a restart is being confirmed.
+function updateStreamerRestartNotice(pending, force) {
+  const existing = document.getElementById("streamer-restart-notice");
+  if (!pending) {
+    if (existing) existing.remove();
+    setStreamerRestartDismissed(false);
+    streamerRestartHeld = false;
+    return;
+  }
+  if (force) {
+    setStreamerRestartDismissed(false);
+    streamerRestartHeld = false;
+  }
+  if (existing || streamerRestartDismissed() || streamerRestartHeld) return;
+
+  const container =
+    document.querySelector("main > .container") ||
+    document.querySelector("main") ||
+    document.body;
+  if (!container) return;
+
+  const notice = document.createElement("div");
+  notice.id = "streamer-restart-notice";
+  notice.className =
+    "alert alert-warning d-flex align-items-center gap-2 shadow-sm mb-3";
+  notice.innerHTML =
+    '<i class="bi bi-exclamation-triangle-fill"></i>' +
+    '<div class="flex-grow-1" role="status"></div>' +
+    '<button type="button" class="btn btn-sm btn-warning">Restart streamer</button>' +
+    '<button type="button" class="btn-close" aria-label="Dismiss"></button>';
+  const restartBtn = notice.querySelector(".btn-warning");
+  restartBtn.addEventListener("click", async () => {
+    restartBtn.disabled = true;
+    restartBtn.textContent = "Restarting...";
+    try {
+      const res = await fetch("/x/restart-streamer.cgi", { cache: "no-store" });
+      const body = await res.json();
+      if (!res.ok || body.error)
+        throw new Error(
+          (body.error && body.error.message) || "the camera refused",
+        );
+      streamerRestartHeld = true;
+      notice.remove();
+    } catch (err) {
+      restartBtn.disabled = false;
+      restartBtn.textContent = "Restart streamer";
+      const message =
+        "The streamer did not restart (" + err.message + "). Try again.";
+      // A heartbeat may have removed the notice while the request ran.
+      if (notice.isConnected) {
+        notice.querySelector(".flex-grow-1").textContent = message;
+      } else if (typeof window.showAlert === "function") {
+        window.showAlert("danger", message);
+      }
+    }
+  });
+  notice.querySelector(".btn-close").addEventListener("click", () => {
+    setStreamerRestartDismissed(true);
+    notice.remove();
+  });
+  container.insertBefore(notice, container.firstChild);
+  // Filled after the insert, so a screen reader announces it.
+  setTimeout(() => {
+    notice.querySelector(".flex-grow-1").textContent =
+      "Streamer settings changed. Restart the streamer to apply them.";
+  }, 50);
+}
+window.updateStreamerRestartNotice = updateStreamerRestartNotice;
+
 function updateHeartbeatUi(json) {
   if (!json) return;
 
   if (typeof json.network_restart_pending !== "undefined") {
     updateNetworkRestartNotice(json.network_restart_pending === true);
+  }
+
+  if (typeof json.streamer_restart_pending !== "undefined") {
+    updateStreamerRestartNotice(json.streamer_restart_pending === true);
   }
 
   const hasBrightness =
