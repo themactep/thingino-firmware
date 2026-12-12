@@ -31,18 +31,34 @@ pos_0_y_val=$(jct "$MOTORS_CONFIG" get motors.presets.0.y 2>/dev/null)
 
 read_post_data() {
 	if [ -n "$CONTENT_LENGTH" ] && [ "$CONTENT_LENGTH" -gt 0 ]; then
+		# POST_<key> for each key=value pair of the form body: a key must
+		# be a shell name, and the value is assigned, never evaluated.
+		local body pair key value
 		body=$(dd bs=1 count="$CONTENT_LENGTH" 2>/dev/null)
-		eval "$(printf '%s' "$body" | awk -F'&' '{
-      for (i=1; i<=NF; i++) {
-        split($i, kv, "=")
-        key = kv[1]
-        value = kv[2]
-        gsub(/\+/, " ", value)
-        gsub(/%([0-9A-Fa-f]{2})/, "\\x\\1", value)
-        printf "POST_%s=\"%s\"\n", key, value
-      }
-    }')"
+		local IFS='&'
+		set -f
+		for pair in $body; do
+			key=${pair%%=*}
+			case "$key" in
+				'' | *[!A-Za-z0-9_]*) continue ;;
+			esac
+			value=
+			case "$pair" in
+				*=*) value=${pair#*=} ;;
+			esac
+			case "$value" in
+				*[%+]*) value=$(urldecode "$value") ;;
+			esac
+			eval "POST_$key=\$value"
+		done
+		set +f
 	fi
+}
+
+# Decode a form value ('+' a space, %XX a byte; a NUL or a final newline is
+# lost). Backslashes are doubled first, so printf %b expands only %XX.
+urldecode() {
+	printf '%b' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/+/ /g; s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"
 }
 
 if [ "$REQUEST_METHOD" = "POST" ]; then
