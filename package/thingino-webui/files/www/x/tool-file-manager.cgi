@@ -10,7 +10,7 @@ json_escape() {
 		-e 's/\\/\\\\/g' \
 		-e 's/"/\\"/g' \
 		-e 's/	/\\t/g' \
-		-e "s/\r/\\r/g" \
+		-e 's/\r/\\r/g' \
 		-e "s/\n/\\n/g"
 }
 
@@ -168,8 +168,9 @@ list_entries() {
 	local target="$1" json
 	[ -d "$target" ] || return 1
 
-	json=$(LC_ALL=C ls -lnA "$target" 2>/dev/null | awk -v base="$target" '
+	json=$(LC_ALL=C ls -lnA "$target" 2>/dev/null | base="$target" awk '
 BEGIN {
+  base = ENVIRON["base"]
   dir_count = 0
   file_count = 0
 }
