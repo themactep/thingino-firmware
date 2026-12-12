@@ -1,23 +1,29 @@
 --- a/src/motor-daemon.c
 +++ b/src/motor-daemon.c
-@@ -1340,6 +1340,22 @@
+@@ -1340,6 +1340,28 @@
      syslog(LOG_DEBUG, "Enhanced homing post-phase2: pos=%d,%d", status.x,
        status.y);
  
-+    /* Phase 2 ends with both axes parked on the 0-end mechanical stop.
++    /* Phase 2 ends with both axes parked on a mechanical stop.
 +     * Open-loop steppers lose steps while grinding against the stop, but the
 +     * driver keeps counting them, so the raw counter no longer maps to the
 +     * physical position. The stop is a known reference: re-anchor both
-+     * counters to zero before the centering moves. */
++     * counters to it before the centering moves.
++     * motor_steps() negates an inverted axis, so phase 2's -max drove an
++     * inverted axis to its raw max-end stop, not to its 0-end stop: anchor
++     * each axis at the end it was actually driven to. */
++    int anchor_x = (motor_inversion_state & MOTOR_INVERT_X) ? x_max : 0;
++    int anchor_y = (motor_inversion_state & MOTOR_INVERT_Y) ? y_max : 0;
 +    struct motor_reset_data anchor = {
 +        .x_max_steps = (unsigned int)x_max,
 +        .y_max_steps = (unsigned int)y_max,
-+        .x_cur_step = 0,
-+        .y_cur_step = 0,
++        .x_cur_step = (unsigned int)anchor_x,
++        .y_cur_step = (unsigned int)anchor_y,
 +    };
 +    syslog(LOG_INFO,
-+           "Enhanced homing: re-anchoring counters at 0-end stop (was %d,%d)",
-+           status.x, status.y);
++           "Enhanced homing: re-anchoring counters at the stop to %d,%d "
++           "(was %d,%d)",
++           anchor_x, anchor_y, status.x, status.y);
 +    motor_ioctl(MOTOR_RESET, &anchor);
 +
      motor_status_get(&status);
