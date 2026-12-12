@@ -43,10 +43,10 @@ index 64f93f8..a228d3f 100644
 -    return ctype_b_ptr;
 -}
 -
--const short** __ctype_tolower_loc(void)
+-const int** __ctype_tolower_loc(void)
 -{
--    static const short* ctype_tolower = NULL;
--    static const short** ctype_tolower_ptr = &ctype_tolower;
+-    static const int* ctype_tolower = NULL;
+-    static const int** ctype_tolower_ptr = &ctype_tolower;
 -    return ctype_tolower_ptr;
 -}
 diff --git a/src/uclibc_musl_shim.c b/src/uclibc_musl_shim.c
