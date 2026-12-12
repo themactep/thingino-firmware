@@ -107,13 +107,17 @@ config BR2_INGENIC_SDK_JZ_AES
 
 config BR2_INGENIC_SDK_PWM
 	bool "PWM driver"
+	# The T41's PWM block is not the TCU these modules drive, and they do
+	# not build for it; there BR2_THINGINO_PWM_ENABLE gives the kernel's
+	# own driver (thingino-kopt).
+	depends on BR2_SOC_FAMILY != "t41"
 	default y if BR2_THINGINO_PWM_ENABLE
 	help
 	  The SDK's PWM kernel modules (pwm_core, pwm_hal). This is the
 	  kernel side; the standalone ingenic-pwm package is the userspace
 	  utility that drives it. Defaults on for boards that enable PWM
 	  (BR2_THINGINO_PWM_ENABLE), which is also what auto-loads the
-	  modules.
+	  modules. Not on the T41, whose PWM block the kernel drives.
 
 config BR2_INGENIC_SDK_MOTOR
 	bool "Motor driver"
