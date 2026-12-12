@@ -3,17 +3,15 @@
 # sigmastar-sensor-headers
 #
 # The six Infinity6C sensor-framework headers sigmastar-sdk's sensor-src builds
-# against. These are OUR clean-room declarations of the kernel sensor-driver
-# interface: the ms_cus_sensor handle, the i2c/spi call tables, the CUS_* enums
-# and the SENSOR_DRV_ENTRY_IMPL_* registration macros. Reconstructed from the
-# 1230 drop's mi.ko ABI -- validated offset-for-offset against the binary -- and
-# from our own drivers' usage, they are a byte-identical drop-in: every driver
-# in sensor-src compiles to identical code against them. No SigmaStar SDK header
-# text is carried.
+# against: the ms_cus_sensor handle, the I2C and SPI types and call tables, the
+# enumerations and constants the drivers use, the module's registration
+# functions and the SENSOR_DRV_ENTRY_IMPL_* registration macros.
 #
-# These previously came from openipc/sensors (headers marked confidential by
-# SigmaStar, with no redistribution licence); the clean-room set replaces that
-# fetch, so the sensor-driver build needs no vendor-confidential header text.
+# Written from a specification of facts only: the handle layout and offsets
+# measured on the 1230 drop's mi.ko, the values and names the drivers in
+# sensor-src use, and the registration sequence. Every layout is checked at
+# compile time (_Static_assert). Names a driver does not use are this
+# package's own; the macros and messages are its own code.
 #
 ################################################################################
 

@@ -25,8 +25,9 @@ SIGMASTAR_SDK_VERSION = 00e83259e3128793aa24639f2c56e787167e15af
 # (MODULE_LICENSE("GPL")). The prebuilt MI modules and the SigmaStar sensor
 # drivers in it are SigmaStar's: drv_sensor_common.h builds the drivers as
 # MODULE_LICENSE("Proprietary"), and no public licence covers either. The
-# GC8613 and SC438HAI drivers (0001, 0002) are ours, GPL-2.0.
-SIGMASTAR_SDK_LICENSE = GPL-2.0+ (repository packaging, sensor_config.c), GPL-2.0 (sensor_gc8613_mipi.c, sensor_sc438hai_mipi.c), PROPRIETARY (prebuilt MI modules, SigmaStar sensor drivers)
+# GC8613 driver (0001) is GPL-2.0. The SC438HAI driver (0002) was started
+# from an SDK driver and is counted with them.
+SIGMASTAR_SDK_LICENSE = GPL-2.0+ (repository packaging, sensor_config.c), GPL-2.0 (sensor_gc8613_mipi.c), PROPRIETARY (prebuilt MI modules, SigmaStar sensor drivers, sensor_sc438hai_mipi.c)
 
 SIGMASTAR_SDK_DEPENDENCIES = linux
 
