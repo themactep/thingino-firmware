@@ -211,6 +211,17 @@ start() {
 			fi
 		fi
 
+		# Driver options with no key of their own, as one string, e.g.
+		# "drive_mode=7" for spi-tmi8152. Not for axis direction or travel:
+		# motors-daemon applies invert_x/invert_y, and hmaxstep/vmaxstep
+		# follow steps_pan/steps_tilt (a repeated option overrides them).
+		module_params=$(jct $MOTORS_CONFIG get motors.module_params 2>/dev/null)
+		case "$module_params" in
+			*=*) modprobe_args="$modprobe_args $module_params" ;;
+			"") ;;
+			*) echo "Ignoring motors.module_params without name=value: $module_params" >&2 ;;
+		esac
+
 		echo "Load motor module with parameters: $modprobe_args"
 
 		if ! modprobe motor $modprobe_args; then
