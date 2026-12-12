@@ -22,12 +22,11 @@ SIGMASTAR_SDK_SITE_METHOD = git
 SIGMASTAR_SDK_SITE = https://github.com/thingino/sigmastar-sdk
 SIGMASTAR_SDK_SITE_BRANCH = main
 SIGMASTAR_SDK_VERSION = 53c09af6ec7d9c089d13a45134b502318f84678c
-# The sensor drivers and the Makefile in the repository, and the GC8613 driver
-# patched in (0001), are GPL-2.0. The prebuilt modules (mi.ko and two sensor
-# modules) and the firmware and tuning files are SigmaStar's, and no public
-# licence covers them. The SC438HAI driver (0002) was started from an SDK
-# driver and is counted with them.
-SIGMASTAR_SDK_LICENSE = GPL-2.0 (sensor drivers, Makefile, sensor_gc8613_mipi.c), PROPRIETARY (prebuilt mi.ko and sensor modules, firmware and tuning files, sensor_sc438hai_mipi.c)
+# The sensor drivers and the Makefile in the repository, and the GC8613 and
+# SC438HAI drivers patched in (0001, 0002), are GPL-2.0. The prebuilt modules
+# (mi.ko and two sensor modules) and the firmware and tuning files are
+# SigmaStar's, and no public licence covers them.
+SIGMASTAR_SDK_LICENSE = GPL-2.0 (sensor drivers, Makefile), PROPRIETARY (prebuilt mi.ko and sensor modules, firmware and tuning files)
 SIGMASTAR_SDK_LICENSE_FILES = LICENSE
 SIGMASTAR_SDK_DEPENDENCIES = linux
 
