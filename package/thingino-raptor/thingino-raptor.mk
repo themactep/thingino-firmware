@@ -208,6 +208,17 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 	# WebUI plugin (streamer pages, audio, save/restart CGIs)
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/raptor.webui.json \
 		$(TARGET_DIR)/var/www/a/plugins/raptor.webui.json
+	# Detection: its preview feed comes with rvd's IVS; the Detection page
+	# and the overlay's drawer (detect-overlay.js) are thingino-detect's.
+	if [ "$(BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT)" = "y" ] && \
+		[ "$(BR2_PACKAGE_THINGINO_DETECT)" = "y" ]; then \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/raptor-detect.webui.json \
+			$(TARGET_DIR)/var/www/a/plugins/raptor-detect.webui.json; \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/preview-detect.js \
+			$(TARGET_DIR)/var/www/a/preview-detect.js; \
+		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/json-detect.cgi \
+			$(TARGET_DIR)/var/www/x/json-detect.cgi; \
+	fi
 	if [ "$(BR2_PACKAGE_THINGINO_RAPTOR_WEBTORRENT)" = "y" ]; then \
 		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/raptor-webtorrent.webui.json \
 			$(TARGET_DIR)/var/www/a/plugins/raptor-webtorrent.webui.json; \

@@ -146,8 +146,9 @@ raptor daemon goes down and with `start` once they are back.
 The Detection page (Settings, Detection) shows the detector's status and
 settings, the model, the preview boxes and the event outputs. The web UI's
 feature flags say which detector the camera has: `ipud` (from
-`thingino-ipud`'s manifest) or `detect` (from raptor's detection page, not in
-this tree yet). With neither, the page says "This camera has no on-camera
+`thingino-ipud`'s manifest) or `detect` (from `thingino-raptor`'s
+`raptor-detect.webui.json`, installed with raptor's IVS detection and
+this package). With neither, the page says "This camera has no on-camera
 detection."
 
 `json-detectd.cgi`, signed in:
@@ -160,10 +161,9 @@ detection."
 
 On Ingenic the detection itself (method, model, thresholds) is raptor's
 `[motion]`, which the page saves through the agent's `settings/motion`. The
-page's `rvd` back end also needs the preview feed `/x/json-detect.cgi`, its
-feeder `preview-detect.js` and the agent's `settings/motion` model keys,
-which are not in this package: until they are, the page is complete for
-`ipud` only. `detectd` works without them.
+page's `rvd` back end also reads the preview feed `/x/json-detect.cgi`, which
+`thingino-raptor` installs with IVS detection, beside the overlay's feeder
+`preview-detect.js`. `detectd` works without them.
 
 `detect-overlay.js` draws the boxes on the preview page. A detector's own
 script feeds it:
