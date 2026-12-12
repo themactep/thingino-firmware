@@ -173,14 +173,19 @@ BEGIN {
   dir_count = 0
   file_count = 0
 }
-function escape(str) {
-  gsub(/\\/, "\\\\", str)
-  gsub(/"/, "\\\"", str)
-  gsub(/\t/, "\\t", str)
-  gsub(/\r/, "\\r", str)
-  gsub(/\n/, "\\n", str)
-  gsub(/[\001-\010\013\014\016-\037\177]/, "?", str)
-  return str
+function escape(str,   out, i, c) {
+  out = ""
+  for (i = 1; i <= length(str); i++) {
+    c = substr(str, i, 1)
+    if (c == "\\") out = out "\\\\"
+    else if (c == "\"") out = out "\\\""
+    else if (c == "\t") out = out "\\t"
+    else if (c == "\r") out = out "\\r"
+    else if (c == "\n") out = out "\\n"
+    else if (c ~ /[\001-\010\013\014\016-\037\177]/) out = out "?"
+    else out = out c
+  }
+  return out
 }
 $1 == "total" { next }
 {
