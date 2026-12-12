@@ -171,12 +171,6 @@ case "$type" in
 	*) ;;
 esac
 
-json_escape() {
-	LC_ALL=C printf '%s' "$1" |
-		tr '\r' '\n' |
-		awk ' { line=$0; gsub(/\\/,"\\\\",line); gsub(/"/,"\\\"",line); gsub(/\t/,"\\t",line); gsub(/[^ -~\t]/,"?",line); printf "%s\\n", line } '
-}
-
 run_verbose() {
 	local out status out_b64
 	webui_log "Running command: $*"
