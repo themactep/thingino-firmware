@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-THINGINO_LIBUBOX_VERSION = a396f38a8568a1d670c240465cd8d24fdfdf6463
+THINGINO_LIBUBOX_VERSION = 859f7dc923ed3bc9c4f33f8acbd4487fcf1d0bf7
 THINGINO_LIBUBOX_SITE = https://git.openwrt.org/project/libubox.git
 THINGINO_LIBUBOX_SITE_METHOD = git
 THINGINO_LIBUBOX_SITE_BRANCH = master
