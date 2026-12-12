@@ -6,7 +6,6 @@ config BR2_PACKAGE_SIGMASTAR_SENSOR_HEADERS
 	  sigmastar-sdk's sensor-src build. sigmastar-sdk selects it when
 	  BR2_SIGMASTAR_SENSOR_SOURCE is set; nothing else uses it.
 
-	  Our own clean-room declarations of the interface, reconstructed
-	  from the 1230 mi.ko ABI and validated to build every sensor-src
-	  driver to byte-identical code. MIT; carried in this package, not
-	  fetched.
+	  Written from the measured interface of the 1230 mi.ko and the
+	  names the sensor-src drivers use; the macros are this package's
+	  own. MIT; carried in this package, not fetched.
