@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-THINGINO_UBUS_VERSION = db20eff5535fe3126c05dc0edc029caf0e82fe10
+THINGINO_UBUS_VERSION = faa929a7e720815e972768ce1bb04c4e572a1332
 THINGINO_UBUS_SITE = https://git.openwrt.org/project/ubus.git
 THINGINO_UBUS_SITE_METHOD = git
 THINGINO_UBUS_SITE_BRANCH = master
