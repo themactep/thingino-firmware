@@ -17,18 +17,34 @@ json_escape() {
 
 read_post_data() {
 	if [ -n "$CONTENT_LENGTH" ] && [ "$CONTENT_LENGTH" -gt 0 ]; then
+		# POST_<key> for each key=value pair of the form body: a key must
+		# be a shell name, and the value is assigned, never evaluated.
+		local body pair key value
 		body=$(dd bs=1 count="$CONTENT_LENGTH" 2>/dev/null)
-		eval "$(printf '%s' "$body" | awk -F'&' '{
-      for (i=1; i<=NF; i++) {
-        split($i, kv, "=")
-        key = kv[1]
-        value = kv[2]
-        gsub(/\+/, " ", value)
-        gsub(/%([0-9A-Fa-f]{2})/, "\\x\\1", value)
-        printf "POST_%s=\"%s\"\n", key, value
-      }
-    }')"
+		local IFS='&'
+		set -f
+		for pair in $body; do
+			key=${pair%%=*}
+			case "$key" in
+				'' | *[!A-Za-z0-9_]*) continue ;;
+			esac
+			value=
+			case "$pair" in
+				*=*) value=${pair#*=} ;;
+			esac
+			case "$value" in
+				*[%+]*) value=$(urldecode "$value") ;;
+			esac
+			eval "POST_$key=\$value"
+		done
+		set +f
 	fi
+}
+
+# Decode a form value ('+' a space, %XX a byte; a NUL or a final newline is
+# lost). Backslashes are doubled first, so printf %b expands only %XX.
+urldecode() {
+	printf '%b' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/+/ /g; s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"
 }
 
 http_200() {
@@ -141,6 +157,15 @@ handle_post() {
 			[ -z "$gpio_tilt_1" ] || [ -z "$gpio_tilt_2" ] || [ -z "$gpio_tilt_3" ] || [ -z "$gpio_tilt_4" ]; then
 			json_error "All motor GPIO pins are required"
 		fi
+		# S59motor evaluates each pin (set_motor_phases): a number, or -1
+		# for a phase with no motor
+		for pin in "$gpio_pan_1" "$gpio_pan_2" "$gpio_pan_3" "$gpio_pan_4" \
+			"$gpio_tilt_1" "$gpio_tilt_2" "$gpio_tilt_3" "$gpio_tilt_4"; do
+			case "$pin" in
+				-1) ;;
+				*[!0-9]*) json_error "Motor GPIO pins must be numbers or -1" ;;
+			esac
+		done
 	fi
 
 	if [ "0$steps_pan_value" -le 0 ] || [ "0$steps_tilt_value" -le 0 ]; then
