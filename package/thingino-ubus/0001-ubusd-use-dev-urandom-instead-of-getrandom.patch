@@ -1,0 +1,68 @@
+From: Paul Philippov <paul@themactep.com>
+Date: Fri, 12 Dec 2026 00:40:00 -0500
+Subject: [PATCH] ubusd: read /dev/urandom instead of using getrandom()
+
+uclibc-ng ships neither a getrandom() wrapper nor sys/random.h, and the
+GRND_INSECURE flag needs kernel >= 3.17 - Thingino still builds 3.10 and 4.4
+kernels, where the flag is rejected with EINVAL anyway. ubusd only needs IDs
+that are hard to guess, and /dev/urandom does not block, so the Linux-only
+branch bought nothing on this platform. Fall back to the portable path that
+upstream used before the getrandom() switch.
+
+Fixes the link failure: libubusd_library.a(ubusd_id.c.o): undefined reference
+to `getrandom'.
+
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+ ubusd_id.c | 20 ++++----------------
+ 1 file changed, 4 insertions(+), 16 deletions(-)
+
+diff --git a/ubusd_id.c b/ubusd_id.c
+index 1e4edad..53609ec 100644
+--- a/ubusd_id.c
++++ b/ubusd_id.c
+@@ -15,32 +15,21 @@
+ #include <stdlib.h>
+ #include <unistd.h>
+ #include <fcntl.h>
+-#ifdef __linux__
+-#include <sys/random.h>
+-/* Added in Linux 5.6; define it in case the libc headers are older. */
+-#ifndef GRND_INSECURE
+-#define GRND_INSECURE 0x0004
+-#endif
+-#endif
+ #include <libubox/avl-cmp.h>
+ 
+ #include "ubusmsg.h"
+ #include "ubusd_id.h"
+ 
+-#ifndef __linux__
+ static int random_fd = -1;
+-#endif
+ 
+ static ssize_t read_random(void *buf, size_t len)
+ {
+-#ifdef __linux__
+ 	/*
+-	 * IDs only need to be hard to guess, not crypto-strong.
+-	 * GRND_INSECURE returns bytes without blocking on the CRNG, so
+-	 * ubusd does not stall boot on boards whose pool seeds late.
++	 * uclibc-ng provides neither getrandom() nor sys/random.h, and
++	 * GRND_INSECURE needs kernel >= 3.17. Reading /dev/urandom does not
++	 * block either, so ubusd still does not stall boot on boards whose
++	 * pool seeds late.
+ 	 */
+-	return getrandom(buf, len, GRND_INSECURE);
+-#else
+ 	if (random_fd < 0) {
+ 		random_fd = open("/dev/urandom", O_RDONLY);
+ 		if (random_fd < 0) {
+@@ -49,7 +38,6 @@ static ssize_t read_random(void *buf, size_t len)
+ 		}
+ 	}
+ 	return read(random_fd, buf, len);
+-#endif
+ }
+ 
+ static int ubus_cmp_id(const void *k1, const void *k2, void *ptr)
