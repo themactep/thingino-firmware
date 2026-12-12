@@ -98,10 +98,20 @@ case "$1" in
 		}
 		backup
 		# Process all parameters at once
-		awk -F= 'NR==FNR && /^[a-zA-Z_][a-zA-Z0-9_]*=/ {
+		awk -F= '
+		function escq(s,   out, i, c) {
+			out = ""
+			for (i = 1; i <= length(s); i++) {
+				c = substr(s, i, 1)
+				if (c == "\"") out = out "\\\""
+				else out = out c
+			}
+			return out
+		}
+		NR==FNR && /^[a-zA-Z_][a-zA-Z0-9_]*=/ {
 			gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0)
 			gsub(/^"|"$/, "", $2)
-			gsub(/"/, "\\\"", $2)
+			$2 = escq($2)
 			params[$1] = $2
 			next
 		}
