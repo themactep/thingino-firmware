@@ -3,17 +3,48 @@
 OS_RELEASE_FILE="${OS_RELEASE_FILE:-/etc/os-release}"
 THINGINO_CONFIG_FILE="${THINGINO_CONFIG_FILE:-/etc/thingino.json}"
 
+# Tab, carriage return and line feed for thingino_agent_json_string, made once.
+THINGINO_AGENT_JSON_TAB=$(printf '\t')
+THINGINO_AGENT_JSON_CR=$(printf '\r')
+THINGINO_AGENT_JSON_LF='
+'
+
+# thingino_agent_json_replace <char> <text>: every <char> in $value becomes <text>.
+# Not awk's gsub: what a backslash in its replacement means differs by awk.
+thingino_agent_json_replace() {
+	[ -n "$1" ] || return 0
+	json_rest=$value
+	value=
+	while :; do
+		case "$json_rest" in
+			*"$1"*)
+				value=$value${json_rest%%"$1"*}$2
+				json_rest=${json_rest#*"$1"}
+				;;
+			*)
+				value=$value$json_rest
+				return 0
+				;;
+		esac
+	done
+}
+
 thingino_agent_json_string() {
-	value=$(printf '%s' "$1" | awk 'BEGIN { ORS="" } {
-		gsub(/\\/, "\\\\");
-		gsub(/"/, "\\\"");
-		gsub(/\t/, "\\t");
-		gsub(/\r/, "\\r");
-		if (NR > 1) {
-			printf "\\n";
-		}
-		printf "%s", $0;
-	}')
+	# Most values need no escaping: quote them as they are. Only a
+	# backslash, quote, tab, CR or LF goes through thingino_agent_json_replace.
+	case "$1" in
+		*\\* | *\"* | *"$THINGINO_AGENT_JSON_TAB"* | *"$THINGINO_AGENT_JSON_CR"* | *"$THINGINO_AGENT_JSON_LF"*) ;;
+		*)
+			printf '"%s"' "$1"
+			return 0
+			;;
+	esac
+	value=$1
+	thingino_agent_json_replace "\\" "\\\\"
+	thingino_agent_json_replace '"' '\"'
+	thingino_agent_json_replace "$THINGINO_AGENT_JSON_TAB" '\t'
+	thingino_agent_json_replace "$THINGINO_AGENT_JSON_CR" '\r'
+	thingino_agent_json_replace "$THINGINO_AGENT_JSON_LF" '\n'
 	printf '"%s"' "$value"
 }
 

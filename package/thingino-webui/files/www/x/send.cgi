@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC1091,SC2086,SC2329,SC3043
 
 # Check authentication
 . /var/www/x/auth.sh
@@ -169,12 +170,6 @@ case "$type" in
 	video) opts="-V" ;;
 	*) ;;
 esac
-
-json_escape() {
-	LC_ALL=C printf '%s' "$1" |
-		tr '\r' '\n' |
-		awk ' { line=$0; gsub(/\\/,"\\\\",line); gsub(/"/,"\\\"",line); gsub(/\t/,"\\t",line); gsub(/[^ -~\t]/,"?",line); printf "%s\\n", line } '
-}
 
 run_verbose() {
 	local out status out_b64
