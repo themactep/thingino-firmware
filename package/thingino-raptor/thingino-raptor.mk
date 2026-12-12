@@ -5,7 +5,7 @@ THINGINO_RAPTOR_SITE_METHOD = git
 THINGINO_RAPTOR_LICENSE = GPL-3.0
 THINGINO_RAPTOR_LICENSE_FILES = COPYING
 
-THINGINO_RAPTOR_DEPENDENCIES += ingenic-lib compy libschrift
+THINGINO_RAPTOR_DEPENDENCIES += compy libschrift
 THINGINO_RAPTOR_DEPENDENCIES += thingino-raptor-hal thingino-raptor-ipc thingino-raptor-common
 THINGINO_RAPTOR_DEPENDENCIES += thingino-webui thingino-agent
 ifeq ($(BR2_PACKAGE_OPENIMP),y)
@@ -21,6 +21,12 @@ ifeq ($(BR2_PACKAGE_LIBAUDIOPROCESS_NEO),y)
 THINGINO_RAPTOR_DEPENDENCIES += libaudioprocess-neo
 endif
 
+# The vendor libraries the daemons link, one block per vendor as in
+# thingino-raptor-hal. The SigmaStar backend dlopens the MI libraries and links
+# none, so that vendor adds no block.
+ifeq ($(BR2_SOC_VENDOR_INGENIC),y)
+THINGINO_RAPTOR_DEPENDENCIES += ingenic-lib
+
 ifeq ($(BR2_TOOLCHAIN_USES_MUSL),y)
 THINGINO_RAPTOR_DEPENDENCIES += ingenic-musl
 endif
@@ -29,6 +35,7 @@ endif
 ifeq ($(BR2_TOOLCHAIN_USES_UCLIBC),y)
 ifeq ($(filter t40 t41,$(SOC_FAMILY)),)
 THINGINO_RAPTOR_DEPENDENCIES += ingenic-uclibc
+endif
 endif
 endif
 
