@@ -1,13 +1,32 @@
 #!/bin/sh
-# shellcheck disable=SC1091,SC2046,SC2064,SC2086,SC2154
+# shellcheck disable=SC1091,SC2064,SC2086,SC2154,SC3043
 
 # Check authentication
 . /var/www/x/auth.sh
 require_auth
 
+# log from the query string: each value is assigned, never evaluated,
+# and any other key is ignored.
+read_query() {
+	local pair key value IFS='&' noglob=
+	case $- in *f*) noglob=1 ;; esac
+	set -f
+	for pair in $1; do
+		key=${pair%%=*}
+		value=
+		case "$pair" in
+			*=*) value=${pair#*=} ;;
+		esac
+		case "$key" in
+			log) log=$value ;;
+		esac
+	done
+	[ -n "$noglob" ] || set +f
+}
+log=''
 # Parse query string
 if [ -n "$QUERY_STRING" ]; then
-	eval $(echo "$QUERY_STRING" | sed "s/&/;/g")
+	read_query "$QUERY_STRING"
 fi
 
 file=$(mktemp)

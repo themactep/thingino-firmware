@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck disable=SC1091,SC2046,SC2086,SC2329,SC3037,SC3043
+# shellcheck disable=SC1091,SC2086,SC2329,SC3037,SC3043
 
 # Check authentication
 . /var/www/x/auth.sh
@@ -56,7 +56,28 @@ json_ok() {
 	exit 0
 }
 
-[ -n "$QUERY_STRING" ] && eval $(echo "$QUERY_STRING" | sed "s/&/;/g")
+# state and iface from the query string: each value is assigned, never evaluated,
+# and any other key is ignored.
+read_query() {
+	local pair key value IFS='&' noglob=
+	case $- in *f*) noglob=1 ;; esac
+	set -f
+	for pair in $1; do
+		key=${pair%%=*}
+		value=
+		case "$pair" in
+			*=*) value=${pair#*=} ;;
+		esac
+		case "$key" in
+			state) state=$value ;;
+			iface) iface=$value ;;
+		esac
+	done
+	[ -n "$noglob" ] || set +f
+}
+state='' iface=''
+
+read_query "$QUERY_STRING"
 
 [ -z "$state" ] && json_error "Missing mandatory parameter: state"
 
