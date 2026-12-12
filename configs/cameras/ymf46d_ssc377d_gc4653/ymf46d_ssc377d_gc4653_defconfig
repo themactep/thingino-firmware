@@ -1,0 +1,58 @@
+# NAME: Anjvision YMF46D / Anpviz IPC-B8A63WD-S (SSC377D, GC4653)
+# FRAG: soc-infinity6c core-sigmastar
+BR2_ETHERNET=y
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THINGINO_PATH)/configs/cameras/ymf46d_ssc377d_gc4653/ymf46d_ssc377d_gc4653.kernel.config"
+BR2_PACKAGE_DROPBEAR=y
+BR2_PACKAGE_SIGMASTAR_SDK_SDCARD=y
+BR2_PACKAGE_SIGMASTAR_UBOOT=y
+BR2_PACKAGE_THINGINO_RAPTOR_SCL_RING_DIV="1"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES="baseline main high"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES="1000000 2000000 3000000 4000000 6000000 8000000"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS="2560x1440 1920x1080"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_BITRATES="256000 512000 768000 1000000 1500000 2000000 3000000"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_RESOLUTIONS="640x360 960x540"
+BR2_PACKAGE_THINGINO_SYSTEM_AUTOMOUNT=y
+BR2_PACKAGE_THINGINO_SYSUPGRADE_OEM_UBOOT=y
+BR2_PACKAGE_THINGINO_VPN_NONE=y
+BR2_PACKAGE_ZLIB=y
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_THINGINO_PATH)/board/sigmastar/post-image.sh"
+BR2_SENSOR_1_IQ_FILE="configs/cameras/ymf46d_ssc377d_gc4653/gc4653.bin"
+BR2_SENSOR_1_NAME="gc4653"
+BR2_SIGMASTAR_SENSOR_SOURCE=y
+BR2_SIGMASTAR_SOC_MODEL="ssc377d"
+BR2_THINGINO_DEV_IPCAM=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_PREFIX="arm-thingino-linux-uclibcgnueabihf"
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_UCLIBC=y
+BR2_TOOLCHAIN_EXTERNAL_CXX=y
+BR2_TOOLCHAIN_EXTERNAL_DOWNLOAD=y
+BR2_TOOLCHAIN_EXTERNAL_GCC_16=y
+BR2_TOOLCHAIN_EXTERNAL_HAS_SSP=y
+BR2_TOOLCHAIN_EXTERNAL_HAS_THREADS_DEBUG=y
+# BR2_TOOLCHAIN_EXTERNAL_INET_RPC is not set
+BR2_TOOLCHAIN_EXTERNAL_HEADERS_4_9=y
+BR2_TOOLCHAIN_EXTERNAL_LOCALE=y
+BR2_TOOLCHAIN_EXTERNAL_URL="https://github.com/themactep/thingino-firmware/releases/download/toolchain-x86_64/thingino-toolchain-x86_64_infinity6e_uclibc_gcc16-linux-arm.tar.gz"
+BR2_TOOLCHAIN_EXTERNAL_WCHAR=y
+FLASH_SIZE_MB=16
+
+# Board: the Anjvision YMF46D module (SSC377D, 128 MB) with a GalaxyCore
+# GC4653, in the Anpviz IPC-B8A63WD-S 4MP turret. 16 MB NOR, Ethernet,
+# microSD. The OEM U-Boot is kept; only the kernel and rootfs partitions are
+# written.
+#
+# Sensor: the GC4653 from the SDK's sensor source. The per-sensor tuning raptor
+# loads on the first frame is gc4653.bin beside this file, the OEM firmware's
+# own; without it the ISP runs on the SDK's generic tuning.
+#
+# Kernel: the fragment forces the command line for the OEM U-Boot and this
+# board's flash layout (a 70 MB MMA carve), its device tree, and the microSD
+# slot as modules.
+#
+# IR-cut: GPIO 80 (day) and 11 (night), pulsed for 250 ms. The IR and white LED
+# banks are on PWM 4 and PWM 0 (thingino.json). The picture is flipped both
+# ways (raptor.config): the sensor is mounted upside down.
+#
+# HAL: SCL_RING_DIV="1", a scaler->encoder ring of a whole frame (4 MB more
+# MMA): at the quarter-frame default every main frame was lapped (1500
+# rewinds a minute, 2026-12-08), which turns the main stream to IDRs.
