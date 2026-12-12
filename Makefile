@@ -487,6 +487,20 @@ export UB_ENV_SIZE_KB
 export BACKUP_SIZE_KB
 export KERNEL_SIZE_KB
 
+# Go module proxy for the golang infrastructure.
+#
+# Buildroot's BR2_GOPROXY depends on BR2_PACKAGE_HOST_GO_TARGET_ARCH_SUPPORTS,
+# which is false for targets Go does not build for (32-bit MIPS). The symbol is
+# then absent from .config and the golang infra appends an empty `GOPROXY=` to
+# its download environment, on top of `GOPROXY=off` from HOST_GO_COMMON_ENV.
+# Go reads the empty value as "no proxies configured", so `go mod vendor`
+# fails on every module it still needs with:
+#   GOPROXY list is not the empty string, but contains no entries
+# Supply the default here so the infra has a real value. Setting it in .config
+# (only possible on Go-supported targets) or in the environment still wins.
+BR2_GOPROXY ?= https://proxy.golang.org,direct
+export BR2_GOPROXY
+
 # make command for buildroot
 BR2_MAKE = $(MAKE) -C $(BUILDROOT_DIR) \
 	BR2_EXTERNAL=$(BR2_EXTERNAL) \
