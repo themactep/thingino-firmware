@@ -2,15 +2,18 @@
 
 set -e
 
-js_staged_files=$(git diff --cached --name-only --diff-filter=ACMR -- 'package/*/files/www/a/*.js')
+# Pinned so the hook and pr-format.yml format with the same Prettier.
+PRETTIER_VERSION=3.10.2
+
+js_staged_files=$(git diff --cached --name-only --diff-filter=ACMR -- 'package/*/files/www/*.js')
 
 if [ -n "$js_staged_files" ]; then
-	echo "pre-commit: formatting staged web UI JavaScript files with Prettier"
+	echo "pre-commit: formatting staged web UI JavaScript files with Prettier $PRETTIER_VERSION"
 
 	echo "$js_staged_files" | while IFS= read -r file; do
 		[ -n "$file" ] || continue
 		case "$file" in package/*/files/www/a/vendor*/*) continue ;; esac
-		npx --yes prettier --write -- "$file"
+		npx --yes prettier@"$PRETTIER_VERSION" --write -- "$file"
 		git add -- "$file"
 	done
 fi
