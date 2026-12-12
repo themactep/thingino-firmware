@@ -1,0 +1,28 @@
+# QA compile check: packages bumped after the firmware-2026-11-05 tag.
+#
+# Streamers are mutually exclusive (one entry in the Streamer choice), so they
+# live in the qa_*_defconfig files. The Wi-Fi drivers fall into three
+# incompatible kernel cfg80211/mac80211 groups, so they live in the
+# qa-wifi-*.fragment files.
+
+# thingino-motors selects the TCU backend only when the board declares motors.
+BR2_THINGINO_MOTORS=y
+
+BR2_PACKAGE_AW87XXX=y
+BR2_PACKAGE_COMPY=y
+BR2_PACKAGE_GO2RTC=y
+BR2_PACKAGE_INGENIC_LIB=y
+BR2_PACKAGE_INGENIC_PWM=y
+BR2_PACKAGE_INGENIC_SYSTEM_LIBS_NEO=y
+BR2_PACKAGE_LIBDATACHANNEL=y
+BR2_PACKAGE_LIBJUICE=y
+BR2_PACKAGE_LLHTTP=y
+BR2_PACKAGE_SUBZEROCLAW=y
+BR2_PACKAGE_THINGINO_LIBUBOX=y
+BR2_PACKAGE_THINGINO_MOTORS=y
+BR2_PACKAGE_THINGINO_MOTORS_WS=y
+BR2_PACKAGE_THINGINO_NIMBLE=y
+BR2_PACKAGE_THINGINO_ONVIF=y
+BR2_PACKAGE_THINGINO_UBUS=y
+BR2_PACKAGE_THINGINO_USTREAM_SSL=y
+BR2_PACKAGE_THINGINO_WEBUI=y
