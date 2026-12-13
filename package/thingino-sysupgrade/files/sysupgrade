@@ -470,7 +470,7 @@ flush_memory() {
 show_help() {
 	echo -e "Usage: $0 [-x] [-t BRANCH] [-f|-k|-r|-b|-p|<file>|<URL>] [--backup|-B]
 Where:
-  -f      full upgrade with a binary from GitHub
+  -f      full upgrade with a binary from GitHub (a local <file> overrides it)
   -k      kernel-only upgrade
   -r      rootfs-only upgrade
   -b      bootloader-only upgrade
@@ -640,6 +640,9 @@ case "$1" in
 				echo_c 112 "\nUpgrade from a remote file"
 				url="$1"
 				;;
+			full)
+				die "Full upgrade from GitHub (-f) takes no URL; drop -f to upgrade from <URL>"
+				;;
 		esac
 		;;
 	"")
@@ -650,7 +653,7 @@ case "$1" in
 		;;
 	*)
 		case "$upgrade" in
-			local | rootfs | kernel | boot)
+			local | full | rootfs | kernel | boot)
 				if [ -r "$fw_file" ]; then
 					# Already in workdir from a previous pass
 					echo_c 112 "\nUpgrade from a local file"
@@ -876,6 +879,7 @@ if [ "boot" = "$upgrade" ]; then
 fi
 
 # Pre-validate input magic for flagged modes that extract from full image
+[ -f "$fw_file" ] || die "No firmware file to upgrade"
 img_magic=$(xxd -l 4 -p "$fw_file")
 
 # kernel-only: extract kernel partition from full image
