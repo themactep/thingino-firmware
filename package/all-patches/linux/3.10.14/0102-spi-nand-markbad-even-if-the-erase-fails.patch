@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: runixer <runixer@yandex.ru>
+Date: Tue, 8 Dec 2026 08:24:39 +0300
+Subject: [PATCH] mtd: jz_sfc_nand: write the bad block marker even if the
+ erase fails
+
+jz_sfcnand_block_markbad() erased the block first and returned -EIO
+if that failed. UBI marks a block bad after it fails an erase or a
+torture test, so the blocks that most need the marker never got it.
+nand_default_block_markbad() also erases first, as a best effort, and
+writes the marker regardless; the marker only clears bits. Do the same:
+warn and go on.
+
+Signed-off-by: runixer <runixer@yandex.ru>
+---
+ drivers/mtd/devices/jz_sfc_nand.c | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/mtd/devices/jz_sfc_nand.c b/drivers/mtd/devices/jz_sfc_nand.c
+index 19f998d..de7567f 100644
+--- a/drivers/mtd/devices/jz_sfc_nand.c
++++ b/drivers/mtd/devices/jz_sfc_nand.c
+@@ -401,10 +401,14 @@ static int jz_sfcnand_block_markbad(struct mtd_info *mtd, loff_t ofs)
+ 	mutex_lock(&flash->lock);
+ 	ret = jz_sfc_nand_erase_blk(flash, (uint32_t)ofs / mtd->writesize);
+ 	mutex_unlock(&flash->lock);
+-	if(ret < 0){
+-		pr_err("ERROR: mark bad block error !!!!!!!!!!!!!!!!!!!!!!!!!!!!! \n");
+-		return -EIO;
+-	}
++	/*
++	 * The erase is a best effort, as in nand_default_block_markbad():
++	 * the block being marked is often one that just failed to erase, and
++	 * the marker only clears bits, so write it anyway.
++	 */
++	if(ret < 0)
++		dev_warn(flash->dev, "markbad: erase of block %u failed (%d), writing the marker anyway\n",
++			 (uint32_t)ofs / mtd->erasesize, ret);
+ 
+ 	return chip->block_markbad(mtd, ofs);
+ }
