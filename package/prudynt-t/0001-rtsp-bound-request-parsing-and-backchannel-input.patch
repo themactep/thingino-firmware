@@ -1,36 +1,44 @@
-From d0816a9018b7fe5f6e90bdb0a8493f59ed3f11cd Mon Sep 17 00:00:00 2001
+From b626f9f3427caf3b2fb969a78c94fa5c3ea8b3d8 Mon Sep 17 00:00:00 2001
 From: Thingino <noreply@thingino.local>
-Date: Sun, 13 Dec 2026 03:37:26 -0500
+Date: Sat, 13 Dec 2026 12:00:00 +0000
 Subject: [PATCH] rtsp: bound request parsing and backchannel input
 
-A request candidate that ends in \n\n was skipped as if its terminator
-were four bytes, so the two-byte repro payload "XY\n\n" drove readOff to
--2 and memmove() received a ~4 GB size_t length.  Track the terminator
-length that produced the candidate and use it for both the skip and the
-consume paths.
+Four pre-auth problems in the RTSP server, all reachable on port 554:
 
-On read-buffer overflow the salvaged request was copied to the start of
-readBuf and the whole read was then appended after it, writing up to 16 KB
-past readBuf over the Session.  Only keep the salvaged request.
+- a request candidate ending in "\n\n" was skipped as if its terminator
+  were four bytes, so "XY\n\n" drove readOff to -2 and memmove ran with a
+  ~4 GB length. Track the terminator length and use it to skip and to
+  consume.
+- on a read-buffer overflow the salvaged request was kept and then the whole
+  read was appended after it, writing past readBuf over the Session. Keep
+  only the salvaged request.
+- the backchannel UDP socket took audio from any source. Match the client
+  address on every pass, so a session whose peer address was never recorded
+  rejects rather than accepts, and skip a datagram shorter than an RTP header
+  instead of ending the drain on it. At most 32 datagrams a pass.
+- a repeated SETUP replaced the video, audio, subtitle and backchannel UDP
+  sockets without closing the old ones. Close them first.
 
-A talkback UDP socket accepted RTP from any source and was drained until
-empty, so any host reaching the port could play audio and a sender that
-kept it full stalled every viewer.  Accept only the address that opened
-the session, at most 32 datagrams per pass.
-
-Repeated SETUPs replaced the video, audio, subtitle and backchannel UDP
-sockets without closing the old ones, leaking two descriptors each time.
-Close them before binding the replacements.
+RtspAddr.hpp includes <cstring> so the IPv6 address compare builds wherever
+the header is used.
 ---
- src/network/rtsp/RtspAddr.hpp   | 10 ++++++
- src/network/rtsp/RtspServer.cpp | 64 ++++++++++++++++++++++++++++-----
- 2 files changed, 66 insertions(+), 8 deletions(-)
+ src/network/rtsp/RtspAddr.hpp   | 11 +++++++
+ src/network/rtsp/RtspServer.cpp | 66 ++++++++++++++++++++++++++++++++++++-----
+ 2 files changed, 69 insertions(+), 8 deletions(-)
 
 diff --git a/src/network/rtsp/RtspAddr.hpp b/src/network/rtsp/RtspAddr.hpp
-index 858c816..261e3d6 100644
+index 858c816..de74d1a 100644
 --- a/src/network/rtsp/RtspAddr.hpp
 +++ b/src/network/rtsp/RtspAddr.hpp
-@@ -37,6 +37,10 @@ inline const char *addrToStr(const SockAddr &addr, char *buf, size_t len) {
+@@ -11,6 +11,7 @@
+ #include <arpa/inet.h>
+ #include <cstddef>
+ #include <cstdint>
++#include <cstring>
+ #include <netinet/in.h>
+ 
+ namespace simple_rtsp {
+@@ -37,6 +38,10 @@ inline const char *addrToStr(const SockAddr &addr, char *buf, size_t len) {
      return inet_ntop(AF_INET6, &addr.sin6_addr, buf, len);
  }
  
@@ -41,7 +49,7 @@ index 858c816..261e3d6 100644
  #else
  
  using SockAddr = struct sockaddr_in;
-@@ -59,6 +63,12 @@ inline const char *addrToStr(const SockAddr &addr, char *buf, size_t len) {
+@@ -59,6 +64,12 @@ inline const char *addrToStr(const SockAddr &addr, char *buf, size_t len) {
      return inet_ntop(AF_INET, &addr.sin_addr, buf, len);
  }
  
@@ -55,7 +63,7 @@ index 858c816..261e3d6 100644
  
  } // namespace simple_rtsp
 diff --git a/src/network/rtsp/RtspServer.cpp b/src/network/rtsp/RtspServer.cpp
-index b4b7fc2..e4bf7c5 100644
+index b4b7fc2..f94bfbe 100644
 --- a/src/network/rtsp/RtspServer.cpp
 +++ b/src/network/rtsp/RtspServer.cpp
 @@ -58,6 +58,16 @@ static inline void releaseSendQueue(std::vector<uint8_t> &q) {
@@ -75,20 +83,22 @@ index b4b7fc2..e4bf7c5 100644
  // Per-client tap bounds.  The element count is a coarse safety net; the byte
  // bound is what actually caps RSS, since one IDR can dwarf a frame count.  The
  // byte bound evicts older whole frames and always keeps the newest frame.
-@@ -548,7 +558,20 @@ void RtspServer::eventLoop() {
+@@ -548,7 +558,22 @@ void RtspServer::eventLoop() {
                  ssize_t nr = recvfrom(s->backchannelRtpSock,
                                        rtpBuf, sizeof(rtpBuf), MSG_DONTWAIT,
                                        (sockaddr *)&fromAddr, &fromLen);
 -                while (nr >= 12) {
 +                // Bound the drain so a sender that keeps the socket full
-+                // cannot stall every other viewer, and accept only the
-+                // client that set up this session: any host that can reach
-+                // the port could otherwise play audio on the speaker.
++                // cannot stall every other viewer, and take audio only from
++                // the client that set up this session: any host that can
++                // reach the port could otherwise play it on the speaker.
++                // Compare the client address every pass, so a session whose
++                // peer was never recorded rejects rather than accepts, and
++                // skip a short datagram instead of ending the pass on it.
 +                int datagrams = 0;
-+                while (nr >= 12 && datagrams < 32) {
++                while (nr >= 0 && datagrams < 32) {
 +                    datagrams++;
-+                    if (s->clientAddrLen > 0 &&
-+                        !addrSameHost(fromAddr, s->clientAddr)) {
++                    if (nr < 12 || !addrSameHost(fromAddr, s->clientAddr)) {
 +                        nr = recvfrom(s->backchannelRtpSock,
 +                                      rtpBuf, sizeof(rtpBuf), MSG_DONTWAIT,
 +                                      (sockaddr *)&fromAddr, &fromLen);
@@ -97,7 +107,7 @@ index b4b7fc2..e4bf7c5 100644
                      // Parse RTP header: skip 12-byte header, extract payload
                      uint8_t pt = rtpBuf[1] & 0x7F;
                      size_t payloadLen = static_cast<size_t>(nr) - 12;
-@@ -973,6 +996,7 @@ void RtspServer::handleRequest(int idx) {
+@@ -973,6 +998,7 @@ void RtspServer::handleRequest(int idx) {
      s->lastActivity = time(nullptr);
  
      // Append to read buffer
@@ -105,7 +115,7 @@ index b4b7fc2..e4bf7c5 100644
      if (s->readOff + n >= RTSP_BUF_SIZE) {
          char remoteIp[64] = "unknown";
          addrToStr(s->clientAddr, remoteIp, sizeof(remoteIp));
-@@ -1059,10 +1083,17 @@ void RtspServer::handleRequest(int idx) {
+@@ -1059,10 +1085,17 @@ void RtspServer::handleRequest(int idx) {
                   << " bytes) from " << remoteIp << ":"
                   << remotePort << (dumped ? ", dumped" : "")
                   << (s->readOff > 0 ? ", salvaged last request" : ""));
@@ -126,7 +136,7 @@ index b4b7fc2..e4bf7c5 100644
  
      // Strip all consecutive interleaved data frames prefixed with '$'
      while (s->readOff > 0 && s->readBuf[0] == '$') {
-@@ -1118,12 +1149,18 @@ void RtspServer::handleRequest(int idx) {
+@@ -1118,12 +1151,18 @@ void RtspServer::handleRequest(int idx) {
      // We loop: find the next candidate, try to parse it as RTSP, and
      // skip it if the parse fails.
      char *end = nullptr;
@@ -145,7 +155,7 @@ index b4b7fc2..e4bf7c5 100644
          for (int i = 0; i <= s->readOff - 4; i++) {
              if (memcmp(s->readBuf + i, "\r\n\r\n", 4) == 0) {
                  end = s->readBuf + i;
-@@ -1134,6 +1171,7 @@ void RtspServer::handleRequest(int idx) {
+@@ -1134,6 +1173,7 @@ void RtspServer::handleRequest(int idx) {
              for (int i = 0; i <= s->readOff - 2; i++) {
                  if (memcmp(s->readBuf + i, "\n\n", 2) == 0) {
                      end = s->readBuf + i;
@@ -153,7 +163,7 @@ index b4b7fc2..e4bf7c5 100644
                      break;
                  }
              }
-@@ -1171,7 +1209,7 @@ void RtspServer::handleRequest(int idx) {
+@@ -1171,7 +1211,7 @@ void RtspServer::handleRequest(int idx) {
          }
  
          // Candidate was garbage --- skip past it and try the next.
@@ -162,7 +172,7 @@ index b4b7fc2..e4bf7c5 100644
          s->readOff -= static_cast<int>(skip);
          memmove(s->readBuf, s->readBuf + skip,
                  static_cast<size_t>(s->readOff));
-@@ -1243,7 +1281,8 @@ void RtspServer::handleRequest(int idx) {
+@@ -1243,7 +1283,8 @@ void RtspServer::handleRequest(int idx) {
          sendResponse(*s, Status::UNAUTHORIZED, cseq,
                       authChallenge.c_str(), nullptr);
          // Consume this request
@@ -172,7 +182,7 @@ index b4b7fc2..e4bf7c5 100644
          {
              const char *cl2 = stristr(s->readBuf, "Content-Length:");
              if (cl2) {
-@@ -1292,7 +1331,8 @@ void RtspServer::handleRequest(int idx) {
+@@ -1292,7 +1333,8 @@ void RtspServer::handleRequest(int idx) {
  
      // Consume the processed request from the buffer.
      // Account for any body (e.g. ANNOUNCE SDP) specified by Content-Length.
@@ -182,7 +192,7 @@ index b4b7fc2..e4bf7c5 100644
      {
          const char *cl = stristr(s->readBuf, "Content-Length:");
          if (cl) {
-@@ -1573,9 +1613,13 @@ void RtspServer::handleSetup(int idx, int cseq, const char *uri,
+@@ -1573,9 +1615,13 @@ void RtspServer::handleSetup(int idx, int cseq, const char *uri,
          };
  
          if (isVideo) {
@@ -196,7 +206,7 @@ index b4b7fc2..e4bf7c5 100644
              s->audioRtpSock   = createUdpSocket(s->audioServerRtpPort);
              s->audioRtcpSock  = createUdpSocket(s->audioServerRtcpPort);
          }
-@@ -1944,6 +1988,8 @@ void RtspServer::handleSubtitleSetup(Session &s, const char *headers,
+@@ -1944,6 +1990,8 @@ void RtspServer::handleSubtitleSetup(Session &s, const char *headers,
              }
              return sock;
          };
@@ -205,7 +215,7 @@ index b4b7fc2..e4bf7c5 100644
          s.subtitleRtpSock   = createUdpSocket(s.subtitleServerRtpPort);
          s.subtitleRtcpSock  = createUdpSocket(s.subtitleServerRtcpPort);
      }
-@@ -2006,7 +2052,9 @@ void RtspServer::handleBackchannelSetup(int idx, int cseq,
+@@ -2006,7 +2054,9 @@ void RtspServer::handleBackchannelSetup(int idx, int cseq,
      else
          s->clientAddrLen = alen;
  
@@ -216,3 +226,5 @@ index b4b7fc2..e4bf7c5 100644
      int sock = socket(kAddrFamily, SOCK_DGRAM, 0);
      if (sock >= 0) {
          setNonBlocking(sock);
+-- 
+2.39.5
