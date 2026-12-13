@@ -12,6 +12,17 @@ echo -c 240 -e "- Device node: $device_node"
 mount_point="/mnt/$MDEV"
 echo -c 240 -e "- Mount point: $mount_point"
 
+# mdev can run this handler for one device concurrently (a hotplug event plus
+# mdev -s), and two runs would fsck, umount and mount the same card at once.
+# Hold a per-device lock for the whole action.
+if command -v flock >/dev/null 2>&1; then
+	exec 9>"/tmp/automount-$MDEV.lock"
+	if ! flock -w 10 9; then
+		echo -c 142 -e "Another instance is handling $device_node" >&2
+		exit 1
+	fi
+fi
+
 # Mount removable media async: sync serializes every write, so card-internal
 # GC pauses propagate straight into writers (dropped frames in the recorder).
 # Dirty pages are bounded globally by sysctl.conf (vm.dirty_bytes); do_umount
@@ -29,7 +40,7 @@ run_once_flag="${run_once%.sh}.done"
 
 cleanup() {
 	if [ -d "$mount_point" ]; then
-		if rm -r "$mount_point"; then
+		if rmdir "$mount_point"; then
 			echo -c 240 -e "- Removed mount point $mount_point"
 		else
 			echo -c 142 -e "Failed to remove mount point $mount_point" >&2
@@ -93,14 +104,14 @@ do_umount() {
 		if umount -l "$mount_point"; then
 			echo -c 240 -e "- Unmounted $mount_point"
 			sync
+			cleanup
 		else
 			echo -c 142 -e "Failed to unmount $mount_point" >&2
 		fi
 	else
 		echo -c 240 -e "- $device_node is not mounted"
+		cleanup
 	fi
-
-	cleanup
 }
 
 do_run_always() {
