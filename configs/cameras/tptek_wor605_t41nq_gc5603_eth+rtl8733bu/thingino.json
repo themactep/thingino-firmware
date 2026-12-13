@@ -5,7 +5,7 @@
       "active_low": true
     },
     "ircut": "49 50",
-    "speaker": "63",
+    "speaker": 63,
     "wlan": {
       "pin": 61,
       "active_low": true
