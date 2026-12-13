@@ -7,6 +7,7 @@
 . /var/www/x/session.sh
 
 API_KEY_FILE="/etc/thingino-api.key"
+SNAPSHOT_KEY_FILE="/etc/thingino-snapshot.key"
 THINGINO_CONFIG="/etc/thingino.json"
 
 # Normalise a client IP address using shell builtins only: strip IPv6
@@ -86,9 +87,10 @@ is_trusted_ip() {
 	return 1
 }
 
-# Verify API key from header (X-API-Key: your-key-here) or ?token= query param
-# Returns 0 if valid, 1 if invalid
-verify_api_key() {
+# Verify a token from the X-API-Key header or the ?token= query parameter
+# against the key in the given file. Returns 0 if valid, 1 if invalid.
+verify_token_file() {
+	local file="$1"
 	local provided_key="$HTTP_X_API_KEY"
 
 	# Fall back to ?token= query parameter (used by ONVIF snapshot URLs)
@@ -101,18 +103,24 @@ verify_api_key() {
 	fi
 
 	[ -z "$provided_key" ] && return 1
+	[ ! -f "$file" ] && return 1
 
-	# Check if API key file exists
-	[ ! -f "$API_KEY_FILE" ] && return 1
-
-	# Read stored API key
-	local stored_key=$(cat "$API_KEY_FILE" 2>/dev/null | tr -d '\n\r ')
+	local stored_key=$(cat "$file" 2>/dev/null | tr -d '\n\r ')
 
 	[ -z "$stored_key" ] && return 1
 
-	# Compare keys
-	[ "$provided_key" = "$stored_key" ] && return 0
-	return 1
+	[ "$provided_key" = "$stored_key" ]
+}
+
+# Verify the admin API key.
+verify_api_key() {
+	verify_token_file "$API_KEY_FILE"
+}
+
+# Verify the scoped snapshot key. It opens the snapshot and MJPEG endpoints
+# only, never the admin CGIs.
+verify_snapshot_key() {
+	verify_token_file "$SNAPSHOT_KEY_FILE"
 }
 
 # Check if user is authenticated (session OR API key)
@@ -125,13 +133,23 @@ require_auth() {
 		return 0
 	fi
 
+	# ONVIF snapshot clients use the scoped key, not the admin API key.
+	case "${SCRIPT_NAME:-}" in
+		*/ch[0-9].jpg | */ch[0-9].mjpg | */dl[0-9].jpg | */image[0-9].jpg)
+			if verify_snapshot_key; then
+				export SESSION_USER="onvif"
+				export SESSION_IS_DEFAULT_PASSWORD="false"
+				return 0
+			fi
+			;;
+	esac
+
 	# First try session-based auth
 	local session_id=$(get_session_from_cookie)
 
 	if [ -n "$session_id" ] && validate_session "$session_id"; then
 		# Session is valid. validate_session sourced the session file into this
-		# shell - use its variables directly instead of forking two
-		# get_session_data subshells per request.
+		# shell; use its variables directly.
 		export SESSION_ID="$session_id"
 		export SESSION_USER="$username"
 		export SESSION_IS_DEFAULT_PASSWORD="$is_default_password"
@@ -194,8 +212,8 @@ EOF
 		exit 0
 	fi
 
-	# Session is valid. validate_session sourced the session file - use its
-	# variables directly instead of forking get_session_data subshells.
+	# Session is valid. validate_session sourced the session file; use its
+	# variables directly.
 	export SESSION_ID="$session_id"
 	export SESSION_USER="$username"
 	export SESSION_IS_DEFAULT_PASSWORD="$is_default_password"
