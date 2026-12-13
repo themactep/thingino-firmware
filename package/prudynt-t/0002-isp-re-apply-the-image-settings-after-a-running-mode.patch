@@ -1,24 +1,47 @@
-From 177292643d1153696bc5ff30a97fae0b037931ec Mon Sep 17 00:00:00 2001
+From a3a6777438b77b4123d9c973d8176f4e048f0101 Mon Sep 17 00:00:00 2001
 From: Paul Philippov <paul@themactep.com>
-Date: Sun, 13 Dec 2026 04:35:55 -0500
+Date: Sun, 13 Dec 2026 04:40:35 -0500
 Subject: [PATCH] isp: re-apply the image settings after a running-mode change
 
 IMP_ISP_Tuning_SetISPRunningMode reloads the day/night tuning and drops
 the manual image parameters (backlight, brightness, contrast, ...), but
-nothing re-applied them: imaging_dirty only refreshed the state
-snapshot, so the daynight script's running_mode switch left the image
-on the mode's defaults until the user touched the image page.
+nothing re-applied them: the JSON control path only set the value, so
+the daynight script's running_mode set left the image on the mode
+defaults until the image page was touched.
 
 Add ImagingControl::applyAllFromConfig(), which walks the same field
-table the FIFO control uses, and call it from the running-mode setter.
+table the FIFO control uses, and call it from the IPC JSON path
+(JsonAPI) that prudyntctl and the WebUI use.
 
 Signed-off-by: Paul Philippov <paul@themactep.com>
 ---
+ src/config/JsonAPI.cpp     |  4 ++++
  src/isp/ImagingControl.cpp | 14 ++++++++++++++
  src/isp/ImagingControl.hpp |  1 +
- src/network/WS.cpp         |  1 +
- 3 files changed, 16 insertions(+)
+ 3 files changed, 19 insertions(+)
 
+diff --git a/src/config/JsonAPI.cpp b/src/config/JsonAPI.cpp
+index eda8bdf..5461133 100644
+--- a/src/config/JsonAPI.cpp
++++ b/src/config/JsonAPI.cpp
+@@ -6,6 +6,7 @@
+ #include "recording/MP4Recorder.hpp"
+ #include "stream/globals.hpp"
+ #include "isp/imp_hal.hpp"
++#include "isp/ImagingControl.hpp"
+ #include "util/Logger.hpp"
+ 
+ extern "C" {
+@@ -347,6 +348,9 @@ void handle_image(JsonValue *obj, std::string &out, bool &sep) {
+       // (monochrome/color, AE strategy, IRCUT, etc.).  Framerate is
+       // not changed --- the sensor and encoder stay at the configured rate.
+       hal::isp::set_running_mode(cfg->image.running_mode);
++      // The mode switch reloads the day/night tuning and drops the manual
++      // image parameters; put them back from the config.
++      ImagingControl::applyAllFromConfig();
+     }
+     add_key(out, s2, "running_mode");
+     add_num(out, cfg->get<int>("image.running_mode"));
 diff --git a/src/isp/ImagingControl.cpp b/src/isp/ImagingControl.cpp
 index 94c5076..0d9834e 100644
 --- a/src/isp/ImagingControl.cpp
@@ -56,18 +79,6 @@ index 7c2d5cb..015ffdc 100644
  
  private:
    static void run();
-diff --git a/src/network/WS.cpp b/src/network/WS.cpp
-index a5543b3..eaa614e 100644
---- a/src/network/WS.cpp
-+++ b/src/network/WS.cpp
-@@ -908,6 +908,7 @@ signed char WS::image_callback(struct lejp_ctx *ctx, char reason) {
-           if (cfg->set<int>(u_ctx->path, atoi(ctx->buf))) {
-             u_ctx->imaging_dirty = true;
-             hal::isp::set_running_mode(cfg->get<int>(u_ctx->path));
-+            ImagingControl::applyAllFromConfig();
-           }
-         }
- 
 -- 
 2.56.1
 
