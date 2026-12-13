@@ -520,6 +520,11 @@ do_save() {
 	else
 		msg="$msg."
 	fi
+	# These writes bypass agentctl; drop its cached reads and the heartbeat
+	# copy, which an answer built while rmr was starting would outlive.
+	if [ -n "$changed" ] && command -v agentctl >/dev/null 2>&1; then
+		agentctl invalidate >/dev/null 2>&1 || true
+	fi
 	send_state "$msg"
 }
 

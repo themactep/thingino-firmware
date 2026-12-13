@@ -1,7 +1,6 @@
 {
   "name": "raptor-record",
   "label": "Raptor recording (rmr)",
-  "description": "Installed only when rmr is built. The recorder flag puts the Rec buttons on the control bar.",
   "apiVersion": 1,
   "nav": [
     {
