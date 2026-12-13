@@ -1,0 +1,647 @@
+From 61da14b1ab2b804965e9cbb9cc1aa6c08476dcb8 Mon Sep 17 00:00:00 2001
+From: steadramon <866195+steadramon@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 15:01:59 +0000
+Subject: [PATCH] rtsp: write each TCP connection through one ordered queue
+
+When a TCP viewer falls behind, part of an interleaved RTP packet waits
+in the send queue. Replies, RTCP sender reports and subtitles were
+written to the socket directly, so their bytes could land inside that
+packet and the client lost the '$' framing. A short subtitle write also
+dropped the rest of its packet, a deferred reply was only retried once
+the session was playing, and a second deferred reply overwrote the
+first.
+
+SendQueue is now the only writer of a client's TCP socket. RTP goes out
+in 32 KiB batches and at the end of each NAL and drain pass rather than
+one send() per packet, and the bytes sit in fixed chunks that are freed
+as they are sent, so the capacity release from #48 is no longer needed.
+Unsent replies are limited to 32 KiB apart from media: a client that
+sends requests and never reads the replies is closed rather than
+growing the queue. The unused sendInterleaved() goes.
+
+Batching the RTP writes also cuts the per-packet send() overhead: on a
+T23N the RTSP thread dropped from about 14% to 5% CPU for one 1080p
+viewer and 27% to 10% for two.
+
+Signed-off-by: steadramon <866195+steadramon@users.noreply.github.com>
+---
+ docs/rtsp.md                     |  26 +++-
+ src/network/rtsp/RtspServer.cpp  | 222 ++++++++-----------------------
+ src/network/rtsp/RtspServer.hpp  |   2 -
+ src/network/rtsp/RtspSession.hpp |  16 +--
+ src/network/rtsp/SendQueue.hpp   | 188 ++++++++++++++++++++++++++
+ 5 files changed, 267 insertions(+), 187 deletions(-)
+ create mode 100644 src/network/rtsp/SendQueue.hpp
+
+diff --git a/docs/rtsp.md b/docs/rtsp.md
+index c7b2e3d..f823505 100644
+--- a/docs/rtsp.md
++++ b/docs/rtsp.md
+@@ -29,12 +29,20 @@ interleaves them over the RTSP TCP connection.
+ 
+ ## TCP Send Strategy
+ 
+-All TCP interleaved sends are **non-blocking** (`MSG_DONTWAIT`).  When the
+-socket can't accept data immediately (client slow, TCP window full), the
+-packet is appended to a per-session `sendQueue`.  Every poll cycle the drain
+-loop retries queued packets before reading new NALs.
+-
+-The per-client path is bounded at three points so one stalled consumer cannot
++Everything written to an RTSP TCP connection goes through that connection's
++`SendQueue` (`SendQueue.hpp`), in order: replies, interleaved RTP and RTCP,
++and subtitles.  Nothing else calls `send()` on the client socket, so a reply
++never lands inside a partly sent interleaved packet.
++
++Sends are **non-blocking** (`MSG_DONTWAIT`).  RTP packets are gathered and
++sent 32 KB at a time, and whatever is left at the end of each NAL and each
++drain pass, so a picture takes a few `send()` calls instead of one per
++packet.  Every poll cycle the drain loop first retries what the socket did
++not take, also for connections that are not playing yet.  The bytes are held
++in fixed 34 KB chunks that are freed as they are sent; one is kept for reuse
++and all are freed when the client goes.
++
++The per-client path is bounded so that one stalled consumer cannot
+ exhaust a 64 MB device:
+ 
+ - The per-client tap is byte-bounded (`VIDEO_TAP_MAX_BYTES` 256 KB,
+@@ -43,7 +51,11 @@ exhaust a 64 MB device:
+   pinning megabytes of NALs.
+ - `sendQueue` drops new NALs once it passes `SEND_QUEUE_HIGH_WATERMARK`
+   (768 KB); a single IDR burst can briefly reach `SEND_QUEUE_HARD_CAP`
+-  (4 MB).  A dropped client re-syncs on the next IDR.
++  (4 MB).  A dropped client re-syncs on the next IDR.  Sender reports and
++  subtitles are dropped once 1 MB is queued.
++- Unsent replies are limited to 32 KB per connection, apart from queued
++  media.  A client that sends requests but does not read the replies is
++  disconnected.
+ - `rtsp.max_clients` caps concurrent PLAY sessions per stream (0 = unlimited).
+   A PLAY past the cap gets `503 Service Unavailable`.
+ - `rtsp.session_reclaim` (seconds) reclaims a session that has been idle, or
+diff --git a/src/network/rtsp/RtspServer.cpp b/src/network/rtsp/RtspServer.cpp
+index f94bfbe..9504a57 100644
+--- a/src/network/rtsp/RtspServer.cpp
++++ b/src/network/rtsp/RtspServer.cpp
+@@ -48,15 +48,8 @@
+ constexpr size_t SEND_QUEUE_HIGH_WATERMARK = 768 * 1024;
+ constexpr size_t SEND_QUEUE_LOW_WATERMARK = SEND_QUEUE_HIGH_WATERMARK / 2;
+ constexpr size_t SEND_QUEUE_HARD_CAP = 4 * 1024 * 1024;
+-// std::vector::clear() keeps the capacity, and Session objects are pooled in
+-// sessions_ and never destroyed, so a queue that once grew to the watermark
+-// (+ one IDR, rounded up by vector growth to 1-2 MB) pinned that memory for
+-// the life of the process.  Give it back once the queue is empty again.
+-constexpr size_t SEND_QUEUE_KEEP_CAPACITY = 128 * 1024;
+-
+-static inline void releaseSendQueue(std::vector<uint8_t> &q) {
+-    std::vector<uint8_t>().swap(q);
+-}
++// Sender reports and subtitles are dropped once this much is queued.
++constexpr size_t SEND_QUEUE_REPORT_CAP = 1024 * 1024;
+ 
+ // A repeated SETUP for the same track replaces the transport sockets.  The
+ // old ones must be closed first: keeping them open leaked two descriptors per
+@@ -394,65 +387,23 @@ void RtspServer::eventLoop() {
+ 
+         // -- Drain taps for playing sessions -----------------------------
+         for (auto &s : sessions_) {
+-            if (!s || !s->playing) continue;
++            if (!s || s->fd < 0)
++                continue;
++
++            // Send what is already queued before reading more media.  This
++            // also finishes replies to clients that are not playing yet.
++            if (s->replyOverflow ||
++                s->sendQueue.flush(s->fd) == SendQueue::Status::Broken) {
++                closeClient(s->sessionsIndex);
++                continue;
++            }
++            if (!s->playing)
++                continue;
+             if (s->videoChn < 0 && !s->hasAudio && !s->audioOnly &&
+                 !s->backchannel && !s->hasSubtitles) continue;
+ 
+             bool backpressure = false;
+ 
+-            // Retry any deferred RTSP response before RTP drains.
+-            if (s->pendingRespLen > 0) {
+-                ssize_t n = send(s->fd,
+-                                 s->pendingResp + s->pendingRespOff,
+-                                 s->pendingRespLen - s->pendingRespOff,
+-                                 MSG_NOSIGNAL);
+-                if (n > 0) {
+-                    s->pendingRespOff += static_cast<size_t>(n);
+-                    if (s->pendingRespOff >= s->pendingRespLen) {
+-                        s->pendingRespLen = 0;
+-                        s->pendingRespOff = 0;
+-                    }
+-                } else if (n < 0 && (errno == EPIPE || errno == ECONNRESET)) {
+-                    closeClient(s->sessionsIndex);
+-                    continue;
+-                }
+-                // EAGAIN --- will retry next cycle (non-blocking poll loop)
+-            }
+-
+-            // Drain send queue first --- send as many queued bytes as the
+-            // socket accepts.
+-            while (s->sendQueueOff < s->sendQueue.size()) {
+-                ssize_t n = send(s->fd,
+-                                 s->sendQueue.data() + s->sendQueueOff,
+-                                 s->sendQueue.size() - s->sendQueueOff,
+-                                 MSG_DONTWAIT | MSG_NOSIGNAL);
+-                if (n > 0 && static_cast<size_t>(n) >=
+-                                 s->sendQueue.size() - s->sendQueueOff) {
+-                    if (s->sendQueue.capacity() > SEND_QUEUE_KEEP_CAPACITY)
+-                        releaseSendQueue(s->sendQueue);
+-                    else
+-                        s->sendQueue.clear();
+-                    s->sendQueueOff = 0;
+-                } else if (n > 0) {
+-                    s->sendQueueOff += n;
+-                    break; // socket full for now
+-                } else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+-                    closeClient(s->sessionsIndex);
+-                    continue; // socket broken
+-                } else {
+-                    break; // EAGAIN --- socket full
+-                }
+-            }
+-            // Compact the consumed prefix once at least half is drained, to
+-            // bound the buffer without moving bytes on every cycle.
+-            if (s->sendQueueOff > 0 &&
+-                s->sendQueueOff * 2 >= s->sendQueue.size()) {
+-                s->sendQueue.erase(
+-                    s->sendQueue.begin(),
+-                    s->sendQueue.begin() + static_cast<ptrdiff_t>(s->sendQueueOff));
+-                s->sendQueueOff = 0;
+-            }
+-
+             // Track drain progress.  A session whose queue stays backed up is
+             // connected but not consuming; checkSessionTimeouts reclaims it.
+             // Hysteresis (clear only well below the high watermark) keeps a
+@@ -549,6 +500,12 @@ void RtspServer::eventLoop() {
+                 }
+             }
+ 
++            // Send the audio and subtitles gathered above.
++            if (s->sendQueue.flush(s->fd) == SendQueue::Status::Broken) {
++                closeClient(s->sessionsIndex);
++                continue;
++            }
++
+             // -- Receive backchannel RTP (client -> camera audio) -------
+             if (s->backchannel && s->backchannelRtpSock >= 0 &&
+                 global_backchannel && global_backchannel->inputQueue) {
+@@ -735,8 +692,8 @@ void RtspServer::acceptClient() {
+     s->subtitleRtp.seq = static_cast<uint16_t>(rand());
+     s->videoRtp.timestamp = 0;
+     s->audioRtp.timestamp = 0;
+-    s->pendingRespLen = 0;
+-    s->pendingRespOff = 0;
++    s->sendQueue.reset();
++    s->replyOverflow = false;
+ 
+     // Reset RTCP SR / NTP anchor state so a reused Session slot
+     // does not carry stale clock references from a prior connection.
+@@ -825,10 +782,7 @@ void RtspServer::closeClient(int idx) {
+     s->hasSubtitles = false;
+     s->sessionsIndex = -1;
+     s->playing = false;
+-    releaseSendQueue(s->sendQueue);
+-    s->sendQueueOff = 0;
+-    s->pendingRespLen = 0;
+-    s->pendingRespOff = 0;
++    s->sendQueue.reset();
+     release_free_heap();
+ }
+ 
+@@ -2129,28 +2083,19 @@ void RtspServer::sendResponse(Session &s, Status status, int cseq,
+         }
+     }
+ 
+-    ssize_t sent = send(s.fd, buf, static_cast<size_t>(len), MSG_DONTWAIT | MSG_NOSIGNAL);
+-    if (sent >= 0) {
+-        // Partial send --- buffer the remainder for retry
+-        size_t written = static_cast<size_t>(sent);
+-        if (written < static_cast<size_t>(len)) {
+-            size_t remain = static_cast<size_t>(len) - written;
+-            size_t copy = remain;
+-            if (copy > sizeof(s.pendingResp)) copy = sizeof(s.pendingResp);
+-            memcpy(s.pendingResp, buf + written, copy);
+-            s.pendingRespLen = copy;
+-            s.pendingRespOff = 0;
+-        }
+-    } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+-        // Full send failed --- buffer entire response for retry
+-        LOG_WARN("sendResponse EAGAIN --- deferring");
+-        size_t copy = static_cast<size_t>(len);
+-        if (copy > sizeof(s.pendingResp)) copy = sizeof(s.pendingResp);
+-        memcpy(s.pendingResp, buf, copy);
+-        s.pendingRespLen = copy;
+-        s.pendingRespOff = 0;
+-    }
+-    // Other errors: silently drop (client will timeout and reconnect)
++    // Queued behind any media still waiting, so that a reply never lands
++    // inside an interleaved packet.  A broken socket is left for the event
++    // loop to close.
++    size_t replyLen = static_cast<size_t>(len);
++    if (replyLen >= sizeof(buf))
++        replyLen = sizeof(buf) - 1; // snprintf truncated the reply
++    if (!s.sendQueue.appendReply(reinterpret_cast<const uint8_t *>(buf),
++                                 replyLen, SEND_QUEUE_HARD_CAP)) {
++        LOG_WARN("RTSP client not reading replies, closing");
++        s.replyOverflow = true;
++        return;
++    }
++    s.sendQueue.flush(s.fd);
+ }
+ 
+ // -- Shared RTP packet send (used by video and audio output lambdas) --------
+@@ -2213,32 +2158,14 @@ bool RtspServer::sendRtpPacket(Session &s, uint8_t chan,
+         return true;
+     }
+ 
+-    // TCP interleaved: non-blocking send with queue.
+-    uint8_t buf[1504];
+-    size_t total = len + 4;
+-    if (total > sizeof(buf)) return false;
+-    buf[0] = '$';
+-    buf[1] = chan;
+-    buf[2] = static_cast<uint8_t>((len >> 8) & 0xFF);
+-    buf[3] = static_cast<uint8_t>(len & 0xFF);
+-    memcpy(buf + 4, pkt, len);
+-
+-    // Fast path: nothing queued, try a direct non-blocking send.
+-    if (s.sendQueue.empty()) {
+-        ssize_t n = send(s.fd, buf, total, MSG_DONTWAIT | MSG_NOSIGNAL);
+-        if (static_cast<size_t>(n) == total) return true;
+-        size_t sent = (n > 0) ? static_cast<size_t>(n) : 0;
+-        size_t remain = total - sent;
+-        if (s.sendQueueBytes() + remain > SEND_QUEUE_HARD_CAP)
+-            return false;
+-        s.sendQueue.insert(s.sendQueue.end(), buf + sent, buf + total);
+-        return true;
+-    }
+-
+-    // Backlogged: append to the contiguous queue.
+-    if (s.sendQueueBytes() + total > SEND_QUEUE_HARD_CAP)
++    // TCP interleaved: gathered in the queue and sent in batches.  The
++    // caller flushes the rest when its NAL or drain pass is done.
++    if (len > 1500)
++        return false;
++    if (!s.sendQueue.appendInterleaved(chan, pkt, len, SEND_QUEUE_HARD_CAP))
+         return false;
+-    s.sendQueue.insert(s.sendQueue.end(), buf, buf + total);
++    if (s.sendQueue.batchReady())
++        s.sendQueue.flush(s.fd);
+     return true;
+ }
+ 
+@@ -2502,6 +2429,10 @@ bool RtspServer::sendVideoNal(Session &s, const H264NALUnit &nal) {
+                            pt, s.videoRtp, output);
+     }
+ 
++    // Send the rest of this NAL now.  A broken socket is left for the event
++    // loop to close.
++    s.sendQueue.flush(s.fd);
++
+     // -- Initial burst pacing -------------------------------------------
+     // The first few frames after PLAY arrive in a tight burst (SPS/PPS
+     // at tsapprox0, IDR at tsapprox1, P-frames at tsapprox2-8).  Without pacing, the
+@@ -2644,29 +2575,6 @@ bool RtspServer::sendAudioFrame(Session &s, const AudioFrame &af) {
+     }
+ }
+ 
+-// -- TCP interleaved framing ------------------------------------------------
+-
+-void RtspServer::sendInterleaved(int fd, uint8_t channel,
+-                                 const uint8_t *data, size_t len) {
+-    // Format: $ + channel(1) + length(2, big-endian) + data
+-    uint8_t hdr[4];
+-    hdr[0] = '$';
+-    hdr[1] = channel;
+-            hdr[2] = static_cast<uint8_t>((len >> 8) & 0xFF);
+-            hdr[3] = static_cast<uint8_t>(len & 0xFF);
+-
+-    struct iovec iov[2];
+-    iov[0].iov_base = hdr;
+-    iov[0].iov_len  = 4;
+-    iov[1].iov_base = const_cast<uint8_t *>(data);
+-    iov[1].iov_len  = len;
+-
+-    struct msghdr msg{};
+-    msg.msg_iov    = iov;
+-    msg.msg_iovlen = 2;
+-    sendmsg(fd, &msg, MSG_DONTWAIT | MSG_NOSIGNAL);
+-}
+-
+ // -- Subtitle text RTP sender -----------------------------------------------
+ 
+ static void sendSubtitleRtp(Session &s,
+@@ -2696,17 +2604,9 @@ static void sendSubtitleRtp(Session &s,
+         memcpy(&rtp[12], payload.data(), payloadLen);
+ 
+     if (s.subtitleTcp) {
+-        uint8_t buf[1504];
+-        size_t total = rtp.size() + 4;
+-        buf[0] = '$';
+-        buf[1] = s.subtitleInterleavedRtp;
+-        buf[2] = static_cast<uint8_t>((rtp.size() >> 8) & 0xFF);
+-        buf[3] = static_cast<uint8_t>(rtp.size() & 0xFF);
+-        memcpy(buf + 4, rtp.data(), rtp.size());
+-        ssize_t sent = send(s.fd, buf, total, MSG_DONTWAIT | MSG_NOSIGNAL);
+-        static int sub_send_err = 0;
+-        if (sent < 0 && sub_send_err++ < 3)
+-            LOG_WARN("sendSubtitleRtp: send failed fd=" << s.fd << " err=" << errno);
++        // Dropped when the client is far behind.  The event loop flushes.
++        s.sendQueue.appendInterleaved(s.subtitleInterleavedRtp, rtp.data(),
++                                      rtp.size(), SEND_QUEUE_REPORT_CAP);
+     } else {
+         if (s.subtitleRtpSock >= 0) {
+             SockAddr target = s.clientAddr;
+@@ -2830,25 +2730,10 @@ void RtspServer::sendRtcpSr(Session &s) {
+                    (sockaddr *)&target, sizeof(target));
+         }
+     } else {
+-        // TCP interleaved: queue through same path as RTP data so
+-        // EAGAIN is handled by the drain loop instead of silently
+-        // dropping the SR.  Each RTCP frame is 32 bytes (4+28).
++        // TCP interleaved: same queue as the RTP data.  Each RTCP frame is
++        // 32 bytes (4+28) and is dropped when the client is far behind.
+         auto queueTc = [&](uint8_t ch, const uint8_t *data, size_t len) {
+-            uint8_t buf[1504];
+-            buf[0] = '$';
+-            buf[1] = ch;
+-            buf[2] = static_cast<uint8_t>((len >> 8) & 0xFF);
+-            buf[3] = static_cast<uint8_t>(len & 0xFF);
+-            memcpy(buf + 4, data, len);
+-            size_t total = len + 4;
+-            ssize_t sn = send(s.fd, buf, total,
+-                             MSG_DONTWAIT | MSG_NOSIGNAL);
+-            if (sn == static_cast<ssize_t>(total)) return;
+-            // Partial or EAGAIN: enqueue for retry
+-            size_t sent = (sn > 0) ? static_cast<size_t>(sn) : 0;
+-            size_t remain = total - sent;
+-            if (s.sendQueueBytes() + remain > 1024 * 1024) return; // drop
+-            s.sendQueue.insert(s.sendQueue.end(), buf + sent, buf + total);
++            s.sendQueue.appendInterleaved(ch, data, len, SEND_QUEUE_REPORT_CAP);
+         };
+         if (s.videoSetupUrl[0] != '\0')
+             queueTc(s.videoInterleavedRtcp, rtcp, 28);
+@@ -2861,6 +2746,7 @@ void RtspServer::sendRtcpSr(Session &s) {
+             memcpy(rtcp + 16, &ats, 4);
+             queueTc(s.audioInterleavedRtcp, rtcp, 28);
+         }
++        s.sendQueue.flush(s.fd);
+     }
+ }
+ 
+diff --git a/src/network/rtsp/RtspServer.hpp b/src/network/rtsp/RtspServer.hpp
+index a33cd73..78198a8 100644
+--- a/src/network/rtsp/RtspServer.hpp
++++ b/src/network/rtsp/RtspServer.hpp
+@@ -105,8 +105,6 @@ private:
+     // Socket helpers
+     void sendResponse(Session &s, Status status, int cseq,
+                       const char *extraHeaders, const char *body);
+-    void sendInterleaved(int fd, uint8_t channel,
+-                         const uint8_t *data, size_t len);
+ 
+     // RTP streaming helpers
+     bool sendVideoNal(Session &s, const H264NALUnit &nal);
+diff --git a/src/network/rtsp/RtspSession.hpp b/src/network/rtsp/RtspSession.hpp
+index 38ae252..452b333 100644
+--- a/src/network/rtsp/RtspSession.hpp
++++ b/src/network/rtsp/RtspSession.hpp
+@@ -3,6 +3,7 @@
+ #include "network/rtsp/RtpPacketizer.hpp"
+ #include "network/rtsp/RtspAddr.hpp"
+ #include "network/rtsp/RtspTypes.hpp"
++#include "network/rtsp/SendQueue.hpp"
+ #include "stream/globals.hpp"
+ 
+ #include <deque>
+@@ -114,11 +115,11 @@ struct Session {
+ 
+     bool hasValidSession() const { return sessionId[0] != '\0'; }
+ 
+-    // Send queue (non-blocking): contiguous interleaved-RTP byte buffer,
+-    // drained from the front. sendQueueOff is the first unsent byte.
+-    std::vector<uint8_t> sendQueue;
+-    size_t sendQueueOff = 0;
+-    size_t sendQueueBytes() const { return sendQueue.size() - sendQueueOff; }
++    // Everything written to fd goes through this queue, see SendQueue.hpp.
++    SendQueue sendQueue;
++    size_t sendQueueBytes() const { return sendQueue.size(); }
++    // A reply did not fit; the event loop closes the connection.
++    bool replyOverflow = false;
+ 
+     // Congestion mitigation: non-keyframe NALs skipped when the client's
+     // socket falls behind (rate-limited warning state)
+@@ -130,11 +131,6 @@ struct Session {
+     // congestion counters above.
+     uint32_t nonKeyframeDrops = 0;
+     time_t   lastNonKeyframeDropLog = 0;
+-
+-    // Deferred RTSP response (EAGAIN/partial send fallback)
+-    uint8_t pendingResp[RTSP_BUF_SIZE];
+-    size_t pendingRespLen = 0;
+-    size_t pendingRespOff = 0;
+ };
+ 
+ } // namespace simple_rtsp
+diff --git a/src/network/rtsp/SendQueue.hpp b/src/network/rtsp/SendQueue.hpp
+new file mode 100644
+index 0000000..debb399
+--- /dev/null
++++ b/src/network/rtsp/SendQueue.hpp
+@@ -0,0 +1,188 @@
++#pragma once
++
++#include <sys/socket.h>
++#include <sys/types.h>
++
++#include <algorithm>
++#include <cerrno>
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <deque>
++#include <memory>
++
++namespace simple_rtsp {
++
++// Outgoing bytes of one RTSP TCP connection, in order, written without
++// blocking.  Everything sent on the connection must go through here: a reply
++// written straight to the socket while an interleaved packet is only partly
++// sent lands inside that packet, and the client loses the framing.
++//
++// RTP packets are sent in batches, since one send() per packet costs more CPU
++// than the data on a single core SoC.  The bytes are held in fixed size
++// chunks that are freed as they are sent, so the memory held follows the
++// bytes waiting.
++class SendQueue {
++public:
++    enum class Status {
++        Drained, // nothing left to send
++        Blocked, // the socket is full, call flush() again later
++        Broken,  // the connection is unusable
++    };
++
++    // Gathered bytes that make a flush worthwhile.
++    static constexpr size_t BATCH_BYTES = 32 * 1024;
++    // One batch plus the packet that completes it fits in one chunk, so a
++    // batch gathered in an empty queue goes out in a single send().
++    static constexpr size_t CHUNK_BYTES = BATCH_BYTES + 2048;
++    // Most reply bytes that may be unsent, two of the largest possible.
++    static constexpr size_t MAX_PENDING_REPLY_BYTES = 32 * 1024;
++
++    // Bytes not yet accepted by the kernel.
++    size_t size() const { return size_; }
++    bool empty() const { return size_ == 0; }
++    // Memory held.  Never more than size() plus three chunks.
++    size_t capacity() const {
++        return (chunks_.size() + (spare_ ? 1 : 0)) * CHUNK_BYTES;
++    }
++
++    // True once enough is gathered to be worth a send().  False while the
++    // socket is full: retrying is then left to the owner's regular flush().
++    bool batchReady() const { return !blocked_ && size() >= BATCH_BYTES; }
++
++    // Queue bytes as they are.  Queues nothing and returns false if that
++    // would take the queue above maxBytes.
++    bool append(const uint8_t *data, size_t len, size_t maxBytes) {
++        if (!fits(len, maxBytes))
++            return false;
++        push(data, len);
++        return true;
++    }
++
++    // append() for a reply.  Also refused when more than
++    // MAX_PENDING_REPLY_BYTES of replies would then be unsent, however much
++    // media is queued: a peer that sends requests and never reads costs little.
++    bool appendReply(const uint8_t *data, size_t len, size_t maxBytes) {
++        while (!replies_.empty() && replies_.front().end <= sent_) {
++            replyBytes_ -= replies_.front().len;
++            replies_.pop_front();
++        }
++        if (len > MAX_PENDING_REPLY_BYTES - replyBytes_ ||
++            !append(data, len, maxBytes))
++            return false;
++        replies_.push_back({sent_ + size_, len});
++        replyBytes_ += len;
++        return true;
++    }
++
++    // Queue one interleaved frame (RFC 2326 section 10.12): '$', channel,
++    // 16 bit length, packet.  All of it or none of it.
++    bool appendInterleaved(uint8_t channel, const uint8_t *packet, size_t len,
++                           size_t maxBytes) {
++        if (len > 0xFFFF || !fits(len + 4, maxBytes))
++            return false;
++        const uint8_t header[4] = {'$', channel, static_cast<uint8_t>(len >> 8),
++                                   static_cast<uint8_t>(len & 0xFF)};
++        push(header, sizeof(header));
++        push(packet, len);
++        return true;
++    }
++
++    // Write as much as the socket takes now.  sendFn(data, len) behaves like
++    // send() on a non-blocking socket.
++    template <typename SendFn> Status flushWith(SendFn &&sendFn) {
++        while (!empty()) {
++            const size_t end = chunks_.size() == 1 ? tail_ : CHUNK_BYTES;
++            const size_t want = end - head_;
++            const ssize_t n = sendFn(
++                static_cast<const uint8_t *>(chunks_.front()->bytes + head_),
++                want);
++            if (n < 0 && errno == EINTR)
++                continue;
++            if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
++                return Status::Broken;
++            if (n > 0) {
++                head_ += static_cast<size_t>(n);
++                size_ -= static_cast<size_t>(n);
++                sent_ += static_cast<uint64_t>(n);
++                if (head_ == end)
++                    dropFront();
++            }
++            if (n <= 0 || static_cast<size_t>(n) < want) {
++                blocked_ = true;
++                return Status::Blocked;
++            }
++        }
++        blocked_ = false;
++        return Status::Drained;
++    }
++
++    Status flush(int fd) {
++        return flushWith([fd](const uint8_t *data, size_t len) {
++            return ::send(fd, data, len, MSG_DONTWAIT | MSG_NOSIGNAL);
++        });
++    }
++
++    // Drop everything queued and free the memory.
++    void reset() {
++        std::deque<std::unique_ptr<Chunk>>().swap(chunks_);
++        spare_.reset();
++        head_ = tail_ = size_ = 0;
++        blocked_ = false;
++        replies_.clear();
++        replyBytes_ = 0;
++    }
++
++private:
++    struct Chunk {
++        uint8_t bytes[CHUNK_BYTES];
++    };
++
++    struct Reply {
++        uint64_t end; // sent_ once all of it has gone
++        size_t len;
++    };
++
++    bool fits(size_t len, size_t maxBytes) const {
++        return len <= maxBytes && size() <= maxBytes - len;
++    }
++
++    void push(const uint8_t *data, size_t len) {
++        while (len > 0) {
++            if (chunks_.empty() || tail_ == CHUNK_BYTES) {
++                chunks_.push_back(spare_ ? std::move(spare_)
++                                         : std::unique_ptr<Chunk>(new Chunk));
++                tail_ = 0;
++            }
++            const size_t n = std::min(len, CHUNK_BYTES - tail_);
++            std::memcpy(chunks_.back()->bytes + tail_, data, n);
++            tail_ += n;
++            size_ += n;
++            data += n;
++            len -= n;
++        }
++    }
++
++    // One sent chunk is kept for the next push, so a viewer that keeps up
++    // does not allocate for every picture.
++    void dropFront() {
++        if (!spare_)
++            spare_ = std::move(chunks_.front());
++        chunks_.pop_front();
++        head_ = 0;
++        if (chunks_.empty())
++            tail_ = 0;
++    }
++
++    std::deque<std::unique_ptr<Chunk>> chunks_;
++    std::unique_ptr<Chunk> spare_;
++    size_t head_ = 0; // first unsent byte of the front chunk
++    size_t tail_ = 0; // bytes used in the back chunk
++    size_t size_ = 0;
++    uint64_t sent_ = 0;
++    bool blocked_ = false;
++    std::deque<Reply> replies_; // not yet seen to be fully sent
++    size_t replyBytes_ = 0;     // their total length
++};
++
++} // namespace simple_rtsp
+-- 
+2.39.2 (Apple Git-143)
+

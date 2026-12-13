@@ -1,0 +1,231 @@
+From edb0bfa38d4a72604f7b99b751f578c9b05ccafb Mon Sep 17 00:00:00 2001
+From: steadramon <866195+steadramon@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 15:01:28 +0000
+Subject: [PATCH] rtsp: gate inter pictures after a viewer misses video
+
+When a viewer missed video the server carried on with the next inter
+picture, which is built on pictures the viewer never got, so the image
+smeared until the next IDR. Video is lost in four places: the
+congestion skip, the send queue watermark, tap eviction (MsgChannel
+counts it, RTSP did not look) and a send cut short mid-NAL. The first
+three use no RTP sequence numbers, so the client sees no loss. The old
+waitingForKeyframe gate also opened on SPS, PPS or SEI, since those are
+flagged is_keyframe.
+
+KeyframeGate is shut for a new viewer and after any of those losses.
+Parameter sets and SEI still pass; picture data waits for the first
+slice of an IDR (H.264) or IRAP (H.265) picture. MsgChannel::read() can
+return the eviction count under its lock, so the read that jumps a gap
+reports it.
+
+Signed-off-by: steadramon <866195+steadramon@users.noreply.github.com>
+---
+ docs/rtsp.md                      | 10 ++++++
+ src/network/rtsp/KeyframeGate.hpp | 58 +++++++++++++++++++++++++++++++
+ src/network/rtsp/RtspServer.cpp   | 27 ++++++++------
+ src/network/rtsp/RtspSession.hpp  |  5 ++-
+ src/stream/MsgChannel.hpp         |  6 +++-
+ 5 files changed, 94 insertions(+), 12 deletions(-)
+ create mode 100644 src/network/rtsp/KeyframeGate.hpp
+
+diff --git a/docs/rtsp.md b/docs/rtsp.md
+index c7b2e3d..0a71ede 100644
+--- a/docs/rtsp.md
++++ b/docs/rtsp.md
+@@ -72,6 +72,16 @@ SPS/PPS NALs.  The server detects this via an FNV-1a hash of the SPS content
+ and re-prepends SPS/PPS before the next data NAL, ensuring the client decoder
+ stays in sync.
+ 
++## Lost Video
++
++A client that has missed any video gets no picture data until the next
++keyframe (IDR for H.264, IRAP for H.265), since inter pictures sent after a
++gap only smear until then.  Video is lost for a client when the congestion
++skip or a send-queue limit drops NALs, when its tap evicts frames, or when a
++send is cut short.  A new client waits for its first keyframe the same way.
++Parameter sets and SEI still pass.  No extra IDR is requested, so the
++picture pauses for up to one GOP.
++
+ ## MJPEG Preview Interaction
+ 
+ The H.264 and JPEG encoders share ISP frame resources on Ingenic SoCs.
+diff --git a/src/network/rtsp/KeyframeGate.hpp b/src/network/rtsp/KeyframeGate.hpp
+new file mode 100644
+index 0000000..fa84b83
+--- /dev/null
++++ b/src/network/rtsp/KeyframeGate.hpp
+@@ -0,0 +1,58 @@
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++
++namespace simple_rtsp {
++
++// Inter pictures only decode on top of the pictures before them.  Once a
++// viewer has missed any video, the next one that can be shown is a keyframe:
++// sending the following inter pictures instead smears the image until then.
++//
++// Call gap() wherever video is lost, and pass every NAL unit to admit().
++class KeyframeGate {
++public:
++    // Video was lost for this viewer, or it has not had any yet.
++    void gap() { waiting_ = true; }
++    bool waiting() const { return waiting_; }
++
++    // Whether to send this NAL unit (without a start code).  While waiting,
++    // parameter sets and SEI still pass; picture data does not until a
++    // keyframe starts.
++    bool admit(const uint8_t *nal, size_t len, bool h265) {
++        if (!waiting_ || !isPicture(nal, len, h265))
++            return true;
++        if (!startsKeyframe(nal, len, h265))
++            return false;
++        waiting_ = false;
++        return true;
++    }
++
++private:
++    static bool isPicture(const uint8_t *nal, size_t len, bool h265) {
++        if (h265)
++            return len >= 2 && ((nal[0] >> 1) & 0x3F) < 32; // VCL types
++        if (len < 1)
++            return false;
++        const uint8_t type = nal[0] & 0x1F;
++        return type >= 1 && type <= 5;
++    }
++
++    // The first slice of a picture that needs nothing before it.  The first
++    // bit of the slice header says "first slice": first_mb_in_slice == 0 in
++    // H.264 (coded as a single 1 bit), first_slice_segment_in_pic_flag in
++    // H.265.
++    static bool startsKeyframe(const uint8_t *nal, size_t len, bool h265) {
++        if (h265) {
++            if (len < 3)
++                return false;
++            const uint8_t type = (nal[0] >> 1) & 0x3F;
++            return type >= 16 && type <= 21 && (nal[2] & 0x80); // IRAP
++        }
++        return len >= 2 && (nal[0] & 0x1F) == 5 && (nal[1] & 0x80); // IDR
++    }
++
++    bool waiting_ = true;
++};
++
++} // namespace simple_rtsp
+diff --git a/src/network/rtsp/RtspServer.cpp b/src/network/rtsp/RtspServer.cpp
+index f94bfbe..0d5e34d 100644
+--- a/src/network/rtsp/RtspServer.cpp
++++ b/src/network/rtsp/RtspServer.cpp
+@@ -486,12 +486,20 @@ void RtspServer::eventLoop() {
+                 // required 3 poll cycles (30 ms) to flush one IDR, during which
+                 // P-frames piled up in the tap and were dropped. 80 fits a
+                 // full IDR burst in a single 10 ms drain pass.
+-                while (!backpressure && drained < 80 && s->videoTap->read(&s->videoNal)) {
++                uint64_t evicted = 0;
++                while (!backpressure && drained < 80 &&
++                       s->videoTap->read(&s->videoNal, &evicted)) {
++                    if (evicted != s->videoTapEvictions) {
++                        s->videoTapEvictions = evicted;
++                        s->videoGate.gap();
++                    }
+                     if (congested && !s->videoNal.is_keyframe) {
++                        s->videoGate.gap();
+                         skipped++;
+                         continue;
+                     }
+                     if (!this->sendVideoNal(*s, s->videoNal)) {
++                        s->videoGate.gap(); // possibly cut off mid-NAL
+                         backpressure = true;
+                         break;
+                     }
+@@ -1763,7 +1771,8 @@ void RtspServer::handlePlay(int idx, int cseq, const char *uri,
+         }
+ 
+         s->codecConfigSent = false;
+-        s->waitingForKeyframe = false;
++        s->videoGate.gap();
++        s->videoTapEvictions = 0;
+         s->videoFrameCount = 0;
+         s->videoStartAnchorUs = -1;
+         s->lastFrameRtpTs = 0;
+@@ -2343,6 +2352,7 @@ bool RtspServer::sendVideoNal(Session &s, const H264NALUnit &nal) {
+             s.nonKeyframeDrops = 0;
+             s.lastNonKeyframeDropLog = now;
+         }
++        s.videoGate.gap();
+         return true;
+     }
+ 
+@@ -2473,7 +2483,7 @@ bool RtspServer::sendVideoNal(Session &s, const H264NALUnit &nal) {
+                     return false;
+             }
+             s.codecConfigSent = true;
+-            s.waitingForKeyframe = true;
++            s.videoGate.gap();
+             s.spsChanged = false;
+         } else if (isSps || isPps || isVps) {
+             // inline path already updated hashes above
+@@ -2481,14 +2491,11 @@ bool RtspServer::sendVideoNal(Session &s, const H264NALUnit &nal) {
+         }
+     }
+ 
+-    // -- Keyframe gate: after codec config is sent on a new session,
+-    // drop non-keyframe NALs until the first IDR arrives.  This prevents
+-    // stale non-IDR frames (accumulated in the tap buffer before the
+-    // encoder flush) from reaching the client without reference pictures.
+-    if (s.waitingForKeyframe && !nal.is_keyframe)
++    // -- Keyframe gate: a new viewer, one that has missed video and one
++    // that was just sent new codec config get no picture data until the next
++    // keyframe, so nothing is sent without its reference pictures.
++    if (!s.videoGate.admit(nalData, nalLen, isH265))
+         return true;
+-    if (nal.is_keyframe)
+-        s.waitingForKeyframe = false;
+ 
+     // -- Packetize ------------------------------------------------------
+     bool ok;
+diff --git a/src/network/rtsp/RtspSession.hpp b/src/network/rtsp/RtspSession.hpp
+index 38ae252..b183884 100644
+--- a/src/network/rtsp/RtspSession.hpp
++++ b/src/network/rtsp/RtspSession.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "network/rtsp/KeyframeGate.hpp"
+ #include "network/rtsp/RtpPacketizer.hpp"
+ #include "network/rtsp/RtspAddr.hpp"
+ #include "network/rtsp/RtspTypes.hpp"
+@@ -88,7 +89,9 @@ struct Session {
+     RtpState subtitleRtp;
+ 
+     bool    codecConfigSent    = false;
+-    bool    waitingForKeyframe = false;
++    // Shut while this viewer is missing video, until the next keyframe.
++    KeyframeGate videoGate;
++    uint64_t videoTapEvictions = 0; // last seen from videoTap->read()
+ 
+     // Timestamps
+     struct timeval startAnchor{0, 0};
+diff --git a/src/stream/MsgChannel.hpp b/src/stream/MsgChannel.hpp
+index b329889..53a7bd3 100644
+--- a/src/stream/MsgChannel.hpp
++++ b/src/stream/MsgChannel.hpp
+@@ -158,9 +158,13 @@ public:
+     return true;
+   }
+ 
+-  bool read(T *out) {
++  // 'evicted' receives evictions() as of this read, taken under the same lock:
++  // if it differs from the previous read's, elements between the two are lost.
++  bool read(T *out, uint64_t *evicted = nullptr) {
+     std::unique_lock<std::mutex> lck(cv_mtx);
+     if (can_read()) {
++      if (evicted)
++        *evicted = evictions();
+       *out = msg_buffer.back();
+       popBack();
+       space_cv.notify_one();
+-- 
+2.39.2 (Apple Git-143)
+
