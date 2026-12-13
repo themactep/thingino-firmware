@@ -6,6 +6,7 @@ WLAN_MODULE_NAME="@WLAN_MODULE_NAME@"
 # that later has no usable route can bring the wireless back instead of
 # leaving the camera with no network at all.
 STOPPED_FLAG="/run/wired_gateway_stopped"
+GUARD_PIDFILE="/run/wired_gateway_guard.pid"
 
 # Wired uplinks are the on-board and USB Ethernet ports. The WLAN and an AP
 # interface are not candidates, and neither is a loopback.
@@ -66,6 +67,22 @@ has_any_wired_uplink() {
 
 	for iface in $(wired_ifaces); do
 		has_wired_uplink "$iface" && return 0
+	done
+	return 1
+}
+
+# A route can outlive its upstream, so an uplink only counts as usable while
+# its IPv4 gateway answers. ifplugd reports carrier changes only.
+wired_gateway_reachable() {
+	local iface gw
+
+	for iface in $(wired_ifaces); do
+		has_wired_uplink "$iface" || continue
+		gw=$(ip -4 route show default dev "$iface" 2>/dev/null |
+			awk '/^default/ { for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
+		# No IPv4 gateway to probe (an IPv6 uplink): trust the route.
+		[ -n "$gw" ] || return 0
+		ping -c 1 -W 1 "$gw" >/dev/null 2>&1 && return 0
 	done
 	return 1
 }
@@ -132,12 +149,47 @@ watch_wired_uplink() {
 	fi
 }
 
+# ifplugd reports carrier changes only: a wired link that stays up but loses
+# its upstream never fires an event. Once stop_wireless() took the radio down
+# for such a link, poll the uplink and restore the wireless after it has been
+# unusable for a while.
+wired_uplink_guard() {
+	local interval=30 fails_limit=4 fails=0
+
+	while :; do
+		sleep "$interval"
+		if [ ! -f "$STOPPED_FLAG" ]; then
+			fails=0
+			continue
+		fi
+		if wired_gateway_reachable; then
+			fails=0
+			continue
+		fi
+		fails=$((fails + 1))
+		if [ "$fails" -ge "$fails_limit" ]; then
+			echo "Wired uplink unusable for $((interval * fails_limit))s, restoring WiFi" >&2
+			start_wireless
+			fails=0
+		fi
+	done
+}
+
+start_guard() {
+	any_wired_iface_exists || return 0
+	[ -f "$GUARD_PIDFILE" ] && kill -0 "$(cat "$GUARD_PIDFILE")" 2>/dev/null && return 0
+	wired_uplink_guard &
+	echo $! >"$GUARD_PIDFILE"
+}
+
 # Link-state follow-up from ifplugd. The boot probe only runs once, so
 # without this a plugged/unplugged USB Ethernet adapter leaves the WLAN
 # module either unloaded with no way back or running beside the cable.
 recheck() {
 	case "$1" in
 		up)
+			# A USB adapter plugged in after boot gets the guard too.
+			start_guard
 			# A wired link that comes up second cannot install its
 			# default route while the wireless owns it. Prefer the wired:
 			# stop the wireless, force the wired ifup, and only then
@@ -190,6 +242,7 @@ case "$1" in
 		# The uplink probe needs up to 10 s; on wifi-only cameras it
 		# always runs the full 10 s, so it must not hold up rcS.
 		watch_wired_uplink &
+		start_guard
 		;;
 	recheck)
 		recheck "$2"
