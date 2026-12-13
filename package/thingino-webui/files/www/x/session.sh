@@ -83,21 +83,6 @@ validate_session() {
 	return 0
 }
 
-# Get session data
-# Usage: get_session_data <session_id> <key>
-get_session_data() {
-	local session_id="$1"
-	local key="$2"
-	local session_file="$SESSION_DIR/$session_id"
-
-	valid_session_id "$session_id" || return 1
-
-	[ -f "$session_file" ] || return 1
-
-	. "$session_file"
-	eval echo "\$$key"
-}
-
 # Delete a session
 # Usage: delete_session <session_id>
 delete_session() {

@@ -25,8 +25,8 @@ fi
 session_id=$(get_session_from_cookie)
 
 if [ -n "$session_id" ] && validate_session "$session_id"; then
-	# Session is valid. validate_session sourced the session file - use its
-	# variables directly instead of forking get_session_data subshells.
+	# Session is valid. validate_session sourced the session file; use its
+	# variables directly.
 	send_json "{\"authenticated\":true,\"username\":\"$username\",\"is_default_password\":$is_default_password,\"client_ip\":\"$client_ip\"}"
 else
 	# Not authenticated
