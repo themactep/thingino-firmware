@@ -75,7 +75,24 @@ is_alive() {
 
 start_daemon() {
 	rm -f "$PIDFILE"
-	"$DAEMON" >/dev/null 2>&1 &
+
+	# Run from /tmp so libimp debug dumps (e.g. Encoder0_0000.*.hex)
+	# do not fill the writable root. /tmp is tmpfs, so keep only the last
+	# three runs' dumps: it has no size cap and the watchdog restarts a
+	# crash-looping prudynt about every 70 seconds.
+	cwd="/tmp/prudynt"
+	mkdir -p "$cwd"
+	# Run directories are run.<epoch>.<pid>, so ls cannot mis-parse them.
+	# shellcheck disable=SC2012
+	ls -1dt "$cwd"/run.* 2>/dev/null | sed -n '4,$p' | while read -r d; do
+		rm -rf "$d"
+	done
+	run="$cwd/run.$(date +%s).$$"
+	if ! mkdir -p "$run"; then
+		run="$cwd"
+	fi
+
+	(cd "$run" && exec "$DAEMON") >/dev/null 2>&1 &
 	pid=$!
 	echo "$pid" >"$PIDFILE"
 
