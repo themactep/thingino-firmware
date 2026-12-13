@@ -302,7 +302,9 @@
     const params = { action: "save" };
     Object.keys(FIELDS).forEach((name) => {
       const input = el("rec_" + name);
-      if (!input || input.disabled) return;
+      // Only what was edited: an old value of another field, sent along, would
+      // undo a Rec or a save made since this page read it.
+      if (!input || input.disabled || !edited.has(name)) return;
       params[name] =
         FIELDS[name] === "bool"
           ? input.checked
@@ -363,7 +365,13 @@
   async function reload(quiet) {
     if (quiet && saving) return new Promise((resolve) => waiting.push(resolve));
     const mine = ++generation;
-    if (!quiet) edited.clear();
+    // Reload puts the last state back at once: a read that fails must not leave
+    // values on screen that a save would not send.
+    // With nothing read yet there is nothing to put back: what was typed stays.
+    if (!quiet && state) {
+      edited.clear();
+      fillForm(state);
+    }
     if (!quiet) busy("Loading recording state...");
     try {
       const payload = await request(API);
