@@ -28,8 +28,14 @@
   let state = null;
   let capSuggestion = 0;
 
-  const ui = window.thinginoUIConfig || {};
   let noMotion = false;
+  // The fields edited since the last load or save: a refresh leaves them alone.
+  const edited = new Set();
+  // Only the answer to the newest load or save is applied.
+  let generation = 0;
+  let saving = false;
+  // Refreshes asked for during a save, resolved once one has run after it.
+  let waiting = [];
 
   function toast(type, message) {
     if (typeof window.showAlert === "function") window.showAlert(type, message);
@@ -76,8 +82,9 @@
     return payload;
   }
 
-  function post(params) {
+  function post(params, signal) {
     return request(API, {
+      signal,
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams(params).toString(),
@@ -218,7 +225,9 @@
     }
 
     if (capBtn) {
-      const offer = capSuggestion > 0 && s.max_storage_mb > capSuggestion;
+      const offer =
+        capSuggestion > 0 &&
+        (s.max_storage_mb === 0 || s.max_storage_mb > capSuggestion);
       capBtn.hidden = !offer;
       if (offer)
         capBtn.textContent =
@@ -230,7 +239,7 @@
     const settings = data.settings;
     // A stream the config names that the select does not offer.
     const streamSel = el("rec_stream");
-    if (streamSel) {
+    if (streamSel && !edited.has("stream")) {
       streamSel
         .querySelectorAll("option[data-from-config]")
         .forEach((o) => o.remove());
@@ -249,7 +258,7 @@
     }
     Object.keys(FIELDS).forEach((name) => {
       const input = el("rec_" + name);
-      if (!input) return;
+      if (!input || edited.has(name)) return;
       if (FIELDS[name] === "bool") input.checked = settings[name] === true;
       else input.value = settings[name];
     });
@@ -274,16 +283,17 @@
         " s) sets the segment length, so this one is not used.";
       el("rec_segment_minutes").disabled = true;
     }
+    el("rec-motion-locked").hidden = !noMotion;
+    Array.prototype.forEach.call(el("rec_mode").options, (option) => {
+      option.disabled =
+        noMotion &&
+        option.value !== "continuous" &&
+        option.value !== data.settings.mode;
+    });
     if (noMotion) {
-      el("rec-motion-locked").hidden = false;
       MOTION_FIELDS.forEach((name) => {
         const input = el("rec_" + name);
         if (input) input.disabled = true;
-      });
-      const mode = el("rec_mode");
-      Array.prototype.forEach.call(mode.options, (option) => {
-        option.disabled =
-          option.value !== "continuous" && option.value !== data.settings.mode;
       });
     }
   }
@@ -305,20 +315,39 @@
 
   async function save(event) {
     event.preventDefault();
+    generation++;
+    saving = true;
+    el("rec-reload").disabled = true;
     saveBtn.disabled = true;
     saveBtn.innerHTML =
       '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Saving...';
     busy("Saving recording settings...");
+    // What is typed while the save is out counts as edited again.
+    const params = formParams();
+    const sent = Array.from(edited);
+    edited.clear();
+    let failed = false;
     try {
-      const payload = await post(formParams());
+      // A save that never answers must not leave Save and Reload off for good.
+      const limit = AbortSignal.timeout && AbortSignal.timeout(90000);
+      const payload = await post(params, limit || undefined);
       applyState(payload.data);
       toast("success", payload.message || "Recording settings saved.");
     } catch (err) {
+      failed = true;
+      sent.forEach((name) => edited.add(name));
       toast("danger", err.message || "Could not save the recording settings.");
     } finally {
       idle();
       saveBtn.innerHTML = saveLabel;
       saveBtn.disabled = !(state && state.built);
+      saving = false;
+      el("rec-reload").disabled = false;
+      // A refused save may have dropped a read in flight: ask again.
+      if (failed || waiting.length) {
+        const asked = waiting.splice(0);
+        reload(true).then(() => asked.forEach((done) => done()));
+      }
     }
   }
 
@@ -332,17 +361,16 @@
   }
 
   async function reload(quiet) {
+    if (quiet && saving) return new Promise((resolve) => waiting.push(resolve));
+    const mine = ++generation;
+    if (!quiet) edited.clear();
     if (!quiet) busy("Loading recording state...");
     try {
       const payload = await request(API);
-      if (quiet && form && form.contains(document.activeElement)) {
-        state = payload.data;
-        renderRecorder(payload.data);
-        renderStorage(payload.data);
-        return;
-      }
+      if (mine !== generation) return;
       applyState(payload.data);
     } catch (err) {
+      if (mine !== generation) return;
       el("rec-state").textContent = "Could not read the recorder's state.";
       toast("danger", err.message || "The recording request failed.");
     } finally {
@@ -350,11 +378,21 @@
     }
   }
 
-  if (form) form.addEventListener("submit", save);
+  function markEdited(event) {
+    const id = (event.target && event.target.id) || "";
+    if (id.indexOf("rec_") === 0) edited.add(id.slice(4));
+  }
+
+  if (form) {
+    form.addEventListener("submit", save);
+    form.addEventListener("input", markEdited);
+    form.addEventListener("change", markEdited);
+  }
   el("rec-reload").addEventListener("click", () => reload(false));
   if (capBtn)
     capBtn.addEventListener("click", () => {
       el("rec_max_storage_mb").value = capSuggestion;
+      edited.add("max_storage_mb");
     });
 
   // Rec from the control bar, another tab or the API.
