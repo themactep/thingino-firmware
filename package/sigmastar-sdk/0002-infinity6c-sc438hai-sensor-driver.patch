@@ -36,12 +36,12 @@ new file mode 100644
 + * up its tuning by sensor name then falls back to the installed sensor model
 + * file.
 + *
++ * Seen on a Tapo C120: 0x3e08 = 0x00 at 1x, as the shipped module writes,
++ * and a clean frame at an exposure of VTS - 8 lines.
++ *
 + * Not yet verified on a unit:
 + *  - the gain map: that brightness rises monotonically through 2x, through
 + *    the 2.53x dual-conversion-gain switch and through each coarse step;
-+ *  - that 0x3e08 = 0x00 is correct at 1x (the shipped module powers up
-+ *    with 0x03 there);
-+ *  - that an exposure of VTS - 8 lines gives a clean frame;
 + *  - rounding the exposure to the nearest line (the shipped module
 + *    truncates).
 + */
