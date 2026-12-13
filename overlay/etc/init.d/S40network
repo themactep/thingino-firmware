@@ -4,32 +4,41 @@
 
 start() {
 	echo -c 15 "Starting network"
-	if [ -f /run/wlan_ap_mode ] || [ -f /run/portal_mode ]; then
-		echo -c 160 -e "WiFi in AP/portal mode, skipping network bring-up" >&2
-		# Ensure loopback is up (normally done by ifup -a)
-		ip addr add 127.0.0.1/8 dev lo 2>/dev/null || true
-		ip link set lo up 2>/dev/null || true
-		exit 0
-	fi
 
+	# Wake the Ethernet PHY if the board declares a reset line. This runs
+	# before the portal/AP short-circuit: the PHY must be out of reset for
+	# any later ifup, and the line is left deasserted.
 	local toggle
 	toggle=$(jct /etc/thingino.json get gpio.eth.toggle 2>/dev/null)
 	if [ "true" = "$toggle" ]; then
-		local pin active low high
+		local pin active assert deassert
 		pin=$(jct /etc/thingino.json get gpio.eth.pin 2>/dev/null)
 		active=$(jct /etc/thingino.json get gpio.eth.active_low 2>/dev/null)
 		if [ "true" = "$active" ]; then
-			low=1
-			high=0
+			assert=0
+			deassert=1
 		else
-			low=0
-			high=1
+			assert=1
+			deassert=0
 		fi
-		gpio set $pin $low
-		sleep 0.5
-		gpio set $pin $high
-	else
-		echo -c 142 -e "Ethernet GPIO does not need a toggle" >&2
+		gpio set $pin $deassert
+		sleep 0.05
+		gpio set $pin $assert
+		sleep 0.05
+		gpio set $pin $deassert
+	fi
+
+	if [ -f /run/wlan_ap_mode ] || [ -f /run/portal_mode ]; then
+		echo -c 160 -e "WiFi in AP/portal mode, bringing up wired interfaces only" >&2
+		# Ensure loopback is up (normally done by ifup -a)
+		ip addr add 127.0.0.1/8 dev lo 2>/dev/null || true
+		ip link set lo up 2>/dev/null || true
+		# The portal only saves WiFi credentials, so a wired camera must
+		# still get DHCP here instead of exiting before ifup -a.
+		for iface in $(ip -o link show | awk -F': ' '{ n = $2; sub(/@.*/, "", n); if (n ~ /^(eth|usb)/) print n }'); do
+			ifup "$iface" 2>/dev/null || true
+		done
+		exit 0
 	fi
 
 	ifup -v -a
