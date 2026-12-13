@@ -94,7 +94,7 @@ def extract_all
   FileUtils.mkdir(outdir) unless File.directory?(outdir)
 
   offset = 0
-  /mtdparts=\w+_sfc:\d{3,}[\w(),-@]+/.match(@text)[0].split(':')[1].split(',').each_with_index do |mtdpart, idx|
+  /mtdparts=\w+_sfc:\d{3,}[\w(),@-]+/.match(@text)[0].split(':')[1].split(',').each_with_index do |mtdpart, idx|
     puts "\nParsing #{mtdpart}"
 
     /(?<mtdpart_size>([\w@]+|-))\((?<mtdpart_name>\w+)\)/ =~ mtdpart
