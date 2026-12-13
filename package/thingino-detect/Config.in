@@ -8,10 +8,7 @@ config BR2_PACKAGE_THINGINO_DETECT
 	  front end (MQTT, ONVIF, Home Assistant, Frigate) for what the
 	  detector finds.
 
-	  On SigmaStar thingino-ipud selects it: ipud is built with its
-	  front end (detfront.c) and sets up its outputs with
-	  /usr/libexec/detect-events. On Ingenic, select it together with
-	  raptor's IVS detection (BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT):
+	  Select it together with raptor's IVS detection (BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT):
 	  detectd reads rvd's detections over raptor's control socket and
 	  publishes them through the same front end, to the same targets,
 	  from the "detect" block of /etc/thingino.json.
