@@ -4034,20 +4034,21 @@ agent_restart_rmr() {
 	return 1
 }
 
-# motion and both: "enable" also starts a clip, so restart rmr to arm it from the config
+# motion and both, exactly as rmr reads them: "enable" also starts a clip,
+# so restart rmr to arm it from the config. Any other word is continuous.
 agent_rmr_arm() {
 	pidof rmr >/dev/null 2>&1 || {
 		agent_ensure_rmr
 		return
 	}
 	[ "$1" = true ] && return 0
-	case "$(agent_config_file_value recording mode | tr 'A-Z' 'a-z')" in
-		"" | continuous)
-			agent_ctl rmr enable >/dev/null 2>&1
-			;;
-		*)
+	case "$(agent_config_file_value recording mode)" in
+		motion | both)
 			agent_stop_rmr || return 1
 			agent_ensure_rmr
+			;;
+		*)
+			agent_ctl rmr enable >/dev/null 2>&1
 			;;
 	esac
 }
@@ -4108,8 +4109,11 @@ agent_record() {
 					return 1
 				}
 			fi
-			# A new rmr arms itself from the config; "enable" would start a
-			# clip in the motion modes. [recording] streams overrides stream.
+			# A new rmr arms itself from the config. "enable" starts a clip
+			# in motion and both; rmr treats any other mode word as
+			# continuous. both, armed but not recording (the card
+			# filled): "resume" restarts the continuous writer and
+			# does not start a clip. [recording] streams overrides stream.
 			if ! pidof rmr >/dev/null 2>&1; then
 				agent_ensure_rmr || {
 					echo "failed to start rmr recording daemon" >&2
@@ -4122,19 +4126,29 @@ agent_record() {
 				}
 			else
 				case "$(agent_config_file_value recording mode)" in
-					"" | continuous)
-						agent_ctl rmr enable >/dev/null 2>&1 || {
-							echo "failed to enable continuous recording" >&2
-							return 1
-						}
-						;;
-					*)
+					motion | both)
 						if agent_rmr_disarmed; then
 							agent_restart_rmr || {
 								echo "failed to restart rmr" >&2
 								return 1
 							}
+						elif [ "$(agent_config_file_value recording mode)" = both ]; then
+							_rec_st=$(agent_ctl rmr status 2>/dev/null | tr -d ' \r\n')
+							case "$_rec_st" in
+								*'"recording":false'*)
+									agent_ctl rmr resume >/dev/null 2>&1 || {
+										echo "failed to resume recording" >&2
+										return 1
+									}
+									;;
+							esac
 						fi
+						;;
+					*)
+						agent_ctl rmr enable >/dev/null 2>&1 || {
+							echo "failed to enable continuous recording" >&2
+							return 1
+						}
 						;;
 				esac
 			fi
