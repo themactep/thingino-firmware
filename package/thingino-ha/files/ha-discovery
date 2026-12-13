@@ -16,6 +16,9 @@
 	exit 1
 }
 
+# A delayed discovery run can wake during shutdown.
+[ -f /run/ha-stop ] && exit 0
+
 # ---------------------------------------------------------------------------
 # Device info
 # ---------------------------------------------------------------------------
@@ -268,6 +271,7 @@ ha_pub_flush
 
 # Mark device online behind the queued discovery messages. Through the same
 # publisher stream, the availability publish lands after them in order.
-ha_avail_online
+# Skip it if a stop started while this run was in flight.
+[ -f /run/ha-stop ] || ha_avail_online
 
 echo "ha-discovery: registered ${DEVICE_NAME} (${HA_CAMERA_ID}) on ${HA_MQTT_HOST}:${HA_MQTT_PORT}"

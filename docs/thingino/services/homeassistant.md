@@ -107,6 +107,23 @@ swaps.
 | PTZ | — | `cameras/<id>/ptz/{up,down,left,right,home}/set` |
 | Availability | `cameras/<id>/status` | — (`online` / `offline`) |
 
+## Availability
+
+The camera publishes a retained `online` to `cameras/<id>/status`. The
+subscriber that handles commands holds a retained QoS 1 last will (`offline`),
+so an ungraceful death clears availability on the broker even when the camera
+cannot publish. A graceful stop publishes retained `offline` at QoS 1 from
+`S93ha` after reaping the daemon and its children.
+
+Two caveats:
+
+- If the broker is unreachable at shutdown, the explicit `offline` cannot be
+  delivered. A will does not fire on a clean disconnect, so the broker keeps
+  the stale retained `online` until the camera boots and connects again.
+- The stop path waits for the daemon, the watchdog and the publishers: up to
+  about 14 s on a slow shutdown (3 s watchdog, 5 s reap, 1 s re-check, 5 s
+  publish). A normal stop finishes in well under a second.
+
 ## Accepted command payloads
 
 - **Switches**: `on` / `off` (also accepts `ON`/`OFF`, `1`/`0`)
