@@ -35,6 +35,23 @@ read_config() {
 	jct /etc/thingino.json get "$1" 2>/dev/null
 }
 
+# Escape a string so it matches itself in a POSIX extended regex.
+_ha_re_escape() {
+	printf '%s' "$1" | sed 's/[][\\.^$*+?(){}|]/\\&/g'
+}
+
+# pkill pattern for this camera's HA MQTT clients. The id is quoted on
+# the command line by ha-common's _sq, hence the literal quotes here.
+# Matching the bare id would also hit unrelated publishers whose default
+# client id is the hostname (send2mqtt). The leading .* keeps the
+# pattern from looking like an option to pkill.
+_ha_client_pattern() {
+	local prefix id
+	prefix=$(_ha_re_escape "${HA_MQTT_CLIENT_PREFIX:-thingino-ha}")
+	id=$(_ha_re_escape "$HA_CAMERA_ID")
+	printf "%s" ".*-i '${prefix}-[a-zA-Z0-9_-]*-${id}'"
+}
+
 start() {
 	log -c 15 "Starting HA daemon"
 
@@ -101,27 +118,42 @@ stop() {
 	stop_daemon
 	killall -q ha-commands ha-discovery ha-state ha-mqtt-pubd 2>/dev/null
 	if [ -n "$HA_CAMERA_ID" ]; then
-		pkill -f "mosquitto_.*${HA_CAMERA_ID}" 2>/dev/null
+		pkill -f "$(_ha_client_pattern)" 2>/dev/null
 	fi
 
 	# Wait (bounded) for ha-daemon and its children to exit so cleanup()
 	# can run to completion, then force-kill survivors BY PID:
 	# start-stop-daemon -K -n is unreliable for shell scripts (see the
-	# note on stop_daemon above).
+	# note on stop_daemon above). ha-discovery is included because it
+	# ends by publishing retained 'online'.
 	local reap_timeout=50
 	local p mpub
 	while [ "$reap_timeout" -gt 0 ]; do
-		pidof ha-daemon ha-commands ha-mqtt-pubd >/dev/null 2>&1 || break
+		pidof ha-daemon ha-commands ha-discovery ha-state ha-mqtt-pubd >/dev/null 2>&1 || break
 		sleep 0.1
 		reap_timeout=$((reap_timeout - 1))
 	done
-	for p in $(pidof ha-daemon ha-commands ha-mqtt-pubd 2>/dev/null); do
+	for p in $(pidof ha-daemon ha-commands ha-discovery ha-state ha-mqtt-pubd 2>/dev/null); do
 		kill -9 "$p" 2>/dev/null
 	done
 	pkill -9 -f ha-watchdog 2>/dev/null
-	killall -q -9 ha-discovery ha-state 2>/dev/null
+
+	# ha-daemon starts a delayed discovery run (sleep 30) and the pid
+	# snapshot above can miss a script spawned in the gap between the
+	# loop breaking and the kill. Re-check before publishing; once no
+	# discovery/state shell is left, nothing can start a new mosquitto
+	# client after the pkill below.
+	reap_timeout=10
+	while [ "$reap_timeout" -gt 0 ]; do
+		pidof ha-discovery ha-state >/dev/null 2>&1 || break
+		sleep 0.1
+		reap_timeout=$((reap_timeout - 1))
+	done
+	for p in $(pidof ha-discovery ha-state 2>/dev/null); do
+		kill -9 "$p" 2>/dev/null
+	done
 	if [ -n "$HA_CAMERA_ID" ]; then
-		pkill -9 -f "mosquitto_.*${HA_CAMERA_ID}" 2>/dev/null
+		pkill -9 -f "$(_ha_client_pattern)" 2>/dev/null
 	fi
 
 	# Nothing can re-assert at this point. Publish the retained offline
@@ -129,10 +161,11 @@ stop() {
 	# retained state, even when cleanup() inside ha-daemon is SIGKILLed
 	# before reaching its own publish — the pkill patterns above match
 	# that publisher's client id, so nothing can run later than this.
+	# QoS 1 matches the retained will (ha-commands).
 	if [ -n "$HA_MQTT_HOST" ]; then
 		mpub=$(ha_mpub_cmd stop)
 		log "Publishing offline"
-		timeout 5 sh -c "$mpub -r -t '${HA_AVAIL_TOPIC}' -m 'offline'" 2>/dev/null
+		timeout 5 sh -c "$mpub -r -q 1 -t '${HA_AVAIL_TOPIC}' -m 'offline'" 2>/dev/null
 	fi
 
 	rm -f /run/ha-stop
