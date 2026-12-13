@@ -832,7 +832,7 @@ int main(int argc, char **argv)
 				if (g_verbose) {
 					char hex[sizeof buf * 3 + 1];
 					int p = 0;
-					for (int k = 0; k < r; k++)
+					for (int k = 0; k < r && p < (int)sizeof hex - 3; k++)
 						p += snprintf(hex + p, sizeof hex - p, "%02x ", buf[k]);
 					logv(LOG_DEBUG, "RX raw: %s", hex);
 				}

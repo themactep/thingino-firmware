@@ -37,13 +37,7 @@
     }
   }
 
-  function escapeHTML(str) {
-    const div = document.createElement("div");
-    div.textContent = str;
-    return div.innerHTML;
-  }
-
-  function buildOverlayHTML(elements) {
+  function buildOverlayNodes(elements) {
     const vis = visualSettings();
     const fs = parseInt(vis.fs, 10) || FONT_SIZE;
     const fc = vis.fc || "#ffffff";
@@ -56,17 +50,36 @@
           .join(","),
       )
       .join(",");
-    let html = "";
+    const frag = document.createDocumentFragment();
     for (const el of elements) {
-      const cls =
-        el.t === "gain" ? "sei-gain" : el.t === "timestamp" ? "sei-time" : "";
-      html += `<div class="sei-el ${cls}" data-sei-x="${el.x}" data-sei-y="${el.y}"
-        style="position:absolute;white-space:nowrap;pointer-events:none;
-        color:${fc};font-family:monospace;font-size:${fs}px;
-        text-shadow:${shadow};
-        ">${escapeHTML(el.text)}</div>`;
+      const node = document.createElement("div");
+      node.className =
+        el.t === "gain"
+          ? "sei-el sei-gain"
+          : el.t === "timestamp"
+            ? "sei-el sei-time"
+            : "sei-el";
+      node.dataset.seiX = el.x;
+      node.dataset.seiY = el.y;
+      node.style.position = "absolute";
+      node.style.whiteSpace = "nowrap";
+      node.style.pointerEvents = "none";
+      node.style.color = fc;
+      node.style.fontFamily = "monospace";
+      node.style.fontSize = fs + "px";
+      node.style.textShadow = shadow;
+      node.textContent = el.text;
+      frag.appendChild(node);
     }
-    return html;
+    return frag;
+  }
+
+  function renderOverlay(elements) {
+    const overlay = ensureOverlay();
+    if (!overlay) return;
+    overlay.style.display = "";
+    overlay.replaceChildren(buildOverlayNodes(elements));
+    reposition();
   }
 
   // The MJPEG page renders into <img id="preview">; the fMP4 pages render
@@ -169,9 +182,7 @@
       const overlay = ensureOverlay();
       if (!overlay) return;
 
-      overlay.style.display = "";
-      overlay.innerHTML = buildOverlayHTML(data.elements);
-      reposition();
+      renderOverlay(data.elements);
     } catch (_) {}
   }
 
@@ -232,16 +243,14 @@
       checkAndStart();
     },
     repaint: function () {
-      const overlay = document.getElementById(OVERLAY_ID);
       if (
-        !overlay ||
         !lastData ||
         !lastData.elements ||
-        !lastData.elements.length
+        !lastData.elements.length ||
+        !document.getElementById(OVERLAY_ID)
       )
         return;
-      overlay.innerHTML = buildOverlayHTML(lastData.elements);
-      reposition();
+      renderOverlay(lastData.elements);
     },
   };
 
