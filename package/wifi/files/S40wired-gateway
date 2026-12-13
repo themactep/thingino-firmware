@@ -147,6 +147,21 @@ watch_wired_uplink() {
 	if [ -f /run/portal_pending ]; then
 		/etc/init.d/S38wpa_supplicant portal_confirmed
 	fi
+	# udhcpc runs backgrounded (-b), so a slow lease can arrive after the
+	# window above. While the portal is up and a wired interface exists,
+	# keep watching so a late lease still moves the camera onto the wire.
+	if [ -f /run/portal_mode ] && any_wired_iface_exists; then
+		attempt=0
+		while [ "$attempt" -lt 50 ]; do
+			if has_any_wired_uplink; then
+				echo "Wired uplink found, stopping WiFi" >&2
+				stop_wireless
+				exit 0
+			fi
+			attempt=$((attempt + 1))
+			sleep 1
+		done
+	fi
 }
 
 # ifplugd reports carrier changes only: a wired link that stays up but loses
