@@ -46,7 +46,7 @@ while true; do
 	# Publish offline via LWT-style retained message.
 	# Use timeout — an unreachable broker must not block the watchdog.
 	mpub=$(ha_mpub_cmd watchdog)
-	timeout 1 sh -c "$mpub -r -t '$HA_AVAIL_TOPIC' -m 'offline'" 2>/dev/null
+	timeout 3 sh -c "$mpub -r -q 1 -t '$HA_AVAIL_TOPIC' -m 'offline'" 2>/dev/null
 
 	sleep "$RESTART_DELAY"
 
@@ -58,7 +58,7 @@ while true; do
 	# MQTT integration reconnected mid-restart.
 	(
 		sleep 30
-		ha-discovery
+		[ -f /run/ha-stop ] || ha-discovery
 	) &
 
 	# Escalating backoff if it keeps dying
