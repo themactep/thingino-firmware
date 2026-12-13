@@ -56,6 +56,9 @@ env:
   TG_CHANNEL_SCRATCH: ${{secrets.TELEGRAM_CHANNEL_THINGINO_SCRATCH}}
   TZ: UTC
 
+permissions:
+  contents: write
+
 jobs:
   check-updates:
     runs-on: ubuntu-26.04

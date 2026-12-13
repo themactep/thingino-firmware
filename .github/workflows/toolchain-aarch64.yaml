@@ -43,6 +43,9 @@ env:
   TG_CHANNEL_SCRATCH: ${{secrets.TELEGRAM_CHANNEL_THINGINO_SCRATCH}}
   TZ: UTC
 
+permissions:
+  contents: write
+
 jobs:
   notify-begin:
     runs-on: ubuntu-24.04-arm

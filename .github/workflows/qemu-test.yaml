@@ -27,6 +27,9 @@ env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   TZ: UTC
 
+permissions:
+  contents: write
+
 jobs:
   plan:
     runs-on: ubuntu-26.04
