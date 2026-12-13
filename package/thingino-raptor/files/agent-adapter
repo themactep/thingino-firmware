@@ -793,7 +793,15 @@ agent_ivs_running() {
 	return 1
 }
 
+# SigmaStar images carry this mark: the detector is the IPU engine, and the
+# HAL has none of the SDK's motion methods
+AGENT_IPU_ENGINE_MARK=${AGENT_IPU_ENGINE_MARK:-/usr/share/raptor/ipu-engine}
+
 agent_motion_algorithms() {
+	if [ -e "$AGENT_IPU_ENGINE_MARK" ]; then
+		printf '["yolo"]'
+		return
+	fi
 	_ma='"move","base_move"'
 	[ -e /usr/lib/libpersonDet_inf.so ] && _ma="$_ma,\"persondet\""
 	[ -e /usr/lib/libjzdl.m.so ] && _ma="$_ma,\"yolo\""
@@ -802,10 +810,15 @@ agent_motion_algorithms() {
 
 AGENT_MOTION_MODEL_DIR=/usr/share/models
 AGENT_MOTION_MODEL_DEFAULT=/usr/share/models/magik_model_yolov5.bin
+AGENT_MOTION_MODEL_EXT=bin
+if [ -e "$AGENT_IPU_ENGINE_MARK" ]; then
+	AGENT_MOTION_MODEL_DEFAULT=/usr/share/models/ipu_model.img
+	AGENT_MOTION_MODEL_EXT=img
+fi
 
 agent_motion_models() {
 	_mm=
-	for _mf in "$AGENT_MOTION_MODEL_DIR"/*.bin; do
+	for _mf in "$AGENT_MOTION_MODEL_DIR"/*."$AGENT_MOTION_MODEL_EXT"; do
 		case "$_mf" in *[!A-Za-z0-9_./-]*) continue ;; esac
 		[ -f "$_mf" ] || continue
 		_mm="$_mm${_mm:+,}\"$_mf\""
@@ -816,6 +829,7 @@ agent_motion_models() {
 agent_motion_model_found() {
 	_mp=$(agent_motion_conf model)
 	_mp=${_mp:-$AGENT_MOTION_MODEL_DEFAULT}
+	[ -e "$AGENT_IPU_ENGINE_MARK" ] && _mp=$(agent_motion_model_file "$_mp")
 	[ -f "$_mp" ] && printf '%s' "$_mp"
 	return 0
 }
@@ -853,15 +867,46 @@ agent_motion_set_draw_boxes() {
 	fi
 }
 
-# <model>.txt beside the model, else the COCO names of the public models
+# <model>.txt beside the model, else the COCO names of the public models. The
+# IPU engine's models name theirs in <model>.labels, one comma-separated line
 AGENT_MOTION_COCO='person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,fire hydrant,stop sign,parking meter,bench,bird,cat,dog,horse,sheep,cow,elephant,bear,zebra,giraffe,backpack,umbrella,handbag,tie,suitcase,frisbee,skis,snowboard,sports ball,kite,baseball bat,baseball glove,skateboard,surfboard,tennis racket,bottle,wine glass,cup,fork,knife,spoon,bowl,banana,apple,sandwich,orange,broccoli,carrot,hot dog,pizza,donut,cake,chair,couch,potted plant,bed,dining table,toilet,tv,laptop,mouse,remote,keyboard,cell phone,microwave,oven,toaster,sink,refrigerator,book,clock,vase,scissors,teddy bear,hair drier,toothbrush'
+
+# The file the IPU engine loads for a configured model: a name alone is in the
+# models folder, and one that is not there may be in a card's
+agent_motion_model_file() {
+	_mfile=$1
+	case "$_mfile" in */*) ;; *) _mfile=$AGENT_MOTION_MODEL_DIR/$_mfile ;; esac
+	if [ ! -f "$_mfile" ]; then
+		for _mcard in /mnt/*/models/"${_mfile##*/}"; do
+			[ -f "$_mcard" ] && _mfile=$_mcard && break
+		done
+	fi
+	printf '%s' "$_mfile"
+}
 
 agent_motion_labels() {
 	_ml=$(agent_motion_conf model)
 	_ml=${_ml:-$AGENT_MOTION_MODEL_DEFAULT}
-	_ml=${_ml%.bin}.txt
 	_mo=
 	_mn=0
+	if [ -e "$AGENT_IPU_ENGINE_MARK" ]; then
+		_ml=$(agent_motion_model_file "$_ml")
+		_mtext=$(tr '\t' ' ' 2>/dev/null <"${_ml%.*}.labels" |
+			tr -cd 'A-Za-z0-9 _,-' |
+			sed 's/[[:space:]]*,[[:space:]]*/,/g; s/^[[:space:]]*//; s/[[:space:]]*$//')
+		_mold=$IFS
+		IFS=,
+		for _mline in $_mtext; do
+			# an empty name keeps its place: the class is its position
+			_mo="$_mo${_msep-}\"$_mline\""
+			_msep=,
+		done
+		unset _msep
+		IFS=$_mold
+		printf '[%s]' "$_mo"
+		return
+	fi
+	_ml=${_ml%.bin}.txt
 	if [ -f "$_ml" ]; then
 		while IFS= read -r _mline || [ -n "$_mline" ]; do
 			_mline=$(printf '%s' "$_mline" | tr -cd 'A-Za-z0-9 _-')
@@ -882,6 +927,18 @@ agent_motion_labels() {
 		IFS=$_mold
 	fi
 	printf '[%s]' "$_mo"
+}
+
+# The IPU engine takes the class count from the model: report the names' count
+agent_motion_num_classes() {
+	if [ -e "$AGENT_IPU_ENGINE_MARK" ]; then
+		_mcl=$(agent_motion_labels)
+		if [ "$_mcl" != "[]" ]; then
+			printf '%s' "$_mcl" | awk -F, '{ printf "%d", NF }'
+			return
+		fi
+	fi
+	agent_motion_int num_classes 4
 }
 
 # rmd answers config get from its copy of [motion], read at its start: read the file
@@ -924,7 +981,7 @@ agent_print_motion_settings() {
 	printf '"sensitivity":%s,' "$(agent_motion_int sensitivity 3)"
 	printf '"cooldown_time":%s,' "$(agent_motion_int cooldown_sec 10)"
 	printf '"model":%s,' "$(agent_json_string "$(agent_json_value_or "$(agent_motion_conf model)" "$AGENT_MOTION_MODEL_DEFAULT")")"
-	printf '"num_classes":%s,' "$(agent_motion_int num_classes 4)"
+	printf '"num_classes":%s,' "$(agent_motion_num_classes)"
 	printf '"conf_threshold":%s,' "$(agent_motion_int conf_threshold 40)"
 	printf '"nms_threshold":%s,' "$(agent_motion_int nms_threshold 50)"
 	printf '"detect_interval_ms":%s,' "$(agent_motion_int detect_interval_ms 0)"
@@ -3123,7 +3180,7 @@ agent_get_setting() {
 			agent_print_setting_leaf model "$(agent_json_string "$(agent_json_value_or "$(agent_motion_conf model)" "$AGENT_MOTION_MODEL_DEFAULT")")"
 			;;
 		motion/num-classes)
-			agent_print_setting_leaf num_classes "$(agent_motion_int num_classes 4)"
+			agent_print_setting_leaf num_classes "$(agent_motion_num_classes)"
 			;;
 		motion/conf-threshold)
 			agent_print_setting_leaf conf_threshold "$(agent_motion_int conf_threshold 40)"
@@ -3562,9 +3619,9 @@ agent_set_setting() {
 			value=$(agent_setting_value "$body_file" model) || return 1
 			value=$(agent_unquote_string "$value")
 			case "$value" in
-				/*.bin) ;;
+				/*."$AGENT_MOTION_MODEL_EXT") ;;
 				*)
-					echo "model must be the absolute path of a .bin file" >&2
+					echo "model must be the absolute path of a .$AGENT_MOTION_MODEL_EXT file" >&2
 					return 1
 					;;
 			esac

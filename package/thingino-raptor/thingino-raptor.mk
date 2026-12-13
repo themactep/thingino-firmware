@@ -69,6 +69,10 @@ endif
 
 ifeq ($(BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT),y)
 THINGINO_RAPTOR_MAKE_OPTS += IVS_DETECT=1
+# the IPU engine is inside raptor-hal: no JZDL library is linked
+ifeq ($(BR2_PACKAGE_THINGINO_RAPTOR_IVS_IPU),y)
+THINGINO_RAPTOR_MAKE_OPTS += IPUD=1
+endif
 ifeq ($(BR2_PACKAGE_INGENIC_LIB_PERSONDET),y)
 THINGINO_RAPTOR_MAKE_OPTS += PERSONDET=1
 endif
@@ -409,5 +413,14 @@ define THINGINO_RAPTOR_INSTALL_SEND2COMMON
 endef
 THINGINO_RAPTOR_TARGET_FINALIZE_HOOKS += THINGINO_RAPTOR_INSTALL_SEND2COMMON
 
+
+# The agent's Detection page offers the model detector where this file is
+ifeq ($(BR2_PACKAGE_THINGINO_RAPTOR_IVS_IPU),y)
+define THINGINO_RAPTOR_INSTALL_IPU_MARK
+	$(INSTALL) -d $(TARGET_DIR)/usr/share/raptor
+	touch $(TARGET_DIR)/usr/share/raptor/ipu-engine
+endef
+THINGINO_RAPTOR_POST_INSTALL_TARGET_HOOKS += THINGINO_RAPTOR_INSTALL_IPU_MARK
+endif
 
 $(eval $(generic-package))
