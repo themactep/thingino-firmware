@@ -30,7 +30,8 @@ config BR2_SENSOR_1_V4L2
 	  is dropped.
 
 	  Only for the sensors that have a mainline driver: gc2053, gc4653,
-	  gc4023, gc5613, sc2336, sc4336p, sc4236, jxf23, ov9712, ov2735b.
+	  gc4023, gc5613, sc2336, sc4336p, sc4236, jxf23, ov9712, ov2735b,
+	  os02n10.
 	  The shim binds one sensor, hence a single-sensor image.
 
 config BR2_SENSOR_ISP_FW

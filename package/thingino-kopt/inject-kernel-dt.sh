@@ -101,6 +101,11 @@
 #                   absent). The node carries no pinctrl: the ISP node's
 #                   pinctrl owns the MCLK and DVP pads. A sensor the table
 #                   does not know on the SoC fails the build.
+#                   With BR2_SENSOR_2_V4L2 as well, a second node of the same
+#                   model (BR2_SENSOR_2_NAME is <model>s1, the name libimp
+#                   registers it by) goes on the pair's own I2C bus without a
+#                   reset line, and both carry the ovti,frame-sync role of the
+#                   pair; a model without a pair in the table fails the build.
 #
 # Numeric gpio flags are emitted (ACTIVE_LOW=1) so the fragment needs no
 # dt-bindings include. What the generic board does not describe is skipped
@@ -551,6 +556,7 @@ V4L2_SENSORS = {
     ("t20", "jxf23"): (0, 0x40, "soi,jxf23", CIM24 % ("T20", "T20"), 18, None, DVP),
     ("t21", "ov2735b"): (0, 0x3c, "ovti,ov2735b", CIM24 % ("T21", "T21"), 18, None, DVP),
     ("t23", "sc2336"): (0, 0x30, "smartsens,sc2336", "clocks = <&cgu T23_CLK_CIM>;", 18, None, MIPI(202500000)),
+    ("t23", "os02n10"): (0, 0x3c, "ovti,os02n10", "clocks = <&cgu T23_CLK_CIM>;", 18, None, MIPI(391500000)),
     ("t30", "sc4236"): (0, 0x30, "smartsens,sc4236", CIM24 % ("T30", "T30"), 18, None, MIPI(300000000)),
     ("t32", "sc4336p"): (0, 0x30, "smartsens,sc4336p", "clocks = <&cgu T32_CLK_CIM>;", 20, None, MIPI(315000000)),
     ("t33", "gc5613"): (0, 0x31, "galaxycore,gc5613", "clocks = <&cgu T32_CLK_CIM>;", 20, None, MIPI(424000000)),
@@ -566,18 +572,40 @@ V4L2_SENSORS = {
         "\t\tassigned-clock-parents = <&cgu T41_CLK_VPLL>;\n"
         "\t\tassigned-clock-rates = <27000000>;", 91, None, MIPI(351000000)),
 }
-if re.search(r"^BR2_SENSOR_1_V4L2=y$", cfg, re.M):
-    def cfgval(key):
-        m = re.search(r'^%s="?([^"\n]*)"?$' % key, cfg, re.M)
-        return m.group(1) if m else ""
-    model = cfgval("BR2_SENSOR_1_NAME")
-    soc = cfgval("BR2_SOC_FAMILY")
-    params = cfgval("BR2_SENSOR_1_PARAMS")
+# two sensors of the same model, a frame synchronised pair (BR2_SENSOR_2_V4L2):
+# (soc, model) -> the second sensor's i2c bus, address, reset pin (None: the
+# first sensor's reset line serves both) and the roles of the pair
+V4L2_PAIRS = {
+    ("t23", "os02n10"): (1, 0x3c, None, ("master", "slave")),
+}
+
+
+def v4l2_cfgval(key):
+    m = re.search(r'^%s="?([^"\n]*)"?$' % key, cfg, re.M)
+    return m.group(1) if m else ""
+
+
+def v4l2_sensor_node(n):
+    soc = v4l2_cfgval("BR2_SOC_FAMILY")
+    # the second sensor of a pair is named <model>s1 for libimp
+    model = v4l2_cfgval("BR2_SENSOR_%d_NAME" % n)
+    if n == 2 and model.endswith("s1"):
+        model = model[:-2]
+    params = v4l2_cfgval("BR2_SENSOR_%d_PARAMS" % n)
     ent = V4L2_SENSORS.get((soc, model))
     if ent is None:
-        say("BR2_SENSOR_1_V4L2: no device tree node known for %s on %s" % (model or "?", soc or "?"))
+        say("BR2_SENSOR_%d_V4L2: no device tree node known for %s on %s" % (n, model or "?", soc or "?"))
         sys.exit(1)
     bus, addr, comp, clk, reset, pwdn, ep = ent
+    props = ""
+    if n == 2 or re.search(r"^BR2_SENSOR_2_V4L2=y$", cfg, re.M):
+        pair = V4L2_PAIRS.get((soc, model))
+        if pair is None:
+            say("BR2_SENSOR_2_V4L2: no pair known for %s on %s" % (model or "?", soc or "?"))
+            sys.exit(1)
+        props = "\t\tovti,frame-sync = \"%s\";\n" % pair[3][n - 1]
+        if n == 2:
+            bus, addr, reset = pair[0], pair[1], pair[2]
     for key in ("reset_gpio", "pwdn_gpio"):
         m = re.search(r"\b%s=(\d+)" % key, params)
         if m and key == "reset_gpio":
@@ -592,12 +620,18 @@ if re.search(r"^BR2_SENSOR_1_V4L2=y$", cfg, re.M):
             say("V4L2 sensor %s pin %d has no gpio bank label, skipped" % (prop, pin))
             continue
         gpios += "\t\t%s = <&%s %d %d>;\n" % (prop, bank(pin), pin % 32, flag)
-    out.append("&i2c%d {\t/* BR2_SENSOR_1_V4L2 */\n\tv4l2_sensor: camera@%x {\n\t\tcompatible = \"%s\";\n"
+    sfx = "" if n == 1 else str(n)
+    out.append("&i2c%d {\t/* BR2_SENSOR_%d_V4L2 */\n\tv4l2_sensor%s: camera@%x {\n\t\tcompatible = \"%s\";\n"
                "\t\treg = <0x%x>;\n\n\t\t%s\n\n"
                "\t\t/* no pinctrl: the MCLK pad is muxed by &isp's, which the vendor ISP module claims */\n\n"
-               "%s\n\t\tport {\n\t\t\tv4l2_sensor_out: endpoint {\n\t\t\t\t%s\n\t\t\t};\n\t\t};\n\t};\n};\n"
-               % (bus, addr, comp, addr, clk, gpios, ep))
-    say("V4L2 sensor %s (%s) on i2c%d at 0x%02x, reset gpio %s" % (model, comp, bus, addr, reset))
+               "%s%s\n\t\tport {\n\t\t\tv4l2_sensor%s_out: endpoint {\n\t\t\t\t%s\n\t\t\t};\n\t\t};\n\t};\n};\n"
+               % (bus, n, sfx, addr, comp, addr, clk, gpios, props, sfx, ep))
+    say("V4L2 sensor %d: %s (%s) on i2c%d at 0x%02x, reset gpio %s" % (n, model, comp, bus, addr, reset))
+
+
+for n in (1, 2):
+    if re.search(r"^BR2_SENSOR_%d_V4L2=y$" % n, cfg, re.M):
+        v4l2_sensor_node(n)
 
 if out:
     print("/* Generated by thingino-kopt from the board's profile. */\n")
