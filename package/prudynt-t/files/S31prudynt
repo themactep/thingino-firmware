@@ -30,9 +30,19 @@ is_alive() {
 }
 
 start_daemon() {
-	# Run from /tmp so libimp debug dumps (e.g. Encoder0_0000.*.hex)
-	# do not fill the small JFFS2 /overlay partition.
-	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -d /tmp
+	# Run from /tmp so libimp dumps (Encoder0_0000.*.hex) do not fill the
+	# root; keep the last three runs so a crash loop cannot fill tmpfs.
+	cwd="/tmp/prudynt"
+	mkdir -p "$cwd"
+	# shellcheck disable=SC2012 # run.<epoch>.<pid> names
+	ls -1dt "$cwd"/run.* 2>/dev/null | sed -n '4,$p' | while read -r d; do
+		rm -rf "$d"
+	done
+	run="$cwd/run.$(date +%s).$$"
+	if ! mkdir -p "$run"; then
+		run="$cwd"
+	fi
+	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -d "$run"
 }
 
 stop_daemon() {
