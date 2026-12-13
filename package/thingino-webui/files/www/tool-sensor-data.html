@@ -84,7 +84,7 @@
     .stream-status.disconnected {
       color: #dc3545;
     }
-    #paranoid-banner {
+    #chart-banner {
       display: none;
       text-align: center;
       padding: 3rem 2rem;
@@ -92,10 +92,10 @@
       border-radius: 12px;
       background: rgba(255,255,255,0.02);
     }
-    #paranoid-banner.visible { display: block; }
-    #paranoid-banner i { font-size: 3rem; color: #ffc107; margin-bottom: 1rem; display: block; }
-    #paranoid-banner h4 { font-weight: 600; margin-bottom: 0.5rem; }
-    #paranoid-banner p { color: #6c757d; max-width: 400px; margin: 0 auto; }
+    #chart-banner.visible { display: block; }
+    #chart-banner i { font-size: 3rem; color: #ffc107; margin-bottom: 1rem; display: block; }
+    #chart-banner h4 { font-weight: 600; margin-bottom: 0.5rem; }
+    #chart-banner p { color: #6c757d; max-width: 400px; margin: 0 auto; }
   </style>
 </head>
 
@@ -126,10 +126,10 @@
             <div class="stat-grid" id="data-stats"></div>
           </div>
           <div class="col-12 col-lg-7" id="tabs-col">
-            <div id="paranoid-banner">
-              <i class="bi bi-shield-shaded"></i>
-              <h4>Chart unavailable in Paranoid Mode</h4>
-              <p>This chart uses an online library. Disable Paranoid Mode in <a href="/config-webui.html">Web UI Settings</a> to load it, or view the live preview and stats on the left.</p>
+            <div id="chart-banner">
+              <i id="chart-banner-icon" class="bi bi-shield-shaded"></i>
+              <h4 id="chart-banner-title">Chart unavailable</h4>
+              <p id="chart-banner-text"></p>
             </div>
             <div id="chart-container">
               <canvas id="dataChart"></canvas>
@@ -163,18 +163,21 @@
 <script src="/a/navigation.js"></script>
 <script src="/a/footer.js"></script>
 <script>
-// Chart.js: use the copy bundled on the camera when there is one, and the CDN
-// otherwise. Decided synchronously, so the tag is written before the parser
-// moves on; a late document.write from an error handler would replace the page.
-function chartSrc(){
-  if(window.__paranoid) return "/a/vendor/chart.umd.min.js";
+// Chart.js: paranoid mode forces the bundled copy. Otherwise the bundled copy
+// is used when it is really installed (the reduced offline vendor set leaves it
+// out) and the CDN is used when it is not. Chosen synchronously so the tag is
+// written before the parser moves on; a late document.write from an error
+// handler would replace the page.
+function hasLocalChart(){
   try{
     var x=new XMLHttpRequest();
     x.open("HEAD","/a/vendor/chart.umd.min.js",false);
     x.send(null);
-    if(x.status===200) return "/a/vendor/chart.umd.min.js";
+    var ct=x.getResponseHeader("Content-Type")||"";
+    // Missing assets fall through to a 200 HTML page, so status alone lies.
+    return x.status===200 && /javascript|ecmascript/i.test(ct);
   }catch(_){}
-  return "https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js";
+  return false;
 }
 // Paranoid mode (user setting) forces the bundled copy.
 if(!window.__paranoidChecked){
@@ -184,7 +187,10 @@ if(!window.__paranoidChecked){
   try{xhr.send();var cfg=JSON.parse(xhr.responseText);if(cfg.paranoid===true)window.__paranoid=true}
   catch(_){}
 }
-document.write('<script src="'+chartSrc()+'"><\/script>');
+var chartUrl=window.__paranoid||hasLocalChart()
+  ?"/a/vendor/chart.umd.min.js"
+  :"https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js";
+document.write('<script src="'+chartUrl+'"><\/script>');
 </script>
 <script src="/a/tool-sensor-data.js"></script>
 </body>
