@@ -1,4 +1,31 @@
 (function () {
+  const preview = $("#preview");
+  if (preview) {
+    // The stream dies with a camera reboot or a streamer restart. Reconnect
+    // with a growing delay; a plain <img> keeps the last frame or stays blank.
+    const previewSrc = preview.getAttribute("src");
+    let retryMs = 2000;
+    let retryTimer = null;
+    const streamUrl = () =>
+      `${previewSrc}${previewSrc.includes("?") ? "&" : "?"}_=${new Date().getTime()}`;
+    const reconnect = () => {
+      if (retryTimer || document.hidden) return;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        preview.src = streamUrl();
+      }, retryMs);
+      retryMs = Math.min(retryMs * 2, 30000);
+    };
+    preview.addEventListener("load", () => {
+      retryMs = 2000;
+    });
+    preview.addEventListener("error", reconnect);
+    if (preview.complete && preview.naturalWidth === 0) reconnect();
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && preview.naturalWidth === 0) reconnect();
+    });
+  }
+
   const chartCanvas = $("#dataChart");
   const paranoidBanner = $("#paranoid-banner");
   const chartContainer = $("#chart-container");
