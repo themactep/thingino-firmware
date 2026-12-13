@@ -14,8 +14,6 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
   <link rel="stylesheet" href="/a/main.css">
   <style>
-    /* The status and the options stay a reading width. The control bar does not. */
-    #page-tool-recording .rec-sheet { max-width: 960px; }
     #rec-timeline { position: relative; height: 46px; border-radius: 4px; cursor: pointer; touch-action: none;
       background: var(--bs-tertiary-bg); overflow: hidden; user-select: none; }
     #rec-timeline .rec-seg { position: absolute; top: 14px; height: 18px; background: var(--bs-primary); opacity: 0.75; }
@@ -35,10 +33,10 @@
 <nav data-app-nav></nav>
 
 <main class="pb-4">
-  <div class="container" style="min-height:80vh">
+  <div class="container" style="min-height:80vh;max-width:1140px">
     <div data-app-controls></div>
 
-    <div class="card mb-3 rec-sheet">
+    <div class="card mb-3">
       <div class="card-header">
         <h2 class="card-title">Recording</h2>
         <small>The recorder writes MP4 files to the camera's storage: continuous segments, motion clips, or both.</small>
@@ -154,11 +152,11 @@
 
     <section class="tab-pane" id="rec-pane-settings" role="tabpanel" aria-labelledby="rec-tab-settings">
       <form id="recForm" class="needs-validation" novalidate autocomplete="off">
-        <div class="card mb-3 rec-sheet">
+        <div class="card mb-3">
           <div class="card-body">
-            <div class="row row-cols-1 row-cols-md-2 row-cols-lg-3">
+            <div class="row">
 
-              <div class="col">
+              <div class="col-12 col-md-6 col-lg-4">
                 <h4>Recorder</h4>
                 <small>what is recorded</small>
                 <p class="form-switch">
@@ -194,7 +192,7 @@
                 </p>
               </div>
 
-              <div class="col">
+              <div class="col-12 col-md-6 col-lg-4">
                 <h4>Storage</h4>
                 <small>where, and how much</small>
                 <p>
@@ -206,24 +204,24 @@
                     data-help="A folder on mounted media, under /mnt/. Empty: the recorder picks raptor/ on the largest card partition. Segments go into a folder per day, and by default per hour, clips under clips/, the timelapse under timelapse/">
                 </p>
                 <p>
-                  <label for="rec_max_storage_mb">Size cap for continuous segments, MB</label>
+                  <label for="rec_max_storage_mb">Size cap for continuous segments,&nbsp;MB</label>
                   <input type="number" class="form-control" id="rec_max_storage_mb" min="0" max="4000000" step="1"
                     data-help="When the segments pass this size the oldest ones are deleted. 0 = no cap: recording runs until only the free space below is left, then the oldest go">
                   <button type="button" class="btn btn-sm btn-outline-secondary mt-1" id="rec-cap-suggest" hidden></button>
                 </p>
                 <p>
-                  <label for="rec_min_free_mb">Free space to keep, MB</label>
+                  <label for="rec_min_free_mb">Free space to keep,&nbsp;MB</label>
                   <input type="number" class="form-control" id="rec_min_free_mb" min="0" max="100000" step="1"
                     data-help="The recorder deletes its oldest continuous segments to keep this much free. 0 = none: a full storage stops recording">
                 </p>
                 <p>
-                  <label for="rec_clip_max_mb">Size cap for motion clips, MB</label>
+                  <label for="rec_clip_max_mb">Size cap for motion clips,&nbsp;MB</label>
                   <input type="number" class="form-control" id="rec_clip_max_mb" min="0" max="4000000" step="1"
                     data-help="A cap on what the motion clips take (0 = no cap). The timelapse has its own quota on its page">
                 </p>
               </div>
 
-              <div class="col" id="rec-motion-col">
+              <div class="col-12 col-lg-4" id="rec-motion-col">
                 <h4>Motion clips</h4>
                 <small>for the modes with motion clips</small>
                 <p class="small text-warning" id="rec-motion-locked" hidden>This image has no motion detection,
