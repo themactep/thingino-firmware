@@ -403,13 +403,15 @@
       edited.add("max_storage_mb");
     });
 
-  // Rec from the control bar, another tab or the API.
-  let lastRec = null;
+  // Rec from the control bar, another tab or the API. The first
+  // heartbeat reloads too: a Rec between the page's own read and it
+  // would otherwise stay off the screen until the next change.
+  let lastRec = "";
   function onHeartbeat(event) {
     const hb = (event && event.detail) || {};
     if (hb.rec_ch0 === undefined) return;
     const rec = `${hb.rec_ch0}/${hb.rec_ch1}`;
-    const changed = lastRec !== null && rec !== lastRec;
+    const changed = rec !== lastRec;
     lastRec = rec;
     if (changed) reload(true);
   }
