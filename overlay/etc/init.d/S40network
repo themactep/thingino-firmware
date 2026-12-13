@@ -34,10 +34,15 @@ start() {
 	fi
 
 	if [ -f /run/wlan_ap_mode ] || [ -f /run/portal_mode ]; then
-		log -c 160 -e "WiFi in AP/portal mode, skipping network bring-up" >&2
+		log -c 160 -e "WiFi in AP/portal mode, bringing up wired interfaces only" >&2
 		# Ensure loopback is up (normally done by ifup -a)
 		ip addr add 127.0.0.1/8 dev lo 2>/dev/null || true
 		ip link set lo up 2>/dev/null || true
+		# The portal only saves WiFi credentials, so a wired camera must
+		# still get DHCP here instead of exiting before ifup -a.
+		for iface in $(ip -o link show | awk -F': ' '{ n = $2; sub(/@.*/, "", n); if (n ~ /^(eth|usb)/) print n }'); do
+			ifup "$iface" 2>/dev/null || true
+		done
 		exit 0
 	fi
 
