@@ -3,9 +3,11 @@
   if (preview) {
     // The stream dies with a camera reboot or a streamer restart. Reconnect
     // with a growing delay; a plain <img> keeps the last frame or stays blank.
+    const previewSrc = preview.getAttribute("src");
     let retryMs = 2000;
     let retryTimer = null;
-    const streamUrl = () => `/x/ch0.mjpg?q=60&_=${new Date().getTime()}`;
+    const streamUrl = () =>
+      `${previewSrc}${previewSrc.includes("?") ? "&" : "?"}_=${new Date().getTime()}`;
     const reconnect = () => {
       if (retryTimer || document.hidden) return;
       retryTimer = setTimeout(() => {
