@@ -4086,6 +4086,12 @@ agent_record() {
 			return 0
 			;;
 		continuous)
+			case "$channel" in
+				'' | *[!0-9]*)
+					echo "integer value required" >&2
+					return 1
+					;;
+			esac
 			# rmr reads the stream only when it starts.
 			_rec_old=
 			if pidof rmr >/dev/null 2>&1; then

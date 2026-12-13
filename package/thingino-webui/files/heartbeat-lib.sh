@@ -376,11 +376,9 @@ thingino_heartbeat_raptor_payload() {
 	rec_ch1=false
 	recording=$(thingino_heartbeat_json_bool_field recording "$rmr_status" || printf 'false')
 	# In motion mode rmr records only on motion, so armed counts as on.
-	case "$rmr_status" in
-		*'"mode":"motion"'* | *'"mode": "motion"'*)
-			recording=$(thingino_heartbeat_json_bool_field enabled "$rmr_status" || printf 'false')
-			;;
-	esac
+	if [ "$(thingino_heartbeat_json_string_field mode "$rmr_status")" = motion ]; then
+		recording=$(thingino_heartbeat_json_bool_field enabled "$rmr_status" || printf 'false')
+	fi
 	case "$(thingino_heartbeat_record_channel)" in
 		0)
 			rec_ch0=$recording
