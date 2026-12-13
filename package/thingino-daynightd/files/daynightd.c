@@ -59,6 +59,7 @@
 
 #define DEFAULT_NIGHT_COUNT         6
 #define DEFAULT_DAY_COUNT           4
+#define DEFAULT_IR_COLOR_TEMP_TOL   200
 
 /* Thingino paths (ifndef-guarded so host tests can redirect them) */
 #define THINGINO_DAYNIGHT_SCRIPT   "/sbin/daynight"
@@ -146,6 +147,9 @@ typedef struct {
     int      day_threshold_pct;
     int      night_count_threshold;
     int      day_count_threshold;
+    /* Night mode: AWB color temperature (K) of IR light alone, 0 = off */
+    int      ir_color_temp;
+    int      ir_color_temp_tol;
 
     /* Timing */
     int      sample_interval_ms;
@@ -193,6 +197,10 @@ typedef struct {
     int             initial_fallback_countdown;
     sensor_sample_t latest_sample;
     bool            use_total_gain;  /* true if platform provides gain_log2 (T20) */
+    /* ir_color_temp retry state, see ct_note_switch() */
+    bool            ct_day;
+    time_t          ct_day_at;
+    time_t          ct_paused_until;
 } daynight_state_t;
 
 /* =========================================================================
@@ -360,6 +368,8 @@ static void set_config_defaults(void) {
     g_config.day_threshold_pct      = -1;
     g_config.night_count_threshold  = DEFAULT_NIGHT_COUNT;
     g_config.day_count_threshold    = DEFAULT_DAY_COUNT;
+    g_config.ir_color_temp          = 0;
+    g_config.ir_color_temp_tol      = DEFAULT_IR_COLOR_TEMP_TOL;
     g_config.sample_interval_ms     = DEFAULT_SAMPLE_INTERVAL_MS;
     g_config.transition_delay_s     = DEFAULT_TRANSITION_DELAY_S;
     g_config.hysteresis_factor      = DEFAULT_HYSTERESIS_FACTOR;
@@ -456,6 +466,13 @@ static int read_config(const char *config_file) {
     if (v && v->type == JSON_NUMBER)
         g_config.day_count_threshold = (int)v->value.number.integer;
 
+    v = get_nested_item(root, "daynight.ir_color_temp");
+    if (v && v->type == JSON_NUMBER)
+        g_config.ir_color_temp = (int)v->value.number.integer;
+    v = get_nested_item(root, "daynight.ir_color_temp_tolerance");
+    if (v && v->type == JSON_NUMBER)
+        g_config.ir_color_temp_tol = (int)v->value.number.integer;
+
     v = get_nested_item(root, "daynight.sample_interval_ms");
     if (v && v->type == JSON_NUMBER)
         g_config.sample_interval_ms = (int)v->value.number.integer;
@@ -548,8 +565,9 @@ static int read_config(const char *config_file) {
         g_config.sample_interval_ms = DEFAULT_SAMPLE_INTERVAL_MS;
     }
 
-    log_message(LOG_INFO, "Config loaded: platform thresholds ev=%d/%d",
-                g_config.ev_day_threshold, g_config.ev_night_threshold);
+    log_message(LOG_INFO, "Config loaded: platform thresholds ev=%d/%d ir_ct=%d/%d",
+                g_config.ev_day_threshold, g_config.ev_night_threshold,
+                g_config.ir_color_temp, g_config.ir_color_temp_tol);
 
     return 0;
 }
@@ -602,6 +620,12 @@ static int reload_config(void) {
     v = get_nested_item(root, "daynight.day_count_threshold");
     if (v && v->type == JSON_NUMBER)
         g_config.day_count_threshold = (int)v->value.number.integer;
+    v = get_nested_item(root, "daynight.ir_color_temp");
+    if (v && v->type == JSON_NUMBER)
+        g_config.ir_color_temp = (int)v->value.number.integer;
+    v = get_nested_item(root, "daynight.ir_color_temp_tolerance");
+    if (v && v->type == JSON_NUMBER)
+        g_config.ir_color_temp_tol = (int)v->value.number.integer;
 
     /* Convert brightness-% thresholds to raw EV values */
     if (g_config.night_threshold_pct > 0)
@@ -628,11 +652,12 @@ static int reload_config(void) {
 
     free_json_value(root);
 
-    log_message(LOG_INFO, "Config reloaded: force=%s sched=%s enabled=%s ev=%d/%d",
+    log_message(LOG_INFO, "Config reloaded: force=%s sched=%s enabled=%s ev=%d/%d ir_ct=%d/%d",
                 g_config.force_mode[0] ? g_config.force_mode : "auto",
                 g_config.schedule_enabled ? "on" : "off",
                 g_config.enabled ? "yes" : "no",
-                g_config.ev_day_threshold, g_config.ev_night_threshold);
+                g_config.ev_day_threshold, g_config.ev_night_threshold,
+                g_config.ir_color_temp, g_config.ir_color_temp_tol);
     return 0;
 }
 
@@ -969,6 +994,50 @@ static int pct_to_raw_ev(int pct) {
     double lo = 200000.0, hi = 2000000.0;
     double log_val = log(lo) + (1.0 - (double)pct / 100.0) * (log(hi) - log(lo));
     return (int)(exp(log_val) + 0.5);
+}
+
+/* =========================================================================
+ * Night -> day decision
+ * ========================================================================= */
+
+/* A switch to day on the color temperature that is back to night within
+ * CT_RETRY_S had too little light for day mode. The color temperature is then
+ * ignored for as long, so weak light cannot make the camera flap. */
+#define CT_RETRY_S 600
+
+static time_t monotonic_s(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec;
+}
+
+static bool exposure_is_day(const sensor_sample_t *s, int day_thr) {
+    return s->primary_signal > 0 && s->primary_signal < day_thr;
+}
+
+/* IR light alone reads a steady color temperature. Visible light moves it,
+ * warm light down and cool light up, while the exposure barely changes. */
+static bool night_sample_is_day(const sensor_sample_t *s, int day_thr, time_t now) {
+    if (exposure_is_day(s, day_thr))
+        return true;
+    return g_config.ir_color_temp > 0 && s->wb_color_temp > 0 &&
+           now >= g_state.ct_paused_until &&
+           abs(s->wb_color_temp - g_config.ir_color_temp) > g_config.ir_color_temp_tol;
+}
+
+/* by_ct: a switch to day that the exposure signal did not support. */
+static void ct_note_switch(daynight_mode_t to, bool by_ct, time_t now) {
+    if (to == MODE_DAY) {
+        g_state.ct_day = by_ct;
+        g_state.ct_day_at = now;
+        return;
+    }
+    if (g_state.ct_day && now - g_state.ct_day_at < CT_RETRY_S) {
+        g_state.ct_paused_until = now + CT_RETRY_S;
+        log_message(LOG_INFO, "Color temperature day lasted %lds, ignoring it for %ds",
+                    (long)(now - g_state.ct_day_at), CT_RETRY_S);
+    }
+    g_state.ct_day = false;
 }
 
 /* =========================================================================
@@ -1500,6 +1569,7 @@ static int main_loop(void) {
         int night_thr = s.night_threshold;
         int day_thr = s.day_threshold;
         daynight_mode_t target_mode = g_state.current_mode;
+        time_t now_s = monotonic_s();
 
         if (g_state.current_mode == MODE_DAY) {
             if (sig > night_thr) {
@@ -1509,7 +1579,7 @@ static int main_loop(void) {
                 if (g_state.night_count > 0) --g_state.night_count;
             }
         } else if (g_state.current_mode == MODE_NIGHT) {
-            if (sig > 0 && sig < day_thr) {
+            if (night_sample_is_day(&s, day_thr, now_s)) {
                 if (++g_state.day_count >= g_config.day_count_threshold)
                     target_mode = MODE_DAY;
             } else {
@@ -1547,11 +1617,12 @@ static int main_loop(void) {
                                 g_state.anti_flap_cooldown);
                     g_state.anti_flap_cooldown--;
                 } else {
-                    log_message(LOG_INFO, "Switch: %s -> %s (sig=%d, nCnt=%d, dCnt=%d)",
+                    log_message(LOG_INFO, "Switch: %s -> %s (sig=%d, ct=%d, nCnt=%d, dCnt=%d)",
                                 (g_state.current_mode == MODE_DAY) ? "DAY" : "NIGHT",
                                 (target_mode == MODE_DAY) ? "DAY" : "NIGHT",
-                                sig, g_state.night_count, g_state.day_count);
+                                sig, s.wb_color_temp, g_state.night_count, g_state.day_count);
                     apply_mode(target_mode);
+                    ct_note_switch(target_mode, !exposure_is_day(&s, day_thr), now_s);
                     g_state.current_mode = target_mode;
                     gettimeofday(&g_state.last_transition, NULL);
                     g_state.night_count = 0;

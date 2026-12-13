@@ -139,6 +139,37 @@ The daemon uses **structured JSON configuration format**.
 | `debug_level` | string | "INFO" | Log level: FATAL, ERROR, WARN, INFO, DEBUG, TRACE |
 | `pid_file` | string | `/run/daynightd.pid` | PID file location |
 
+### Color temperature criterion
+
+Optional, off by default. With the IR LEDs on, some cameras read their own IR
+light about as bright as a lamp, so no brightness threshold tells the two
+apart. Their color does: IR light alone gives a steady AWB color temperature,
+and visible light moves it, warm light down and cool light up.
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `daynight.ir_color_temp` | `0` (off) | Color temperature (K) the camera reads in night mode with only IR light |
+| `daynight.ir_color_temp_tolerance` | `200` | Deviation (K) beyond which a night-mode sample counts as day |
+
+`day_count_threshold` still applies. To find the value, read it in night mode
+with only IR light, then once more with a lamp on to check that the lamp moves
+it by more than the tolerance:
+
+```sh
+grep -o '"wb_color_temp":[0-9-]*' /run/thingino/daynight_sensors
+```
+
+The light must also be bright enough for day mode. If the camera is back in
+night mode within 10 minutes of such a switch, the color temperature is
+ignored for the next 10 minutes.
+
+There is no web UI field for it:
+
+```sh
+jct /etc/thingino.json set daynight.ir_color_temp 3436
+kill -HUP $(cat /run/daynightd.pid)
+```
+
 ## Signal Control
 
 The daemon responds to UNIX signals for runtime control:

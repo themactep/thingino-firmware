@@ -6,6 +6,8 @@
     "day_threshold": 50,
     "night_count_threshold": 6,
     "day_count_threshold": 4,
+    "ir_color_temp": 0,
+    "ir_color_temp_tolerance": 200,
 
     "sample_interval_ms": 1000,
     "transition_delay_s": 5,
