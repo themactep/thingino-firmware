@@ -9,6 +9,14 @@ PIDFILE="/run/onvif_notify_server.pid"
 DAEMON_ARGS="-c /etc/onvif.json -p $PIDFILE"
 MOTION="/run/motion"
 PORTAL_MODE_FLAG="/run/portal_mode"
+SNAPSHOT_KEY_FILE="/etc/thingino-snapshot.key"
+
+ensure_snapshot_key() {
+	[ -f "$SNAPSHOT_KEY_FILE" ] && return 0
+	log -c 15 "Generating ONVIF snapshot key"
+	head -c 32 /dev/urandom | hexdump -e '32/1 "%02x" "\n"' >"$SNAPSHOT_KEY_FILE"
+	chmod 600 "$SNAPSHOT_KEY_FILE"
+}
 
 start_daemon() {
 	start-stop-daemon -S -b -p "$PIDFILE" -x "$DAEMON" -- $@
@@ -55,6 +63,7 @@ stop_daemon() {
 
 start() {
 	log -c 15 "Starting ONVIF Notify service"
+	ensure_snapshot_key
 
 	if [ -f "$PORTAL_MODE_FLAG" ]; then
 		echo "Disabled" >&2
