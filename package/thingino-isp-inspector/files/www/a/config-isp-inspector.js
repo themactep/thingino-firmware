@@ -62,17 +62,12 @@
   function saveLlmConfig() {
     try {
       // The API key is never persisted; only the non-secret settings are.
-      localStorage.setItem(
-        LLM_STORAGE_KEY,
-        JSON.stringify({
-          provider: providerSel.value,
-          model: modelInput.value,
-          endpoint: endpointInput.value || "",
-        }),
-      );
-    } catch (_) {
-      /* ignore */
-    }
+      localStorage.setItem(LLM_STORAGE_KEY, JSON.stringify({
+        provider: providerSel.value,
+        model: modelInput.value,
+        endpoint: endpointInput.value || ""
+      }));
+    } catch (_) { /* ignore */ }
   }
 
   function getLlmEndpoint() {
