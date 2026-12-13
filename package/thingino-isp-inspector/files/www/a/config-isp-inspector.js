@@ -51,7 +51,6 @@
       const raw = localStorage.getItem(LLM_STORAGE_KEY);
       if (raw) {
         const cfg = JSON.parse(raw);
-        if (cfg.apiKey) apiKeyInput.value = cfg.apiKey;
         if (cfg.provider) providerSel.value = cfg.provider;
         if (cfg.model) modelInput.value = cfg.model;
         if (cfg.endpoint) endpointInput.value = cfg.endpoint;
@@ -63,10 +62,10 @@
 
   function saveLlmConfig() {
     try {
+      // The API key is never persisted; only the non-secret settings are.
       localStorage.setItem(
         LLM_STORAGE_KEY,
         JSON.stringify({
-          apiKey: apiKeyInput.value || "",
           provider: providerSel.value,
           model: modelInput.value,
           endpoint: endpointInput.value || "",

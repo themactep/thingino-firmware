@@ -115,6 +115,9 @@ class Handler(BaseHTTPRequestHandler):
         if style != "single":
             style = "double"
 
+        if "<!DOCTYPE" in raw or "<!ENTITY" in raw:
+            return self._send(400, "bad request: DTDs are not allowed", "text/plain")
+
         try:
             root = ET.fromstring(raw)
         except ET.ParseError as exc:
