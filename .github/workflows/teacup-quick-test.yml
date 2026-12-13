@@ -22,6 +22,9 @@ env:
   TERM: linux
   TZ: UTC
 
+permissions:
+  contents: read
+
 jobs:
   build-teacup:
     # Build inside a debian container (like firmware-stable) so the toolchain uses GNU coreutils,

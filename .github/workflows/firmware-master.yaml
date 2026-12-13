@@ -59,6 +59,9 @@ env:
   # Prebuilt CLI from the buildscope repo's release.
   BUILDSCOPE_VERSION: v0.1.9
 
+permissions:
+  contents: write
+
 jobs:
   notify-begin:
     runs-on: ubuntu-26.04

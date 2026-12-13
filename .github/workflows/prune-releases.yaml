@@ -6,6 +6,9 @@ on:
 env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+permissions:
+  contents: write
+
 jobs:
   prune-releases:
     runs-on: ubuntu-26.04
