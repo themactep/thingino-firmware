@@ -70,6 +70,13 @@ SENSOR_1_MODULE = v4l2
 else
 SENSOR_1_MODULE = $(SENSOR_1_MODEL)
 endif
+# One shim binds both sensors of a V4L2 pair: no module of its own for sensor 2
+# (it is still SENSOR_2_MODEL for the IQ file and the multi-sensor ISP)
+ifeq ($(BR2_SENSOR_2_V4L2),y)
+SENSOR_2_MODULE =
+else
+SENSOR_2_MODULE = $(SENSOR_2_MODEL)
+endif
 
 INGENIC_SDK_MODULE_MAKE_OPTS = \
 	SOC_FAMILY=$(SOC_FAMILY) \
@@ -121,8 +128,8 @@ ifneq ($(SENSOR_1_MODEL),)
 		MULTI_SENSOR_ENABLED   = CONFIG_MULTI_SENSOR=1
 		SENSOR_1_CONFIG_NAME   = $(patsubst %s0,%,$(SENSOR_1_MODEL))-$(SOC_FAMILY).bin
 		SENSOR_1_BIN_NAME      = $(patsubst %s0,%,$(SENSOR_1_MODEL))
-		MULTI_SENSOR_1_ENABLED = SENSOR_1_MODEL=$(SENSOR_1_MODEL)
-		MULTI_SENSOR_2_ENABLED = SENSOR_2_MODEL=$(SENSOR_2_MODEL)
+		MULTI_SENSOR_1_ENABLED = SENSOR_1_MODEL=$(SENSOR_1_MODULE)
+		MULTI_SENSOR_2_ENABLED = SENSOR_2_MODEL=$(SENSOR_2_MODULE)
 		SENSOR_2_BIN_NAME      = $(patsubst %s1,%,$(SENSOR_2_MODEL))
 		SENSOR_2_CONFIG_NAME   = $(patsubst %s1,%,$(SENSOR_2_MODEL))-$(SOC_FAMILY).bin
 	else
@@ -327,7 +334,7 @@ define GENERATE_MODULE_LOADER
 		fi; \
 	fi
 
-	if [ -n "$(SENSOR_2_MODEL)" ] && [ "$(SENSOR_2_MODEL)" != "none" ]; then \
+	if [ -n "$(SENSOR_2_MODEL)" ] && [ "$(SENSOR_2_MODEL)" != "none" ] && [ "$(BR2_SENSOR_2_V4L2)" != "y" ]; then \
 		echo "sensor_$(SENSOR_2_MODEL)_$(SOC_FAMILY) $(SENSOR_2_PARAMS)" > $(TARGET_DIR)/etc/modules.d/30-sensor_2; \
 	fi
 endef

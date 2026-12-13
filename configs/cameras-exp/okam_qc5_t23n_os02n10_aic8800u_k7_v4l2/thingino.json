@@ -1,0 +1,37 @@
+{
+  "gpio": {
+    "button_reset": 58,
+    "ir850": 61,
+    "mmc_cd": 59,
+    "mmc_power": 60,
+    "sensor_2": 18,
+    "sensor_switch": 7,
+    "speaker": 63,
+    "wlan": {
+      "pin": 62,
+      "active_low": true
+    },
+    "ircut": 999
+  },
+  "motors": {
+    "is_spi": true,
+    "homing": true,
+    "steps_pan": 7700,
+    "steps_tilt": 1200,
+    "speed_pan": 900,
+    "speed_tilt": 900,
+    "gpio_pan": "",
+    "gpio_tilt": "",
+    "gpio_switch": -1,
+    "invert_x": false,
+    "invert_y": false,
+    "presets": [
+      {
+        "id": 0,
+        "x": 3850,
+        "y": 600,
+        "description": "Home"
+      }
+    ]
+  }
+}

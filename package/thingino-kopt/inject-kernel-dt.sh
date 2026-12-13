@@ -573,10 +573,14 @@ V4L2_SENSORS = {
         "\t\tassigned-clock-rates = <27000000>;", 91, None, MIPI(351000000)),
 }
 # two sensors of the same model, a frame synchronised pair (BR2_SENSOR_2_V4L2):
-# (soc, model) -> the second sensor's i2c bus, address, reset pin (None: the
-# first sensor's reset line serves both) and the roles of the pair
+# (soc, model) -> the I2C bus of the ISP's first and second sensor (the pairing
+# is the board's: on the QC5 the MIPI switch gives the first slot to the
+# sensor on I2C1, found by driving one bus's exposure and seeing which
+# channel moves), the address, the role in the frame sync of each (the
+# primary sensor, which also has the reset line, is on I2C0) and which of the
+# two has the reset line (None: neither)
 V4L2_PAIRS = {
-    ("t23", "os02n10"): (1, 0x3c, None, ("master", "slave")),
+    ("t23", "os02n10"): ((1, 0), 0x3c, ("slave", "master"), 1),
 }
 
 
@@ -598,14 +602,16 @@ def v4l2_sensor_node(n):
         sys.exit(1)
     bus, addr, comp, clk, reset, pwdn, ep = ent
     props = ""
+    slot = None
     if n == 2 or re.search(r"^BR2_SENSOR_2_V4L2=y$", cfg, re.M):
         pair = V4L2_PAIRS.get((soc, model))
         if pair is None:
             say("BR2_SENSOR_2_V4L2: no pair known for %s on %s" % (model or "?", soc or "?"))
             sys.exit(1)
-        props = "\t\tovti,frame-sync = \"%s\";\n" % pair[3][n - 1]
-        if n == 2:
-            bus, addr, reset = pair[0], pair[1], pair[2]
+        props = "\t\tovti,frame-sync = \"%s\";\n" % pair[2][n - 1]
+        bus, addr = pair[0][n - 1], pair[1]
+        reset = reset if pair[3] == n - 1 else None
+        slot = n - 1
     for key in ("reset_gpio", "pwdn_gpio"):
         m = re.search(r"\b%s=(\d+)" % key, params)
         if m and key == "reset_gpio":
@@ -624,8 +630,9 @@ def v4l2_sensor_node(n):
     out.append("&i2c%d {\t/* BR2_SENSOR_%d_V4L2 */\n\tv4l2_sensor%s: camera@%x {\n\t\tcompatible = \"%s\";\n"
                "\t\treg = <0x%x>;\n\n\t\t%s\n\n"
                "\t\t/* no pinctrl: the MCLK pad is muxed by &isp's, which the vendor ISP module claims */\n\n"
-               "%s%s\n\t\tport {\n\t\t\tv4l2_sensor%s_out: endpoint {\n\t\t\t\t%s\n\t\t\t};\n\t\t};\n\t};\n};\n"
-               % (bus, n, sfx, addr, comp, addr, clk, gpios, props, sfx, ep))
+               "%s%s\n\t\tport {\n\t\t\tv4l2_sensor%s_out: endpoint {\n%s\t\t\t\t%s\n\t\t\t};\n\t\t};\n\t};\n};\n"
+               % (bus, n, sfx, addr, comp, addr, clk, gpios, props, sfx,
+                  "" if slot is None else "\t\t\t\treg = <%d>;\n" % slot, ep))
     say("V4L2 sensor %d: %s (%s) on i2c%d at 0x%02x, reset gpio %s" % (n, model, comp, bus, addr, reset))
 
 

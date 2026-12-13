@@ -1,0 +1,17 @@
+{
+  "image": {
+    "hflip": true,
+    "vflip": true
+  },
+  "multi_sensor": {
+    "enabled": true,
+    "count": 2,
+    "mipi_switch_gpio": 7,
+    "sensors": {
+      "0": { "model": "os02n10s0" },
+      "1": { "model": "os02n10s1", "gpio_reset": 18 }
+    }
+  },
+  "stream2": { "enabled": true, "video_enabled": true, "rtsp_endpoint": "ch2" },
+  "stream3": { "enabled": true, "video_enabled": true, "rtsp_endpoint": "ch3" }
+}
