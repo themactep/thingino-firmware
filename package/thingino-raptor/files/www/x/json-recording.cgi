@@ -15,7 +15,7 @@ send_json() {
 	printf 'Cache-Control: no-store\r\n'
 	printf 'Connection: close\r\n'
 	printf '\r\n'
-	printf '%s\n' "$1"
+	[ "${REQUEST_METHOD:-GET}" = HEAD ] || printf '%s\n' "$1"
 	exit 0
 }
 
@@ -158,7 +158,10 @@ $(awk '
 		sub(/[ \t]#.*$/, "", v)
 		gsub(/^[ \t]+|[ \t]+$/, "", v)
 		k = tolower(k)
-		if (v !~ /^[A-Za-z0-9._\/:,+-]*$/ && !(k == "streams" && v ~ /^[A-Za-z0-9_:, -]*$/)) next
+		if (k == "storage_path") {
+			# Shown as it is set, spaces included; a save still holds a new one to valid_path.
+			if (v ~ /["\\[:cntrl:]]/) next
+		} else if (v !~ /^[A-Za-z0-9._\/:,+-]*$/ && !(k == "streams" && v ~ /^[A-Za-z0-9_:, -]*$/)) next
 		print s, k, v
 	}' "$CONF" 2>/dev/null)
 EOF
@@ -423,6 +426,15 @@ set_key() {
 do_save() {
 	local n_enabled n_mode n_stream n_audio n_segment n_path n_max n_free n_cmax n_prebuf n_clip
 	local msg want=false
+	# Not while S31raptor starts or stops the stack (it holds this lock). Taken
+	# before the settings are read, so that the save compares against what it
+	# changes and saving again still sees the change.
+	if command -v flock >/dev/null 2>&1 && [ -d /var/run/rss ]; then
+		exec 9>>/var/run/rss/.lock
+		flock -n 9 ||
+			json_error 409 "The streamer or recorder is busy, so nothing was saved: save again in a moment" "409 Conflict"
+	fi
+
 	load_settings
 	[ -x "$RMR" ] || json_error 409 "The recorder (rmr) is not part of this image" "409 Conflict"
 
@@ -461,7 +473,7 @@ do_save() {
 	[ "$n_path" = "${s_storage_path%/}" ] && n_path=$s_storage_path
 	if [ -n "$n_path" ] && [ "$n_path" != "$s_storage_path" ]; then
 		valid_path "$n_path" ||
-			json_error 422 "Storage path must be a folder under /mnt/, of letters, digits, dot, dash and underscore" "422 Unprocessable Entity"
+			json_error 422 "Storage path must be a folder under /mnt/, its names made of letters, digits, dot, dash and underscore" "422 Unprocessable Entity"
 	fi
 
 	write_failed=
@@ -482,13 +494,6 @@ do_save() {
 
 	msg="Recording settings saved"
 	{ [ "$n_enabled" = true ] || [ "$tl_enabled" = true ]; } && want=true
-	# Not while S31raptor starts or stops the stack (it holds this lock).
-	if command -v flock >/dev/null 2>&1 && [ -d /var/run/rss ]; then
-		exec 9>>/var/run/rss/.lock
-		flock -n 9 || {
-			send_state "$msg, but the streamer is restarting: save again to apply them to the recorder."
-		}
-	fi
 	if pidof rmr >/dev/null 2>&1; then
 		if [ "$want" != true ]; then
 			if stop_daemon rmr; then
