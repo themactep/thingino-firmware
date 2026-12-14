@@ -1,0 +1,119 @@
+#!/bin/sh
+# Wyze Cam v4 with a SanDisk 512 GB card: after a cold power-up the card is
+# sometimes enumerated as "SD032", 30.6 MiB, serial 0xffffffff, with no
+# partition, and recording never starts. Unbinding the card host and binding
+# it again enumerates the card properly.
+#
+# Runs after S09mmc (host driver loaded) and before S30mdev (automount) and
+# S31raptor (the recorder). It touches the card slot at 13060000 only;
+# 13070000 is the Wi-Fi module.
+#
+# The host and driver names depend on the kernel (4.4.94: 13060000.msc under
+# "ingenic,sdhci"; 7.4: 13060000.mmc under "sdhci-ingenic"), so they are
+# looked up here.
+#
+# By hand: S29sdcard-fix status | start | force
+
+HOST=""
+DRV=""
+for d in /sys/bus/platform/drivers/*/13060000.*; do
+	[ -e "$d" ] || continue
+	HOST=${d##*/}
+	DRV=${d%/*}
+	break
+done
+DEV=mmcblk0
+MIN_SECTORS=131072 # 64 MiB: a card worth recording to is larger
+TAG=sdcard-fix
+
+log() {
+	logger -t "$TAG" "$*" 2>/dev/null
+	echo "$TAG: $*"
+}
+
+sectors() {
+	cat "/sys/block/$DEV/size" 2>/dev/null || echo 0
+}
+
+card_present() {
+	[ -e "/sys/block/$DEV" ]
+}
+
+card_bad() {
+	card_present && [ "$(sectors)" -lt "$MIN_SECTORS" ]
+}
+
+wait_card() {
+	i=0
+	while ! card_present && [ "$i" -lt "$1" ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	card_present
+}
+
+reinit() {
+	if grep -q "^/dev/$DEV" /proc/mounts; then
+		log "card is mounted, not touching the slot"
+		return 1
+	fi
+	[ -n "$HOST" ] || {
+		log "card host 13060000 is not bound to a driver"
+		return 1
+	}
+	echo "$HOST" >"$DRV/unbind" 2>/dev/null
+	sleep 2
+	echo "$HOST" >"$DRV/bind" 2>/dev/null || return 1
+	wait_card 8
+}
+
+describe() {
+	if card_present; then
+		echo "name=$(cat "/sys/block/$DEV/device/name" 2>/dev/null) sectors=$(sectors)"
+	else
+		echo "no card"
+	fi
+}
+
+start() {
+	wait_card 3 || {
+		log "no card"
+		return 0
+	}
+	n=0
+	while card_bad && [ "$n" -lt 3 ]; do
+		n=$((n + 1))
+		log "card misdetected ($(describe)), reinit attempt $n"
+		reinit || break
+	done
+	if card_bad; then
+		log "card still misdetected after $n attempts ($(describe))"
+		return 0
+	fi
+	[ "$n" -gt 0 ] && log "card ok after $n reinit ($(describe))"
+	return 0
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	force)
+		log "forced reinit, before: $(describe)"
+		reinit
+		log "after: $(describe)"
+		;;
+	status)
+		describe
+		card_bad && echo "MISDETECTED"
+		;;
+	stop)
+		true
+		;;
+	*)
+		echo "Usage: $0 {start|stop|status|force}" >&2
+		exit 1
+		;;
+esac
+
+exit 0
