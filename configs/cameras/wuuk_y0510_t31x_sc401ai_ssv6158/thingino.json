@@ -14,7 +14,7 @@
     "gpio_tilt": "64 53 52 54",
     "homing": true,
     "invert_x": false,
-    "invert_y": false,
+    "invert_y": true,
     "is_spi": false,
     "presets": [
       {
