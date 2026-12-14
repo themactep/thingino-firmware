@@ -15,3 +15,10 @@
 		};
 	};
 };
+
+/* IR-CUT is wired to PB25/PB26 (gpio.ircut = "57 58"). The reference T31
+ * tree enables I2C1 on the same pins (i2c1-data-b), so disable the bus to
+ * leave the pins to the GPIO driver. */
+&i2c1 {
+	status = "disabled";
+};

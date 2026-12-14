@@ -1,0 +1,134 @@
+From: Paul Philippov <paul@themactep.com>
+Subject: [PATCH] t31: add per-sensor MIPI models to the V4L2 bridge
+
+The IMX307 mainline driver reports link_freq 445.5 MHz (already the
+D-PHY clock, not half of it), a 1948x1097 raw frame cropped to 1920x1080
+at (12,20), and RAW12, while the bridge assumes link_freq*2, the active
+window as the raw frame, OTHER_MIPI mode and hardcoded RAW10. The result
+was a 891 MHz PHY rate selection and a wrong CSI line size, so the T31
+CSI PHY failed to lock.
+
+Add a per-sensor MIPI model table (imx307 entry) and derive the CSI
+format and data type from the sensor's mbus code. Defaults are unchanged
+for the existing sensors.
+
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+--- a/driver/t31/tx_isp_v4l2_sensor.c
++++ b/driver/t31/tx_isp_v4l2_sensor.c
+@@ -192,6 +192,75 @@
+ 	return NULL;
+ }
+ 
++/*
++ * Sensor-specific MIPI geometry and D-PHY settings for mainline drivers
++ * whose link_freq or raw stream window differs from the bridge defaults
++ * (link_freq = D-PHY clk / 2, active window equals the raw MIPI frame,
++ * OTHER_MIPI mode, adaptive settle).
++ */
++struct tx_v4l2_mipi_model {
++	const char *name;
++	u32 clk_mul;
++	bool sony_mode;
++	bool adaptive_settle;
++	u32 image_width;
++	u32 image_height;
++	u32 crop_x;
++	u32 crop_y;
++};
++
++static const struct tx_v4l2_mipi_model tx_v4l2_mipi_models[] = {
++	{ "imx307", 1, true, false, 1948, 1097, 12, 20 },
++};
++
++static const struct tx_v4l2_mipi_model *
++tx_v4l2_mipi_model_by_name(const char *name)
++{
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(tx_v4l2_mipi_models); i++)
++		if (!strcmp(tx_v4l2_mipi_models[i].name, name))
++			return &tx_v4l2_mipi_models[i];
++
++	return NULL;
++}
++
++static u32 tx_v4l2_sensor_csi_fmt(u32 code)
++{
++	switch (code) {
++	case MEDIA_BUS_FMT_SBGGR8_1X8:
++	case MEDIA_BUS_FMT_SGBRG8_1X8:
++	case MEDIA_BUS_FMT_SGRBG8_1X8:
++	case MEDIA_BUS_FMT_SRGGB8_1X8:
++		return TX_SENSOR_RAW8;
++	case MEDIA_BUS_FMT_SBGGR10_1X10:
++	case MEDIA_BUS_FMT_SGBRG10_1X10:
++	case MEDIA_BUS_FMT_SGRBG10_1X10:
++	case MEDIA_BUS_FMT_SRGGB10_1X10:
++		return TX_SENSOR_RAW10;
++	case MEDIA_BUS_FMT_SBGGR12_1X12:
++	case MEDIA_BUS_FMT_SGBRG12_1X12:
++	case MEDIA_BUS_FMT_SGRBG12_1X12:
++	case MEDIA_BUS_FMT_SRGGB12_1X12:
++		return TX_SENSOR_RAW12;
++	default:
++		return TX_SENSOR_RAW10;
++	}
++}
++
++static u32 tx_v4l2_sensor_data_type(u32 csi_fmt)
++{
++	switch (csi_fmt) {
++	case TX_SENSOR_RAW8:
++		return RAW8;
++	case TX_SENSOR_RAW12:
++		return RAW12;
++	case TX_SENSOR_RAW10:
++	default:
++		return RAW10;
++	}
++}
++
+ static unsigned int tx_v4l2_alloc_again(unsigned int isp_gain,
+ 					unsigned char shift,
+ 					unsigned int *sensor_again)
+@@ -276,6 +345,7 @@
+ 		.stream = 0,
+ 	};
+ 	int ret;
++	const struct tx_v4l2_mipi_model *mipi_model;
+ 
+ 	state = v4l2_subdev_lock_and_get_active_state(s->vsd);
+ 	if (!state)
+@@ -306,11 +376,28 @@
+ 	if (!s->pixel_rate_hz || !s->hts || !s->vts)
+ 		return -EINVAL;
+ 
++	mipi_model = tx_v4l2_mipi_model_by_name(s->name);
++
+ 	attr->total_width = s->hts;
+-	attr->mipi.clk = DIV_ROUND_CLOSEST_ULL(s->link_freq_hz * 2, 1000000);
++	attr->mipi.clk = DIV_ROUND_CLOSEST_ULL(s->link_freq_hz *
++			       (mipi_model ? mipi_model->clk_mul : 2), 1000000);
+ 	attr->mipi.lans = s->lanes;
+-	attr->mipi.image_twidth = s->width;
+-	attr->mipi.image_theight = s->height;
++	attr->mipi.mode = (mipi_model && mipi_model->sony_mode) ?
++			  SENSOR_MIPI_SONY_MODE : SENSOR_MIPI_OTHER_MODE;
++	attr->mipi.settle_time_apative_en =
++		(mipi_model && !mipi_model->adaptive_settle) ? 0 : 1;
++	attr->mipi.image_twidth = (mipi_model && mipi_model->image_width) ?
++				  mipi_model->image_width : s->width;
++	attr->mipi.image_theight = (mipi_model && mipi_model->image_height) ?
++				   mipi_model->image_height : s->height;
++	if (mipi_model) {
++		attr->mipi.mipi_sc.mipi_crop_start0x = mipi_model->crop_x;
++		attr->mipi.mipi_sc.mipi_crop_start0y = mipi_model->crop_y;
++	}
++	attr->mipi.mipi_sc.sensor_csi_fmt =
++		tx_v4l2_sensor_csi_fmt(fmt.format.code);
++	attr->mipi.mipi_sc.data_type_value =
++		tx_v4l2_sensor_data_type(attr->mipi.mipi_sc.sensor_csi_fmt);
+ 	tx_v4l2_sensor_sync_limits(s);
+ 	attr->one_line_expr_in_us =
+ 		DIV_ROUND_CLOSEST_ULL((u64)s->hts * 1000000, s->pixel_rate_hz);

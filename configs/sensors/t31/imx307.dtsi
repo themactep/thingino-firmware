@@ -45,7 +45,11 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&t31_cim_mclk_pins>;
 		assigned-clocks = <&cgu T31_CLK_CIM>;
-		assigned-clock-rates = <37125000>;
+		/* IMX307 wants 37.125 MHz. The T31 CIM divider rounds up, so
+		   requesting 37.5 MHz from SCLKA gives APLL/27 = 37.333 MHz on
+		   T31L (VPLL 1.2 GHz would divide to 36.364 MHz). */
+		assigned-clock-parents = <&cgu T31_CLK_SCLKA>;
+		assigned-clock-rates = <37500000>;
 
 		iovdd-supply = <&sensor_iovdd>;
 		avdd-supply = <&sensor_avdd>;

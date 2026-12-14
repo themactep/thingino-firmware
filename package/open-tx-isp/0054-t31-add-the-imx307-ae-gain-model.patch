@@ -1,0 +1,51 @@
+From: Paul Philippov <paul@themactep.com>
+Subject: [PATCH] t31: add the imx307 AE gain model
+
+The mainline IMX307 driver exposes V4L2_CID_ANALOGUE_GAIN as a raw
+register value 0..140 written to 0x3014. The vendor maps gain as
+val = (log2(gain) << 16) * 20 >> 16, so val * 65536 / 20 gives the
+log2 gain in Q16 (20 = 2x, 140 = 128x, max 458752). Without a model the
+bridge falls back to the SC2336 LUT capped at index 25 (~1.8x), so the
+AE's gain-to-index mapping does not match the sensor. Register the 141
+entry table derived from the vendor formula.
+
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+--- a/driver/t31/tx_isp_v4l2_sensor.c
++++ b/driver/t31/tx_isp_v4l2_sensor.c
+@@ -149,6 +149,27 @@ static const u32 tx_v4l2_gc4653_gain_lut[] = {
+ 	393210, 409243,
+ };
+ 
++static const u32 tx_v4l2_imx307_gain_lut[] = {
++	     0,   3276,   6553,   9830,  13107,  16384,  19660,  22937,
++	 26214,  29491,  32768,  36044,  39321,  42598,  45875,  49152,
++	 52428,  55705,  58982,  62259,  65536,  68812,  72089,  75366,
++	 78643,  81920,  85196,  88473,  91750,  95027,  98304, 101580,
++	104857, 108134, 111411, 114688, 117964, 121241, 124518, 127795,
++	131072, 134348, 137625, 140902, 144179, 147456, 150732, 154009,
++	157286, 160563, 163840, 167116, 170393, 173670, 176947, 180224,
++	183500, 186777, 190054, 193331, 196608, 199884, 203161, 206438,
++	209715, 212992, 216268, 219545, 222822, 226099, 229376, 232652,
++	235929, 239206, 242483, 245760, 249036, 252313, 255590, 258867,
++	262144, 265420, 268697, 271974, 275251, 278528, 281804, 285081,
++	288358, 291635, 294912, 298188, 301465, 304742, 308019, 311296,
++	314572, 317849, 321126, 324403, 327680, 330956, 334233, 337510,
++	340787, 344064, 347340, 350617, 353894, 357171, 360448, 363724,
++	367001, 370278, 373555, 376832, 380108, 383385, 386662, 389939,
++	393216, 396492, 399769, 403046, 406323, 409600, 412876, 416153,
++	419430, 422707, 425984, 429260, 432537, 435814, 439091, 442368,
++	445644, 448921, 452198, 455475, 458752,
++};
++
+ static const struct tx_v4l2_gain_model tx_v4l2_gain_models[] = {
+ 	{ "sc2336",  tx_v4l2_gain_lut,        ARRAY_SIZE(tx_v4l2_gain_lut) },
+ 	{ "sc2336p", tx_v4l2_gain_lut,        ARRAY_SIZE(tx_v4l2_gain_lut) },
+@@ -156,6 +177,7 @@
+ 	{ "gc2083",  tx_v4l2_gc2083_gain_lut, ARRAY_SIZE(tx_v4l2_gc2083_gain_lut) },
+ 	{ "gc4023",  tx_v4l2_gc4023_gain_lut, ARRAY_SIZE(tx_v4l2_gc4023_gain_lut) },
+ 	{ "gc4653",  tx_v4l2_gc4653_gain_lut, ARRAY_SIZE(tx_v4l2_gc4653_gain_lut) },
++	{ "imx307",  tx_v4l2_imx307_gain_lut, ARRAY_SIZE(tx_v4l2_imx307_gain_lut) },
+ };
+ 
+ static const struct tx_v4l2_gain_model *

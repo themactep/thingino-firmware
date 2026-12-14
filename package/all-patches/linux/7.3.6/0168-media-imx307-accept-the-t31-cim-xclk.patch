@@ -1,0 +1,27 @@
+From: Paul Philippov <paul@themactep.com>
+Subject: [PATCH] media: imx307: accept a 2% xclk window on T31
+
+The T31 CIM divider rounds up. On T31L the k7 U-Boot sets VPLL 1.2 GHz,
+which divides to 36.364 MHz, and APLL/SCLKA (1008 MHz) divides to
+37.333 MHz with a 37.5 MHz request. Neither is the 37.125 MHz nominal;
+the vendor runs this sensor around 37.25 MHz. Accept a 2% window instead
+of requiring an exact rate.
+
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+--- a/drivers/media/i2c/imx307.c
++++ b/drivers/media/i2c/imx307.c
+@@ -698,7 +698,12 @@
+ 				     "failed to get xclk\n");
+ 
+ 	xclk_freq = clk_get_rate(imx307->xclk);
+-	if (xclk_freq != IMX307_XCLK_FREQ)
++	/*
++	 * T31 CIM divider rounds up; on T31L APLL 1008 MHz / 27 = 37.333 MHz
++	 * is the closest to the 37.125 MHz nominal. Accept a 2% window.
++	 */
++	if (xclk_freq < IMX307_XCLK_FREQ - IMX307_XCLK_FREQ / 50 ||
++	    xclk_freq > IMX307_XCLK_FREQ + IMX307_XCLK_FREQ / 50)
+ 		return dev_err_probe(dev, -EINVAL,
+ 				     "xclk frequency %lu Hz not supported\n",
+ 				     xclk_freq);
