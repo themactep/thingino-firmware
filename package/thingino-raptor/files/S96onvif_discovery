@@ -137,6 +137,20 @@ configure_raptor_onvif_profiles() {
 	fi
 }
 
+# /etc/onvif.json is an overlay copy rewritten with `jct import` at every start, so it keeps the
+# PTZ command lines of the firmware it was first created on. Re-take those keys from the ROM.
+refresh_ptz_commands() {
+	rom=${ONVIF_ROM_CONFIG:-/rom/etc/onvif.json}
+	[ -f "$rom" ] && [ -f "$ONVIF_CONFIG" ] && [ -x "${MOTORS_DAEMON:-/usr/bin/motors-daemon}" ] || return 0
+	grep -q '/bin/motors position' "$rom" || return 0
+	for key in get_position is_moving move_x move_y move_both move_stop goto_home_position \
+		jump_to_abs jump_to_rel move_x_speed move_y_speed move_both_speed; do
+		new=$(jct "$rom" get "ptz.$key" 2>/dev/null)
+		[ -n "$new" ] || continue
+		[ "$new" = "$(jct "$ONVIF_CONFIG" get "ptz.$key" 2>/dev/null)" ] || jct "$ONVIF_CONFIG" set "ptz.$key" "$new"
+	done
+}
+
 start_daemon() {
 	start-stop-daemon -S -b -p "$PIDFILE" -x "$DAEMON" -- $@
 }
@@ -156,6 +170,9 @@ iface="$(iface_default)"
 
 start() {
 	echo -c 15 "Starting ONVIF discovery"
+
+	# Before any early exit: onvif.cgi reads the file whether or not discovery runs
+	refresh_ptz_commands
 
 	if [ -f "$PORTAL_MODE_FLAG" ]; then
 		echo -c 160 -e "Disabled" >&2
