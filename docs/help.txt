@@ -34,6 +34,7 @@ Usage:
 
 In-Memory (RAM Disk) Builds:
   make ram-setup      raise tmpfs inode limit (once per boot, needs sudo)
+  make ram-setup-persist  keep the inode limit across boots (systemd unit)
   make ram-build      cold build in tmpfs, copy images/logs back to disk
   make ram-dev        like ram-build but keeps the tree to resume
                         (RAM_BUILD_DIR= overrides the tmpfs path)
