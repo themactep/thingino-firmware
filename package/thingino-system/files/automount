@@ -12,6 +12,23 @@ echo -c 240 -e "- Device node: $device_node"
 mount_point="/mnt/$MDEV"
 echo -c 240 -e "- Mount point: $mount_point"
 
+# mdev can run this handler for one device concurrently (a hotplug event plus
+# mdev -s), and two runs would fsck, umount and mount the same card at once.
+# Hold a per-device lock for the whole action.
+if command -v flock >/dev/null 2>&1; then
+	exec 9>"/tmp/automount-$MDEV.lock"
+	# BusyBox flock has no -w, so retry -n for up to 10 seconds.
+	tries=0
+	until flock -n 9; do
+		tries=$((tries + 1))
+		if [ "$tries" -ge 10 ]; then
+			echo -c 142 -e "Another instance is handling $device_node" >&2
+			exit 1
+		fi
+		sleep 1
+	done
+fi
+
 # Mount removable media async: sync serializes every write, so card-internal
 # GC pauses propagate straight into writers (dropped frames in the recorder).
 # Dirty pages are bounded globally by sysctl.conf (vm.dirty_bytes); do_umount
@@ -29,7 +46,7 @@ run_once_flag="${run_once%.sh}.done"
 
 cleanup() {
 	if [ -d "$mount_point" ]; then
-		if rm -r "$mount_point"; then
+		if rmdir "$mount_point"; then
 			echo -c 240 -e "- Removed mount point $mount_point"
 		else
 			echo -c 142 -e "Failed to remove mount point $mount_point" >&2
@@ -130,14 +147,14 @@ do_umount() {
 		if umount -l "$mount_point"; then
 			echo -c 240 -e "- Unmounted $mount_point"
 			sync
+			cleanup
 		else
 			echo -c 142 -e "Failed to unmount $mount_point" >&2
 		fi
 	else
 		echo -c 240 -e "- $device_node is not mounted"
+		cleanup
 	fi
-
-	cleanup
 }
 
 do_run_always() {
@@ -175,7 +192,7 @@ case "$ACTION" in
 		# S30mdev's boot scan waits for every mount, and checking a large card
 		# can take tens of seconds. Only the first partition (updates, config)
 		# holds up the boot; later ones are checked and mounted meanwhile.
-		if [ -n "$MDEV_COLDPLUG" ] && case "$MDEV" in *p1 | sd?1) false ;; esac; then
+		if [ -n "$MDEV_COLDPLUG" ] && case "$MDEV" in *p1 | sd?1) false ;; esac then
 			{
 				do_umount
 				do_mount
