@@ -22,17 +22,7 @@ Signed-off-by: Paul Philippov <paul@themactep.com>
  };
  
  struct ingenic_usb_phy {
-@@ -134,7 +136,8 @@
- 	struct ingenic_usb_phy *priv = phy_get_drvdata(phy);
- 
- 	clk_disable_unprepare(priv->clk);
--	regulator_disable(priv->vcc_supply);
-+	if (priv->vcc_supply)
-+		regulator_disable(priv->vcc_supply);
- 
- 	return 0;
- }
-@@ -144,6 +147,9 @@
+@@ -143,6 +145,9 @@ static int ingenic_usb_phy_power_on(struct phy *phy)
  	struct ingenic_usb_phy *priv = phy_get_drvdata(phy);
  	int err;
  
@@ -42,7 +32,7 @@ Signed-off-by: Paul Philippov <paul@themactep.com>
  	err = regulator_enable(priv->vcc_supply);
  	if (err) {
  		dev_err(&phy->dev, "Unable to enable VCC: %d\n", err);
-@@ -157,7 +163,8 @@
+@@ -156,7 +161,8 @@ static int ingenic_usb_phy_power_off(struct phy *phy)
  {
  	struct ingenic_usb_phy *priv = phy_get_drvdata(phy);
  
@@ -52,7 +42,7 @@ Signed-off-by: Paul Philippov <paul@themactep.com>
  
  	return 0;
  }
-@@ -303,6 +310,14 @@
+@@ -302,6 +308,14 @@ static void t_series_usb_phy_init(struct phy *phy)
  static const struct ingenic_soc_info t_series_soc_info = {
  	.usb_phy_init = t_series_usb_phy_init,
  	.handles_por = true,
@@ -67,7 +57,7 @@ Signed-off-by: Paul Philippov <paul@themactep.com>
  };
  
  static void x2000_usb_phy_init(struct phy *phy)
-@@ -370,10 +385,13 @@
+@@ -369,10 +383,13 @@ static int ingenic_usb_phy_probe(struct platform_device *pdev)
  		return dev_err_probe(dev, err, "Failed to get clock\n");
  	}
  
@@ -83,7 +73,7 @@ Signed-off-by: Paul Philippov <paul@themactep.com>
  	}
  
  	priv->phy = devm_phy_create(dev, NULL, &ingenic_usb_phy_ops);
-@@ -390,7 +408,7 @@
+@@ -389,7 +406,7 @@ static int ingenic_usb_phy_probe(struct platform_device *pdev)
  	 */
  	if (priv->soc_info->handles_por) {
  		void __iomem *reg_opcr = priv->base - 0x18;
@@ -92,7 +82,7 @@ Signed-off-by: Paul Philippov <paul@themactep.com>
  		u32 reg;
  
  		err = clk_prepare_enable(priv->clk);
-@@ -407,6 +425,18 @@
+@@ -406,6 +423,18 @@ static int ingenic_usb_phy_probe(struct platform_device *pdev)
  		__raw_writel(__raw_readl(priv->base - 0x1c) & ~BIT(3),
  			     priv->base - 0x1c);
  
@@ -111,7 +101,7 @@ Signed-off-by: Paul Philippov <paul@themactep.com>
  		reg = __raw_readl(priv->base + REG_USBPCR1_OFFSET);
  		reg |= BIT(8) | BIT(9) | BIT(28) | BIT(29) | BIT(30);
  		reg &= ~BIT(19);
-@@ -468,6 +498,7 @@
+@@ -467,6 +496,7 @@ static const struct of_device_id ingenic_usb_phy_of_matches[] = {
  	{ .compatible = "ingenic,jz4780-phy", .data = &jz4780_soc_info },
  	{ .compatible = "ingenic,x1000-phy", .data = &x1000_soc_info },
  	{ .compatible = "ingenic,t31-phy", .data = &t_series_soc_info },

@@ -1,5 +1,5 @@
 diff --git a/arch/mips/boot/dts/ingenic/Makefile b/arch/mips/boot/dts/ingenic/Makefile
-index 6e674f1..a34b377 100644
+index 6e674f1a3..a34b37723 100644
 --- a/arch/mips/boot/dts/ingenic/Makefile
 +++ b/arch/mips/boot/dts/ingenic/Makefile
 @@ -5,3 +5,4 @@ dtb-$(CONFIG_JZ4770_GCW0)	+= gcw0.dtb
@@ -9,7 +9,7 @@ index 6e674f1..a34b377 100644
 +dtb-$(CONFIG_MACH_T31)		+= thingino-t31.dtb
 diff --git a/arch/mips/boot/dts/ingenic/t31.dtsi b/arch/mips/boot/dts/ingenic/t31.dtsi
 new file mode 100644
-index 0000000..d94499f
+index 000000000..d94499fd5
 --- /dev/null
 +++ b/arch/mips/boot/dts/ingenic/t31.dtsi
 @@ -0,0 +1,385 @@
@@ -400,7 +400,7 @@ index 0000000..d94499f
 +};
 diff --git a/arch/mips/boot/dts/ingenic/thingino-t31.dts b/arch/mips/boot/dts/ingenic/thingino-t31.dts
 new file mode 100644
-index 0000000..5771b17
+index 000000000..5771b177a
 --- /dev/null
 +++ b/arch/mips/boot/dts/ingenic/thingino-t31.dts
 @@ -0,0 +1,165 @@
@@ -571,7 +571,7 @@ index 0000000..5771b17
 +};
 diff --git a/arch/mips/configs/ingenic_t31_defconfig b/arch/mips/configs/ingenic_t31_defconfig
 new file mode 100644
-index 0000000..55a15ed
+index 000000000..55a15ed07
 --- /dev/null
 +++ b/arch/mips/configs/ingenic_t31_defconfig
 @@ -0,0 +1,217 @@
@@ -793,7 +793,7 @@ index 0000000..55a15ed
 +CONFIG_CMDLINE_BOOL=y
 +CONFIG_CMDLINE="earlycon"
 diff --git a/arch/mips/generic/board-ingenic.c b/arch/mips/generic/board-ingenic.c
-index 1f49068..8a70232 100644
+index 1f4906875..8a70232dd 100644
 --- a/arch/mips/generic/board-ingenic.c
 +++ b/arch/mips/generic/board-ingenic.c
 @@ -24,6 +24,8 @@
@@ -814,7 +814,7 @@ index 1f49068..8a70232 100644
  };
  
 diff --git a/arch/mips/include/asm/bootinfo.h b/arch/mips/include/asm/bootinfo.h
-index 2128ba9..198f005 100644
+index 2128ba903..198f00594 100644
 --- a/arch/mips/include/asm/bootinfo.h
 +++ b/arch/mips/include/asm/bootinfo.h
 @@ -86,6 +86,7 @@ enum ingenic_machine_type {
@@ -826,7 +826,7 @@ index 2128ba9..198f005 100644
  
  extern char *system_type;
 diff --git a/arch/mips/ingenic/Kconfig b/arch/mips/ingenic/Kconfig
-index f595b33..e043586 100644
+index f595b339a..e04358673 100644
 --- a/arch/mips/ingenic/Kconfig
 +++ b/arch/mips/ingenic/Kconfig
 @@ -9,6 +9,7 @@ config MACH_INGENIC_GENERIC
@@ -848,7 +848,7 @@ index f595b33..e043586 100644
 +	select SYS_HAS_CPU_MIPS32_R2
 +	select SYS_SUPPORTS_HIGHMEM
 diff --git a/drivers/char/hw_random/ingenic-trng.c b/drivers/char/hw_random/ingenic-trng.c
-index 0dbe116..2adda8c 100644
+index 0dbe11634..2adda8c87 100644
 --- a/drivers/char/hw_random/ingenic-trng.c
 +++ b/drivers/char/hw_random/ingenic-trng.c
 @@ -109,6 +109,7 @@ static int ingenic_trng_probe(struct platform_device *pdev)
@@ -860,7 +860,7 @@ index 0dbe116..2adda8c 100644
  };
  MODULE_DEVICE_TABLE(of, ingenic_trng_of_match);
 diff --git a/drivers/clk/ingenic/Kconfig b/drivers/clk/ingenic/Kconfig
-index f80ac4f..1713379 100644
+index f80ac4f29..171337927 100644
 --- a/drivers/clk/ingenic/Kconfig
 +++ b/drivers/clk/ingenic/Kconfig
 @@ -85,6 +85,16 @@ config INGENIC_CGU_X1830
@@ -881,7 +881,7 @@ index f80ac4f..1713379 100644
  	bool "Ingenic JZ47xx TCU clocks driver"
  	default MACH_INGENIC
 diff --git a/drivers/clk/ingenic/Makefile b/drivers/clk/ingenic/Makefile
-index 81d8e23..364f73d 100644
+index 81d8e23c2..364f73dc8 100644
 --- a/drivers/clk/ingenic/Makefile
 +++ b/drivers/clk/ingenic/Makefile
 @@ -8,4 +8,5 @@ obj-$(CONFIG_INGENIC_CGU_JZ4770)	+= jz4770-cgu.o
@@ -892,7 +892,7 @@ index 81d8e23..364f73d 100644
  obj-$(CONFIG_INGENIC_TCU_CLK)		+= tcu.o
 diff --git a/drivers/clk/ingenic/t31-cgu.c b/drivers/clk/ingenic/t31-cgu.c
 new file mode 100644
-index 0000000..779766c
+index 000000000..779766c37
 --- /dev/null
 +++ b/drivers/clk/ingenic/t31-cgu.c
 @@ -0,0 +1,538 @@
@@ -1435,7 +1435,7 @@ index 0000000..779766c
 + */
 +CLK_OF_DECLARE_DRIVER(t31_cgu, "ingenic,t31-cgu", t31_cgu_init);
 diff --git a/drivers/clocksource/ingenic-ost.c b/drivers/clocksource/ingenic-ost.c
-index e0ec333..4a032eb 100644
+index e0ec33307..4a032eb25 100644
 --- a/drivers/clocksource/ingenic-ost.c
 +++ b/drivers/clocksource/ingenic-ost.c
 @@ -170,6 +170,7 @@ static const struct of_device_id ingenic_ost_of_match[] = {
@@ -1447,7 +1447,7 @@ index e0ec333..4a032eb 100644
  };
  
 diff --git a/drivers/irqchip/irq-ingenic.c b/drivers/irqchip/irq-ingenic.c
-index 27d8c7f..6d38845 100644
+index 27d8c7f87..6d3884569 100644
 --- a/drivers/irqchip/irq-ingenic.c
 +++ b/drivers/irqchip/irq-ingenic.c
 @@ -158,3 +158,4 @@ IRQCHIP_DECLARE(jz4760_intc, "ingenic,jz4760-intc", intc_2chip_of_init);
@@ -1456,7 +1456,7 @@ index 27d8c7f..6d38845 100644
  IRQCHIP_DECLARE(jz4780_intc, "ingenic,jz4780-intc", intc_2chip_of_init);
 +IRQCHIP_DECLARE(t31_intc, "ingenic,t31-intc", intc_2chip_of_init);
 diff --git a/drivers/mmc/host/jz4740_mmc.c b/drivers/mmc/host/jz4740_mmc.c
-index 6a3c26b..a430e0c 100644
+index 923cf1450..552b7efa3 100644
 --- a/drivers/mmc/host/jz4740_mmc.c
 +++ b/drivers/mmc/host/jz4740_mmc.c
 @@ -947,11 +947,11 @@ static void jz4740_mmc_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
@@ -1473,7 +1473,7 @@ index 6a3c26b..a430e0c 100644
  	case MMC_POWER_ON:
  		if (!IS_ERR(mmc->supply.vqmmc) && !host->vqmmc_enabled) {
 diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac-ingenic.c b/drivers/net/ethernet/stmicro/stmmac/dwmac-ingenic.c
-index 8e4a30c..e9b9301 100644
+index 8e4a30c11..e9b930135 100644
 --- a/drivers/net/ethernet/stmicro/stmmac/dwmac-ingenic.c
 +++ b/drivers/net/ethernet/stmicro/stmmac/dwmac-ingenic.c
 @@ -7,6 +7,8 @@
@@ -1571,7 +1571,7 @@ index 8e4a30c..e9b9301 100644
  	{ }
  };
 diff --git a/drivers/net/ethernet/stmicro/stmmac/stmmac_mdio.c b/drivers/net/ethernet/stmicro/stmmac/stmmac_mdio.c
-index afe98ff..f44f369 100644
+index afe98ff5b..f44f369b6 100644
 --- a/drivers/net/ethernet/stmicro/stmmac/stmmac_mdio.c
 +++ b/drivers/net/ethernet/stmicro/stmmac/stmmac_mdio.c
 @@ -49,7 +49,7 @@ static int stmmac_mdio_wait(void __iomem *reg, u32 mask)
@@ -1584,7 +1584,7 @@ index afe98ff..f44f369 100644
  
  	return 0;
 diff --git a/drivers/nvmem/jz4780-efuse.c b/drivers/nvmem/jz4780-efuse.c
-index 0b01b84..34bea83 100644
+index 0b01b840e..34bea83f1 100644
 --- a/drivers/nvmem/jz4780-efuse.c
 +++ b/drivers/nvmem/jz4780-efuse.c
 @@ -59,12 +59,24 @@
@@ -1632,7 +1632,7 @@ index 0b01b84..34bea83 100644
  };
  MODULE_DEVICE_TABLE(of, jz4780_efuse_match);
 diff --git a/drivers/phy/ingenic/phy-ingenic-usb.c b/drivers/phy/ingenic/phy-ingenic-usb.c
-index 7e62d46..3b1ebfa 100644
+index d8e5ef302..707034201 100644
 --- a/drivers/phy/ingenic/phy-ingenic-usb.c
 +++ b/drivers/phy/ingenic/phy-ingenic-usb.c
 @@ -85,6 +85,7 @@
@@ -1659,7 +1659,7 @@ index 7e62d46..3b1ebfa 100644
  	err = clk_prepare_enable(priv->clk);
  	if (err) {
  		dev_err(&phy->dev, "Unable to start clock: %d\n", err);
-@@ -277,6 +287,24 @@ static void x1830_usb_phy_init(struct phy *phy)
+@@ -276,6 +286,24 @@ static void x1830_usb_phy_init(struct phy *phy)
  	writel(reg, priv->base + REG_USBPCR_OFFSET);
  }
  
@@ -1684,7 +1684,7 @@ index 7e62d46..3b1ebfa 100644
  static void x2000_usb_phy_init(struct phy *phy)
  {
  	struct ingenic_usb_phy *priv = phy_get_drvdata(phy);
-@@ -354,6 +382,81 @@ static int ingenic_usb_phy_probe(struct platform_device *pdev)
+@@ -353,6 +381,81 @@ static int ingenic_usb_phy_probe(struct platform_device *pdev)
  
  	phy_set_drvdata(priv->phy, priv);
  
@@ -1766,7 +1766,7 @@ index 7e62d46..3b1ebfa 100644
  	provider = devm_of_phy_provider_register(dev, of_phy_simple_xlate);
  
  	return PTR_ERR_OR_ZERO(provider);
-@@ -364,6 +467,7 @@ static const struct of_device_id ingenic_usb_phy_of_matches[] = {
+@@ -363,6 +466,7 @@ static const struct of_device_id ingenic_usb_phy_of_matches[] = {
  	{ .compatible = "ingenic,jz4775-phy", .data = &jz4775_soc_info },
  	{ .compatible = "ingenic,jz4780-phy", .data = &jz4780_soc_info },
  	{ .compatible = "ingenic,x1000-phy", .data = &x1000_soc_info },
@@ -1775,7 +1775,7 @@ index 7e62d46..3b1ebfa 100644
  	{ .compatible = "ingenic,x2000-phy", .data = &x2000_soc_info },
  	{ /* sentinel */ }
 diff --git a/drivers/pinctrl/pinctrl-ingenic.c b/drivers/pinctrl/pinctrl-ingenic.c
-index 1aa6a6d..11318a6 100644
+index 1aa6a6dc1..11318a69f 100644
 --- a/drivers/pinctrl/pinctrl-ingenic.c
 +++ b/drivers/pinctrl/pinctrl-ingenic.c
 @@ -112,6 +112,7 @@ enum jz_version {
@@ -1932,7 +1932,7 @@ index 1aa6a6d..11318a6 100644
  		.compatible = "ingenic,x2000-pinctrl",
  		.data = IF_ENABLED(CONFIG_MACH_X2000, &x2000_chip_info)
 diff --git a/drivers/spi/Kconfig b/drivers/spi/Kconfig
-index a0f37e2..c06857e 100644
+index a0f37e2df..c06857ef9 100644
 --- a/drivers/spi/Kconfig
 +++ b/drivers/spi/Kconfig
 @@ -522,6 +522,14 @@ config SPI_INGENIC
@@ -1951,7 +1951,7 @@ index a0f37e2..c06857e 100644
  	tristate
  
 diff --git a/drivers/spi/Makefile b/drivers/spi/Makefile
-index a18814f..b129a76 100644
+index a18814fbd..b129a7691 100644
 --- a/drivers/spi/Makefile
 +++ b/drivers/spi/Makefile
 @@ -74,6 +74,7 @@ obj-$(CONFIG_SPI_HISI_SFC_V3XX)		+= spi-hisi-sfc-v3xx.o
@@ -1964,7 +1964,7 @@ index a18814f..b129a76 100644
  obj-$(CONFIG_SPI_INTEL_PLATFORM)	+= spi-intel-platform.o
 diff --git a/drivers/spi/spi-ingenic-sfc.c b/drivers/spi/spi-ingenic-sfc.c
 new file mode 100644
-index 0000000..dde5feb
+index 000000000..dde5feb64
 --- /dev/null
 +++ b/drivers/spi/spi-ingenic-sfc.c
 @@ -0,0 +1,719 @@
@@ -2688,7 +2688,7 @@ index 0000000..dde5feb
 +MODULE_AUTHOR("周琰杰 (Zhou Yanjie) <zhouyanjie@wanyeetech.com>");
 +MODULE_DESCRIPTION("Ingenic SoCs SPI Flash Controller Driver");
 diff --git a/drivers/tty/serial/8250/8250_ingenic.c b/drivers/tty/serial/8250/8250_ingenic.c
-index 94542fc..4a713c0 100644
+index 94542fc14..4a713c0f6 100644
 --- a/drivers/tty/serial/8250/8250_ingenic.c
 +++ b/drivers/tty/serial/8250/8250_ingenic.c
 @@ -168,6 +168,9 @@ OF_EARLYCON_DECLARE(jz4780_uart, "ingenic,jz4780-uart",
@@ -2710,7 +2710,7 @@ index 94542fc..4a713c0 100644
  };
  MODULE_DEVICE_TABLE(of, of_match);
 diff --git a/drivers/usb/dwc2/core.c b/drivers/usb/dwc2/core.c
-index f375c51..e37d483 100644
+index f375c5185..e37d48352 100644
 --- a/drivers/usb/dwc2/core.c
 +++ b/drivers/usb/dwc2/core.c
 @@ -423,6 +423,20 @@ int dwc2_core_reset(struct dwc2_hsotg *hsotg, bool skip_wait)
@@ -2773,10 +2773,10 @@ index f375c51..e37d483 100644
  	}
  
 diff --git a/drivers/usb/dwc2/core.h b/drivers/usb/dwc2/core.h
-index 767251a..b51e560 100644
+index 3bce41b4d..0cee042c9 100644
 --- a/drivers/usb/dwc2/core.h
 +++ b/drivers/usb/dwc2/core.h
-@@ -1233,7 +1233,11 @@ static inline u32 dwc2_readl(struct dwc2_hsotg *hsotg, u32 offset)
+@@ -1234,7 +1234,11 @@ static inline u32 dwc2_readl(struct dwc2_hsotg *hsotg, u32 offset)
  {
  	u32 val;
  
@@ -2788,7 +2788,7 @@ index 767251a..b51e560 100644
  	if (hsotg->needs_byte_swap)
  		return swab32(val);
  	else
-@@ -1243,9 +1247,13 @@ static inline u32 dwc2_readl(struct dwc2_hsotg *hsotg, u32 offset)
+@@ -1244,9 +1248,13 @@ static inline u32 dwc2_readl(struct dwc2_hsotg *hsotg, u32 offset)
  static inline void dwc2_writel(struct dwc2_hsotg *hsotg, u32 value, u32 offset)
  {
  	if (hsotg->needs_byte_swap)
@@ -2806,7 +2806,7 @@ index 767251a..b51e560 100644
  #ifdef DWC2_LOG_WRITES
  	pr_info("info:: wrote %08x to %p\n", value, hsotg->regs + offset);
 diff --git a/drivers/usb/dwc2/platform.c b/drivers/usb/dwc2/platform.c
-index ef0d730..1dcbeb6 100644
+index ef0d73077..1dcbeb634 100644
 --- a/drivers/usb/dwc2/platform.c
 +++ b/drivers/usb/dwc2/platform.c
 @@ -385,7 +385,11 @@ static bool dwc2_check_core_endianness(struct dwc2_hsotg *hsotg)
@@ -2823,7 +2823,7 @@ index ef0d730..1dcbeb6 100644
  	    (snpsid & GSNPSID_ID_MASK) == DWC2_HS_IOT_ID)
 diff --git a/include/dt-bindings/clock/ingenic,t31-cgu.h b/include/dt-bindings/clock/ingenic,t31-cgu.h
 new file mode 100644
-index 0000000..8e67cf5
+index 000000000..8e67cf558
 --- /dev/null
 +++ b/include/dt-bindings/clock/ingenic,t31-cgu.h
 @@ -0,0 +1,70 @@

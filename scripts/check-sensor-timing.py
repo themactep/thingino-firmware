@@ -22,7 +22,7 @@ import os
 import re
 import sys
 
-PATCH_GLOB = os.path.join("package", "all-patches", "linux", "7.3.6",
+PATCH_GLOB = os.path.join("package", "all-patches", "linux", "7.3.9",
                           "*media-i2c-add-*.patch")
 TOLERANCE = 0.01
 
