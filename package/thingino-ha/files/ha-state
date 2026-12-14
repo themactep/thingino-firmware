@@ -345,9 +345,11 @@ if [ "$ota_due" = "1" ]; then
 		printf '%s\n' "$next_check" >"$next_check_cache"
 	fi
 
+	# Publish unknown only when a check was due; before the first jittered
+	# check the broker's retained value is the last known good one.
 	if [ -n "$latest" ]; then
 		ha_pub_state firmware_latest "$latest" 1
-	else
+	elif [ "$should_check" = "1" ]; then
 		ha_pub_state firmware_latest "unknown" 1
 	fi
 fi
