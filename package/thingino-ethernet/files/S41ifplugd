@@ -13,7 +13,10 @@ DEFAULT_IFACE="eth0"
 # If your action script is not in the default location
 # /etc/ifplugd/ifplugd.action, use the "-r" option to set the
 # location.
-IFPLUGD_ARGS="-M"
+# -M waits for the interface to appear. -l runs the script once at
+# startup when the link is down or the interface is absent. Without -l
+# a link that never changes leaves the DHCP client ifup started.
+IFPLUGD_ARGS="-M -l"
 
 # shellcheck source=/dev/null
 [ -r "/etc/default/$DAEMON" ] && . "/etc/default/$DAEMON"
