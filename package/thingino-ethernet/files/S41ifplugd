@@ -14,7 +14,7 @@ DEFAULT_IFACE="eth0"
 # /etc/ifplugd/ifplugd.action, use the "-r" option to set the
 # location.
 # -M waits for the interface to appear. -l runs the script once at
-# startup, including "down" when the link is already down. Without -l
+# startup when the link is down or the interface is absent. Without -l
 # a link that never changes leaves the DHCP client ifup started.
 IFPLUGD_ARGS="-M -l"
 
