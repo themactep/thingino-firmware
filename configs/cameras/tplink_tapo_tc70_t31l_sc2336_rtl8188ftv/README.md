@@ -54,7 +54,7 @@ at once, which can brown out the 5V rail on stock power supplies and
 reboot the camera (reproduced on the original TP-Link supply).
 One-axis-at-a-time moves are fine. With a solid supply, enable it with
 `jct /etc/thingino.json set motors.homing true`. The stored home point
-(pan 1950, tilt 200) is what `motors -d b` returns to.
+(pan 1950, tilt 200) is what `motors home` returns to.
 
 ## How the GPIO map was measured
 

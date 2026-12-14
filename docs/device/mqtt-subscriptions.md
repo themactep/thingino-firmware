@@ -181,28 +181,28 @@ runs unconditionally for every message.
 
 ### PTZ / motor control
 
-Move the camera to a preset position or in a direction.  The `motors` binary
-uses `x`/`y` for absolute position (steps from home) or the `g` direction
-command.
+Move the camera to a preset position or in a direction.  The `motors` command
+takes steps: `motors goto <x> <y>` for an absolute position, `motors move <dx> <dy>`
+relative to where it is, `motors home`, `motors stop`, `motors preset goto <n>`.
 
 ```json
 {
   "topic": "cameras/%id/ptz",
   "qos": 0,
   "enabled": true,
-  "action": "case \"$MQTT_PAYLOAD\" in up) motors -d g -x 0 -y -100 ;; down) motors -d g -x 0 -y 100 ;; left) motors -d g -x -100 -y 0 ;; right) motors -d g -x 100 -y 0 ;; home) motors -r ;; esac"
+  "action": "case \"$MQTT_PAYLOAD\" in up) motors move 0 -100 ;; down) motors move 0 100 ;; left) motors move -100 0 ;; right) motors move 100 0 ;; home) motors home ;; esac"
 }
 ```
 
 Tip: split into separate topics for cleaner rules:
 
 ```json
-{ "topic": "cameras/%id/ptz/up",    "action": "motors -d g -x 0 -y -100" },
-{ "topic": "cameras/%id/ptz/down",  "action": "motors -d g -x 0 -y 100"  },
-{ "topic": "cameras/%id/ptz/left",  "action": "motors -d g -x -100 -y 0" },
-{ "topic": "cameras/%id/ptz/right", "action": "motors -d g -x 100 -y 0"  },
-{ "topic": "cameras/%id/ptz/home",  "action": "motors -r"                 },
-{ "topic": "cameras/%id/ptz/stop",  "action": "motors -d s"               }
+{ "topic": "cameras/%id/ptz/up",    "action": "motors move 0 -100" },
+{ "topic": "cameras/%id/ptz/down",  "action": "motors move 0 100"  },
+{ "topic": "cameras/%id/ptz/left",  "action": "motors move -100 0" },
+{ "topic": "cameras/%id/ptz/right", "action": "motors move 100 0"  },
+{ "topic": "cameras/%id/ptz/home",  "action": "motors home"                      },
+{ "topic": "cameras/%id/ptz/stop",  "action": "motors stop"               }
 ```
 
 
@@ -512,11 +512,11 @@ subscriptions for a single camera, all scoped under `cameras/%id/`:
     { "topic": "cameras/%id/privacy",          "qos": 1, "enabled": true,  "action": "privacy \"$MQTT_PAYLOAD\"" },
     { "topic": "cameras/%id/play",             "qos": 0, "enabled": true,  "action": "play \"$MQTT_PAYLOAD\"" },
     { "topic": "cameras/%id/streamer/restart", "qos": 1, "enabled": false, "action": "/etc/init.d/S31prudynt restart" },
-    { "topic": "cameras/%id/ptz/up",           "qos": 0, "enabled": false, "action": "motors -d g -x 0 -y -100" },
-    { "topic": "cameras/%id/ptz/down",         "qos": 0, "enabled": false, "action": "motors -d g -x 0 -y 100"  },
-    { "topic": "cameras/%id/ptz/left",         "qos": 0, "enabled": false, "action": "motors -d g -x -100 -y 0" },
-    { "topic": "cameras/%id/ptz/right",        "qos": 0, "enabled": false, "action": "motors -d g -x 100 -y 0"  },
-    { "topic": "cameras/%id/ptz/home",         "qos": 1, "enabled": false, "action": "motors -r" }
+    { "topic": "cameras/%id/ptz/up",           "qos": 0, "enabled": false, "action": "motors move 0 -100" },
+    { "topic": "cameras/%id/ptz/down",         "qos": 0, "enabled": false, "action": "motors move 0 100"  },
+    { "topic": "cameras/%id/ptz/left",         "qos": 0, "enabled": false, "action": "motors move -100 0" },
+    { "topic": "cameras/%id/ptz/right",        "qos": 0, "enabled": false, "action": "motors move 100 0"  },
+    { "topic": "cameras/%id/ptz/home",         "qos": 1, "enabled": false, "action": "motors home" }
   ]
 }
 ```
