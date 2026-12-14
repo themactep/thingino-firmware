@@ -7,14 +7,24 @@ require_auth
 
 MOTORS_CONFIG="/etc/thingino.json"
 
-# Get motor config values
-steps_pan_val=$(jct "$MOTORS_CONFIG" get motors.steps_pan 2>/dev/null)
+# The range comes from the running daemon; the config file answers while it
+# is down. Speeds, accel, the driver mode and the control mode are config
+# keys, the home position is the first preset.
+status=$(motors status --json 2>/dev/null)
+field() {
+	printf '%s' "$status" | sed -n "s/.*\"$1\":\([0-9-]*\).*/\1/p"
+}
+steps_pan_val=$(field steps_pan)
+[ -z "$steps_pan_val" ] && steps_pan_val=$(jct "$MOTORS_CONFIG" get motors.steps_pan 2>/dev/null)
 [ -z "$steps_pan_val" ] && steps_pan_val=0
-steps_tilt_val=$(jct "$MOTORS_CONFIG" get motors.steps_tilt 2>/dev/null)
+steps_tilt_val=$(field steps_tilt)
+[ -z "$steps_tilt_val" ] && steps_tilt_val=$(jct "$MOTORS_CONFIG" get motors.steps_tilt 2>/dev/null)
 [ -z "$steps_tilt_val" ] && steps_tilt_val=0
 speed_pan_val=$(jct "$MOTORS_CONFIG" get motors.speed_pan 2>/dev/null)
+[ -z "$speed_pan_val" ] && speed_pan_val=$(field speed_pan)
 [ -z "$speed_pan_val" ] && speed_pan_val=0
 speed_tilt_val=$(jct "$MOTORS_CONFIG" get motors.speed_tilt 2>/dev/null)
+[ -z "$speed_tilt_val" ] && speed_tilt_val=$(field speed_tilt)
 [ -z "$speed_tilt_val" ] && speed_tilt_val=0
 accel_pan_val=$(jct "$MOTORS_CONFIG" get motors.accel_pan 2>/dev/null)
 [ -z "$accel_pan_val" ] && accel_pan_val=0
@@ -24,9 +34,11 @@ motion_driver_val=$(jct "$MOTORS_CONFIG" get motors.motion_driver 2>/dev/null)
 [ -z "$motion_driver_val" ] && motion_driver_val=legacy
 preview_control_mode_val=$(jct "$MOTORS_CONFIG" get motors.preview_control_mode 2>/dev/null)
 [ -z "$preview_control_mode_val" ] && preview_control_mode_val=step
-pos_0_x_val=$(jct "$MOTORS_CONFIG" get motors.presets.0.x 2>/dev/null)
+# first preset = home position, "id,x,y,description"
+home=$(motors preset list 2>/dev/null | sed -n 1p)
+pos_0_x_val=$(printf '%s' "$home" | cut -d, -f2)
 [ -z "$pos_0_x_val" ] && pos_0_x_val=0
-pos_0_y_val=$(jct "$MOTORS_CONFIG" get motors.presets.0.y 2>/dev/null)
+pos_0_y_val=$(printf '%s' "$home" | cut -d, -f3)
 [ -z "$pos_0_y_val" ] && pos_0_y_val=0
 
 read_post_data() {
@@ -99,7 +111,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 			;;
 	esac
 
-	[ "$changed" = 1 ] && motors -R >/dev/null 2>&1
+	[ "$changed" = 1 ] && motors reload >/dev/null 2>&1
 fi
 
 printf 'Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n'

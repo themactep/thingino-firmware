@@ -1,5 +1,6 @@
 #!/bin/sh
-# Host test of json-motor.cgi's query string (thingino-motors and timps):
+# Host test of json-motor.cgi's query string (thingino-motors v2 and timps,
+# which still speaks the old single-letter CLI):
 # what each query turns into, as the arguments the motors and ptz_presets
 # stand-ins receive, and that a value or key is never run as a command.
 # Usage: SH='<busybox> sh' sh scripts/tests/test-motor-cgi.sh
@@ -28,7 +29,7 @@ for tool in motors ptz_presets; do
 #!/bin/sh
 for a; do printf '[%s]' "\$a"; done >>"$T/calls"
 printf '\n' >>"$T/calls"
-[ "\$1" = -j ] && printf '{}'
+case "\$1\$2" in -j|status--json) printf '{}' ;; esac
 exit 0
 EOF
 	chmod +x "$T/bin/$tool"
@@ -48,21 +49,49 @@ run() {
 for pkg in thingino-motors/files/www/x timps/files/www/motors-ui; do
 	sed "s#/var/www/x/auth.sh#$T/auth.sh#" "$WT/package/$pkg/json-motor.cgi" >"$T/cgi"
 	p=${pkg%%/*}
-	result "$p: a move" "$(run "$T/cgi" 'd=g&x=10&y=-20')" '[-d][g][-x][10][-y][-20]'
-	result "$p: no query: a move by 0,0" "$(run "$T/cgi" '')" '[-d][g][-x][0][-y][0]'
-	result "$p: status" "$(run "$T/cgi" 'd=j')" '[-j]'
+	if [ "$p" = thingino-motors ]; then
+		w_move='[move][10][-20]'
+		w_move0='[move][0][0]'
+		w_status='[status][--json]'
+		w_inj='[move][1;touch$IFS'"$T/ran"'][2]'
+		w_stop='[calibrate]'
+		w_save='[preset][save][-1][Preset one&;]'
+		w_save2='[preset][save][-1][a\nb]'
+		w_save3='[preset][save][-1][a\nb c]'
+		w_run='[preset][goto][3]'
+		w_ord='[preset][order][2,1,3]'
+		w_upd='[preset][save][2][Gate][100][50]'
+		w_cont='[continuous][-1][1][--lease][400]'
+	else
+		w_move='[-d][g][-x][10][-y][-20]'
+		w_move0='[-d][g][-x][0][-y][0]'
+		w_status='[-j]'
+		w_inj='[-d][g][-x][1;touch$IFS'"$T/ran"'][-y][2]'
+		w_stop='[-r]'
+		w_save='[-a][-1][Preset one&;]'
+		w_save2='[-a][-1][a\nb]'
+		w_save3='[-a][-1][a\nb c]'
+		w_run='[3]'
+		w_ord='[-o][2,1,3]'
+		w_upd='[-a][2][Gate][100][50]'
+		w_cont=
+	fi
+	result "$p: a move" "$(run "$T/cgi" 'd=g&x=10&y=-20')" "$w_move"
+	result "$p: no query: a move by 0,0" "$(run "$T/cgi" '')" "$w_move0"
+	result "$p: status" "$(run "$T/cgi" 'd=j')" "$w_status"
 	rm -f "$T/ran"
 	# shellcheck disable=SC2016  # $IFS is for the CGI, not this shell
-	result "$p: a command in a value is a value" "$(run "$T/cgi" 'd=g&x=1;touch$IFS'"$T/ran"'&y=2')" '[-d][g][-x][1;touch$IFS'"$T/ran"'][-y][2]'
+	result "$p: a command in a value is a value" "$(run "$T/cgi" 'd=g&x=1;touch$IFS'"$T/ran"'&y=2')" "$w_inj"
 	result "$p: ... and does not run" "$([ -e "$T/ran" ] && echo ran || echo not-run)" not-run
-	result "$p: a key PATH is ignored" "$(run "$T/cgi" 'PATH=/nowhere&d=j')" '[-j]'
-	result "$p: an unknown key is ignored" "$(run "$T/cgi" 'zz=1&d=r')" '[-r]'
-	result "$p: a preset saved with a decoded name" "$(run "$T/cgi" 'd=ps&description=Preset+one%26%3B')" '[-a][-1][Preset one&;]'
-	result "$p: an encoded backslash in a name" "$(run "$T/cgi" 'd=ps&description=a%5Cnb')" '[-a][-1][a\nb]'
-	result "$p: a raw backslash in a name stays one" "$(run "$T/cgi" 'd=ps&description=a\nb+c')" '[-a][-1][a\nb c]'
-	result "$p: a preset run" "$(run "$T/cgi" 'd=pr&n=3')" '[3]'
-	result "$p: presets reordered" "$(run "$T/cgi" 'd=po&order=2%2C1%2C3')" '[-o][2,1,3]'
-	result "$p: a preset updated" "$(run "$T/cgi" 'd=pu&n=2&description=Gate&x=100&y=50')" '[-a][2][Gate][100][50]'
+	result "$p: a key PATH is ignored" "$(run "$T/cgi" 'PATH=/nowhere&d=j')" "$w_status"
+	result "$p: an unknown key is ignored" "$(run "$T/cgi" 'zz=1&d=r')" "$w_stop"
+	result "$p: a preset saved with a decoded name" "$(run "$T/cgi" 'd=ps&description=Preset+one%26%3B')" "$w_save"
+	result "$p: an encoded backslash in a name" "$(run "$T/cgi" 'd=ps&description=a%5Cnb')" "$w_save2"
+	result "$p: a raw backslash in a name stays one" "$(run "$T/cgi" 'd=ps&description=a\nb+c')" "$w_save3"
+	result "$p: a preset run" "$(run "$T/cgi" 'd=pr&n=3')" "$w_run"
+	result "$p: presets reordered" "$(run "$T/cgi" 'd=po&order=2%2C1%2C3')" "$w_ord"
+	result "$p: a preset updated" "$(run "$T/cgi" 'd=pu&n=2&description=Gate&x=100&y=50')" "$w_upd"
+	[ -n "$w_cont" ] && result "$p: a held move with a lease" "$(run "$T/cgi" 'd=c&x=-1&y=1&l=400')" "$w_cont"
 
 	sed -n '/^urldecode() {/,/^}/p;/^read_query() {/,/^}/p' "$T/cgi" >"$T/fn.sh"
 	result "$p: read_query is there" "$(grep -c '^read_query() {' "$T/fn.sh")" 1

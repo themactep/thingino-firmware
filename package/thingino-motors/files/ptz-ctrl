@@ -4,7 +4,7 @@
 step=50
 
 echo "Pan/Tilt Controller"
-echo "Controls: w (up), s (down), a (left), d (right), q (quit)"
+echo "Controls: w (up), s (down), a (left), d (right), h (home), q (quit)"
 echo "Step size: $step"
 
 while true; do
@@ -12,16 +12,19 @@ while true; do
 
 	case $key in
 		w | W)
-			motors -d g -y $step # Up is positive in the daemon's logical frame
+			motors tilt $step # Up is positive in the daemon's logical frame
 			;;
 		s | S)
-			motors -d g -y -$step # Down is negative
+			motors tilt -$step
 			;;
 		a | A)
-			motors -d g -x -$step # Left is negative
+			motors pan -$step
 			;;
 		d | D)
-			motors -d g -x $step # Right is positive
+			motors pan $step
+			;;
+		h | H)
+			motors home
 			;;
 		q | Q)
 			echo "Quitting..."

@@ -2,9 +2,9 @@ function runMotorCmd(args) {
   return fetch(`/x/json-motor.cgi?${args}`)
     .then((res) => res.json())
     .then(({ message }) => {
-      const { xpos, ypos } = message || {};
-      if (xpos !== undefined && ypos !== undefined) {
-        console.log("Position:" + xpos + "," + ypos);
+      const { x, y } = message || {};
+      if (x !== undefined && y !== undefined) {
+        console.log("Position:" + x + "," + y);
       }
       return message;
     });
@@ -59,11 +59,8 @@ async function moveMotor(dir, steps = 100, d = "g") {
   const y0 = Number(motorParams.pos_0_y);
   const step = x_max / steps;
   if (dir === "homing") {
+    // calibrate drives into the end stop and ends at the home position
     await runMotorCmd("d=r");
-    if (Number.isFinite(x0) && Number.isFinite(y0)) {
-      await sleep(800);
-      await runMotorCmd("d=x&x=" + x0 + "&y=" + y0);
-    }
   } else if (dir === "cc") {
     runMotorCmd("d=x&x=" + x_max / 2 + "&y=" + y_max / 2);
   } else {
@@ -110,26 +107,30 @@ document.addEventListener("DOMContentLoaded", async function () {
   }
 
   function bindContinuousControls() {
-    // Press: one long relative move towards the end of travel.
-    // Release: stop. One motor command per gesture keeps the motion smooth,
-    // instead of a new 40-step request every 90 ms.
+    // Press: start a continuous move and renew its lease every 250 ms.
+    // Release, or a page that goes away, stops it; if the renewals stop
+    // arriving the daemon stops by itself when the 500 ms lease runs out.
     let moving = false;
+    let renew = null;
+    const leaseMs = 500;
+    const renewMs = 250;
 
     const stopContinuousMove = () => {
       if (!moving) return;
       moving = false;
+      clearInterval(renew);
+      renew = null;
       runMotorCmd("d=s");
     };
 
     const startContinuousMove = (dir) => {
       if (!dir) return;
-      const motorParams = window.motorParams || {};
-      const xr = Number(motorParams.steps_pan) || 0;
-      const yr = Number(motorParams.steps_tilt) || 0;
-      const y = dir.includes("d") ? -yr : dir.includes("u") ? yr : 0;
-      const x = dir.includes("l") ? -xr : dir.includes("r") ? xr : 0;
+      const y = dir.includes("d") ? -1 : dir.includes("u") ? 1 : 0;
+      const x = dir.includes("l") ? -1 : dir.includes("r") ? 1 : 0;
+      const cmd = "d=c&l=" + leaseMs + "&x=" + x + "&y=" + y;
       moving = true;
-      runMotorCmd("d=g&x=" + x + "&y=" + y);
+      runMotorCmd(cmd);
+      renew = setInterval(() => runMotorCmd(cmd), renewMs);
     };
 
     window.addEventListener("blur", stopContinuousMove);
@@ -185,4 +186,29 @@ document.addEventListener("DOMContentLoaded", async function () {
   };
 
   runMotorCmd("d=j");
+  showLivePosition(motorOverlay);
 });
+
+// Live position and movement from the daemon's status stream.
+function showLivePosition(overlay) {
+  if (!overlay || typeof EventSource !== "function") return;
+  const label = document.createElement("div");
+  label.id = "motor-pos";
+  label.className = "small text-center";
+  label.style.pointerEvents = "none";
+  label.textContent = "--,--";
+  overlay.appendChild(label);
+
+  const source = new EventSource("/x/json-motor-stream.cgi");
+  source.onmessage = (ev) => {
+    try {
+      const s = JSON.parse(ev.data);
+      if (s.x === undefined) return;
+      label.textContent = s.x + "," + s.y + (s.busy ? " \u25cf" : "");
+      window.motorStatus = s;
+    } catch (e) {
+      /* a partial or error event: keep the last position */
+    }
+  };
+  window.addEventListener("pagehide", () => source.close());
+}

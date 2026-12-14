@@ -229,7 +229,7 @@ handle_post() {
 		# when no preset exists yet.
 		if [ -z "$(motors_get_field presets.0.id)" ]; then
 			motors_set_value presets.0.id 0
-			motors_set_value presets.0.name "Home"
+			motors_set_value presets.0.description "Home"
 		fi
 		motors_set_value presets.0.x "$pos_0_x"
 		motors_set_value presets.0.y "$pos_0_y"
