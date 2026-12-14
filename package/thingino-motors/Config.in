@@ -1,11 +1,35 @@
 config BR2_PACKAGE_THINGINO_MOTORS
 	bool "thingino-motors"
 	# Four motor drivers exist: TCU/GPIO, ms419xx-SPI
-	# (BR2_THINGINO_MOTORS_SPI), spi-tmi8152 and gc6153 (I2C). TCU is the
-	# fallback only when none of the others drives the motors.
-	select BR2_THINGINO_MOTORS_TCU if !BR2_THINGINO_MOTORS_SPI && !BR2_PACKAGE_SPI_TMI8152 && !BR2_PACKAGE_GC6153_MOTOR
+	# (BR2_THINGINO_MOTORS_SPI), spi-tmi8152 and gc6153 (I2C, a kernel
+	# module or the user-space gc6153 backend). TCU is the fallback only
+	# when none of the others drives the motors.
+	select BR2_THINGINO_MOTORS_TCU if !BR2_THINGINO_MOTORS_SPI && !BR2_PACKAGE_SPI_TMI8152 && !BR2_PACKAGE_GC6153_MOTOR && !BR2_PACKAGE_THINGINO_MOTORS_BACKEND_GC6153
 	help
 	  Userspace programs to manage motor hardware
+
+config BR2_PACKAGE_THINGINO_MOTORS_BACKEND_GPIO
+	bool "gpio backend (user-space steppers)"
+	default y if KERNEL_VERSION_7 && !BR2_PACKAGE_THINGINO_MOTORS_BACKEND_GC6153
+	# Not "depends on BR2_PACKAGE_THINGINO_MOTORS": the package selects on
+	# these symbols, which would be a dependency cycle. They only matter
+	# when the package is built.
+	help
+	  Drives 4-phase steppers from user space through the GPIO
+	  character device (needs kernel 5.10+). No kernel module.
+
+config BR2_PACKAGE_THINGINO_MOTORS_BACKEND_VENDOR
+	bool "vendor backend (/dev/motor kernel module)"
+	default y if !KERNEL_VERSION_7 || BR2_PACKAGE_GC6153_MOTOR || BR2_PACKAGE_SPI_TMI8152 || BR2_THINGINO_MOTORS_SPI
+	help
+	  Talks to the SDK motor module (3.10, 4.4) or to a chip module that
+	  fakes its /dev/motor ioctl ABI.
+
+config BR2_PACKAGE_THINGINO_MOTORS_BACKEND_GC6153
+	bool "gc6153 backend (I2C motor chip)"
+	help
+	  Drives the GC6153 I2C stepper and IR-cut chip (okam QC5) through
+	  i2c-dev. Replaces the gc6153-motor kernel module.
 
 config BR2_PACKAGE_THINGINO_MOTORS_DW9714_ONLY
 	bool "DW9714 Focus Control"

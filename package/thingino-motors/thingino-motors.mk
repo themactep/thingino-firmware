@@ -1,3 +1,7 @@
+# thingino-motors v2 (subcommand CLI, JSON line protocol, gpio / vendor /
+# gc6153 backends) is the default. The Lu-Fi fork (WebSocket PTZ, the old
+# single-letter CLI) stays for WS builds and timps, with the old callers from
+# legacy/files; they do not speak v2.
 # Fork (WebSocket PTZ, not yet upstream) when WS is wanted or timps is the
 # streamer; upstream otherwise. Keyed on timps too so a timps build never
 # falls back to plain upstream just because the WS toggle is stale/off - but
@@ -8,10 +12,19 @@ ifneq ($(filter y,$(BR2_PACKAGE_THINGINO_MOTORS_WS) $(if $(BR2_PACKAGE_THINGINO_
 THINGINO_MOTORS_SITE = https://github.com/Lu-Fi/thingino-motors.git
 THINGINO_MOTORS_SITE_BRANCH = thingino-motors-websocket
 THINGINO_MOTORS_VERSION = c257c2d18cfc053f82d9b03948151490ab6d59d7
+THINGINO_MOTORS_LEGACY = y
 else
 THINGINO_MOTORS_SITE = https://github.com/thingino/thingino-motors.git
 THINGINO_MOTORS_SITE_BRANCH = main
-THINGINO_MOTORS_VERSION = dcfdc27473d23a528e7bb57407fbc242de9b7053
+THINGINO_MOTORS_VERSION = 19d350ea1db36bbe810a287c770a969492b60184
+endif
+THINGINO_MOTORS_FILES = $(THINGINO_MOTORS_PKGDIR)/$(if $(THINGINO_MOTORS_LEGACY),legacy/)files
+ifneq ($(THINGINO_MOTORS_LEGACY),)
+# The re-anchoring patch belongs to the old daemon only.
+define THINGINO_MOTORS_APPLY_LEGACY_PATCH
+	$(APPLY_PATCHES) $(@D) $(THINGINO_MOTORS_PKGDIR)/legacy 0001-*.patch
+endef
+THINGINO_MOTORS_PRE_PATCH_HOOKS += THINGINO_MOTORS_APPLY_LEGACY_PATCH
 endif
 THINGINO_MOTORS_LICENSE = MIT
 THINGINO_MOTORS_LICENSE_FILES = LICENSE
@@ -88,21 +101,21 @@ define THINGINO_MOTORS_INSTALL_WWW_CMDS
 	$(INSTALL) -d $(TARGET_DIR)/var/www/a
 	$(INSTALL) -d $(TARGET_DIR)/var/www/x
 	$(INSTALL) -d $(TARGET_DIR)/var/www/a/plugins
-	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_PKGDIR)/files/www/config-motors.html \
+	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_FILES)/www/config-motors.html \
 		$(TARGET_DIR)/var/www/config-motors.html
-	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_PKGDIR)/files/www/a/config-motors.js \
+	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_FILES)/www/a/config-motors.js \
 		$(TARGET_DIR)/var/www/a/config-motors.js
-	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_PKGDIR)/files/www/a/preview-motors.js \
+	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_FILES)/www/a/preview-motors.js \
 		$(TARGET_DIR)/var/www/a/preview-motors.js
-	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_PKGDIR)/files/www/a/preview-motors-settings.js \
+	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_FILES)/www/a/preview-motors-settings.js \
 		$(TARGET_DIR)/var/www/a/preview-motors-settings.js
-	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_PKGDIR)/files/www/x/json-motor.cgi \
+	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_FILES)/www/x/json-motor.cgi \
 		$(TARGET_DIR)/var/www/x/json-motor.cgi
-	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_PKGDIR)/files/www/x/json-motor-params.cgi \
+	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_FILES)/www/x/json-motor-params.cgi \
 		$(TARGET_DIR)/var/www/x/json-motor-params.cgi
-	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_PKGDIR)/files/www/x/json-motor-stream.cgi \
+	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_FILES)/www/x/json-motor-stream.cgi \
 		$(TARGET_DIR)/var/www/x/json-motor-stream.cgi
-	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_PKGDIR)/files/www/x/json-motors-config.cgi \
+	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_FILES)/www/x/json-motors-config.cgi \
 		$(TARGET_DIR)/var/www/x/json-motors-config.cgi
 
 	# Install plugin manifest for build-time assembly by thingino-webui
@@ -122,10 +135,22 @@ define THINGINO_MOTORS_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_LDFLAGS) -Os -s -ffunction-sections -fdata-sections $(THINGINO_MOTORS_VERSION_DEF) $(@D)/src/motor.c -o $(@D)/motors -ljct -Wl,--gc-sections
 	$(TARGET_CC) $(TARGET_LDFLAGS) -Os -s -flto -ffunction-sections -fdata-sections $(THINGINO_MOTORS_DAEMON_DEFS) $(THINGINO_MOTORS_DAEMON_SRCS) -o $(@D)/motors-daemon $(THINGINO_MOTORS_DAEMON_LIBS) -Wl,--gc-sections
 endef
-else
+else ifneq ($(THINGINO_MOTORS_LEGACY),)
 define THINGINO_MOTORS_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_LDFLAGS) -Os -s $(@D)/src/motor.c -o $(@D)/motors -ljct
 	$(TARGET_CC) $(TARGET_LDFLAGS) -Os -s $(@D)/src/motor-daemon.c -o $(@D)/motors-daemon -ljct -lm
+endef
+else
+THINGINO_MOTORS_BACKENDS = \
+	$(if $(BR2_PACKAGE_THINGINO_MOTORS_BACKEND_GPIO),gpio) \
+	$(if $(BR2_PACKAGE_THINGINO_MOTORS_BACKEND_VENDOR),vendor) \
+	$(if $(BR2_PACKAGE_THINGINO_MOTORS_BACKEND_GC6153),gc6153)
+
+# Only the backends the profile asks for are compiled in.
+define THINGINO_MOTORS_BUILD_CMDS
+	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) CC="$(TARGET_CC)" CFLAGS="-Os" \
+		LDFLAGS="$(TARGET_LDFLAGS) -s" BACKENDS="$(strip $(THINGINO_MOTORS_BACKENDS))" \
+		VERSION="2.0.0" all
 endef
 endif
 
@@ -136,13 +161,13 @@ define THINGINO_MOTORS_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/motors-daemon \
 		$(TARGET_DIR)/usr/bin/motors-daemon
 
-	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_PKGDIR)/files/S59motor \
+	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_FILES)/S59motor \
 		$(TARGET_DIR)/etc/init.d/S59motor
 
-	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_PKGDIR)/files/ptz_presets \
+	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_FILES)/ptz_presets \
 		$(TARGET_DIR)/usr/sbin
 
-	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_PKGDIR)/files/ptz-ctrl \
+	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_FILES)/ptz-ctrl \
 		$(TARGET_DIR)/usr/sbin/ptz-ctrl
 
 	$(THINGINO_MOTORS_INSTALL_JSON_CMDS)
