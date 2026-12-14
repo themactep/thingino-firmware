@@ -1,83 +1,38 @@
 #
-# Thingino Bluetooth - BLE GATT Server Makefile
-#
-# Builds ble-provision using libble++ C++ SDK
+# Thingino Bluetooth - Improv Wi-Fi GATT server
 #
 
 CROSS_COMPILE ?= mips-linux-gnu-
-CXX     := $(CROSS_COMPILE)g++
-CC      := $(CROSS_COMPILE)gcc
-LD      := $(CROSS_COMPILE)g++
-AR      := $(CROSS_COMPILE)ar
-STRIP   := $(CROSS_COMPILE)strip
+CC := $(CROSS_COMPILE)gcc
+STRIP := $(CROSS_COMPILE)strip
 
-# Target executable
 TARGET := ble-provision
+SOURCES := ble-provision.c improv/improv.c
+OBJ := $(SOURCES:.c=.o)
 
-# Source files
-SOURCES := ble-provision.cc improv/improv.cpp
+NIMBLE_INCLUDE ?= /usr/include
+NIMBLE_LIBDIR ?= /usr/lib
 
-# Object files (replace both .cc and .cpp with .o)
-OBJ := $(patsubst %.cc,%.o,$(patsubst %.cpp,%.o,$(SOURCES)))
+INCLUDES := -I. -I$(NIMBLE_INCLUDE)
 
-# libble++ configuration
-LIBBLE_ROOT ?= $(abspath ../../thingino-libble)
-LIBBLE_INCLUDE := $(LIBBLE_ROOT)/include
-LIBBLE_LIB := $(LIBBLE_ROOT)/lib/libble++.so
+CFLAGS := -Os -std=gnu99 -Wall -Wextra -fPIC \
+	-DCONFIG_LINUX_BLE_STACK_APP=1 $(INCLUDES)
+LDFLAGS := -L$(NIMBLE_LIBDIR)
+LIBS := -lnimble -lpthread -lrt
 
-# Include paths
-INCLUDES := \
-	-I. \
-	-I$(LIBBLE_INCLUDE)
-
-# Compiler flags
-CXXFLAGS := \
-	-std=c++11 \
-	-Os \
-	-fPIC \
-	-Wall \
-	-Wno-deprecated-declarations \
-	-DBLEPP_NIMBLE_SUPPORT \
-	-DBLEPP_SERVER_SUPPORT \
-	$(INCLUDES)
-
-CFLAGS := \
-	-Os \
-	-fPIC \
-	-Wall \
-	$(INCLUDES)
-
-# Linker flags
-LDFLAGS := -L$(LIBBLE_ROOT)/lib
-LIBS := -lble++ -lpthread -lstdc++ -lrt
-
-# Default target
 .PHONY: all clean install
 
 all: $(TARGET)
 
-# Link executable
 $(TARGET): $(OBJ)
-	$(LD) $(LDFLAGS) -o $@ $^ $(LIBS)
-	$(STRIP) $@ --strip-unneeded
-	@echo ""
-	@echo "========================================="
-	@echo "Build complete: $(TARGET)"
-	@echo "========================================="
-	@echo ""
+	$(CC) $(LDFLAGS) -o $@ $^ $(LIBS)
+	$(STRIP) --strip-unneeded $@
 
-# Compile C++ sources (.cc)
-%.o: %.cc
-	$(CXX) -c $(CXXFLAGS) -o $@ $<
-
-# Compile C++ sources (.cpp)
-%.o: %.cpp
-	$(CXX) -c $(CXXFLAGS) -o $@ $<
+%.o: %.c
+	$(CC) $(CFLAGS) -c -o $@ $<
 
 clean:
 	rm -f $(OBJ) $(TARGET)
 
 install: $(TARGET)
 	install -D -m 0755 $(TARGET) $(DESTDIR)/usr/bin/$(TARGET)
-
-.PHONY: all clean install
