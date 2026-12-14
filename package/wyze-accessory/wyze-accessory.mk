@@ -69,6 +69,27 @@ define WYZE_ACCESSORY_INSTALL_TARGET_CMDS_LAMP_SOCKET
 		$(TARGET_DIR)/var/www/a/plugins/lamp-socket.webui.json
 endef
 
+# Wyze Video Doorbell v2: the house chime wired to the doorbell's terminals.
+# It rings from a doorbell_event press hook (thingino-doorbell).
+define WYZE_ACCESSORY_INSTALL_TARGET_CMDS_WIRED_CHIME
+	$(INSTALL) -D -m 0755 $(WYZE_ACCESSORY_PKGDIR)/files/wired_chime_ctl \
+		$(TARGET_DIR)/usr/sbin/wired_chime_ctl
+	$(INSTALL) -D -m 0755 $(WYZE_ACCESSORY_PKGDIR)/files/wired-chime-hook \
+		$(TARGET_DIR)/usr/share/doorbell/press.d/50-wired-chime
+	$(INSTALL) -D -m 0755 $(WYZE_ACCESSORY_PKGDIR)/files/S15wired-chime \
+		$(TARGET_DIR)/etc/init.d/S15wired-chime
+	$(INSTALL) -D -m 0644 $(WYZE_ACCESSORY_PKGDIR)/files/wired-chime.json \
+		$(TARGET_DIR)/usr/share/thingino-defaults/57-wired-chime.json
+	$(INSTALL) -D -m 0644 $(WYZE_ACCESSORY_PKGDIR)/files/www/config-wired-chime.html \
+		$(TARGET_DIR)/var/www/config-wired-chime.html
+	$(INSTALL) -D -m 0644 $(WYZE_ACCESSORY_PKGDIR)/files/www/a/config-wired-chime.js \
+		$(TARGET_DIR)/var/www/a/config-wired-chime.js
+	$(INSTALL) -D -m 0755 $(WYZE_ACCESSORY_PKGDIR)/files/www/x/json-wired-chime.cgi \
+		$(TARGET_DIR)/var/www/x/json-wired-chime.cgi
+	$(INSTALL) -D -m 0644 $(WYZE_ACCESSORY_PKGDIR)/files/wired-chime.webui.json \
+		$(TARGET_DIR)/var/www/a/plugins/wired-chime.webui.json
+endef
+
 define WYZE_ACCESSORY_INSTALL_TARGET_CMDS_CH341
 	if [ "$(KERNEL_VERSION_7)" != y ]; then \
 		$(INSTALL) -m 0755 -d $(TARGET_DIR)/etc/modules.d; \
@@ -137,6 +158,14 @@ endif
 
 ifeq ($(BR2_PACKAGE_WYZE_ACCESSORY_DOORBELL_CTRL),y)
 	WYZE_ACCESSORY_INSTALL_TARGET_CMDS += $(WYZE_ACCESSORY_INSTALL_TARGET_CMDS_DOORBELL_CTRL)$(sep)
+ifeq ($(BR2_PACKAGE_THINGINO_WEBUI),y)
+	WYZE_ACCESSORY_DEPENDENCIES += thingino-webui
+endif
+endif
+
+# Wyze Video Doorbell v2: wired chime.
+ifeq ($(BR2_PACKAGE_WYZE_ACCESSORY_WIRED_CHIME),y)
+	WYZE_ACCESSORY_INSTALL_TARGET_CMDS += $(WYZE_ACCESSORY_INSTALL_TARGET_CMDS_WIRED_CHIME)$(sep)
 ifeq ($(BR2_PACKAGE_THINGINO_WEBUI),y)
 	WYZE_ACCESSORY_DEPENDENCIES += thingino-webui
 endif

@@ -15,7 +15,9 @@
         "active_low": true
       }
     ],
-    "sub1g": 59,
+    "wired_chime_power": "59 52",
+    "wired_chime_switch": 53,
+    "wired_chime_power_ok": 51,
     "wlan": 57,
     "speaker": 58
   }
