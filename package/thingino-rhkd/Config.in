@@ -28,6 +28,11 @@ config BR2_PACKAGE_THINGINO_RHKD
 
 	  Selects raptor's RVD (video and JPEG rings), RAD (audio ring)
 	  and Opus support (live view audio is Opus), and faac.
+
+	  On doorbells (thingino-doorbell) the camera is added to Home
+	  as a video doorbell, and pressing its button rings it
+	  (needs rhkd 0.11.0).
+
 	  Recording audio is taken from a rad AAC output if there is
 	  one; otherwise rad's Opus is converted to AAC with the system
 	  libopus and libfaac.

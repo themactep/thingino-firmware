@@ -93,6 +93,18 @@ endef
 THINGINO_RHKD_INSTALL_TARGET_CMDS += $(sep)$(THINGINO_RHKD_INSTALL_WWW_CMDS)
 endif
 
+# Doorbells: rhkd presents the camera as a HomeKit video doorbell
+# (RHKD_DOORBELL, rhkd 0.11.0 and later), and the doorbell button rings it
+# from a doorbell_event press hook (thingino-doorbell).
+ifeq ($(BR2_PACKAGE_THINGINO_DOORBELL),y)
+define THINGINO_RHKD_INSTALL_DOORBELL
+	$(SED) 's/^RHKD_DOORBELL=.*/RHKD_DOORBELL=true/' $(TARGET_DIR)/etc/default/rhkd
+	$(INSTALL) -D -m 0755 $(THINGINO_RHKD_PKGDIR)/files/doorbell-hook \
+		$(TARGET_DIR)/usr/share/doorbell/press.d/20-homekit
+endef
+THINGINO_RHKD_POST_INSTALL_TARGET_HOOKS += THINGINO_RHKD_INSTALL_DOORBELL
+endif
+
 # Keep pairing across firmware upgrades: sysupgrade -B saves the paths in /etc/cfg-backup.list to the
 # backup partition, and S37cfg-autorestore restores them on first boot.
 # Must be a ROOTFS_PRE_CMD_HOOK, not a TARGET_FINALIZE_HOOK: cfg-backup.list comes from BR2_ROOTFS_OVERLAY,
