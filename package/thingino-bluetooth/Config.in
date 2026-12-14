@@ -1,6 +1,5 @@
 config BR2_PACKAGE_THINGINO_BLUETOOTH
 	bool "thingino-bluetooth"
-	select BR2_PACKAGE_THINGINO_LIBBLE
 	help
 	  Thingino package that enables Bluetooth low energy support within the Thingino build system.
 	  This package also provides Bluetooth provisioning capabilities via the Improv Wifi protocol. See www.improv-wifi.com
@@ -9,5 +8,11 @@ config BR2_PACKAGE_THINGINO_BLUETOOTH
 
 config BR2_PACKAGE_THINGINO_BLUETOOTH_PROVISIONING
 	bool "Improv-wifi bluetooth provisioning"
+	depends on BR2_PACKAGE_THINGINO_BLUETOOTH
+	depends on BR2_PACKAGE_WIFI_ATBM6012BX || BR2_PACKAGE_WIFI_ATBM6031 || \
+		BR2_PACKAGE_WIFI_ATBM6031X || BR2_PACKAGE_WIFI_ATBM6032X || \
+		BR2_PACKAGE_WIFI_ATBM6162S
+	select BR2_PACKAGE_THINGINO_NIMBLE
 	help
-	  This config option enable bluetooth provisioning with the Improv Wifi protocol. Must be accompanied with BR2_PACKAGE_THINGINO_BLUETOOTH
+	  This config option enables Bluetooth provisioning with the Improv Wifi protocol.
+	  It talks to the NimBLE stack of an ATBM WiFi chip with BLE support.
