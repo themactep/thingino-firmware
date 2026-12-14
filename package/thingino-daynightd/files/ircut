@@ -301,8 +301,8 @@ apply_tmi() {
 		echo -n "$target" >"$dev"
 		return
 	fi
-	# No kernel node: the motors daemon drives the chip itself
-	if command -v motors >/dev/null 2>&1; then
+	# No kernel node: the motors daemon drives the chip itself, when its caps say so
+	if command -v motors >/dev/null 2>&1 && motors status --json 2>/dev/null | grep -q '"caps":\[[^]]*"ircut"'; then
 		if [ "$target" -eq 0 ]; then
 			motors ircut night
 		else
@@ -310,7 +310,7 @@ apply_tmi() {
 		fi
 		return
 	fi
-	echo -c 160 -e "Missing /dev/tmi8152_ir_cut, /dev/gc6153_ir_cut and motors" >&2
+	echo -c 160 -e "Missing /dev/tmi8152_ir_cut, /dev/gc6153_ir_cut and a motors ir-cut" >&2
 	return 1
 }
 
