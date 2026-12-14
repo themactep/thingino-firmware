@@ -1,0 +1,89 @@
+#!/bin/sh
+# shellcheck disable=SC1090,SC3043
+#
+# doorbell_event - what a doorbell does when its button is pressed
+#
+# Usage: doorbell_event <event>          on release: LED blink, Home
+#                                        Assistant, then event.d hooks
+#        doorbell_event --press <event>  on press: press.d hooks only
+#
+# Hooks in $HOOK_ROOT/{press,event}.d run as <hook> <event> <day|night>:
+# press.d hooks all at once, event.d hooks one after another in name order.
+# The exit status is that of the first hook (by name) that failed, or 0.
+
+CONFIG_FILE="${CONFIG_FILE:-/etc/thingino.json}"
+NIGHTMODE_FILE="${NIGHTMODE_FILE:-/tmp/nightmode.txt}"
+HOOK_ROOT="${HOOK_ROOT:-/usr/share/doorbell}"
+HA_COMMON="${HA_COMMON:-/usr/share/ha-common}"
+PRESSED_FLAG="${PRESSED_FLAG:-/tmp/doorbell_pressed}"
+
+usage() {
+	echo "Usage: $0 [--press] <event_name>" >&2
+	exit 1
+}
+
+PHASE=release
+if [ "$1" = "--press" ]; then
+	PHASE=press
+	shift
+fi
+[ $# -ge 1 ] && [ -n "$1" ] || usage
+EVENT="$1"
+
+MODE=day
+[ -f "$NIGHTMODE_FILE" ] && MODE=$(cat "$NIGHTMODE_FILE" 2>/dev/null)
+[ -z "$MODE" ] && MODE=day
+
+failed() {
+	echo "doorbell_event: ${1##*/} failed ($2)" >&2
+	[ "$status" -eq 0 ] && status=$2
+}
+
+# run_hooks DIR [parallel]
+run_hooks() {
+	local dir="$HOOK_ROOT/$1" hook rc pids=
+	status=0
+	[ -d "$dir" ] || return 0
+	for hook in "$dir"/*; do
+		[ -f "$hook" ] && [ -x "$hook" ] || continue
+		if [ -n "$2" ]; then
+			"$hook" "$EVENT" "$MODE" &
+			pids="$pids $!:$hook"
+		else
+			"$hook" "$EVENT" "$MODE"
+			rc=$?
+			[ "$rc" -eq 0 ] || failed "$hook" "$rc"
+		fi
+	done
+	for hook in $pids; do
+		wait "${hook%%:*}"
+		rc=$?
+		[ "$rc" -eq 0 ] || failed "${hook#*:}" "$rc"
+	done
+	return "$status"
+}
+
+if [ "$PHASE" = "press" ]; then
+	run_hooks press.d parallel
+	exit $?
+fi
+
+if [ "$MODE" = "night" ]; then
+	led y 2>/dev/null
+else
+	led b 2>/dev/null
+fi
+sleep 0.15
+led off 2>/dev/null
+sleep 0.15
+
+# ha-state clears the retained ON when it sees the flag file
+if [ -f "$HA_COMMON" ] &&
+	[ "$(jct "$CONFIG_FILE" get ha.enable_doorbell 2>/dev/null | tr -d '"')" = "true" ]; then
+	. "$HA_COMMON"
+	ha_pub_state doorbell ON 1
+fi
+touch "$PRESSED_FLAG" 2>/dev/null || true
+
+echo "[doorbell_event] $EVENT ($MODE)"
+run_hooks event.d

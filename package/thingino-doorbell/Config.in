@@ -1,0 +1,11 @@
+config BR2_PACKAGE_THINGINO_DOORBELL
+	bool "thingino-doorbell"
+	default y if BR2_THINGINO_DEV_DOORBELL
+	help
+	  What every doorbell does when its button (gpio.chime, KEY_1) is
+	  pressed: play the doorbell sound on the speaker, blink the LED,
+	  and send the press to Home Assistant. Chimes plug in as hooks
+	  that doorbell_event runs (/usr/share/doorbell/press.d and
+	  event.d), such as the Wyze Video Doorbell v1 wireless chime.
+
+	  On by default on doorbells (BR2_THINGINO_DEV_DOORBELL).
