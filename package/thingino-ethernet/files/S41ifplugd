@@ -60,7 +60,7 @@ stop() {
 		return "$status"
 	fi
 	while start-stop-daemon -K -t -q -p "$PIDFILE" \
-		-x "/sbin/$DAEMON"; do
+		-x "/usr/sbin/$DAEMON"; do
 		sleep 0.1
 	done
 	rm -f "$PIDFILE"
