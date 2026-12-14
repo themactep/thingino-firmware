@@ -209,8 +209,8 @@ build_state_payload() {
     "last_output_b64": "$(json_escape "$format_last_output_b64")"
   },
   "filesystems": [
-    {"id":"exfat","label":"ExFAT","description":"Best for large files and modern OS support.","recommended":true},
-    {"id":"fat32","label":"FAT32","description":"Maximum compatibility with legacy devices."}
+    {"id":"fat32","label":"FAT32","description":"Maximum compatibility. Best choice for continuous recording.","recommended":true},
+    {"id":"exfat","label":"ExFAT","description":"Large files (4 GB+); legacy driver, not advised for 24/7 recording."}
   ],
   "messages": {
     "format_warning": "Formatting erases every file on the SD card.",
