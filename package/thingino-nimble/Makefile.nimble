@@ -2,7 +2,7 @@
 # Thingino NimBLE Library - Build libnimble.so
 #
 # This Makefile builds a shared library (libnimble.so) from the NimBLE stack
-# in the atbm-wifi project, suitable for use with libblepp and other BLE clients.
+# in the atbm-wifi project, suitable for use by BLE clients and servers.
 #
 # Based on atbm-thingino-ble Makefile approach
 #
@@ -160,7 +160,7 @@ install-staging: $(LIBRARY)
 	mkdir -p $(DESTDIR)/usr/include/logcfg
 	cp -f $(LIBRARY_VERSION) $(DESTDIR)/usr/lib/
 	ln -sf $(LIBRARY_VERSION) $(DESTDIR)/usr/lib/$(LIBRARY)
-	# Install headers needed by libblepp (staging only)
+	# Install headers needed by BLE consumers (staging only)
 	cp -f $(NIMBLE_ROOT)/nimble/host/include/host/*.h $(DESTDIR)/usr/include/host/
 	cp -f $(NIMBLE_ROOT)/nimble/host/util/include/host/util/util.h $(DESTDIR)/usr/include/host/util/
 	cp -f -r $(NIMBLE_ROOT)/nimble/include/* $(DESTDIR)/usr/include
