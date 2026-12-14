@@ -266,6 +266,14 @@ export TOOLCHAIN_LIBC
 $(info TOOLCHAIN_LIBC: $(TOOLCHAIN_LIBC))
 endif
 
+# THINGINO_BUILD_IN_RAM=y (or 1) makes the default targets build on a tmpfs;
+# see Makefile.targets for the RAM build targets.  Evaluated here because
+# OUTPUT_DIR (below) points at the tmpfs tree when it is set.
+RAM_BUILD_DIR ?= /tmp/thingino-build
+_THINGINO_IN_RAM := $(filter-out 0 no false,$(THINGINO_BUILD_IN_RAM))
+THINGINO_BUILD_IN_RAM := $(_THINGINO_IN_RAM)
+export THINGINO_BUILD_IN_RAM
+
 # working directory - set after CAMERA is defined
 # THINGINO_-prefixed variants allow safe overrides from the global environment
 ifdef THINGINO_OUTPUT_ROOT_DIR
@@ -280,6 +288,20 @@ ifeq ($(SKIP_CAMERA_SELECTION),)
 OUTPUT_DIR ?= $(OUTPUT_BASE_DIR)$(if $(IP_OUTPUT_TAG),-$(IP_OUTPUT_TAG))
 else
 OUTPUT_DIR ?= $(OUTPUT_ROOT_DIR)/$(GIT_BRANCH)
+endif
+# THINGINO_BUILD_IN_RAM=y redirects the build to the tmpfs tree; the disk tree
+# is still where artifacts land.  The explicit RAM targets manage the tmpfs
+# themselves and are left alone.
+_IN_RAM_OUTPUT_DIR :=
+ifneq ($(_THINGINO_IN_RAM),)
+ifeq ($(THINGINO_OUTPUT_DIR),)
+ifneq ($(words $(filter-out ram-build ram-dev ram-setup help show-vars,$(if $(MAKECMDGOALS),$(MAKECMDGOALS),all))),0)
+_RAM_DISK_OUTPUT_DIR := $(OUTPUT_DIR)
+OUTPUT_BASE_DIR := $(RAM_BUILD_DIR)/$(GIT_BRANCH)/$(CAMERA)-$(KERNEL_VERSION)-$(TOOLCHAIN_LIBC)
+_IN_RAM_OUTPUT_DIR := $(OUTPUT_BASE_DIR)$(if $(IP_OUTPUT_TAG),-$(IP_OUTPUT_TAG))
+OUTPUT_DIR := $(_IN_RAM_OUTPUT_DIR)
+endif
+endif
 endif
 export OUTPUT_DIR
 
