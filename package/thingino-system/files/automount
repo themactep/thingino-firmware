@@ -17,10 +17,16 @@ echo -c 240 -e "- Mount point: $mount_point"
 # Hold a per-device lock for the whole action.
 if command -v flock >/dev/null 2>&1; then
 	exec 9>"/tmp/automount-$MDEV.lock"
-	if ! flock -w 10 9; then
-		echo -c 142 -e "Another instance is handling $device_node" >&2
-		exit 1
-	fi
+	# BusyBox flock has no -w, so retry -n for up to 10 seconds.
+	tries=0
+	until flock -n 9; do
+		tries=$((tries + 1))
+		if [ "$tries" -ge 10 ]; then
+			echo -c 142 -e "Another instance is handling $device_node" >&2
+			exit 1
+		fi
+		sleep 1
+	done
 fi
 
 # Mount removable media async: sync serializes every write, so card-internal
