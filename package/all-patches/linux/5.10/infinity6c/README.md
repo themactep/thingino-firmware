@@ -15,7 +15,7 @@ it from its camera's kernel config fragment
 (`BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES`).
 
 - `0001-ARM-dts-infinity6c-add-the-UVision-MC-A85-module.patch`:
-  `infinity6c-ssc378de-mca85`, for `yma85_ssc378_gc8613`.
+  `infinity6c-ssc378de-mca85`, for `anpviz_mca85_ssc378de_gc8613_eth`.
 - `0002-ARM-dts-infinity6c-add-the-JL12D2-module.patch`:
   `infinity6c-ssc377d-jl12d2`, for `mcl12d2_ssc377d_imx335`, and
   `infinity6c-ssc377d-anjvision.dtsi`, the board wiring it shares with the
