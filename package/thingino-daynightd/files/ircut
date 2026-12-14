@@ -297,11 +297,21 @@ apply_tmi() {
 	for dev in /dev/tmi8152_ir_cut /dev/gc6153_ir_cut; do
 		[ -c "$dev" ] && break
 	done
-	[ -c "$dev" ] || {
-		echo -c 160 -e "Missing /dev/tmi8152_ir_cut or /dev/gc6153_ir_cut" >&2
-		return 1
-	}
-	echo -n "$target" >"$dev"
+	if [ -c "$dev" ]; then
+		echo -n "$target" >"$dev"
+		return
+	fi
+	# No kernel node: the motors daemon drives the chip itself
+	if command -v motors >/dev/null 2>&1; then
+		if [ "$target" -eq 0 ]; then
+			motors ircut night
+		else
+			motors ircut day
+		fi
+		return
+	fi
+	echo -c 160 -e "Missing /dev/tmi8152_ir_cut, /dev/gc6153_ir_cut and motors" >&2
+	return 1
 }
 
 apply_state() {
