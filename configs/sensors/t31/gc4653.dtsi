@@ -45,6 +45,10 @@
 		pinctrl-names = "default";
 		pinctrl-0 = <&t31_cim_mclk_pins>;
 		assigned-clocks = <&cgu T31_CLK_CIM>;
+		/* GC4653 needs exactly 27 MHz. The CIM mux defaults to VPLL
+		   1.2 GHz, which cannot divide to 27 MHz (gives 26.667). Use
+		   SCLKA (APLL 1.404 GHz): 1.404 GHz / 52 = 27.000 MHz. */
+		assigned-clock-parents = <&cgu T31_CLK_SCLKA>;
 		assigned-clock-rates = <27000000>;
 
 		iovdd-supply = <&sensor_iovdd>;

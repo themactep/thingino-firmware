@@ -1,0 +1,29 @@
+From: Paul Philippov <paul@themactep.com>
+Subject: [PATCH] media: gc4653: accept a 1% xclk window on T31
+
+The T31 CIM MCLK divider resolves to 26.769 MHz on the T31X (SCLKA,
+APLL 1.392 GHz / 52) and cannot produce exactly 27 MHz from any parent.
+The 0.86% error is inside the sensor's xclk tolerance, so accept a 1%
+window instead of requiring an exact rate, as gc8613 and gc4023 do for
+the T41.
+
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+--- a/drivers/media/i2c/gc4653.c
++++ b/drivers/media/i2c/gc4653.c
+@@ -812,7 +812,14 @@
+ 				     "failed to get xclk\n");
+ 
+ 	xclk_freq = clk_get_rate(gc4653->xclk);
+-	if (xclk_freq != GC4653_XCLK_FREQ)
++	/*
++	 * The T31 CIM mux resolves to 26.769 MHz on the T31X (SCLKA, APLL
++	 * 1.392 GHz / 52); it cannot produce exactly 27 MHz from any parent.
++	 * The 0.86% error is inside the sensor's xclk tolerance, so accept a
++	 * 1% window instead of requiring an exact rate, as gc8613 does.
++	 */
++	if (xclk_freq < GC4653_XCLK_FREQ - GC4653_XCLK_FREQ / 100 ||
++	    xclk_freq > GC4653_XCLK_FREQ + GC4653_XCLK_FREQ / 100)
+ 		return dev_err_probe(dev, -EINVAL,
+ 				     "xclk frequency %lu Hz not supported\n",
+ 				     xclk_freq);
