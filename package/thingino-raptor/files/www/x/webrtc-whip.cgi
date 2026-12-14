@@ -1,4 +1,8 @@
 #!/bin/sh
+# shellcheck disable=SC1091
+
+. /var/www/x/auth.sh
+require_auth
 
 set -eu
 
@@ -57,6 +61,12 @@ if [ "${REQUEST_METHOD:-}" = "POST" ]; then
 	stream_raw="$(qs_get stream)"
 	stream="$(url_decode "${stream_raw:-0}")"
 	[ -n "$stream" ] || stream="0"
+	case "$stream" in
+		*[!0-9]*)
+			send_json "400 Bad Request" '{"error":"invalid_stream"}'
+			exit 0
+			;;
+	esac
 
 	body_file="$(mktemp /tmp/webrtc-whip-body.XXXXXX)"
 	hdr_file="$(mktemp /tmp/webrtc-whip-hdr.XXXXXX)"
@@ -110,22 +120,32 @@ if [ "${REQUEST_METHOD:-}" = "DELETE" ]; then
 
 	# Raptor returns a relative /whip/<id> Location. Allow its absolute form
 	# too, but keep DELETE on the fixed backend because curl may attach credentials.
+	session_id=""
 	case "$session" in
 		'')
 			send_json "400 Bad Request" '{"error":"missing_session"}'
 			exit 0
 			;;
-		/whip/?*)
-			target="$BACKEND_BASE$session"
+		/whip/*)
+			session_id="${session#/whip/}"
 			;;
-		"$BACKEND_BASE"/whip/?*)
-			target="$session"
+		"$BACKEND_BASE"/whip/*)
+			session_id="${session#"$BACKEND_BASE"/whip/}"
 			;;
 		*)
 			send_json "400 Bad Request" '{"error":"invalid_session"}'
 			exit 0
 			;;
 	esac
+
+	case "$session_id" in
+		'' | . | .. | *[!0-9A-Za-z._-]*)
+			send_json "400 Bad Request" '{"error":"invalid_session"}'
+			exit 0
+			;;
+	esac
+
+	target="$BACKEND_BASE/whip/$session_id"
 
 	if [ -n "$webrtc_user" ] || [ -n "$webrtc_pass" ]; then
 		code="$(curl -skS -o /dev/null -w '%{http_code}' -u "$webrtc_user:$webrtc_pass" -X DELETE "$target" || true)"
