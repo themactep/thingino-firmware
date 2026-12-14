@@ -1,0 +1,9 @@
+// Vanhua DJZ (T31N, GC2083, ETH) per-board GPIO definitions.
+// Injected into the kernel 4.4+ device tree; ignored on 3.10.
+
+/* IR-CUT is wired to PB25/PB26 (gpio.ircut = "57 58"). The reference T31
+   tree enables I2C1 on the same pins (i2c1-data-b), which would keep the
+   pinmux and fail the IR-CUT GPIO request, so disable the bus. */
+&i2c1 {
+	status = "disabled";
+};
