@@ -3,5 +3,10 @@
     "ir850": 50,
     "ircut": "57 58",
     "white": 49
+  },
+  "daynight": {
+    "controls": {
+      "ir850": true
+    }
   }
 }
