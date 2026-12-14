@@ -310,61 +310,7 @@ build-all:
 
 help:
 	@$(TEAL) "$@"
-	@echo -e "\n\
-	Usage:\n\
-	  make bootstrap      install system deps\n\
-	  make setup-hooks    configure local git hooks path (.githooks)\n\
-	  make update         update local repo and submodules\n\
-	  make                build from scratch (clean + parallel) [DEFAULT]\n\
-	  make dev            serial build for debugging compilation errors\n\
-	  make fast           fast incremental build (no clean)\n\
-	  make cleanbuild     same as 'make' (clean + parallel build)\n\
-	  make build          serial build (no clean)\n\
-	  make pack           create firmware images\n\
-	  make build-info     generate post-build graphs and package analysis\n\
-	  make clean          clean before reassembly\n\
-	  make distclean      start building from scratch\n\
-	  make rebuild-<pkg>  clean/rebuild/reinstall <pkg> (run 'make pack' to finalize)\n\
-	  make bundle-<pkg>   create a .tgz bundle for <pkg> (requires CAMERA=)\n\
-	  make show-vars      print key build variables\n\
-	  make build-all      build all camera configs one by one\n\
-	  make help           print this help\n\
-	  make run <bin>      run a target binary via QEMU (e.g. make run bin/ffmpeg)\n\
-	  make tftp-copy      copy image to TFTP server\n\
-	  make tftp-upload    upload image to TFTP server\n\
-	  \n\
-	Configuration Management:\n\
-	  make defconfig      configure buildroot (auto-detects changes)\n\
-	  make check-config   check if configuration needs regeneration\n\
-	  make force-config   force configuration regeneration\n\
-	  make show-config-deps  show configuration dependencies\n\
-	  make clean-config   remove configuration files\n\
-	  make PRISTINE=1     ignore user files\n\
-	  make user-dirs      create the user/ config skeleton\n\
-	  make USER_DIRS=1    create it as part of a build\n\
-	  \n\
-	Buildroot Submodule Management:\n\
-	  scripts/update_buildroot.sh  advanced buildroot update with options\n\
-	  \n\
-	  make ota IP=192.168.1.10\n\
-	                      upload full firmware image to the camera\n\
-	                        over network, and flash it\n\n\
-	  make ota-kernel IP=192.168.1.10\n\
-	                      upload and flash kernel only\n\
-	  make ota-uboot IP=192.168.1.10\n\
-	                      upload and flash bootloader + env\n\
-	  make ota-rootfs IP=192.168.1.10\n\
-	                      upload and flash rootfs + data\n\
-	  make ota-upgrade IP=192.168.1.10\n\
-	                      upload and flash rootfs + data with config backup\n\
-	  make backup-overlay IP=192.168.1.10\n\
-	                      backup /overlay/ from camera to\n\
-	                        $(THINGINO_BACKUP_DIR)\n\
-	  make user-push IP=192.168.1.10\n\
-	                      apply user/ preference files (overlay,\n\
-	                        opt, thingino.json, prudynt.json) to an\n\
-	                        already-flashed camera, no rebuild\n\
-	"
+	@sed 's|@THINGINO_BACKUP_DIR@|$(THINGINO_BACKUP_DIR)|g' $(BR2_EXTERNAL)/docs/help.txt
 
 # Print key variables commonly needed for tooling
 show-vars:
