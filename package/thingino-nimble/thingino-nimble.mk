@@ -6,7 +6,7 @@ THINGINO_NIMBLE_VERSION = f9af3cdab1e9034c4df275d9aad4fd1cf84a782b
 THINGINO_NIMBLE_LICENSE = Apache-2.0
 THINGINO_NIMBLE_LICENSE_FILES = LICENSE
 
-# Install library and headers for libblepp
+# Install library and headers for BLE consumers
 THINGINO_NIMBLE_INSTALL_STAGING = YES
 THINGINO_NIMBLE_INSTALL_TARGET = YES
 
