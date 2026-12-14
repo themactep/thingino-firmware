@@ -1,0 +1,48 @@
+MIPS: dts: ingenic: thingino-t41: describe MSC1 for an SDIO Wi-Fi module
+
+The generic T41 board has no &msc1 with its pins, so thingino-kopt cannot
+enable the Wi-Fi host of a board whose module is on SDIO. On the Wyze Cam
+v4 (T41NQ, ATBM6062S) the vendor 4.4 kernel runs MSC1 on PC2..PC7 in
+function 0, 4 bits, 25 MHz, 3.3 V (read from the running camera:
+debugfs mmc1/ios and the GPIO port registers). Those pins are the
+mmc1-1bit and mmc1-4bit groups of the T41 pin controller.
+
+The node stays disabled: a board enables it with its power sequence.
+
+Tested on a Wyze Cam v4: the ATBM6062S enumerates on MSC1 as a high speed
+SDIO card, loads its firmware and associates.
+
+--- a/arch/mips/boot/dts/ingenic/thingino-t41.dts
++++ b/arch/mips/boot/dts/ingenic/thingino-t41.dts
+@@ -105,6 +105,19 @@
+ 	pinctrl-0 = <&pins_mmc0>;
+ };
+ 
++&msc1 {
++	/* SDIO Wi-Fi on PC2..PC7: a board enables it with its power sequence */
++	status = "disabled";
++	bus-width = <4>;
++	max-frequency = <25000000>;
++	non-removable;
++	cap-sdio-irq;
++	no-1-8-v;
++
++	pinctrl-names = "default";
++	pinctrl-0 = <&pins_mmc1>;
++};
++
+ &i2c0 {
+ 	status = "okay";
+ 	clock-frequency = <100000>;
+@@ -212,6 +225,11 @@
+ 		groups = "mmc0-1bit", "mmc0-4bit";
+ 	};
+ 
++	pins_mmc1: mmc1 {
++		function = "mmc1";
++		groups = "mmc1-1bit", "mmc1-4bit";
++	};
++
+ 	pins_i2c0: i2c0 {
+ 		function = "i2c0";
+ 		groups = "i2c0-data";
