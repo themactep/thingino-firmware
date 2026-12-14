@@ -1,5 +1,5 @@
 THINGINO_ONVIF_SITE_METHOD = git
-THINGINO_ONVIF_SITE = https://github.com/themactep/thingino-onvif
+THINGINO_ONVIF_SITE = https://github.com/thingino/thingino-onvif
 THINGINO_ONVIF_SITE_BRANCH = master
 THINGINO_ONVIF_VERSION = 9528389c1b0273decfec952b0b3c8bea6652ae7a
 
@@ -32,6 +32,26 @@ define THINGINO_ONVIF_BUILD_CMDS
 		CFLAGS="$(TARGET_CFLAGS) $(THINGINO_ONVIF_CFLAGS)" \
 		LDFLAGS="$(TARGET_LDFLAGS)" -C $(@D) $(MAKE_OPTS)
 endef
+
+# Builds that keep the old single-letter motors (same condition as
+# thingino-motors.mk: WS or timps) need the old command lines in the template.
+ifneq ($(filter y,$(BR2_PACKAGE_THINGINO_MOTORS_WS) $(if $(BR2_PACKAGE_THINGINO_MOTORS_DW9714_ONLY),,$(BR2_PACKAGE_THINGINO_STREAMER_TIMPS))),)
+define THINGINO_ONVIF_LEGACY_MOTORS_TEMPLATE
+	sed -i \
+		-e '/"move_\(x\|y\|both\)_speed":/d' \
+		-e 's|"get_position": ".*"|"get_position": "/bin/motors -p"|' \
+		-e 's|"is_moving": ".*"|"is_moving": "/bin/motors -b"|' \
+		-e 's|"goto_home_position": ".*"|"goto_home_position": "/bin/motors -d b"|' \
+		-e 's|"jump_to_abs": ".*"|"jump_to_abs": "/bin/motors -d h -x %f -y %f"|' \
+		-e 's|"jump_to_rel": ".*"|"jump_to_rel": "/bin/motors -d g -x %f -y %f"|' \
+		-e 's|"move_both": ".*"|"move_both": "/bin/motors -d h -x %f -y %f"|' \
+		-e 's|"move_stop": ".*"|"move_stop": "/bin/motors -d s"|' \
+		-e 's|"move_x": ".*"|"move_x": "/bin/motors -d h -x %f"|' \
+		-e 's|"move_y": ".*"|"move_y": "/bin/motors -d h -y %f"|' \
+		$(TARGET_DIR)/etc/onvif.json
+endef
+THINGINO_ONVIF_POST_INSTALL_TARGET_HOOKS += THINGINO_ONVIF_LEGACY_MOTORS_TEMPLATE
+endif
 
 define THINGINO_ONVIF_INSTALL_TARGET_CMDS
 	$(INSTALL) -m 0755 -d $(TARGET_DIR)/var/www/onvif/device_service_files
