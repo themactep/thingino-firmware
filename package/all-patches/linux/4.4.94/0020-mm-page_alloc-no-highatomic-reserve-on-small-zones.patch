@@ -1,0 +1,44 @@
+From: Aleksandr Alekseenko <29830816+aalexeen@users.noreply.github.com>
+Subject: [PATCH] mm: page_alloc: no high-atomic reserve when 1% of the zone is below a pageblock
+
+Backport to Linux 4.4.94 (Thingino branch ingenic-t41-4.4.94, where
+mm/page_alloc.c is byte-identical to vanilla v4.4.94) of two mainline
+commits, both first released in v6.8:
+
+  d68e39fc45f7 mm: page_alloc: correct high atomic reserve calculations
+  9cd20f3fe045 mm: page_alloc: enforce minimum zone size to do high atomic reserves
+
+4.4 limits the reserve to "1% of the zone plus one pageblock", so the
+limit is never below one pageblock and in practice reaches two. With
+about 60 MB for Linux that is 4-8 MB with 4 MB pageblocks
+(CONFIG_FORCE_MAX_ZONEORDER=11) and all of memory with 64 MB pageblocks
+(=15). Mainline stopped reserving at all when 1% of the zone is smaller
+than a pageblock. The only change from the mainline text is
+zone->managed_pages in place of zone_managed_pages(zone).
+
+Tested on a Wyze Cam v4 (T41NQ, about 60 MB for Linux) on 2026-12-14,
+together with CONFIG_FORCE_MAX_ZONEORDER=11: HighAtomic stays at 0
+pageblocks; 16 downloads of 121 MB each from the SD card over Wi-Fi with
+vm.min_free_kbytes=980 gave no allocation failure. Not tested over days.
+
+Signed-off-by: Aleksandr Alekseenko <29830816+aalexeen@users.noreply.github.com>
+---
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -1690,10 +1690,14 @@
+ 	unsigned long max_managed, flags;
+ 
+ 	/*
+-	 * Limit the number reserved to 1 pageblock or roughly 1% of a zone.
++	 * The number reserved as: minimum is 1 pageblock, maximum is
++	 * roughly 1% of a zone. But if 1% of a zone falls below a
++	 * pageblock size, then don't reserve any pageblocks.
+ 	 * Check is race-prone but harmless.
+ 	 */
+-	max_managed = (zone->managed_pages / 100) + pageblock_nr_pages;
++	if ((zone->managed_pages / 100) < pageblock_nr_pages)
++		return;
++	max_managed = ALIGN((zone->managed_pages / 100), pageblock_nr_pages);
+ 	if (zone->nr_reserved_highatomic >= max_managed)
+ 		return;
+ 
