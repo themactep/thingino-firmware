@@ -17,7 +17,7 @@ it from its camera's kernel config fragment
 - `0001-ARM-dts-infinity6c-add-the-UVision-MC-A85-module.patch`:
   `infinity6c-ssc378de-mca85`, for `yma85_ssc378_gc8613`.
 - `0002-ARM-dts-infinity6c-add-the-JL12D2-module.patch`:
-  `infinity6c-ssc377d-jl12d2`, for `mcl12d2_ssc377d_imx335`, and
+  `infinity6c-ssc377d-jl12d2`, for `jennov_jl12d2_ssc377d_imx335_eth`, and
   `infinity6c-ssc377d-anjvision.dtsi`, the board wiring it shares with the
   YMF46D (FUART, sensor MIPI and I2C, microSD).
 - `0003-ARM-dts-infinity6c-add-the-N803-module.patch`:
