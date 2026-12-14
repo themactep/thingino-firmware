@@ -191,6 +191,7 @@ load_module() {
 	if [ -z "$MMC_MODULE" ]; then
 		modprobe mmc_block 2>/dev/null || true
 		modprobe vfat 2>/dev/null || true
+		modprobe exfat 2>/dev/null || true
 		set_power
 		return
 	fi
@@ -223,6 +224,7 @@ load_module() {
 	# resident before a card shows up. Both are no-ops when built in.
 	modprobe mmc_block 2>/dev/null || true
 	modprobe vfat 2>/dev/null || true
+	modprobe exfat 2>/dev/null || true
 
 	set_power
 }

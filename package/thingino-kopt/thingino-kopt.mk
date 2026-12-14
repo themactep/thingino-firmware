@@ -869,6 +869,17 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_NO_USB
 endef
 endif
 
+################ EXFAT #########################
+# 3.10 and 4.4 take exfat from exfat-nofuse. 7.4 has the driver in the tree;
+# cards of 64 GB and more come formatted as exFAT. Modular like vfat: S09mmc
+# loads it before a card can be automounted.
+ifeq ($(KERNEL_VERSION_7)$(BR2_THINGINO_SDCARD),yy)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_EXFAT
+	$(call KCONFIG_SET_OPT,CONFIG_EXFAT_FS,m)
+	$(call KCONFIG_SET_OPT,CONFIG_EXFAT_DEFAULT_IOCHARSET,"utf8")
+endef
+endif
+
 ################ NO ETHERNET #########################
 
 # 7.4 builds the on-chip MAC into every SoC's generic config. A board without
@@ -902,6 +913,7 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_MMC1_PB_8BIT)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_MMC1_PC_4BIT)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_MMC1_PD_4BIT)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_EXFAT)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_DWC2)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_DWC2_OTG)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_DWC2_DUAL_ROLE)
