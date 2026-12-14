@@ -62,7 +62,7 @@ KERNEL_SITE := https://github.com/gtxaspec/linux
 
 ifneq ($(filter t10 t20 t21 t23 t30 t31 t32 t33 t40 t41 a1,$(SOC_FAMILY)),)
 KERNEL_BRANCH := ingenic-7.4
-KERNEL_HASH   := 532ec9975f17f908978892458d69d06731d46305
+KERNEL_HASH   := 51f92033319dc0b9747ff96f85b852f7e83974d6
 endif
 
 endif
