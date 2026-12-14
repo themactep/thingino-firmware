@@ -21,7 +21,7 @@ it from its camera's kernel config fragment
   `infinity6c-ssc377d-anjvision.dtsi`, the board wiring it shares with the
   YMF46D (FUART, sensor MIPI and I2C, microSD).
 - `0003-ARM-dts-infinity6c-add-the-N803-module.patch`:
-  `infinity6c-ssc378qe-n803`, for `n803_ssc378qe_imx415`.
+  `infinity6c-ssc378qe-n803`, for `anpviz_n803_ssc378qe_imx415_eth`.
 - `0004-ARM-dts-infinity6c-add-the-YMF46D-module.patch`:
   `infinity6c-ssc377d-ymf46d`, for `ymf46d_ssc377d_gc4653`: the shared
   include plus its own model string and lights.
