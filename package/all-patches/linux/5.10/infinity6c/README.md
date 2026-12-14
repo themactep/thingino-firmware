@@ -23,7 +23,7 @@ it from its camera's kernel config fragment
 - `0003-ARM-dts-infinity6c-add-the-N803-module.patch`:
   `infinity6c-ssc378qe-n803`, for `n803_ssc378qe_imx415`.
 - `0004-ARM-dts-infinity6c-add-the-YMF46D-module.patch`:
-  `infinity6c-ssc377d-ymf46d`, for `ymf46d_ssc377d_gc4653`: the shared
+  `infinity6c-ssc377d-ymf46d`, for `anpviz_ymf46d_ssc377d_gc4653_eth`: the shared
   include plus its own model string and lights.
 - `0005-ARM-dts-infinity6c-add-the-tapoc120-module.patch`:
   `infinity6c-ssc377-tapoc120`, for `tapoc120_ssc377_sc438hai`. It is the one
