@@ -1,0 +1,35 @@
+From: Paul Philippov <paul@themactep.com>
+Subject: [PATCH] t31: add the gc4653 AE gain model
+
+The mainline GC4653 driver's analogue-gain control is an index into its
+26-entry gain table (log2 gain in Q16, max 409243). Without a model the
+bridge fell back to the SC2336 LUT capped at index 25 (max 54571, ~1.8x),
+so the AE's ISP-gain to sensor-index mapping did not match the sensor.
+The AE overshot and hunted between minimum and maximum exposure and gain,
+strobing the image. Register the GC4653 table as the gc4653 gain model.
+
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+--- a/driver/t31/tx_isp_v4l2_sensor.c
++++ b/driver/t31/tx_isp_v4l2_sensor.c
+@@ -143,5 +143,12 @@ static const u32 tx_v4l2_gc4023_gain_lut[] = {
+ };
+ 
++static const u32 tx_v4l2_gc4653_gain_lut[] = {
++	     0,  14995,  31177,  47704,  65535,  81158,  97241, 113239,
++	131070, 147006, 162776, 178774, 196605, 212541, 228311, 244420,
++	262140, 278154, 293912, 309955, 327675, 343689, 359480, 375518,
++	393210, 409243,
++};
++
+ static const struct tx_v4l2_gain_model tx_v4l2_gain_models[] = {
+ 	{ "sc2336",  tx_v4l2_gain_lut,        ARRAY_SIZE(tx_v4l2_gain_lut) },
+ 	{ "sc2336p", tx_v4l2_gain_lut,        ARRAY_SIZE(tx_v4l2_gain_lut) },
+@@ -148,6 +155,7 @@
+ 	{ "sc4236",  tx_v4l2_sc4236_gain_lut, ARRAY_SIZE(tx_v4l2_sc4236_gain_lut) },
+ 	{ "gc2083",  tx_v4l2_gc2083_gain_lut, ARRAY_SIZE(tx_v4l2_gc2083_gain_lut) },
+ 	{ "gc4023",  tx_v4l2_gc4023_gain_lut, ARRAY_SIZE(tx_v4l2_gc4023_gain_lut) },
++	{ "gc4653",  tx_v4l2_gc4653_gain_lut, ARRAY_SIZE(tx_v4l2_gc4653_gain_lut) },
+ };
+ 
+ static const struct tx_v4l2_gain_model *
