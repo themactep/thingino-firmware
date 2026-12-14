@@ -1,0 +1,2668 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Aleksandr Alekseenko <29830816+aalexeen@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 16:48:54 -0500
+Subject: [PATCH] 7.x: t41: IPU and draw-box (libimp OSD)
+
+The T41 libimp blends its OSD regions through /dev/ipu and draws boxes
+through /dev/dbox. The vendor 4.4.94 kernel builds both in
+(drivers/video/ingenic_ipu); 7.x had no module for them, so a T41 camera
+streamed without any OSD.
+
+ipu-t41.ko is that vendor driver (ingenic_ipu_v13.c and
+ingenic_drawbox.c) with the ioctl structures unchanged: the T41 libimp
+was built against them, and the IPU v13 driver of the T32 family has a
+later layout. Changes for 7.x:
+
+ - cache flush of a user range through rmem_cache_sync_user() in place of
+   dma_cache_sync();
+ - the clocks by their device tree names ("ipu", "drawbox"); the AHB0
+   gate is optional, the mainline CGU keeps that bus clock running;
+ - void remove callbacks.
+
+The device tree needs the ipu@13080000 (irq 6) and drawbox@130d0000
+(irq 42) nodes.
+
+Tested on a Wyze Cam v4 (T41NQ) with the ingenic-7.4 kernel: text and
+picture regions show on both streams. The draw-box device registers but
+nothing used it in the test. The T40 is left without the module: not
+tried.
+---
+ 7.x/Kbuild                     |    4 +-
+ 7.x/README.md                  |    4 +-
+ 7.x/ipu/t41/Kbuild             |    9 +
+ 7.x/ipu/t41/ingenic_drawbox.c  |  594 ++++++++++++++++
+ 7.x/ipu/t41/ingenic_drawbox.h  |  160 +++++
+ 7.x/ipu/t41/ingenic_ipu_v13.c  | 1223 ++++++++++++++++++++++++++++++++
+ 7.x/ipu/t41/ingenic_ipu_v13.h  |  208 ++++++
+ 7.x/ipu/t41/ingenic_regs_v13.h |  349 +++++++++
+ 8 files changed, 2547 insertions(+), 4 deletions(-)
+ create mode 100644 7.x/ipu/t41/Kbuild
+ create mode 100644 7.x/ipu/t41/ingenic_drawbox.c
+ create mode 100644 7.x/ipu/t41/ingenic_drawbox.h
+ create mode 100644 7.x/ipu/t41/ingenic_ipu_v13.c
+ create mode 100644 7.x/ipu/t41/ingenic_ipu_v13.h
+ create mode 100644 7.x/ipu/t41/ingenic_regs_v13.h
+
+diff --git a/7.x/Kbuild b/7.x/Kbuild
+index fca8376e..16d1e3b1 100644
+--- a/7.x/Kbuild
++++ b/7.x/Kbuild
+@@ -54,7 +54,7 @@ CONFIG_INGENIC_ISP           ?= $(if $(is_a1),n,y)
+ CONFIG_INGENIC_SENSOR        ?= $(if $(is_a1),n,y)
+ CONFIG_INGENIC_VPU           ?= $(if $(is_t31)$(is_t40),n,y)
+ CONFIG_INGENIC_AVPU          ?= $(if $(is_t31)$(is_t40)$(is_t41),y,n)
+-CONFIG_INGENIC_IPU           ?= $(if $(is_t40)$(is_t41),n,y)
++CONFIG_INGENIC_IPU           ?= $(if $(is_t40),n,y)
+ CONFIG_INGENIC_AUDIO         ?= y
+ CONFIG_INGENIC_AUDIO_VARIANT ?= $(if $(filter t23 t31 t32 t32pro cw080 t33 t40 t41 a1,$(soc)),oss3,oss2)
+ CONFIG_INGENIC_HDMI_AUDIO    ?= $(if $(is_a1),y,n)
+@@ -90,7 +90,7 @@ ifeq ($(CONFIG_INGENIC_AVPU),y)
+ endif
+ 
+ ifeq ($(CONFIG_INGENIC_IPU),y)
+-    obj-m += 7.x/ipu/$(if $(is_t32)$(is_pro)$(is_t33),t32/,$(if $(is_a1),a1/,))
++    obj-m += 7.x/ipu/$(if $(is_t32)$(is_pro)$(is_t33),t32/,$(if $(is_a1),a1/,$(if $(is_t41),t41/,)))
+ endif
+ 
+ ifeq ($(CONFIG_INGENIC_AUDIO),y)
+diff --git a/7.x/README.md b/7.x/README.md
+index 3b8a53c3..7095b741 100644
+--- a/7.x/README.md
++++ b/7.x/README.md
+@@ -50,7 +50,7 @@ streams both sensors.
+ | CW080 | closed firmware isp_20260130a (PRJ010, 4.4.94 build, vendor SDK 2.1.0) + ABI adapter | `soc-vpu-cw080.ko` (the T32 Pro's helix and radix; sources in `vpu/t32`) | `ipu-cw080.ko` (IPU v13; sources in `ipu/t32`) | oss3 (the T32 Pro's, `audio/oss3/t32pro`) | gc5613, gc8613a |
+ | T33 | closed firmware isp_20260706a (5.15 build) + ABI adapter | `soc-vpu-t33.ko` (helix H.264/JPEG, radix H.265; sources in `vpu/t32`) | `ipu-t33.ko` (IPU v13; sources in `ipu/t32`) | oss3 (AIC, inner codec) | gc5613 |
+ | T40 | closed firmware 1.3.1 (4.4.94 build) + ABI adapter | `avpu.ko` (EL150 H.264/H.265/JPEG) | | oss3 (AIC, inner codec, DMIC with `dmic_enable=1`) | imx307, gc4653 |
+-| T41 | closed firmware 1.2.6 (4.4.94 build) + ABI adapter | `avpu.ko` (EL200 H.264/H.265/JPEG), `soc-vpu-t41.ko` (helix JPEG: libimp's "ivpu" channels and `*_Ex` calls) | | oss3 (AIC, inner codec, DMIC with `dmic_enable=1`) | gc4023, os04d10 |
++| T41 | closed firmware 1.2.6 (4.4.94 build) + ABI adapter | `avpu.ko` (EL200 H.264/H.265/JPEG), `soc-vpu-t41.ko` (helix JPEG: libimp's "ivpu" channels and `*_Ex` calls) | `ipu-t41.ko` (IPU v13 and the draw-box block, `/dev/ipu` and `/dev/dbox`; from the vendor 4.4.94 kernel) | oss3 (AIC, inner codec, DMIC with `dmic_enable=1`) | gc4023, os04d10 |
+ 
+ Every SoC also gets `rmem.ko` (`/dev/rmem`, libimp's buffers in the `rmem=`
+ region, and `ispmem=` on the T10/T20) and `android_logger.ko` (`/dev/log_*`).
+@@ -97,7 +97,7 @@ The stock libimp of each SoC, on a board with the matching sensor:
+ | T32 | H.264 main + sub stream, JPEG | yes | | |
+ | T33 | H.264 main + sub stream | yes (QEMU) | | QEMU only |
+ | T40 | H.264 main + sub stream, JPEG | | capture and playback (QEMU) | silicon: video, test pattern only |
+-| T41 | H.264, H.265 main + sub stream, JPEG | | capture and playback | silicon: video only so far |
++| T41 | H.264, H.265 main + sub stream, JPEG | yes | capture and playback | silicon: video (gc4023); video, OSD and audio capture (os04d10) |
+ 
+ ## Tests
+ 
+diff --git a/7.x/ipu/t41/Kbuild b/7.x/ipu/t41/Kbuild
+new file mode 100644
+index 00000000..06cc1953
+--- /dev/null
++++ b/7.x/ipu/t41/Kbuild
+@@ -0,0 +1,9 @@
++# SPDX-License-Identifier: GPL-2.0
++# ipu-t41.ko: /dev/ipu (libimp OSD) and /dev/dbox (libimp's draw-box) on the
++# T41's IPU v13 and draw-box blocks, from the vendor 4.4.94 kernel
++# (drivers/video/ingenic_ipu). The ioctl structures are the 4.4.94 ones the
++# T41 libimp was built against; the T32 driver next door has a later layout.
++ccflags-y += -I$(src) -I$(src)/../../rmem -Wno-error
++
++ipu-$(SOC_FAMILY)-objs := ingenic_ipu_v13.o ingenic_drawbox.o
++obj-m += ipu-$(SOC_FAMILY).o
+diff --git a/7.x/ipu/t41/ingenic_drawbox.c b/7.x/ipu/t41/ingenic_drawbox.c
+new file mode 100644
+index 00000000..93e9b2c1
+--- /dev/null
++++ b/7.x/ipu/t41/ingenic_drawbox.c
+@@ -0,0 +1,594 @@
++/*
++ * Copyright (c) 2015 Ingenic Semiconductor Co., Ltd.
++ *              http://www.ingenic.com/
++ *
++ * Input file for Ingenic DBOX driver
++ *
++ * This  program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ *
++ */
++
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/errno.h>
++#include <linux/clk.h>
++#include <linux/clk-provider.h>
++#include <linux/mutex.h>
++#include <linux/poll.h>
++#include <linux/wait.h>
++#include <linux/fs.h>
++#include <linux/irq.h>
++#include <linux/mm.h>
++#include <linux/fb.h>
++#include <linux/ctype.h>
++#include <linux/dma-mapping.h>
++#include <linux/interrupt.h>
++#include <linux/platform_device.h>
++#include <linux/io.h>
++#include <linux/memory.h>
++#include <linux/suspend.h>
++#include <linux/miscdevice.h>
++#include <linux/proc_fs.h>
++#include <linux/delay.h>
++#include <linux/completion.h>
++#include <linux/time.h>
++#include <linux/uaccess.h>
++#include <linux/of.h>
++#include <rmem_cache.h>
++#include "ingenic_drawbox.h"
++
++// #define DEBUG
++#ifdef	DEBUG
++static int debug_dbox = 1;
++
++#define DBOX_DEBUG(format, ...) { if (debug_dbox) printk(format, ## __VA_ARGS__);}
++#else
++#define DBOX_DEBUG(format, ...) do{ } while(0)
++#endif
++
++#define DBOX_BUF_SIZE (1024 * 1024 * 2)
++
++#define ALIGN_DOWN(x, a)	( ( (x) / (a)) * (a) )
++
++struct dbox_reg_struct jz_dbox_regs_name[] = {
++	{"DBOX_CTRL", DBOX_CTRL},
++	{"DBOX_YB", DBOX_YB},
++	{"DBOX_CB", DBOX_CB},
++	{"DBOX_STRIDE", DBOX_STRIDE},
++	{"DBOX_IMG_WH", DBOX_IMG_WH},
++	{"DBOX_COLOR_Y", DBOX_COLOR_Y},
++	{"DBOX_COLOR_U", DBOX_COLOR_U},
++	{"DBOX_COLOR_V", DBOX_COLOR_V},
++	{"DBOX_RAM", DBOX_RAM},
++	{"DBOX_TIMEOUT", DBOX_TIMEOUT},
++};
++
++
++static void reg_bit_set(struct jz_dbox *dbox, int offset, unsigned int bit)
++{
++	unsigned int reg = 0;
++	reg = dbox_reg_read(dbox, offset);
++	reg |= bit;
++	dbox_reg_write(dbox, offset, reg);
++}
++
++static void reg_bit_clr(struct jz_dbox *dbox, int offset, unsigned int bit)
++{
++	unsigned int reg = 0;
++	reg= dbox_reg_read(dbox, offset);
++	reg &= ~(bit);
++	dbox_reg_write(dbox, offset, reg);
++}
++
++
++static int _dbox_dump_regs(struct jz_dbox *dbox)
++{
++	int i = 0;
++	int num = 0;
++
++	if (dbox == NULL) {
++		dev_err(dbox->dev, "dbox is NULL!\n");
++		return -1;
++	}
++	printk("----- dump regs -----\n");
++
++	num = sizeof(jz_dbox_regs_name) / sizeof(struct dbox_reg_struct);
++	for (i = 0; i < num; i++) {
++		printk("dbox_reg: %s: \t0x%08x\r\n", jz_dbox_regs_name[i].name, dbox_reg_read(dbox, jz_dbox_regs_name[i].addr));
++	}
++
++	return 0;
++}
++
++static void _dbox_dump_param(struct jz_dbox *dbox)
++{
++	return;
++}
++
++static int dbox_dump_info(struct jz_dbox *dbox)
++{
++	int ret = 0;
++	if (dbox == NULL) {
++		dev_err(dbox->dev, "dbox is NULL\n");
++		return -1;
++	}
++	printk("dbox: dbox->base: %p\n", dbox->iomem);
++	_dbox_dump_param(dbox);
++	ret = _dbox_dump_regs(dbox);
++
++	return ret;
++}
++
++static int dbox_reg_set(struct jz_dbox *dbox, struct dbox_param *dbox_param)
++{
++	unsigned int imgw = 0;
++	unsigned int imgh = 0;
++	unsigned int rectw[128];
++	unsigned int recth[128];
++	unsigned int rectx[128];
++	unsigned int recty[128];
++	unsigned int linew[128];
++	unsigned int linel[128];
++	unsigned int img_pbuf_y = 0;
++	unsigned int img_pbuf_uv = 0;
++	unsigned int boxs_num = 0;
++	unsigned int is_rgba = 0;
++	unsigned int i = 0;
++
++	unsigned int dbox_colormode[128];
++	unsigned int dbox_mode[128];
++
++
++	struct dbox_param *ip = dbox_param;
++	if (dbox == NULL) {
++		dev_err(dbox->dev, "dbox: dbox is NULL or dbox_param is NULL\n");
++		return -1;
++	}
++
++	img_pbuf_y = ip->box_pbuf;
++
++	imgw = ip->img_w;
++	imgh = ip->img_h;
++	boxs_num = ip->boxs_num;
++	is_rgba = ip->is_rgba;
++
++	if (1 == is_rgba) {
++		reg_bit_set(dbox, DBOX_CTRL, DBOX_IS_BGRA);
++	} else {
++		reg_bit_clr(dbox, DBOX_CTRL, DBOX_IS_BGRA);
++	}
++
++	img_pbuf_y = ip->box_pbuf;
++	img_pbuf_uv = img_pbuf_y + imgw*imgh;
++	//printk("imgw = %d imgh = %d\n", imgw, imgh);
++
++	dbox_reg_write(dbox, DBOX_IMG_WH, (imgw << DBOX_WIDTH | imgh << DBOX_HEIGHT));
++
++ 	dbox_reg_write(dbox, DBOX_STRIDE, ((imgw << DBOX_Y_STRIDE) | (imgw << DBOX_C_STRIDE)) );
++
++	/* YUV[0] is red
++	 * YUV[1] is black
++	 * YUV[2] is green
++	 * YUV[3] is yellow
++	 * rgb2yuv ==> https://www.mikekohn.net/file_formats/yuv_rgb_converter.php */
++	dbox_reg_write(dbox, DBOX_COLOR_Y, 0xe195004c);
++	dbox_reg_write(dbox, DBOX_COLOR_U, 0x002b8054);
++	dbox_reg_write(dbox, DBOX_COLOR_V, 0x941580ff);
++
++	dbox_reg_write(dbox, DBOX_YB, (img_pbuf_y << DBOX_LUMA_BASE));
++	dbox_reg_write(dbox, DBOX_CB, (img_pbuf_uv << DBOX_CONCENTRATION_BASE));
++
++	for(i=0; i<boxs_num; i++) {
++		rectx[i] = ALIGN_DOWN(ip->ram_para[i].box_x, 4);
++		recty[i] = ALIGN_DOWN(ip->ram_para[i].box_y, 4);
++		rectw[i] = ALIGN_DOWN(ip->ram_para[i].box_w, 4);
++		recth[i] = ALIGN_DOWN(ip->ram_para[i].box_h, 4);
++		linew[i] = ip->ram_para[i].line_w;
++		linel[i] = ALIGN_DOWN(ip->ram_para[i].line_l, 4);
++		dbox_mode[i] = ip->ram_para[i].box_mode;
++		dbox_colormode[i] = ip->ram_para[i].color_mode;
++		dbox_reg_write(dbox, DBOX_RAM, (rectx[i] << DBOX_BOX_X) | (recty[i] << DBOX_BOX_Y) | (rectw[i] << DBOX_BOX_WIDTH));
++		dbox_reg_write(dbox, DBOX_RAM, (((rectw[i] >> 8) << 0) | (recth[i] << 4) | (dbox_colormode[i] << 16) | (dbox_mode[i] << 18) | (linew[i] << 20) | (linel[i] << 23)));
++	}
++
++	return 0;
++}
++
++static int dbox_start(struct jz_dbox *dbox, struct dbox_param *dbox_param)
++{
++	int ret = 0;
++	struct dbox_param *ip = dbox_param;
++
++	if ((dbox == NULL) || (dbox_param == NULL)) {
++		dev_err(dbox->dev, "dbox: dbox is NULL or dbox_param is NULL\n");
++		return -1;
++	}
++	DBOX_DEBUG("dbox: enter dbox_start %d\n", current->pid);
++
++	clk_prepare_enable(dbox->clk);
++	clk_prepare_enable(dbox->ahb0_gate);
++
++	__reset_dbox();
++	/* wait reset complete */
++	while(dbox_reg_read(dbox, DBOX_CTRL) & 0x2) {
++		udelay(10);
++	}
++
++	ret = dbox_reg_set(dbox, ip);
++	__dbox_mask_irq();//mask 0
++
++
++	DBOX_DEBUG("dbox_start\n");
++	/* start dbox */
++	__start_dbox();
++
++#ifdef DEBUG
++	//dbox_dump_info(dbox);
++#endif
++	//DBOX_DEBUG("dbox_start\n");
++
++	ret = wait_for_completion_interruptible_timeout(&dbox->done_dbox, msecs_to_jiffies(5000));
++	if (ret < 0) {
++		printk("dbox: done_dbox wait_for_completion_interruptible_timeout err %d\n", ret);
++		goto err_dbox_wait_for_done;
++	} else if (ret == 0 ) {
++		ret = -1;
++		printk("dbox: done_dbox wait_for_completion_interruptible_timeout timeout %d\n", ret);
++		dbox_dump_info(dbox);
++		goto err_dbox_wait_for_done;
++	} else {
++		;
++	}
++
++	DBOX_DEBUG("dbox: exit dbox_start %d\n", current->pid);
++
++	clk_disable_unprepare(dbox->clk);
++	clk_disable_unprepare(dbox->ahb0_gate);
++
++	return 0;
++
++err_dbox_wait_for_done:
++	clk_disable_unprepare(dbox->clk);
++	clk_disable_unprepare(dbox->ahb0_gate);
++
++	return ret;
++
++}
++
++static long dbox_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
++{
++	int ret = 0;
++	struct dbox_param iparam;
++	struct miscdevice *dev = filp->private_data;
++	struct jz_dbox *dbox = container_of(dev, struct jz_dbox, misc_dev);
++
++	DBOX_DEBUG("dbox: %s pid: %d, tgid: %d file: %p, cmd: 0x%08x\n",
++			__func__, current->pid, current->tgid, filp, cmd);
++
++	if (_IOC_TYPE(cmd) != JZDBOX_IOC_MAGIC) {
++		dev_err(dbox->dev, "invalid cmd!\n");
++		return -EFAULT;
++	}
++
++	mutex_lock(&dbox->mutex);
++
++	switch (cmd) {
++		case IOCTL_DBOX_START:
++			if (copy_from_user(&iparam, (void *)arg, sizeof(struct dbox_param))) {
++				dev_err(dbox->dev, "copy_from_user error!!!\n");
++				ret = -EFAULT;
++				break;
++			}
++			ret = dbox_start(dbox, &iparam);
++			if (ret) {
++				printk("dbox: error dbox start ret = %d\n", ret);
++			}
++			break;
++		case IOCTL_DBOX_GET_PBUFF:
++			if (dbox->pbuf.vaddr_alloc == 0) {
++				unsigned int size = DBOX_BUF_SIZE;
++				dbox->pbuf.vaddr_alloc = (unsigned int)kmalloc(size, GFP_KERNEL);
++				if (!dbox->pbuf.vaddr_alloc) {
++					printk("dbox kmalloc is error\n");
++					ret = -ENOMEM;
++				}
++				memset((void*)(dbox->pbuf.vaddr_alloc), 0x00, size);
++				dbox->pbuf.size = size;
++				dbox->pbuf.paddr = virt_to_phys((void *)(dbox->pbuf.vaddr_alloc));
++				dbox->pbuf.paddr_align = ((unsigned long)(dbox->pbuf.paddr));
++			}
++			DBOX_DEBUG("dbox: %s dbox->pbuf.vaddr_alloc = 0x%08x\ndbox->pbuf.vaddr_align = 0x%08x\ndbox->pbuf.size = 0x%x\ndbox->pbuf.paddr = 0x%08x\n"
++					, __func__, dbox->pbuf.vaddr_alloc, dbox->pbuf.paddr_align, dbox->pbuf.size, dbox->pbuf.paddr);
++			if (copy_to_user((void *)arg, &dbox->pbuf, sizeof(struct dbox_buf_info))) {
++				dev_err(dbox->dev, "copy_to_user error!!!\n");
++				ret = -EFAULT;
++			}
++			break;
++		case IOCTL_DBOX_RES_PBUFF:
++			if (dbox->pbuf.vaddr_alloc != 0) {
++				kfree((void *)dbox->pbuf.vaddr_alloc);
++				dbox->pbuf.vaddr_alloc = 0;
++				dbox->pbuf.size = 0;
++				dbox->pbuf.paddr = 0;
++				dbox->pbuf.paddr_align = 0;
++			} else {
++				dev_warn(dbox->dev, "buffer wanted to free is null\n");
++			}
++			break;
++		case IOCTL_DBOX_BUF_LOCK:
++			ret = wait_for_completion_interruptible_timeout(&dbox->done_buf, msecs_to_jiffies(2000));
++			if (ret < 0) {
++				printk("dbox: done_buf wait_for_completion_interruptible_timeout err %d\n", ret);
++			} else if (ret == 0 ) {
++				printk("dbox: done_buf wait_for_completion_interruptible_timeout timeout %d\n", ret);
++				ret = -1;
++				dbox_dump_info(dbox);
++			} else {
++				ret = 0;
++			}
++			break;
++		case IOCTL_DBOX_BUF_UNLOCK:
++			complete(&dbox->done_buf);
++			break;
++		case IOCTL_DBOX_BUF_FLUSH_CACHE:
++			{
++				struct dbox_flush_cache_para fc;
++				if (copy_from_user(&fc, (void *)arg, sizeof(fc))) {
++					dev_err(dbox->dev, "copy_from_user error!!!\n");
++					ret = -EFAULT;
++					break;
++				}
++				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_TO_DEVICE);
++				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_FROM_DEVICE);
++				/* the range is in libimp's /dev/rmem mapping, see rmem_cache.h */
++				ret = rmem_cache_sync_user((unsigned long)fc.addr, fc.size, DMA_BIDIRECTIONAL);
++			}
++			break;
++	    default:
++			dev_err(dbox->dev, "invalid command: 0x%08x\n", cmd);
++			ret = -EINVAL;
++	}
++
++	mutex_unlock(&dbox->mutex);
++	return ret;
++}
++
++static int dbox_open(struct inode *inode, struct file *filp)
++{
++	int ret = 0;
++
++	struct miscdevice *dev = filp->private_data;
++	struct jz_dbox *dbox = container_of(dev, struct jz_dbox, misc_dev);
++
++	DBOX_DEBUG("dbox: %s pid: %d, tgid: %d filp: %p\n",
++			__func__, current->pid, current->tgid, filp);
++	mutex_lock(&dbox->mutex);
++
++	mutex_unlock(&dbox->mutex);
++	return ret;
++}
++
++static int dbox_release(struct inode *inode, struct file *filp)
++{
++	int ret = 0;
++
++	struct miscdevice *dev = filp->private_data;
++	struct jz_dbox *dbox = container_of(dev, struct jz_dbox, misc_dev);
++
++	DBOX_DEBUG("dbox: %s  pid: %d, tgid: %d filp: %p\n",
++			__func__, current->pid, current->tgid, filp);
++	mutex_lock(&dbox->mutex);
++
++	mutex_unlock(&dbox->mutex);
++	return ret;
++}
++
++static struct file_operations dbox_ops = {
++	.owner = THIS_MODULE,
++	.open = dbox_open,
++	.release = dbox_release,
++	.unlocked_ioctl = dbox_ioctl,
++};
++
++static irqreturn_t dbox_irq_handler(int irq, void *data)
++{
++	struct jz_dbox *dbox;
++	unsigned int status;
++
++	DBOX_DEBUG("dbox: %s\n", __func__);
++	dbox = (struct jz_dbox *)data;
++
++	status = dbox_reg_read(dbox, DBOX_CTRL);
++
++
++	DBOX_DEBUG("----- %s, status= 0x%08x\n", __func__, status);
++	 /* this status doesn't do anything including trigger interrupt,
++	 * just give a hint */
++	if (status & 0x10){
++		complete(&dbox->done_dbox);
++	}
++
++	__dbox_irq_clear();
++
++	return IRQ_HANDLED;
++}
++
++static int dbox_probe(struct platform_device *pdev)
++{
++	int ret = 0;
++	struct jz_dbox *dbox;
++
++	DBOX_DEBUG("%s\n", __func__);
++	dbox = (struct jz_dbox *)kzalloc(sizeof(struct jz_dbox), GFP_KERNEL);
++	if (!dbox) {
++		dev_err(&pdev->dev, "alloc jz_dbox failed!\n");
++		return -ENOMEM;
++	}
++
++	sprintf(dbox->name, "dbox");
++
++	dbox->misc_dev.minor = MISC_DYNAMIC_MINOR;
++	dbox->misc_dev.name = dbox->name;
++	dbox->misc_dev.fops = &dbox_ops;
++	dbox->dev = &pdev->dev;
++
++	mutex_init(&dbox->mutex);
++	init_completion(&dbox->done_dbox);
++	init_completion(&dbox->done_buf);
++	complete(&dbox->done_buf);
++
++	dbox->res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	if (!dbox->res) {
++		dev_err(&pdev->dev, "failed to get dev resources: %d\n", ret);
++		ret = -EINVAL;
++		goto err_get_platform_res;
++	}
++
++	dbox->res = request_mem_region(dbox->res->start,
++			dbox->res->end - dbox->res->start + 1,
++			pdev->name);
++	if (!dbox->res) {
++		dev_err(&pdev->dev, "failed to request regs memory region");
++		ret = -EINVAL;
++		goto err_get_mem_region;
++	}
++	dbox->iomem = ioremap(dbox->res->start, resource_size(dbox->res));
++	if (!dbox->iomem) {
++		dev_err(&pdev->dev, "failed to remap regs memory region: %d\n",ret);
++		ret = -EINVAL;
++		goto err_ioremap;
++	}
++
++	dbox->irq = platform_get_irq(pdev, 0);
++	if (request_irq(dbox->irq, dbox_irq_handler, IRQF_SHARED, dbox->name, dbox)) {
++		dev_err(&pdev->dev, "request irq failed\n");
++		ret = -EINVAL;
++		goto err_req_irq;
++	}
++
++	dbox->clk = devm_clk_get(dbox->dev, "drawbox");
++	if (IS_ERR(dbox->clk)) {
++		dev_err(&pdev->dev, "dbox clk get failed!\n");
++		ret = -EINVAL;
++		goto err_get_dbox_clk;
++	}
++	dbox->ahb0_gate = devm_clk_get_optional(dbox->dev, "ahb0");
++	if (IS_ERR(dbox->ahb0_gate)) {
++		dev_err(&pdev->dev, "dbox clk get failed!\n");
++		ret = -EINVAL;
++		goto err_get_ahb0_clk;
++	}
++
++	dev_set_drvdata(&pdev->dev, dbox);
++
++	__reset_dbox();
++	/* wait reset complete */
++	while(dbox_reg_read(dbox, DBOX_CTRL) & 0x2) {
++		udelay(10);
++	}
++
++	ret = misc_register(&dbox->misc_dev);
++	if (ret < 0) {
++		dev_err(&pdev->dev, "register misc device failed!\n");
++		goto err_misc_register;
++	}
++
++	printk("Ingenic drawbox probe sucess!\n");
++	return 0;
++
++err_misc_register:
++	devm_clk_put(dbox->dev, dbox->ahb0_gate);
++err_get_ahb0_clk:
++	devm_clk_put(dbox->dev, dbox->clk);
++err_get_dbox_clk:
++	free_irq(dbox->irq, dbox);
++err_req_irq:
++	iounmap(dbox->iomem);
++err_ioremap:
++	release_mem_region(dbox->res->start, dbox->res->end - dbox->res->start + 1);
++err_get_platform_res:
++err_get_mem_region:
++	kfree(dbox);
++
++	return ret;
++}
++
++static void dbox_remove(struct platform_device *pdev)
++{
++	struct jz_dbox *dbox;
++	struct resource *res;
++	DBOX_DEBUG("%s\n", __func__);
++
++	dbox = dev_get_drvdata(&pdev->dev);
++	misc_deregister(&dbox->misc_dev);
++	devm_clk_put(dbox->dev, dbox->ahb0_gate);
++	devm_clk_put(dbox->dev, dbox->clk);
++	res = dbox->res;
++	free_irq(dbox->irq, dbox);
++	iounmap(dbox->iomem);
++	release_mem_region(res->start, res->end - res->start + 1);
++
++	if (dbox->pbuf.vaddr_alloc) {
++		kfree((void *)(dbox->pbuf.vaddr_alloc));
++		dbox->pbuf.vaddr_alloc = 0;
++	}
++	if (dbox) {
++		kfree(dbox);
++	}
++
++}
++
++
++#ifdef CONFIG_PM_SLEEP
++static int ingenic_drawbox_suspend(struct device *dev)
++{
++	struct jz_dbox *dbox = dev_get_drvdata(dev);
++    if(__clk_is_enabled(dbox->clk)){
++	    clk_disable_unprepare(dbox->clk);
++    }
++	return 0;
++}
++static int ingenic_drawbox_resume(struct device *dev)
++{
++	struct jz_dbox *dbox = dev_get_drvdata(dev);
++	clk_prepare_enable(dbox->clk);
++    return 0;
++}
++static SIMPLE_DEV_PM_OPS(ingenic_drawbox_pm_ops, ingenic_drawbox_suspend, ingenic_drawbox_resume);
++#endif
++
++
++
++static const struct of_device_id ingenic_dbox_dt_match[] = {
++    { .compatible = "ingenic,t40-drawbox", .data = NULL },
++    { .compatible = "ingenic,t41-drawbox", .data = NULL },
++    {},
++};
++
++static struct platform_driver jz_dbox_driver = {
++	.probe	= dbox_probe,
++	.remove = dbox_remove,
++	.driver = {
++		.name = "jz-drawbox",
++		.owner  = THIS_MODULE,
++		.of_match_table = of_match_ptr(ingenic_dbox_dt_match),
++#ifdef CONFIG_PM_SLEEP
++		.pm = &ingenic_drawbox_pm_ops,
++#endif
++
++	},
++};
++
++void dboxdev_init(void)
++{
++	DBOX_DEBUG("%s\n", __func__);
++	platform_driver_register(&jz_dbox_driver);
++}
++
++void dboxdev_exit(void)
++{
++	DBOX_DEBUG("%s\n", __func__);
++	platform_driver_unregister(&jz_dbox_driver);
++}
+diff --git a/7.x/ipu/t41/ingenic_drawbox.h b/7.x/ipu/t41/ingenic_drawbox.h
+new file mode 100644
+index 00000000..cd640777
+--- /dev/null
++++ b/7.x/ipu/t41/ingenic_drawbox.h
+@@ -0,0 +1,160 @@
++#ifndef __DBOX__H__
++#define __DBOX__H__
++
++
++
++#define DBOX_BASE	0xB30D0000
++
++#define DBOX_CTRL	    0x00
++#define DBOX_YB         0x04
++#define DBOX_CB	        0x08
++#define DBOX_STRIDE	    0x0c
++#define DBOX_IMG_WH	    0x10
++#define DBOX_COLOR_Y	0x14
++#define DBOX_COLOR_U	0x18
++#define DBOX_COLOR_V	0x1c
++#define DBOX_RAM	    0x20
++#define DBOX_TIMEOUT	0x24
++
++#define u32 unsigned int
++
++struct dbox_reg_struct {
++	char *name;
++	unsigned int addr;
++};
++
++struct dbox_buf_info {
++	unsigned int vaddr_alloc;
++	unsigned int paddr;
++	unsigned int paddr_align;
++	unsigned int size;
++};
++
++struct jz_dbox {
++
++	int irq;
++	char name[16];
++
++	struct clk *clk;
++	struct clk *ahb0_gate; /* T40 drawbox mount at AHB0*/
++	void __iomem *iomem;
++	struct device *dev;
++	struct resource *res;
++	struct miscdevice misc_dev;
++
++	struct mutex mutex;
++	struct completion done_dbox;
++	struct completion done_buf;
++	struct dbox_buf_info pbuf;
++};
++
++struct dbox_flush_cache_para
++{
++	void *addr;
++	unsigned int size;
++};
++
++struct dbox_ram
++{
++    unsigned int 		box_x;
++	unsigned int 		box_y;
++    unsigned int 		box_w;
++	unsigned int 		box_h;
++    unsigned int 		line_w;
++	unsigned int 		line_l;
++    unsigned int 		box_mode;
++	unsigned int 		color_mode;
++};
++
++struct dbox_param
++{
++    unsigned int        box_pbuf;
++	unsigned int 		img_w;
++	unsigned int 		img_h;
++
++    unsigned int        boxs_num;
++    unsigned int        is_rgba;
++    struct dbox_ram ram_para[24];  //kernel stack overflow
++};
++
++#define JZDBOX_IOC_MAGIC  'X'
++#define IOCTL_DBOX_START			_IO(JZDBOX_IOC_MAGIC, 106)
++#define IOCTL_DBOX_RES_PBUFF		_IO(JZDBOX_IOC_MAGIC, 114)
++#define IOCTL_DBOX_GET_PBUFF		_IO(JZDBOX_IOC_MAGIC, 115)
++#define IOCTL_DBOX_BUF_LOCK		    _IO(JZDBOX_IOC_MAGIC, 116)
++#define IOCTL_DBOX_BUF_UNLOCK	    _IO(JZDBOX_IOC_MAGIC, 117)
++#define IOCTL_DBOX_BUF_FLUSH_CACHE	_IO(JZDBOX_IOC_MAGIC, 118)
++
++/* DBOX_CTRL*/
++#define DBOX_RAM_RP        (17)
++#define DBOX_RAM_WP        (9)
++#define DBOX_TIMEOUT_MASK  (1 << 8)
++#define DBOX_TIMEOUT_IRQ   (1 << 7)
++#define DBOX_IS_BGRA       (1 << 6)
++#define DBOX_CLOCK_GATE_MASK (1 << 5)
++#define DBOX_IRQ (4)
++#define DBOX_IRQ_OPEN  (1 << DBOX_IRQ)
++#define DBOX_IRQ_MASK (1 << 3)
++#define DBOX_COLOR_MASK (1 << 2)
++#define DBOX_RESET (1 << 1)
++#define DBOX_START (1 << 0)
++
++
++/* DBOX_YB luma base register */
++#define DBOX_LUMA_BASE (0)
++
++/* DBOX_CB */
++#define DBOX_CONCENTRATION_BASE (0)
++
++/* DBOX_STRIDE */
++#define DBOX_C_STRIDE       (16)
++#define DBOX_Y_STRIDE       (0)
++
++/* DBOX_IMG_WH */
++#define DBOX_WIDTH       (0)
++#define DBOX_HEIGHT      (16)
++
++/* DBOX_COLOR_Y */
++#define DBOX_COLOR_ADDR_Y            (0)
++
++/* DBOX_COLOR_U */
++#define DBOX_COLOR_ADDR_U       (0)
++
++/* DBOX_COLOR_V */
++#define DBOX_COLOR_ADDR_V      (0)
++
++/* DBOX_RAM */
++#define DBOX_BOX_LINE_WIDTH     (55)
++#define DBOX_BOX_LINE_LENGTH    (52)
++#define DBOX_BOX_MODE      (50)
++#define DBOX_MODE_RECT     (0 << DBOX_BOX_MODE)
++#define DBOX_MODE_HRECT    (1 << DBOX_BOX_MODE)
++#define DBOX_MODE_HLINE    (2 << DBOX_BOX_MODE)
++#define DBOX_MODE_VLINE    (3 << DBOX_BOX_MODE)
++#define DBOX_COLOR_MODE    (48)
++#define DBOX_BOX_HEIGHT    (36)
++#define DBOX_BOX_WIDTH     (24)
++#define DBOX_BOX_Y         (12)
++#define DBOX_BOX_X         (0)
++
++extern void dboxdev_init(void);
++extern void dboxdev_exit(void);
++
++static inline unsigned int dbox_reg_read(struct jz_dbox *jzdbox, int offset)
++{
++	return readl(jzdbox->iomem + offset);
++}
++
++static inline void dbox_reg_write(struct jz_dbox *jzdbox, int offset, unsigned int val)
++{
++	writel(val, jzdbox->iomem + offset);
++}
++
++#define __dbox_mask_irq()		reg_bit_clr(dbox, DBOX_CTRL, DBOX_IRQ_MASK)
++#define __dbox_irq_clear(value)		reg_bit_clr(dbox, DBOX_CTRL, DBOX_IRQ_OPEN)
++
++#define __start_dbox()			reg_bit_set(dbox, DBOX_CTRL, DBOX_START)
++#define __reset_dbox()			reg_bit_set(dbox, DBOX_CTRL, DBOX_RESET)
++#define __uv_mask_dbox()			reg_bit_set(dbox, DBOX_CTRL, DBOX_COLOR_MASK)
++
++#endif
+diff --git a/7.x/ipu/t41/ingenic_ipu_v13.c b/7.x/ipu/t41/ingenic_ipu_v13.c
+new file mode 100644
+index 00000000..47f72edd
+--- /dev/null
++++ b/7.x/ipu/t41/ingenic_ipu_v13.c
+@@ -0,0 +1,1223 @@
++/*
++ * Copyright (c) 2015 Ingenic Semiconductor Co., Ltd.
++ *              http://www.ingenic.com/
++ *
++ * Input file for Ingenic IPU driver
++ *
++ * This  program is free software; you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License version 2 as
++ * published by the Free Software Foundation.
++ *
++ */
++
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/errno.h>
++#include <linux/clk.h>
++#include <linux/clk-provider.h>
++#include <linux/mutex.h>
++#include <linux/poll.h>
++#include <linux/wait.h>
++#include <linux/fs.h>
++#include <linux/irq.h>
++#include <linux/mm.h>
++#include <linux/fb.h>
++#include <linux/ctype.h>
++#include <linux/dma-mapping.h>
++#include <linux/interrupt.h>
++#include <linux/platform_device.h>
++#include <linux/io.h>
++#include <linux/memory.h>
++#include <linux/suspend.h>
++#include <linux/miscdevice.h>
++#include <linux/proc_fs.h>
++#include <linux/delay.h>
++#include <linux/completion.h>
++#include <linux/time.h>
++#include <linux/uaccess.h>
++#include <linux/of.h>
++#include <rmem_cache.h>
++#include "ingenic_regs_v13.h"
++#include "ingenic_ipu_v13.h"
++#include "ingenic_drawbox.h"
++
++// #define DEBUG
++#ifdef	DEBUG
++static int debug_ipu = 1;
++
++#define IPU_DEBUG(format, ...) { if (debug_ipu) printk(format, ## __VA_ARGS__);}
++#else
++#define IPU_DEBUG(format, ...) do{ } while(0)
++#endif
++
++#define IPU_BUF_SIZE (1024 * 1024 * 2)
++
++struct ipu_reg_struct jz_ipu_regs_name[] = {
++	{"IPU_FM_CTRL", IPU_FM_CTRL},
++	{"IPU_STATUS", IPU_STATUS},
++	{"IPU_D_FMT", IPU_D_FMT},
++	{"IPU_Y_ADDR", IPU_Y_ADDR},
++	{"IPU_U_ADDR", IPU_U_ADDR},
++	{"IPU_IN_FM_GS", IPU_IN_FM_GS},
++	{"IPU_Y_STRIDE", IPU_Y_STRIDE},
++	{"IPU_UV_STRIDE", IPU_UV_STRIDE},
++	{"IPU_OUT_ADDR", IPU_OUT_ADDR},
++	{"IPU_OUT_STRIDE", IPU_OUT_STRIDE},
++	{"IPU_OUT_V_ADDR", IPU_OUT_V_ADDR},
++	{"IPU_OUT_V_STRIDE", IPU_OUT_V_STRIDE},
++	{"IPU_REG_CTRL", IPU_REG_CTRL},
++	{"IPU_TRIGGER", IPU_TRIGGER},
++	{"IPU_GLB_CTRL", IPU_GLB_CTRL},
++
++	{"IPU_NV_OUT_ADDR", IPU_NV_OUT_ADDR},
++	{"IPU_NV_OUT_STRIDE", IPU_NV_OUT_STRIDE},
++	{"IPU_OSD_IN_CH0_Y_ADDR", IPU_OSD_IN_CH0_Y_ADDR},
++	{"IPU_OSD_IN_CH0_Y_STRIDE", IPU_OSD_IN_CH0_Y_STRIDE},
++	{"IPU_OSD_IN_CH0_UV_ADDR", IPU_OSD_IN_CH0_UV_ADDR},
++	{"IPU_OSD_IN_CH0_UV_STRIDE", IPU_OSD_IN_CH0_UV_STRIDE},
++	{"IPU_OSD_IN_CH1_Y_ADDR", IPU_OSD_IN_CH1_Y_ADDR},
++	{"IPU_OSD_IN_CH1_Y_STRIDE", IPU_OSD_IN_CH1_Y_STRIDE},
++	{"IPU_OSD_IN_CH1_UV_ADDR", IPU_OSD_IN_CH1_UV_ADDR},
++	{"IPU_OSD_IN_CH1_UV_STRIDE", IPU_OSD_IN_CH1_UV_STRIDE},
++	{"IPU_OSD_IN_CH2_Y_ADDR", IPU_OSD_IN_CH2_Y_ADDR},
++	{"IPU_OSD_IN_CH2_Y_STRIDE", IPU_OSD_IN_CH2_Y_STRIDE},
++	{"IPU_OSD_IN_CH2_UV_ADDR", IPU_OSD_IN_CH2_UV_ADDR},
++	{"IPU_OSD_IN_CH2_UV_STRIDE", IPU_OSD_IN_CH2_UV_STRIDE},
++	{"IPU_OSD_IN_CH3_Y_ADDR", IPU_OSD_IN_CH3_Y_ADDR},
++	{"IPU_OSD_IN_CH3_Y_STRIDE", IPU_OSD_IN_CH3_Y_STRIDE},
++	{"IPU_OSD_IN_CH3_UV_ADDR", IPU_OSD_IN_CH3_UV_ADDR},
++	{"IPU_OSD_IN_CH3_UV_STRIDE", IPU_OSD_IN_CH3_UV_STRIDE},
++	{"IPU_OSD_CH0_GS", IPU_OSD_CH0_GS},
++	{"IPU_OSD_CH1_GS", IPU_OSD_CH1_GS},
++	{"IPU_OSD_CH2_GS", IPU_OSD_CH2_GS},
++	{"IPU_OSD_CH3_GS", IPU_OSD_CH3_GS},
++	{"IPU_OSD_CH0_POS", IPU_OSD_CH0_POS},
++	{"IPU_OSD_CH1_POS", IPU_OSD_CH1_POS},
++	{"IPU_OSD_CH2_POS", IPU_OSD_CH2_POS},
++	{"IPU_OSD_CH3_POS", IPU_OSD_CH3_POS},
++	{"IPU_OSD_CH0_PARA", IPU_OSD_CH0_PARA},
++	{"IPU_OSD_CH1_PARA", IPU_OSD_CH1_PARA},
++	{"IPU_OSD_CH2_PARA", IPU_OSD_CH2_PARA},
++	{"IPU_OSD_CH3_PARA", IPU_OSD_CH3_PARA},
++	{"IPU_OSD_CH_BK_PARA", IPU_OSD_CH_BK_PARA},
++	{"IPU_OSD_CH0_BAK_ARGB", IPU_OSD_CH0_BAK_ARGB},
++	{"IPU_OSD_CH1_BAK_ARGB", IPU_OSD_CH1_BAK_ARGB},
++	{"IPU_OSD_CH2_BAK_ARGB", IPU_OSD_CH2_BAK_ARGB},
++	{"IPU_OSD_CH3_BAK_ARGB", IPU_OSD_CH3_BAK_ARGB},
++	{"IPU_OSD_CH_B_BAK_ARGB", IPU_OSD_CH_B_BAK_ARGB},
++	{"IPU_CH0_CSC_C0_COEF", IPU_CH0_CSC_C0_COEF},
++	{"IPU_CH0_CSC_C1_COEF", IPU_CH0_CSC_C1_COEF},
++	{"IPU_CH0_CSC_C2_COEF", IPU_CH0_CSC_C2_COEF},
++	{"IPU_CH0_CSC_C3_COEF", IPU_CH0_CSC_C3_COEF},
++	{"IPU_CH0_CSC_C4_COEF", IPU_CH0_CSC_C4_COEF},
++	{"IPU_CH0_CSC_OFSET_PARA", IPU_CH0_CSC_OFSET_PARA},
++	{"IPU_CH1_CSC_C0_COEF", IPU_CH1_CSC_C0_COEF},
++	{"IPU_CH1_CSC_C1_COEF", IPU_CH1_CSC_C1_COEF},
++	{"IPU_CH1_CSC_C2_COEF", IPU_CH1_CSC_C2_COEF},
++	{"IPU_CH1_CSC_C3_COEF", IPU_CH1_CSC_C3_COEF},
++	{"IPU_CH1_CSC_C4_COEF", IPU_CH1_CSC_C4_COEF},
++	{"IPU_CH1_CSC_OFSET_PARA", IPU_CH1_CSC_OFSET_PARA},
++	{"IPU_CH2_CSC_C0_COEF", IPU_CH2_CSC_C0_COEF},
++	{"IPU_CH2_CSC_C1_COEF", IPU_CH2_CSC_C1_COEF},
++	{"IPU_CH2_CSC_C2_COEF", IPU_CH2_CSC_C2_COEF},
++	{"IPU_CH2_CSC_C3_COEF", IPU_CH2_CSC_C3_COEF},
++	{"IPU_CH2_CSC_C4_COEF", IPU_CH2_CSC_C4_COEF},
++	{"IPU_CH2_CSC_OFSET_PARA", IPU_CH2_CSC_OFSET_PARA},
++	{"IPU_CH3_CSC_C0_COEF", IPU_CH3_CSC_C0_COEF},
++	{"IPU_CH3_CSC_C1_COEF", IPU_CH3_CSC_C1_COEF},
++	{"IPU_CH3_CSC_C2_COEF", IPU_CH3_CSC_C2_COEF},
++	{"IPU_CH3_CSC_C3_COEF", IPU_CH3_CSC_C3_COEF},
++	{"IPU_CH3_CSC_C4_COEF", IPU_CH3_CSC_C4_COEF},
++	{"IPU_CH3_CSC_OFSET_PARA", IPU_CH3_CSC_OFSET_PARA},
++	{"IPU_RD_ARB_CTL", IPU_RD_ARB_CTL},
++	{"IPU_CLK_NUM_ONE_FRA", IPU_CLK_NUM_ONE_FRA},
++	{"IPU_OSD_LAY_PADDING_ARGB", IPU_OSD_LAY_PADDING_ARGB},
++	{"IPU_TEST_1B4", IPU_TEST_1B4},
++};
++
++
++static void reg_bit_set(struct jz_ipu *ipu, int offset, unsigned int bit)
++{
++	unsigned int reg = 0;
++	reg = ipu_reg_read(ipu, offset);
++	reg |= bit;
++	ipu_reg_write(ipu, offset, reg);
++}
++
++static void reg_bit_clr(struct jz_ipu *ipu, int offset, unsigned int bit)
++{
++	unsigned int reg = 0;
++	reg= ipu_reg_read(ipu, offset);
++	reg &= ~(bit);
++	ipu_reg_write(ipu, offset, reg);
++}
++
++static unsigned int _hal_to_ipu_infmt(int hal_fmt, int *isrgb)
++{
++	unsigned int ipu_fmt = IN_FMT_YUV420;
++	int rgb = 0;
++
++	switch (hal_fmt) {
++		case HAL_PIXEL_FORMAT_YCbCr_422_SP:
++			ipu_fmt = IN_FMT_YUV422;
++			rgb = 0;
++			break;
++		case HAL_PIXEL_FORMAT_YCbCr_420_SP:
++			ipu_fmt = IN_FMT_YUV420;
++			rgb = 0;
++			break;
++		case HAL_PIXEL_FORMAT_YCbCr_422_P:
++			ipu_fmt = IN_FMT_YUV422;
++			rgb = 0;
++			break;
++		case HAL_PIXEL_FORMAT_YCbCr_422_I:
++			ipu_fmt = IN_FMT_YUV422;
++			rgb = 0;
++			break;
++		case HAL_PIXEL_FORMAT_YCbCr_420_I:
++			ipu_fmt = IN_FMT_YUV420;
++			rgb = 0;
++			break;
++		case HAL_PIXEL_FORMAT_YCbCr_420_B:
++		case HAL_PIXEL_FORMAT_JZ_YUV_420_B:
++			ipu_fmt = IN_FMT_YUV420_B;
++			rgb = 0;
++			break;
++		case HAL_PIXEL_FORMAT_RGBA_5551: //background is not support 5551 format
++		case HAL_PIXEL_FORMAT_BGRA_5551:
++			ipu_fmt = IN_FMT_RGB_555;
++			rgb = 1;
++			break;
++		case HAL_PIXEL_FORMAT_RGBA_8888:
++		case HAL_PIXEL_FORMAT_RGBX_8888:
++		case HAL_PIXEL_FORMAT_RGB_888:
++		case HAL_PIXEL_FORMAT_BGRA_8888:
++		case HAL_PIXEL_FORMAT_ARGB_8888:
++		case HAL_PIXEL_FORMAT_ABGR_8888:
++		case HAL_PIXEL_FORMAT_BGRX_8888:
++			ipu_fmt = IN_FMT_RGB_888;
++			rgb = 1;
++			break;
++		case HAL_PIXEL_FORMAT_RGB_565: //background is not support 565 format
++			ipu_fmt = IN_FMT_RGB_565;
++			rgb = 1;
++			break;
++		case HAL_PIXEL_FORMAT_NV12:
++		case HAL_PIXEL_FORMAT_NV21:
++		case HAL_PIXEL_FORMAT_YCbCr_420_P:
++		case HAL_PIXEL_FORMAT_JZ_YUV_420_P:
++		default:
++			ipu_fmt = IN_FMT_YUV420;
++			rgb = 0;
++			break;
++	}
++	if (isrgb != 0)
++		*isrgb = rgb;
++	return ipu_fmt;
++}
++
++static unsigned int _hal_to_ipu_outfmt(int hal_fmt)
++{
++	unsigned int ipu_fmt = OUT_FMT_RGB888;
++
++	switch (hal_fmt) {
++		case HAL_PIXEL_FORMAT_ARGB_8888:
++		case HAL_PIXEL_FORMAT_ABGR_8888:
++		case HAL_PIXEL_FORMAT_RGBA_8888:
++		case HAL_PIXEL_FORMAT_RGBX_8888:
++		case HAL_PIXEL_FORMAT_RGB_888:
++		case HAL_PIXEL_FORMAT_BGRA_8888:
++		case HAL_PIXEL_FORMAT_BGRX_8888:
++			ipu_fmt = OUT_FMT_RGB888;
++			break;
++		case HAL_PIXEL_FORMAT_RGB_565:  //It is not support
++			ipu_fmt = OUT_FMT_RGB565;
++			break;
++		case HAL_PIXEL_FORMAT_RGBA_5551:  //It is not support
++		case HAL_PIXEL_FORMAT_BGRA_5551:
++			ipu_fmt = OUT_FMT_RGB555;
++			break;
++		case HAL_PIXEL_FORMAT_YCbCr_422_I:
++			ipu_fmt = OUT_FMT_YUV422;
++			break;
++		case HAL_PIXEL_FORMAT_NV12:
++			ipu_fmt = OUT_FMT_NV12;
++			break;
++        case HAL_PIXEL_FORMAT_HSV:/*Add HSV*/
++            ipu_fmt = OUT_FMT_HSV;
++            break;
++		case HAL_PIXEL_FORMAT_NV21:
++			ipu_fmt = OUT_FMT_NV21;
++			break;
++	}
++	return ipu_fmt;
++}
++
++#define IPU_OSD_CH_BK_PARA_GLO_A(p, x) ((p)=(((p)&(~(0xff<<3)))|((x&0xff)<<3)))
++#define IPU_OSD_CH_BK_PARA_ALPHA_SEL(p, x) ((p)=(((p)&(~(0x3<<1)))|((x&0x3)<<1)))
++static int _ipu_set_bg_route(struct jz_ipu *ipu, struct ipu_param *ipu_param)
++{
++	int ret = 0;
++	unsigned int reg_val = 0;
++	unsigned int bgrgb = 0;
++	unsigned int srcw = 0;
++	unsigned int srch = 0;
++	unsigned int outw = 0;
++	unsigned int outh = 0;
++	unsigned int infmt = 0;
++	unsigned int outfmt = 0;
++
++	unsigned int outwstride = 0;
++
++	unsigned int infmt_bits = 0;
++	unsigned int outfmt_bits = 0;
++	unsigned int outrgb_bits = 0;
++
++	struct ipu_param *ip = ipu_param;
++
++	srcw = ip->bg_w;
++	srch = ip->bg_h;
++	outw = ip->bg_w;
++	outh = ip->bg_h;
++
++	IPU_DEBUG("ipu: %s, bgrgb = %d, srcw = %d, srch = %d, outw = %d, outh = %d \n",
++			__func__, bgrgb, srcw, srch, outw, outh);
++	infmt  = _hal_to_ipu_infmt(ip->bg_fmt, &bgrgb);
++	outfmt = _hal_to_ipu_outfmt(ip->out_fmt);
++	switch (outfmt) {
++		case OUT_FMT_RGB888:
++			outwstride = outw << 2;
++			break;
++		case OUT_FMT_RGB555:	//not used
++			outwstride = outw << 1;
++			break;
++		case OUT_FMT_RGB565:    //not used
++			outwstride = outw << 1;
++			break;
++		default:
++			outwstride = outw;
++			break;
++	}
++	ipu_reg_write(ipu, IPU_IN_FM_GS, (IN_FM_W(srcw) | IN_FM_H(srch)));
++
++   if (ip->cmd & IPU_CMD_OSD)
++    {
++	    ipu_reg_write(ipu, IPU_OSD_CH_B_BAK_ARGB, 0xffaa7733);
++    }
++
++	switch (ip->out_fmt) {
++		case HAL_PIXEL_FORMAT_RGBX_8888:
++			outrgb_bits = RGB_OUT_OFT_BGR;
++			break;
++		case HAL_PIXEL_FORMAT_RGB_888:
++		case HAL_PIXEL_FORMAT_RGB_565:
++		case HAL_PIXEL_FORMAT_BGRA_8888:
++		case HAL_PIXEL_FORMAT_BGRX_8888:
++		case HAL_PIXEL_FORMAT_RGBA_5551:
++		default:
++			outrgb_bits = RGB_OUT_OFT_RGB;    //outrgb_bits set 22st bit,this bit in IPU_D_FMT was not used
++			break;
++	}
++	infmt_bits = infmt;
++	outfmt_bits = outfmt;     //outfmt_bits set 19st bit,IPU_D_FMT was not used
++	if (infmt == IN_FMT_YUV422) {
++		infmt_bits |= IN_OFT_Y1UY0V;
++	}
++	if (outfmt == OUT_FMT_YUV422) {
++		outfmt_bits |= YUV_PKG_OUT_OFT_Y1UY0V;
++	}
++
++    /****** Add HSV *******/
++    if ((outfmt == OUT_FMT_HSV) || (ip->out_fmt == OUT_FMT_HSV)) {/* out format */
++        reg_val = 0x4;
++    } else if ((outfmt == OUT_FMT_RGB888) || (ip->out_fmt == OUT_FMT_RGB888)) {
++        reg_val = 0x40;
++    } else if ((outfmt == OUT_FMT_NV21) || (ip->out_fmt == OUT_FMT_NV21)) {
++        reg_val = 0x3;
++    }
++	ipu_reg_write(ipu, IPU_D_FMT, reg_val);
++
++    if (ip->cmd & IPU_CMD_OSD) {
++	    if (ip->bg_fmt == HAL_PIXEL_FORMAT_NV12) {
++		    reg_val = 0x2;
++	    } else if (ip->bg_fmt == HAL_PIXEL_FORMAT_NV21) {
++		    reg_val = 0x3;
++	    } else {
++		    reg_val = infmt_bits | outfmt_bits | outrgb_bits;
++	    }
++	    ipu_reg_write(ipu, IPU_D_FMT, reg_val);
++    }
++	/*
++	* IPU_D_FMT just use 0~6 bit, if IPU_OSD_CH_BK_PARA set CH_BK_PIC_TYPE ,
++	* and the IPU was use to do OSD, this register OUT_FMT bits was valueless,
++	* the OUT_FMT are automatically set equal to CH_BK_PIC_TYPE value;
++	* and if IPU was use to do conversion format, the OUT_FMT bits must be set to the
++	* format that you want to conversion.
++	*/
++	if (infmt == IN_FMT_YUV420_B) {
++		__enable_blk_mode();
++	}
++
++	if ((ip->out_fmt == HAL_PIXEL_FORMAT_NV12) || (ip->out_fmt == HAL_PIXEL_FORMAT_NV21)) {/*Add NV12 or NV21*/
++		ipu_reg_write(ipu, IPU_OUT_STRIDE,	srcw);
++        ipu_reg_write(ipu, IPU_NV_OUT_STRIDE, srcw);
++	} else if (ip->out_fmt == HAL_PIXEL_FORMAT_HSV) {/* Add HSV */
++        ipu_reg_write(ipu, IPU_OUT_STRIDE, srcw);
++        ipu_reg_write(ipu, IPU_NV_OUT_STRIDE, srcw*2);
++        ipu_reg_write(ipu, IPU_OUT_V_STRIDE, srcw);
++    } else if (ip->out_fmt == HAL_PIXEL_FORMAT_BGRA_8888 || ip->out_fmt == HAL_PIXEL_FORMAT_RGBA_8888) {/* Add ARGB */
++        ipu_reg_write(ipu, IPU_OUT_STRIDE, srcw<<2);
++    } else {
++		ipu_reg_write(ipu, IPU_OUT_STRIDE, outwstride);
++	}
++
++	if (infmt == IN_FMT_YUV420_B) {
++		ipu_reg_write(ipu, IPU_Y_STRIDE, srcw * 16);
++	} else if (ipu_reg_read(ipu, IPU_FM_CTRL) & (1 << 10)) {
++		ipu_reg_write(ipu, IPU_Y_STRIDE, srcw * 2);
++	} else {
++		ipu_reg_write(ipu, IPU_Y_STRIDE, srcw);
++	}
++	switch (infmt) {
++		case IN_FMT_YUV420:
++			reg_val = U_STRIDE(srcw) | V_STRIDE(srcw);
++			ipu_reg_write(ipu, IPU_UV_STRIDE, reg_val);
++			break;
++		case IN_FMT_YUV422:
++			reg_val = U_STRIDE(srcw / 2) | V_STRIDE(srcw / 2);
++			ipu_reg_write(ipu, IPU_UV_STRIDE, reg_val);
++			break;
++		case IN_FMT_YUV420_B:
++			reg_val = U_STRIDE(8 * srcw) | V_STRIDE(8 * srcw);
++			ipu_reg_write(ipu, IPU_UV_STRIDE, reg_val);
++			break;
++		case IN_FMT_YUV444:
++			reg_val = U_STRIDE(srcw) | V_STRIDE(srcw);
++			ipu_reg_write(ipu, IPU_UV_STRIDE, reg_val);
++			break;
++		case IN_FMT_YUV411:
++			reg_val = U_STRIDE(srcw / 4) | V_STRIDE(srcw / 4);
++			ipu_reg_write(ipu, IPU_UV_STRIDE, reg_val);
++			break;
++		default:
++			dev_err(ipu->dev, "Error: 222 Input data format isn't support\n");
++	}
++
++	reg_val = 0;
++	/*select bk ch input fmt*/
++	if (bgrgb) {
++		switch(ip->bg_fmt) {
++			case HAL_PIXEL_FORMAT_ARGB_8888:
++				reg_val |= CH_BK_ARGB_TYPE_ARGB;
++				break;
++			case HAL_PIXEL_FORMAT_ABGR_8888:
++				reg_val |= CH_BK_ARGB_TYPE_ABGR;
++				break;
++			case HAL_PIXEL_FORMAT_RGBA_8888:
++				reg_val |= CH_BK_ARGB_TYPE_RGBA;
++				break;
++			case HAL_PIXEL_FORMAT_BGRA_8888:
++				reg_val |= CH_BK_ARGB_TYPE_BGRA;
++				break;
++//			case HAL_PIXEL_FORMAT_BGRA_5551:   //bg_fmt is not support 5551
++			default:
++				reg_val |= CH_BK_ARGB_TYPE_BGRA;
++				break;
++		}
++		reg_val |= CH_BK_PIC_TYPE_ARGB;
++//		reg_val |= CH_BK_ARGB_TYPE_BGRA;	//Maybe it's have an other choice, but here I fix it.You can change it.
++	} else {
++		switch(ip->bg_fmt) {
++			case HAL_PIXEL_FORMAT_NV12:
++				reg_val |= CH_BK_PIC_TYPE_NV12;
++				break;
++			case HAL_PIXEL_FORMAT_NV21:
++				reg_val |= CH_BK_PIC_TYPE_NV21;
++				break;
++			default:
++				reg_val |= CH_BK_PIC_TYPE_NV12;
++				break;
++		}
++	}
++	if (ip->cmd & IPU_CMD_OSD) {
++		IPU_DEBUG("ipu: Attention!! Have some OSD CH will ENABLE!!!!\n");
++		reg_val |= CH_BK_PREM;
++	}
++
++	IPU_DEBUG("ipu: enable background ch!!! \n");
++	reg_val |= CH_BK_EN;
++
++	ipu_reg_write(ipu, IPU_OSD_CH_BK_PARA, reg_val);/* input bk format */
++	IPU_DEBUG("ipu: Background reg val = 0x%08x\n", ipu_reg_read(ipu, IPU_OSD_CH_BK_PARA));
++
++	return ret;
++}
++
++static int _ipu_osd_isrgb(unsigned int fmt)
++{
++	int isrgb = 0;
++	switch(fmt) {
++		case HAL_PIXEL_FORMAT_ARGB_8888:
++		case HAL_PIXEL_FORMAT_ABGR_8888:
++		case HAL_PIXEL_FORMAT_RGBA_8888:
++		case HAL_PIXEL_FORMAT_RGBX_8888:
++		case HAL_PIXEL_FORMAT_BGRA_8888:
++		case HAL_PIXEL_FORMAT_BGRX_8888:
++			isrgb = 1;
++			break;
++		case HAL_PIXEL_FORMAT_NV12:
++			isrgb = 0;
++			break;
++        case HAL_PIXEL_FORMAT_HSV:/*Add HSV*/
++            isrgb = 0;
++            break;
++		case HAL_PIXEL_FORMAT_NV21:
++			isrgb = 0;
++			break;
++		case HAL_PIXEL_FORMAT_BGRA_5551:
++		case HAL_PIXEL_FORMAT_RGBA_5551:
++			isrgb = 2;
++			break;
++		default:
++			isrgb = -1;
++			break;
++	}
++	return isrgb;
++}
++
++static int _ipu_set_osd_chx_route(struct jz_ipu *ipu, struct ipu_param *ip, int ch)
++{
++	unsigned int isrgb = 0;
++	unsigned int posx = 0;
++	unsigned int posy = 0;
++	unsigned int srcw = 0;
++	unsigned int srch = 0;
++	unsigned int para = 0;
++	unsigned int fmt = 0;
++	unsigned int bak_argb = 0;
++	unsigned int src_stride = 0;
++
++	if ((ch < 0) || (ch > 3)) {
++		printk("ipu: osd channel num err ch = %d\n", ch);
++		return -1;
++	}
++	switch(ch) {
++		case 0:
++			fmt	= ip->osd_ch0_fmt;
++			posx  = ip->osd_ch0_pos_x;
++			posy  = ip->osd_ch0_pos_y;
++            srcw  = ((ip->bg_w-1) > (ip->osd_ch0_pos_x + ip->osd_ch0_src_w)) ? (ip->osd_ch0_src_w) : (ip->bg_w-1-ip->osd_ch0_pos_x);
++            srch  = ((ip->bg_h-1) > (ip->osd_ch0_pos_y + ip->osd_ch0_src_h)) ? (ip->osd_ch0_src_h) : (ip->bg_h-1-ip->osd_ch0_pos_y);
++			para  = ip->osd_ch0_para;
++			bak_argb  = ip->osd_ch0_bak_argb;
++            src_stride = ip->osd_ch0_src_w;
++			break;
++		case 1:
++			fmt	= ip->osd_ch1_fmt;
++			posx  = ip->osd_ch1_pos_x;
++			posy  = ip->osd_ch1_pos_y;
++            srcw  = ((ip->bg_w-1) > (ip->osd_ch1_pos_x + ip->osd_ch1_src_w)) ? (ip->osd_ch1_src_w) : (ip->bg_w-1-ip->osd_ch1_pos_x);
++            srch  = ((ip->bg_h-1) > (ip->osd_ch1_pos_y + ip->osd_ch1_src_h)) ? (ip->osd_ch1_src_h) : (ip->bg_h-1-ip->osd_ch1_pos_y);
++			para  = ip->osd_ch1_para;
++			bak_argb  = ip->osd_ch1_bak_argb;
++            src_stride = ip->osd_ch1_src_w;
++			break;
++		case 2:
++			fmt	= ip->osd_ch2_fmt;
++			posx  = ip->osd_ch2_pos_x;
++			posy  = ip->osd_ch2_pos_y;
++            srcw  = ((ip->bg_w-1) > (ip->osd_ch2_pos_x + ip->osd_ch2_src_w)) ? (ip->osd_ch2_src_w) : (ip->bg_w-1-ip->osd_ch2_pos_x);
++            srch  = ((ip->bg_h-1) > (ip->osd_ch2_pos_y + ip->osd_ch2_src_h)) ? (ip->osd_ch2_src_h) : (ip->bg_h-1-ip->osd_ch2_pos_y);
++			para  = ip->osd_ch2_para;
++			bak_argb  = ip->osd_ch2_bak_argb;
++            src_stride = ip->osd_ch2_src_w;
++			break;
++		case 3:
++			fmt	= ip->osd_ch3_fmt;
++			posx  = ip->osd_ch3_pos_x;
++			posy  = ip->osd_ch3_pos_y;
++            srcw  = ((ip->bg_w-1) > (ip->osd_ch3_pos_x + ip->osd_ch3_src_w)) ? (ip->osd_ch3_src_w) : (ip->bg_w-1-ip->osd_ch3_pos_x);
++            srch  = ((ip->bg_h-1) > (ip->osd_ch3_pos_y + ip->osd_ch3_src_h)) ? (ip->osd_ch3_src_h) : (ip->bg_h-1-ip->osd_ch3_pos_y);
++			para  = ip->osd_ch3_para;
++			bak_argb  = ip->osd_ch3_bak_argb;
++            src_stride = ip->osd_ch3_src_w;
++			break;
++		default :
++			printk("ipu: osd channel num err ch = %d\n", ch);
++			return -1;
++			break;
++	}
++
++	isrgb = _ipu_osd_isrgb(fmt);
++	if (isrgb < 0) {
++		printk("ipu: osd fmt err fmt = %d\n", fmt);
++		return -1;
++	}
++	IPU_DEBUG("ipu: ch = %d, isrgb=%d, posx=%d, posy=%d, srcw=%d, srch=%d, para=%d src_stride= %d\n",
++			ch, isrgb, posx, posy, srcw, srch, para, src_stride);
++	if (isrgb == 1) {
++		ipu_reg_write(ipu, IPU_OSD_IN_CH0_Y_STRIDE+0x10*ch, src_stride*4);
++	} else if (isrgb == 2){        //The format is RGBA5551
++		ipu_reg_write(ipu, IPU_OSD_IN_CH0_Y_STRIDE+0x10*ch, src_stride*2);
++	} else {
++		ipu_reg_write(ipu, IPU_OSD_IN_CH0_Y_STRIDE+0x10*ch, src_stride);
++		ipu_reg_write(ipu, IPU_OSD_IN_CH0_UV_STRIDE+0x10*ch, src_stride);
++	}
++
++    if((srcw > 0) && (srch > 0)) {
++		if (isrgb == 1)
++			ipu_reg_write(ipu, IPU_OSD_CH0_GS+4*ch, (srcw << 16 << 2) | (srch << 0));
++		else if (isrgb == 2)       //The format is RGBA1555
++			ipu_reg_write(ipu, IPU_OSD_CH0_GS+4*ch, (srcw << 16 << 1) | (srch << 0));
++		else
++			ipu_reg_write(ipu, IPU_OSD_CH0_GS+4*ch, (srcw << 16) | (srch << 0));
++	}
++	else
++		ipu_reg_write(ipu, IPU_OSD_CH0_GS+4*ch, (100 << 16) | (100 << 0));
++
++	ipu_reg_write(ipu, IPU_OSD_CH0_POS+4*ch, (posx << 16) | (posy << 0));
++
++	if (isrgb > 0) {
++		ipu_reg_write(ipu, IPU_CH0_CSC_C0_COEF+0x18*ch, (0x133 << 0) | (0x25A << 20));
++		ipu_reg_write(ipu, IPU_CH0_CSC_C1_COEF+0x18*ch, (0x75 << 0) | (0x97 << 20));
++		ipu_reg_write(ipu, IPU_CH0_CSC_C2_COEF+0x18*ch, (0x128 << 0) | (0x1BF << 20));
++		ipu_reg_write(ipu, IPU_CH0_CSC_C3_COEF+0x18*ch, (0x276 << 0) | (0x210 << 20));
++		ipu_reg_write(ipu, IPU_CH0_CSC_C4_COEF+0x18*ch, 0x67 );
++		ipu_reg_write(ipu, IPU_CH0_CSC_OFSET_PARA+0x18*ch, (0x10 << 0) | (0x80 << 16));
++	} else {
++		ipu_reg_write(ipu, IPU_CH0_CSC_C0_COEF+0x18*ch, (0x400 << 0) | (0 << 20));
++		ipu_reg_write(ipu, IPU_CH0_CSC_C1_COEF+0x18*ch, (0x490 << 0) | (0x400 << 20));
++		ipu_reg_write(ipu, IPU_CH0_CSC_C2_COEF+0x18*ch, (0x190 << 0) | (0x252 << 20));
++		ipu_reg_write(ipu, IPU_CH0_CSC_C3_COEF+0x18*ch, (0x400 << 0) | (0x81f << 20));
++		ipu_reg_write(ipu, IPU_CH0_CSC_C4_COEF+0x18*ch, 0 );
++		ipu_reg_write(ipu, IPU_CH0_CSC_OFSET_PARA+0x18*ch, (0x10 << 0) | (0x80 << 16));
++	}
++	ipu_reg_write(ipu, IPU_OSD_CH0_BAK_ARGB+4*ch, bak_argb);
++	if (para > 0)
++		ipu_reg_write(ipu, IPU_OSD_CH0_PARA+4*ch, para);
++	else
++		ipu_reg_write(ipu, IPU_OSD_CH0_PARA+4*ch, (0x1 | (0x2 << 11) | (0x01 << 1) | (0x32 << 3) | (0 << 19) | (0 << 18)));
++
++    return 0;
++}
++
++static int _ipu_set_bg_buffer(struct jz_ipu *ipu, struct ipu_param *ipu_param)
++{
++	unsigned int bg_y_pbuf = 0;
++	unsigned int bg_u_pbuf = 0;
++	unsigned int bg_v_pbuf = 0;
++    unsigned int out_y_pbuf = 0;
++    unsigned int out_uv_pbuf = 0;
++    unsigned int out_v_pbuf = 0;
++    unsigned int out_nv21_y = 0;
++    unsigned int out_nv21_uv = 0;
++
++	struct ipu_param *ip = ipu_param;
++
++	IPU_DEBUG("ipu: %s:%d \n", __func__, __LINE__);
++	if (ipu == NULL) {
++		dev_err(ipu->dev, "ipu is NULL\n");
++		return -1;
++	}
++
++    /* nv12 */
++	bg_y_pbuf = ((unsigned int)ip->bg_buf_p);
++	bg_u_pbuf = ((unsigned int)ip->bg_buf_p) + ip->bg_w*ip->bg_h;
++	bg_v_pbuf = bg_u_pbuf;
++
++    if(ip->cmd & IPU_CMD_CSC) {
++        /* OUT HSV */
++        out_y_pbuf = ((unsigned int)ip->osd_ch0_buf_p) + (ip->bg_w*ip->bg_h)*2;
++        out_uv_pbuf = ((unsigned int)ip->osd_ch0_buf_p);
++        out_v_pbuf = ((unsigned int)ip->osd_ch0_buf_p) + (ip->bg_w*ip->bg_h)*3;
++
++        /* OUT NV21 */
++        out_nv21_y = ((unsigned int)ip->osd_ch0_buf_p);
++        out_nv21_uv = ((unsigned int)ip->osd_ch0_buf_p) + (ip->bg_w*ip->bg_h);
++    }
++
++	IPU_DEBUG("ipu: bg_y_pbuf = 0x%08x, bg_u_pbuf = 0x%08x, bg_v_pbuf = 0x%08x\n", bg_y_pbuf, bg_u_pbuf, bg_v_pbuf);
++	ipu_reg_write(ipu, IPU_Y_ADDR, bg_y_pbuf);
++	ipu_reg_write(ipu, IPU_U_ADDR, bg_u_pbuf);
++
++	/* set out buff */
++    if (ip->cmd & IPU_CMD_CSC) {/* out addr */
++        if (ip->out_fmt == HAL_PIXEL_FORMAT_HSV) {
++            ipu_reg_write(ipu, IPU_OUT_ADDR, out_y_pbuf);
++            ipu_reg_write(ipu, IPU_NV_OUT_ADDR, out_uv_pbuf);
++            ipu_reg_write(ipu, IPU_OUT_V_ADDR, out_v_pbuf);
++        } else if (ip->out_fmt == HAL_PIXEL_FORMAT_NV21) {
++            ipu_reg_write(ipu, IPU_OUT_ADDR, out_nv21_y);
++            ipu_reg_write(ipu, IPU_NV_OUT_ADDR, out_nv21_uv);
++        } else {
++            ipu_reg_write(ipu, IPU_OUT_ADDR, out_uv_pbuf);/* OUT BGRA */
++        }
++    } else {
++	    ipu_reg_write(ipu, IPU_OUT_ADDR, bg_y_pbuf);
++	    ipu_reg_write(ipu, IPU_NV_OUT_ADDR, bg_u_pbuf);
++    }
++
++    return 0;
++}
++
++static int _ipu_set_osdx_buffer(struct jz_ipu *ipu, struct ipu_param *ipu_param, int ch)
++{
++	unsigned int osdx_y_pbuf = 0;
++	unsigned int osdx_uv_pbuf = 0;
++	struct ipu_param *ip = ipu_param;
++
++	IPU_DEBUG("ipu: %s:%d \n", __func__, __LINE__);
++	if (ipu == NULL) {
++		dev_err(ipu->dev, "ipu is NULL\n");
++		return -1;
++	}
++	if ((ch < 0) || (ch > 3)) {
++		printk("ipu: osd channel num err ch = %d\n", ch);
++		return -1;
++	}
++	switch(ch) {
++		case 0:
++			osdx_y_pbuf = (unsigned int)ip->osd_ch0_buf_p;
++			osdx_uv_pbuf = (unsigned int)ip->osd_ch0_buf_p + ip->osd_ch0_src_w * ip->osd_ch0_src_h;
++
++			break;
++		case 1:
++			osdx_y_pbuf = (unsigned int)ip->osd_ch1_buf_p;
++			osdx_uv_pbuf = (unsigned int)ip->osd_ch1_buf_p + ip->osd_ch1_src_w * ip->osd_ch1_src_h;
++			break;
++		case 2:
++			osdx_y_pbuf = (unsigned int)ip->osd_ch2_buf_p;
++			osdx_uv_pbuf = (unsigned int)ip->osd_ch2_buf_p + ip->osd_ch2_src_w * ip->osd_ch2_src_h;
++			break;
++		case 3:
++			osdx_y_pbuf = (unsigned int)ip->osd_ch3_buf_p;
++			osdx_uv_pbuf = (unsigned int)ip->osd_ch3_buf_p + ip->osd_ch3_src_w * ip->osd_ch3_src_h;
++			break;
++		default :
++			printk("ipu: osd channel num err ch = %d\n", ch);
++			return -1;
++			break;
++	}
++
++    /* set osd chx addr */
++	IPU_DEBUG("ipu: ch = %d, osdx_y_pbuf = 0x%08x, osdx_uv_pbuf = 0x%08x\n", ch, osdx_y_pbuf, osdx_uv_pbuf);
++	ipu_reg_write(ipu, IPU_OSD_IN_CH0_Y_ADDR+0x10*ch, osdx_y_pbuf);
++	ipu_reg_write(ipu, IPU_OSD_IN_CH0_UV_ADDR+0x10*ch, osdx_uv_pbuf);
++
++	return 0;
++}
++
++static int _ipu_dump_regs(struct jz_ipu *ipu)
++{
++	int i = 0;
++	int num = 0;
++
++	if (ipu == NULL) {
++		dev_err(ipu->dev, "ipu is NULL!\n");
++		return -1;
++	}
++	printk("----- dump regs -----\n");
++
++	num = sizeof(jz_ipu_regs_name) / sizeof(struct ipu_reg_struct);
++	for (i = 0; i < num; i++) {
++		printk("ipu_reg: %s: \t0x%08x\r\n", jz_ipu_regs_name[i].name, ipu_reg_read(ipu, jz_ipu_regs_name[i].addr));
++	}
++
++	return 0;
++}
++
++static void _ipu_dump_param(struct jz_ipu *ipu)
++{
++	return;
++}
++
++static int ipu_dump_info(struct jz_ipu *ipu)
++{
++	int ret = 0;
++	if (ipu == NULL) {
++		dev_err(ipu->dev, "ipu is NULL\n");
++		return -1;
++	}
++	printk("ipu: ipu->base: %p\n", ipu->iomem);
++	_ipu_dump_param(ipu);
++	ret = _ipu_dump_regs(ipu);
++
++	return ret;
++}
++
++static int ipu_start(struct jz_ipu *ipu, struct ipu_param *ipu_param)
++{
++	int ret = 0;
++	struct ipu_param *ip = ipu_param;
++
++	if ((ipu == NULL) || (ipu_param == NULL)) {
++		dev_err(ipu->dev, "ipu: ipu is NULL or ipu_param is NULL\n");
++		return -1;
++	}
++	if ((0 == (ip->cmd & IPU_CMD_OSD))&((0 == (ip->cmd & IPU_CMD_CSC)))) {
++
++		printk("ipu: error cmd 0x%08x\n", ip->cmd);
++		ret = -1;
++		goto err_cmd;
++	}
++	IPU_DEBUG("ipu: enter ipu_start %d\n", current->pid);
++
++	clk_prepare_enable(ipu->clk);
++	clk_prepare_enable(ipu->ahb0_gate);
++
++	__reset_ipu();
++
++	ret = _ipu_set_bg_route(ipu, ip);
++	if (ret) {
++		printk("ipu: error _ipu_set_bg_route %d\n", ret);
++		goto err_ipu_set_bg_route;
++	}
++	ret = _ipu_set_bg_buffer(ipu, ip);
++	if (ret) {
++		printk("ipu: error _ipu_set_bg_buffer %d\n", ret);
++		goto err_ipu_set_bg_buffer;
++	}
++
++    if (ip->cmd & IPU_CMD_CSC) {
++		ipu_reg_write(ipu, IPU_REG_CTRL, 0xffffffff);
++        ipu_reg_write(ipu, IPU_OSD_CH0_PARA, 0x010417fa);
++        ipu_reg_write(ipu, IPU_OSD_CH_BK_PARA, 0x141000);
++
++		ipu_reg_write(ipu, IPU_CH0_CSC_C0_COEF, (0x4ad << 0) | (0 << 20));
++		ipu_reg_write(ipu, IPU_CH0_CSC_C1_COEF, (0x669 << 0) | (0x4ad << 20));
++		ipu_reg_write(ipu, IPU_CH0_CSC_C2_COEF, (0x193 << 0) | (0x344 << 20));
++		ipu_reg_write(ipu, IPU_CH0_CSC_C3_COEF, (0x4ad << 0) | (0x81a << 20));
++		ipu_reg_write(ipu, IPU_CH0_CSC_C4_COEF, 0);
++		ipu_reg_write(ipu, IPU_CH0_CSC_OFSET_PARA, (0x10 << 0) | (0x80 << 16));
++    }
++
++	if (ip->cmd & IPU_CMD_OSD0) {
++		ret = _ipu_set_osd_chx_route(ipu, ip, 0);
++		if (ret) {
++			printk("ipu: error _ipu_set_osd_ch0_route %d\n", ret);
++			goto err_ipu_set_osd_chx_route;
++		}
++		ret = _ipu_set_osdx_buffer(ipu, ip, 0);
++		if (ret) {
++			printk("ipu: error _ipu_set_osdx_buffer %d\n", ret);
++			goto err_ipu_set_osdx_buffer;
++		}
++	}
++	if (ip->cmd & IPU_CMD_OSD1) {
++		ret = _ipu_set_osd_chx_route(ipu, ip, 1);
++		if (ret) {
++			printk("ipu: error _ipu_set_osd_ch1_route %d\n", ret);
++			goto err_ipu_set_osd_chx_route;
++		}
++		ret = _ipu_set_osdx_buffer(ipu, ip, 1);
++		if (ret) {
++			printk("ipu: error _ipu_set_osdx_buffer %d\n", ret);
++			goto err_ipu_set_osdx_buffer;
++		}
++	}
++	if (ip->cmd & IPU_CMD_OSD2) {
++		ret = _ipu_set_osd_chx_route(ipu, ip, 2);
++		if (ret) {
++			printk("ipu: error _ipu_set_osd_ch2_route %d\n", ret);
++			goto err_ipu_set_osd_chx_route;
++		}
++		ret = _ipu_set_osdx_buffer(ipu, ip, 2);
++		if (ret) {
++			printk("ipu: error _ipu_set_osdx_buffer %d\n", ret);
++			goto err_ipu_set_osdx_buffer;
++		}
++	}
++	if (ip->cmd & IPU_CMD_OSD3) {
++		ret = _ipu_set_osd_chx_route(ipu, ip, 3);
++		if (ret) {
++			printk("ipu: error _ipu_set_osd_ch3_route %d\n", ret);
++			goto err_ipu_set_osd_chx_route;
++		}
++		ret = _ipu_set_osdx_buffer(ipu, ip, 3);
++		if (ret) {
++			printk("ipu: error _ipu_set_osdx_buffer %d\n", ret);
++			goto err_ipu_set_osdx_buffer;
++		}
++	}
++
++	__clear_ipu_out_end();
++	__ipu_enable_irq();
++
++	ipu_reg_write(ipu, IPU_REG_CTRL, 0xffffffff);
++
++	/* reg_bit_set(ipu, IPU_TRIGGER, 6<<6); */
++	/* start ipu */
++	__start_ipu();
++
++#ifdef DEBUG
++	ipu_dump_info(ipu);
++#endif
++	IPU_DEBUG("ipu_start\n");
++
++	ret = wait_for_completion_interruptible_timeout(&ipu->done_ipu, msecs_to_jiffies(2000));
++	if (ret < 0) {
++		printk("ipu: done_ipu wait_for_completion_interruptible_timeout err %d\n", ret);
++		goto err_ipu_wait_for_done;
++	} else if (ret == 0 ) {
++		ret = -1;
++		printk("ipu: done_ipu wait_for_completion_interruptible_timeout timeout %d\n", ret);
++		ipu_dump_info(ipu);
++		goto err_ipu_wait_for_done;
++	} else {
++		;
++	}
++
++    IPU_DEBUG("ipu: exit ipu_start %d\n", current->pid);
++
++	clk_disable_unprepare(ipu->clk);
++	clk_disable_unprepare(ipu->ahb0_gate);
++
++    return 0;
++
++err_ipu_wait_for_done:
++err_ipu_set_osdx_buffer:
++err_ipu_set_bg_buffer:
++err_ipu_set_osd_chx_route:
++err_ipu_set_bg_route:
++	clk_disable_unprepare(ipu->clk);
++	clk_disable_unprepare(ipu->ahb0_gate);
++err_cmd:
++	return ret;
++}
++
++static long ipu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
++{
++	int ret = 0;
++	struct ipu_param iparam;
++	struct miscdevice *dev = filp->private_data;
++	struct jz_ipu *ipu = container_of(dev, struct jz_ipu, misc_dev);
++
++	IPU_DEBUG("ipu: %s pid: %d, tgid: %d file: %p, cmd: 0x%08x\n",
++			__func__, current->pid, current->tgid, filp, cmd);
++
++	if (_IOC_TYPE(cmd) != JZIPU_IOC_MAGIC) {
++		dev_err(ipu->dev, "invalid cmd!\n");
++		return -EFAULT;
++	}
++
++	mutex_lock(&ipu->mutex);
++
++	switch (cmd) {
++		case IOCTL_IPU_START:
++			if (copy_from_user(&iparam, (void *)arg, sizeof(struct ipu_param))) {
++				dev_err(ipu->dev, "copy_from_user error!!!\n");
++				ret = -EFAULT;
++				break;
++			}
++			ret = ipu_start(ipu, &iparam);
++			if (ret) {
++				printk("ipu: error ipu start ret = %d\n", ret);
++			}
++			break;
++		case IOCTL_IPU_GET_PBUFF:
++			if (ipu->pbuf.vaddr_alloc == 0) {
++				unsigned int size = IPU_BUF_SIZE;
++				ipu->pbuf.vaddr_alloc = (unsigned int)kmalloc(size, GFP_KERNEL);
++				if (!ipu->pbuf.vaddr_alloc) {
++					printk("ipu kmalloc is error\n");
++					ret = -ENOMEM;
++				}
++				memset((void*)(ipu->pbuf.vaddr_alloc), 0x00, size);
++				ipu->pbuf.size = size;
++				ipu->pbuf.paddr = virt_to_phys((void *)(ipu->pbuf.vaddr_alloc));
++				ipu->pbuf.paddr_align = ((unsigned long)(ipu->pbuf.paddr));
++			}
++			IPU_DEBUG("ipu: %s ipu->pbuf.vaddr_alloc = 0x%08x\nipu->pbuf.vaddr_align = 0x%08x\nipu->pbuf.size = 0x%x\nipu->pbuf.paddr = 0x%08x\n"
++					, __func__, ipu->pbuf.vaddr_alloc, ipu->pbuf.paddr_align, ipu->pbuf.size, ipu->pbuf.paddr);
++			if (copy_to_user((void *)arg, &ipu->pbuf, sizeof(struct ipu_buf_info))) {
++				dev_err(ipu->dev, "copy_to_user error!!!\n");
++				ret = -EFAULT;
++			}
++			break;
++		case IOCTL_IPU_RES_PBUFF:
++			if (ipu->pbuf.vaddr_alloc != 0) {
++				kfree((void *)ipu->pbuf.vaddr_alloc);
++				ipu->pbuf.vaddr_alloc = 0;
++				ipu->pbuf.size = 0;
++				ipu->pbuf.paddr = 0;
++				ipu->pbuf.paddr_align = 0;
++			} else {
++				dev_warn(ipu->dev, "buffer wanted to free is null\n");
++			}
++			break;
++		case IOCTL_IPU_BUF_LOCK:
++			ret = wait_for_completion_interruptible_timeout(&ipu->done_buf, msecs_to_jiffies(2000));
++			if (ret < 0) {
++				printk("ipu: done_buf wait_for_completion_interruptible_timeout err %d\n", ret);
++			} else if (ret == 0 ) {
++				printk("ipu: done_buf wait_for_completion_interruptible_timeout timeout %d\n", ret);
++				ret = -1;
++				ipu_dump_info(ipu);
++			} else {
++				ret = 0;
++			}
++			break;
++		case IOCTL_IPU_BUF_UNLOCK:
++			complete(&ipu->done_buf);
++			break;
++		case IOCTL_IPU_BUF_FLUSH_CACHE:
++			{
++				struct ipu_flush_cache_para fc;
++				if (copy_from_user(&fc, (void *)arg, sizeof(fc))) {
++					dev_err(ipu->dev, "copy_from_user error!!!\n");
++					ret = -EFAULT;
++					break;
++				}
++				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_TO_DEVICE);
++				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_FROM_DEVICE);
++				/* the range is in libimp's /dev/rmem mapping, see rmem_cache.h */
++				ret = rmem_cache_sync_user((unsigned long)fc.addr, fc.size, DMA_BIDIRECTIONAL);
++			}
++			break;
++	    default:
++			dev_err(ipu->dev, "invalid command: 0x%08x\n", cmd);
++			ret = -EINVAL;
++	}
++
++	mutex_unlock(&ipu->mutex);
++	return ret;
++}
++
++static int ipu_open(struct inode *inode, struct file *filp)
++{
++	int ret = 0;
++
++	struct miscdevice *dev = filp->private_data;
++	struct jz_ipu *ipu = container_of(dev, struct jz_ipu, misc_dev);
++
++	IPU_DEBUG("ipu: %s pid: %d, tgid: %d filp: %p\n",
++			__func__, current->pid, current->tgid, filp);
++	mutex_lock(&ipu->mutex);
++
++	mutex_unlock(&ipu->mutex);
++	return ret;
++}
++
++static int ipu_release(struct inode *inode, struct file *filp)
++{
++	int ret = 0;
++
++	struct miscdevice *dev = filp->private_data;
++	struct jz_ipu *ipu = container_of(dev, struct jz_ipu, misc_dev);
++
++	IPU_DEBUG("ipu: %s  pid: %d, tgid: %d filp: %p\n",
++			__func__, current->pid, current->tgid, filp);
++	mutex_lock(&ipu->mutex);
++
++	mutex_unlock(&ipu->mutex);
++	return ret;
++}
++
++static struct file_operations ipu_ops = {
++	.owner = THIS_MODULE,
++	.open = ipu_open,
++	.release = ipu_release,
++	.unlocked_ioctl = ipu_ioctl,
++};
++
++static irqreturn_t ipu_irq_handler(int irq, void *data)
++{
++	struct jz_ipu *ipu;
++	unsigned int status;
++
++	IPU_DEBUG("ipu: %s\n", __func__);
++	ipu = (struct jz_ipu *)data;
++	__ipu_disable_irq();
++	status = ipu_reg_read(ipu, IPU_STATUS);
++	IPU_DEBUG("----- %s, status= 0x%08x\n", __func__, status);
++	/* t10 supports 720P and max width 1280, but t20 supports 1080P and max width
++	 * is 1920; the width is limited to 1280 in hardware, so t20 status is 0x4,
++	 * and this status doesn't do anything including trigger interrupt,
++	 * just give a hint */
++    if (status & 0x1){
++        complete(&ipu->done_ipu);
++    }
++	return IRQ_HANDLED;
++}
++
++static int ipu_probe(struct platform_device *pdev)
++{
++	int ret = 0;
++	struct jz_ipu *ipu;
++
++	IPU_DEBUG("%s\n", __func__);
++	ipu = (struct jz_ipu *)kzalloc(sizeof(struct jz_ipu), GFP_KERNEL);
++	if (!ipu) {
++		dev_err(&pdev->dev, "alloc jz_ipu failed!\n");
++		return -ENOMEM;
++	}
++
++	sprintf(ipu->name, "ipu");
++
++	ipu->misc_dev.minor = MISC_DYNAMIC_MINOR;
++	ipu->misc_dev.name = ipu->name;
++	ipu->misc_dev.fops = &ipu_ops;
++	ipu->dev = &pdev->dev;
++
++	mutex_init(&ipu->mutex);
++	init_completion(&ipu->done_ipu);
++	init_completion(&ipu->done_buf);
++	complete(&ipu->done_buf);
++
++	ipu->res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	if (!ipu->res) {
++		dev_err(&pdev->dev, "failed to get dev resources: %d\n", ret);
++		ret = -EINVAL;
++		goto err_get_platform_res;
++	}
++	ipu->res = request_mem_region(ipu->res->start,
++			ipu->res->end - ipu->res->start + 1,
++			pdev->name);
++	if (!ipu->res) {
++		dev_err(&pdev->dev, "failed to request regs memory region");
++		ret = -EINVAL;
++		goto err_get_mem_region;
++	}
++	ipu->iomem = ioremap(ipu->res->start, resource_size(ipu->res));
++	if (!ipu->iomem) {
++		dev_err(&pdev->dev, "failed to remap regs memory region: %d\n",ret);
++		ret = -EINVAL;
++		goto err_ioremap;
++	}
++
++	ipu->irq = platform_get_irq(pdev, 0);
++	if (request_irq(ipu->irq, ipu_irq_handler, IRQF_SHARED, ipu->name, ipu)) {
++		dev_err(&pdev->dev, "request irq failed\n");
++		ret = -EINVAL;
++		goto err_req_irq;
++	}
++
++	ipu->clk = devm_clk_get(ipu->dev, "ipu");
++	if (IS_ERR(ipu->clk)) {
++		dev_err(&pdev->dev, "ipu clk get failed!\n");
++		ret = -EINVAL;
++		goto err_get_ipu_clk;
++	}
++	/* AHB0 is a bus clock the mainline CGU keeps running; a DT may still name it */
++	ipu->ahb0_gate = devm_clk_get_optional(ipu->dev, "ahb0");
++	if (IS_ERR(ipu->ahb0_gate)) {
++		dev_err(&pdev->dev, "ipu ahb0 clk get failed!\n");
++		ret = -EINVAL;
++		goto err_get_ahb0_clk;
++	}
++
++	dev_set_drvdata(&pdev->dev, ipu);
++
++	__reset_ipu();
++	ret = misc_register(&ipu->misc_dev);
++	if (ret < 0) {
++		dev_err(&pdev->dev, "register misc device failed!\n");
++		goto err_misc_register;
++	}
++
++	return 0;
++
++err_misc_register:
++	devm_clk_put(ipu->dev, ipu->ahb0_gate);
++err_get_ahb0_clk:
++	devm_clk_put(ipu->dev, ipu->clk);
++err_get_ipu_clk:
++	free_irq(ipu->irq, ipu);
++err_req_irq:
++	iounmap(ipu->iomem);
++err_ioremap:
++	release_mem_region(ipu->res->start, ipu->res->end - ipu->res->start + 1);
++err_get_platform_res:
++err_get_mem_region:
++	kfree(ipu);
++
++	return ret;
++}
++
++static void ipu_remove(struct platform_device *pdev)
++{
++	struct jz_ipu *ipu;
++	struct resource *res;
++	IPU_DEBUG("%s\n", __func__);
++
++	ipu = dev_get_drvdata(&pdev->dev);
++	misc_deregister(&ipu->misc_dev);
++	devm_clk_put(ipu->dev, ipu->ahb0_gate);
++	devm_clk_put(ipu->dev, ipu->clk);
++	res = ipu->res;
++	free_irq(ipu->irq, ipu);
++	iounmap(ipu->iomem);
++	release_mem_region(res->start, res->end - res->start + 1);
++
++	if (ipu->pbuf.vaddr_alloc) {
++		kfree((void *)(ipu->pbuf.vaddr_alloc));
++		ipu->pbuf.vaddr_alloc = 0;
++	}
++	if (ipu) {
++		kfree(ipu);
++	}
++
++}
++
++
++#ifdef CONFIG_PM_SLEEP
++static int ingenic_ipu_suspend(struct device *dev)
++{
++	struct jz_ipu *ipu = dev_get_drvdata(dev);
++    if(__clk_is_enabled(ipu->clk)){
++	    clk_disable_unprepare(ipu->clk);
++    }
++	return 0;
++}
++static int ingenic_ipu_resume(struct device *dev)
++{
++	struct jz_ipu *ipu = dev_get_drvdata(dev);
++	clk_prepare_enable(ipu->clk);
++    return 0;
++}
++static SIMPLE_DEV_PM_OPS(ingenic_ipu_pm_ops, ingenic_ipu_suspend, ingenic_ipu_resume);
++#endif
++
++
++static const struct of_device_id ingenic_ipu_dt_match[] = {
++	{ .compatible = "ingenic,t40-ipu", .data = NULL },
++	{ .compatible = "ingenic,t41-ipu", .data = NULL },
++	{},
++};
++
++MODULE_DEVICE_TABLE(of, ingenic_ipu_dt_match);
++
++static struct platform_driver jz_ipu_driver = {
++	.probe	= ipu_probe,
++	.remove = ipu_remove,
++	.driver = {
++		.name = "jz-ipu",
++		.owner  = THIS_MODULE,
++		.of_match_table = of_match_ptr(ingenic_ipu_dt_match),
++#ifdef CONFIG_PM_SLEEP
++		.pm = &ingenic_ipu_pm_ops,
++#endif
++	},
++};
++
++static int __init ipudev_init(void)
++{
++	IPU_DEBUG("%s\n", __func__);
++	platform_driver_register(&jz_ipu_driver);
++	dboxdev_init();
++	return 0;
++}
++
++static void __exit ipudev_exit(void)
++{
++	IPU_DEBUG("%s\n", __func__);
++	platform_driver_unregister(&jz_ipu_driver);
++	dboxdev_exit();
++}
++
++module_init(ipudev_init);
++module_exit(ipudev_exit);
++
++MODULE_DESCRIPTION("JZ IPU driver");
++MODULE_AUTHOR("Ferdinand Jia <bcjia@ingenic.cn>");
++MODULE_LICENSE("GPL");
+diff --git a/7.x/ipu/t41/ingenic_ipu_v13.h b/7.x/ipu/t41/ingenic_ipu_v13.h
+new file mode 100644
+index 00000000..2ffd04bb
+--- /dev/null
++++ b/7.x/ipu/t41/ingenic_ipu_v13.h
+@@ -0,0 +1,208 @@
++#ifndef _JZ_IPU_H_
++#define _JZ_IPU_H_
++
++#define IPU_LUT_LEN      32
++
++/* ipu output mode */
++#define IPU_OUTPUT_TO_LCD_FG1           0x00000002
++#define IPU_OUTPUT_TO_LCD_FB0           0x00000004
++#define IPU_OUTPUT_TO_LCD_FB1           0x00000008
++#define IPU_OUTPUT_TO_FRAMEBUFFER       0x00000010 /* output to user defined buffer */
++#define IPU_OUTPUT_MODE_MASK            0x000000FF
++#define IPU_DST_USE_COLOR_KEY           0x00000100
++#define IPU_DST_USE_ALPHA               0x00000200
++#define IPU_OUTPUT_BLOCK_MODE           0x00000400
++#define IPU_OUTPUT_MODE_FG0_OFF         0x00000800
++#define IPU_OUTPUT_MODE_FG1_TVOUT       0x00001000
++#define IPU_DST_USE_PERPIXEL_ALPHA      0x00010000
++
++#ifdef __KERNEL__
++
++/* match HAL_PIXEL_FORMAT_ in system/core/include/system/graphics.h */
++enum {
++	HAL_PIXEL_FORMAT_RGBA_8888    = 1,
++	HAL_PIXEL_FORMAT_RGBX_8888    = 2,
++	HAL_PIXEL_FORMAT_RGB_888      = 3,
++	HAL_PIXEL_FORMAT_RGB_565      = 4,
++	HAL_PIXEL_FORMAT_BGRA_8888    = 5,
++	//HAL_PIXEL_FORMAT_BGRX_8888    = 0x8000, /* Add BGRX_8888, Wolfgang, 2010-07-24 */
++	HAL_PIXEL_FORMAT_BGRX_8888  	= 0x1ff, /* 2012-10-23 */
++	HAL_PIXEL_FORMAT_RGBA_5551    = 6,
++	HAL_PIXEL_FORMAT_RGBA_4444    = 7,
++	HAL_PIXEL_FORMAT_ABGR_8888    = 8,
++	HAL_PIXEL_FORMAT_ARGB_8888    = 9,
++	HAL_PIXEL_FORMAT_YCbCr_422_SP = 0x10,
++	HAL_PIXEL_FORMAT_YCbCr_420_SP = 0x11,
++	HAL_PIXEL_FORMAT_YCbCr_422_P  = 0x12,
++	HAL_PIXEL_FORMAT_YCbCr_420_P  = 0x13,
++	HAL_PIXEL_FORMAT_YCbCr_420_B  = 0x24,
++	HAL_PIXEL_FORMAT_YCbCr_422_I  = 0x14,
++	HAL_PIXEL_FORMAT_YCbCr_420_I  = 0x15,
++	HAL_PIXEL_FORMAT_CbYCrY_422_I = 0x16,
++	HAL_PIXEL_FORMAT_CbYCrY_420_I = 0x17,
++	HAL_PIXEL_FORMAT_NV12		  = 0x18,
++	HAL_PIXEL_FORMAT_NV21 		  = 0x19,
++	HAL_PIXEL_FORMAT_BGRA_5551    = 0x1a,
++    HAL_PIXEL_FORMAT_HSV          = 0x1b,/*Add HSV*/
++
++	/* suport for YUV420 */
++	HAL_PIXEL_FORMAT_JZ_YUV_420_P       = 0x47700001, // YUV_420_P
++	HAL_PIXEL_FORMAT_JZ_YUV_420_B       = 0x47700002, // YUV_420_P BLOCK MODE
++};
++
++typedef struct {
++	unsigned int coef;
++	unsigned short int in_n;
++	unsigned short int out_n;
++} rsz_lut;
++
++#endif /* ifdef __KERNEL__ */
++
++enum {
++	ZOOM_MODE_BILINEAR = 0,
++	ZOOM_MODE_BICUBE,
++	ZOOM_MODE_BILINEAR_ENHANCE,
++};
++
++struct YuvCsc
++{									// YUV(default)	or	YCbCr
++	unsigned int csc0;				//	0x400			0x4A8
++	unsigned int csc1;              //	0x59C   		0x662
++	unsigned int csc2;              //	0x161   		0x191
++	unsigned int csc3;              //	0x2DC   		0x341
++	unsigned int csc4;              //	0x718   		0x811
++	unsigned int chrom;             //	128				128
++	unsigned int luma;              //	0				16
++};
++
++struct YuvStride
++{
++	unsigned int y;
++	unsigned int u;
++	unsigned int v;
++	unsigned int out;
++	unsigned int out_uv;
++};
++
++struct ipu_param
++{
++	unsigned int		cmd;			/* IPU command */
++
++	unsigned int 		bg_w;			/* background weight */
++	unsigned int 		bg_h;			/* background hight */
++	unsigned int 		bg_fmt;			/* background format */
++	unsigned int		bg_buf_p;       /* background buffer physical addr */
++
++	unsigned int 		out_fmt;		/* out format */
++
++	unsigned int		osd_ch0_fmt;
++	unsigned int		osd_ch0_para;
++	unsigned int		osd_ch0_bak_argb;
++	unsigned int		osd_ch0_pos_x;
++	unsigned int		osd_ch0_pos_y;
++	unsigned int		osd_ch0_src_w;
++	unsigned int		osd_ch0_src_h;
++	unsigned int		osd_ch0_buf_p;
++
++
++	unsigned int		osd_ch1_fmt;
++	unsigned int		osd_ch1_para;
++	unsigned int		osd_ch1_bak_argb;
++	unsigned int		osd_ch1_pos_x;
++	unsigned int		osd_ch1_pos_y;
++	unsigned int		osd_ch1_src_w;
++	unsigned int		osd_ch1_src_h;
++	unsigned int		osd_ch1_buf_p;
++
++
++	unsigned int		osd_ch2_fmt;
++	unsigned int		osd_ch2_para;
++	unsigned int		osd_ch2_bak_argb;
++	unsigned int		osd_ch2_pos_x;
++	unsigned int		osd_ch2_pos_y;
++	unsigned int		osd_ch2_src_w;
++	unsigned int		osd_ch2_src_h;
++	unsigned int		osd_ch2_buf_p;
++
++	unsigned int		osd_ch3_fmt;
++	unsigned int		osd_ch3_para;
++	unsigned int		osd_ch3_bak_argb;
++	unsigned int		osd_ch3_pos_x;
++	unsigned int		osd_ch3_pos_y;
++	unsigned int		osd_ch3_src_w;
++	unsigned int		osd_ch3_src_h;
++	unsigned int		osd_ch3_buf_p;
++
++};
++
++
++#define IPU_CMD_OSD0		(1<<0)
++#define IPU_CMD_OSD1		(1<<1)
++#define IPU_CMD_OSD2		(1<<2)
++#define IPU_CMD_OSD3		(1<<3)
++#define IPU_CMD_OSD			(0xF<<0)
++#define IPU_CMD_CSC			(1<<4)
++
++#ifdef __KERNEL__
++
++/*
++ * IPU driver's native data
++ */
++
++struct ipu_reg_struct {
++	char *name;
++	unsigned int addr;
++};
++
++struct ipu_buf_info {
++	unsigned int vaddr_alloc;
++	unsigned int paddr;
++	unsigned int paddr_align;
++	unsigned int size;
++};
++
++struct jz_ipu {
++
++	int irq;
++	char name[16];
++
++	struct clk *clk;
++	struct clk *ahb0_gate; /* T31 IPU mount at AHB0*/
++	void __iomem *iomem;
++	struct device *dev;
++	struct resource *res;
++	struct miscdevice misc_dev;
++
++	struct mutex mutex;
++	struct completion done_ipu;
++	struct completion done_buf;
++	struct ipu_buf_info pbuf;
++};
++
++struct ipu_flush_cache_para
++{
++	void *addr;
++	unsigned int size;
++};
++
++#define JZIPU_IOC_MAGIC  'I'
++#define IOCTL_IPU_START			_IO(JZIPU_IOC_MAGIC, 106)
++#define IOCTL_IPU_RES_PBUFF		_IO(JZIPU_IOC_MAGIC, 114)
++#define IOCTL_IPU_GET_PBUFF		_IO(JZIPU_IOC_MAGIC, 115)
++#define IOCTL_IPU_BUF_LOCK		_IO(JZIPU_IOC_MAGIC, 116)
++#define IOCTL_IPU_BUF_UNLOCK	_IO(JZIPU_IOC_MAGIC, 117)
++#define IOCTL_IPU_BUF_FLUSH_CACHE	_IO(JZIPU_IOC_MAGIC, 118)
++
++static inline unsigned int ipu_reg_read(struct jz_ipu *jzipu, int offset)
++{
++	return readl(jzipu->iomem + offset);
++}
++
++static inline void ipu_reg_write(struct jz_ipu *jzipu, int offset, unsigned int val)
++{
++	writel(val, jzipu->iomem + offset);
++}
++
++#endif	/* #ifdef __KERNEL__ */
++
++#endif // _JZ_IPU_H_
+diff --git a/7.x/ipu/t41/ingenic_regs_v13.h b/7.x/ipu/t41/ingenic_regs_v13.h
+new file mode 100644
+index 00000000..b00960c2
+--- /dev/null
++++ b/7.x/ipu/t41/ingenic_regs_v13.h
+@@ -0,0 +1,349 @@
++#ifndef _REGS_IPU_H_
++#define _REGS_IPU_H_
++
++#ifdef __KERNEL__
++
++/* Module for CLKGR */
++#define IDCT_CLOCK      (1 << 27)
++#define DBLK_CLOCK      (1 << 26)
++#define ME_CLOCK        (1 << 25)
++#define MC_CLOCK        (1 << 24)
++#define IPU_CLOCK       (1 << 13)
++
++
++/* Register offset */
++#define  IPU_FM_CTRL                0x0
++#define  IPU_STATUS                 0x4
++#define  IPU_D_FMT                  0x8
++#define  IPU_Y_ADDR                 0xc
++#define  IPU_U_ADDR                 0x10
++#define  IPU_IN_FM_GS               0x18
++#define  IPU_Y_STRIDE               0x1c
++#define  IPU_UV_STRIDE              0x20
++
++#define  IPU_OUT_ADDR               0x24
++#define  IPU_OUT_STRIDE             0x2c
++#define  IPU_OUT_V_ADDR             0x30
++#define  IPU_OUT_V_STRIDE           0x34
++
++#define  IPU_REG_CTRL               0x64
++#define  IPU_TRIGGER                0x74
++#define  IPU_GLB_CTRL               0x7C
++
++#define  IPU_NV_OUT_ADDR			0xb4
++#define  IPU_NV_OUT_STRIDE			0xb8
++#define  IPU_OSD_IN_CH0_Y_ADDR		0xbc
++#define  IPU_OSD_IN_CH0_Y_STRIDE	0xc0
++#define  IPU_OSD_IN_CH0_UV_ADDR		0xc4
++#define  IPU_OSD_IN_CH0_UV_STRIDE	0xc8
++#define  IPU_OSD_IN_CH1_Y_ADDR		0xcc
++#define  IPU_OSD_IN_CH1_Y_STRIDE	0xd0
++#define  IPU_OSD_IN_CH1_UV_ADDR		0xd4
++#define  IPU_OSD_IN_CH1_UV_STRIDE	0xd8
++#define  IPU_OSD_IN_CH2_Y_ADDR		0xdc
++#define  IPU_OSD_IN_CH2_Y_STRIDE	0xe0
++#define  IPU_OSD_IN_CH2_UV_ADDR		0xe4
++#define  IPU_OSD_IN_CH2_UV_STRIDE	0xe8
++#define  IPU_OSD_IN_CH3_Y_ADDR		0xec
++#define  IPU_OSD_IN_CH3_Y_STRIDE	0xf0
++#define  IPU_OSD_IN_CH3_UV_ADDR		0xf4
++#define  IPU_OSD_IN_CH3_UV_STRIDE	0xf8
++#define  IPU_OSD_CH0_GS				0xfc
++#define  IPU_OSD_CH1_GS				0x100
++#define  IPU_OSD_CH2_GS				0x104
++#define  IPU_OSD_CH3_GS				0x108
++#define  IPU_OSD_CH0_POS			0x10c
++#define  IPU_OSD_CH1_POS			0x110
++#define  IPU_OSD_CH2_POS			0x114
++#define  IPU_OSD_CH3_POS			0x118
++#define  IPU_OSD_CH0_PARA			0x11c
++#define  IPU_OSD_CH1_PARA			0x120
++#define  IPU_OSD_CH2_PARA			0x124
++#define  IPU_OSD_CH3_PARA			0x128
++#define  IPU_OSD_CH_BK_PARA			0x12c
++
++#define  IPU_OSD_CH0_BAK_ARGB		0x130
++#define  IPU_OSD_CH1_BAK_ARGB		0x134
++#define  IPU_OSD_CH2_BAK_ARGB		0x138
++#define  IPU_OSD_CH3_BAK_ARGB		0x13c
++#define  IPU_OSD_CH_B_BAK_ARGB		0x140
++
++#define  IPU_CH0_CSC_C0_COEF		0x148
++#define  IPU_CH0_CSC_C1_COEF		0x14c
++#define  IPU_CH0_CSC_C2_COEF		0x150
++#define  IPU_CH0_CSC_C3_COEF		0x154
++#define  IPU_CH0_CSC_C4_COEF		0x158
++#define  IPU_CH0_CSC_OFSET_PARA		0x15c
++
++#define  IPU_CH1_CSC_C0_COEF		0x160
++#define  IPU_CH1_CSC_C1_COEF		0x164
++#define  IPU_CH1_CSC_C2_COEF		0x168
++#define  IPU_CH1_CSC_C3_COEF		0x16c
++#define  IPU_CH1_CSC_C4_COEF		0x170
++#define  IPU_CH1_CSC_OFSET_PARA		0x174
++
++#define  IPU_CH2_CSC_C0_COEF		0x178
++#define  IPU_CH2_CSC_C1_COEF		0x17c
++#define  IPU_CH2_CSC_C2_COEF		0x180
++#define  IPU_CH2_CSC_C3_COEF		0x184
++#define  IPU_CH2_CSC_C4_COEF		0x188
++#define  IPU_CH2_CSC_OFSET_PARA		0x18c
++
++#define  IPU_CH3_CSC_C0_COEF		0x190
++#define  IPU_CH3_CSC_C1_COEF		0x194
++#define  IPU_CH3_CSC_C2_COEF		0x198
++#define  IPU_CH3_CSC_C3_COEF		0x19c
++#define  IPU_CH3_CSC_C4_COEF		0x1a0
++#define  IPU_CH3_CSC_OFSET_PARA		0x1a4
++
++#define  IPU_RD_ARB_CTL				0x1a8
++#define  IPU_CLK_NUM_ONE_FRA		0x1ac
++#define  IPU_OSD_LAY_PADDING_ARGB	0x1b0
++#define  IPU_TEST_1B4				0x1b4
++
++
++/* SET CH_BK_PARA Register*/
++#define  CH_BK_EN					(1 << 0)
++#define	 CH_BK_PIXEL_ALPHA			(0 << 2) //default
++#define  CH_BK_GLOBAL_ALPHA			(1 << 1)
++#define  CH_BK_PALPHA_X_GALPHA		(1 << 2)
++#define  CH_BKCH_BK_GLO_A(val)		((val) << 3)
++
++#define  CH_BK_PIC_TYPE				( 11 )
++#define  CH_BK_PIC_TYPE_ARGB		(0 << CH_BK_PIC_TYPE)
++#define  CH_BK_PIC_TYPE_RGB			(1 << CH_BK_PIC_TYPE)
++#define  CH_BK_PIC_TYPE_NV12		(2 << CH_BK_PIC_TYPE)
++#define  CH_BK_PIC_TYPE_NV21		(3 << CH_BK_PIC_TYPE)
++
++/*
++0000: ARGB          0001: ARBG
++0010: AGRB          0011: AGBR
++0100: ABRG          0101: ABGR
++1000: RGBA          1001: RBGA
++1010: GRBA          1011: GBRA
++1100: BRGA          1101: BGRA
++*/
++#define  CH_BK_ARGB_TYPE			( 14 )
++#define  CH_BK_ARGB_TYPE_ARGB		(0 << CH_BK_ARGB_TYPE)
++#define  CH_BK_ARGB_TYPE_ARBG		(1 << CH_BK_ARGB_TYPE)
++#define  CH_BK_ARGB_TYPE_AGRB		(2 << CH_BK_ARGB_TYPE)
++#define  CH_BK_ARGB_TYPE_AGBR		(3 << CH_BK_ARGB_TYPE)
++#define  CH_BK_ARGB_TYPE_ABRG		(4 << CH_BK_ARGB_TYPE)
++#define  CH_BK_ARGB_TYPE_ABGR		(5 << CH_BK_ARGB_TYPE)
++#define  CH_BK_ARGB_TYPE_RGBA		(8 << CH_BK_ARGB_TYPE)
++#define  CH_BK_ARGB_TYPE_RBGA		(9 << CH_BK_ARGB_TYPE)
++#define  CH_BK_ARGB_TYPE_GRBA		(0xa << CH_BK_ARGB_TYPE)
++#define  CH_BK_ARGB_TYPE_GBRA		(0xb << CH_BK_ARGB_TYPE)
++#define  CH_BK_ARGB_TYPE_BRGA		(0xc << CH_BK_ARGB_TYPE)
++#define  CH_BK_ARGB_TYPE_BGRA		(0xd << CH_BK_ARGB_TYPE)
++
++#define  CH_BK_PREM					(1 << 18)
++#define  CH_BK_MASK_EN				(1 << 19)
++#define  CH_BK_WHOLE_PIC_EN			(1 << 20)
++
++/*OSD_CHN_EN*/
++#define CHOOSE_OSD_CHN_RESIZE   (1 << 5)
++
++/* IPU_GLB_CTRL Register */
++#define IRQ_EN          (1 << 0)
++
++/* IPU_OSD_CTRL Register */
++#define OSD_PM          (1 << 2)
++
++/* IPU_TRIG Register */
++#define IPU_RUN         (1 << 0)
++#define IPU_STOP        (1 << 1)
++#define IPU_RESET       (1 << 3)
++
++/* IPU_D_FMT Register */
++#define BLK_SEL         (1 << 4)
++#define RGB_POS			(1 << 5)
++#define AL_PIX_EN		(1 << 6)
++
++/* REG_STATUS field define */
++#define OUT_END         (1 << 0)
++#define SIZE_ERR        (1 << 2)
++#define ID				(1 << 16)
++
++#define MSTATUS_SFT     (4)
++#define MSTATUS_MSK     (3)
++#define MSTATUS_IPU_FREE        (0 << MSTATUS_SFT)
++#define MSTATUS_IPU_RUNNING     (1 << MSTATUS_SFT)
++#define MSTATUS                 (2 << MSTATUS_SFT)
++
++/* REG_IPU_ADDR_CTRL */
++#define Y_RY            (1<<0)
++#define U_RY            (1<<1)
++#define V_RY            (1<<2)
++#define D_RY            (1<<3)
++#define PTS_RY          (1<<4)
++#define CTRL_RY         (1<<6)
++#define DF_RY           (1<<7)
++#define NV_D_RY			(1 << 17)
++#define NV_STR_RY		(1 << 20)
++#define OSD_CH0_RY		(1 << 21)
++#define OSD_CH1_RY		(1 << 22)
++#define OSD_CH2_RY		(1 << 23)
++#define OSD_CH3_RY		(1 << 24)
++#define RD_ARB_RY		(1 << 26)
++#define OSD_BK_RY		(1 << 27)
++
++/* REG_TLB_MONITOR */
++#define MIS_CNT_SFT     (1)
++#define MIS_CNT_MSK     (0x3FF)
++
++/* REG_TLB_CTRL */
++#define SRC_PAGE_SFT        (0)
++#define SRC_PAGE_MSK        (0xF)
++#define SRC_BURST_SFT       (4)
++#define SRC_BURST_MSK       (0xF)
++#define DEST_PAGE_SFT       (16)
++#define DEST_PAGE_MSK       (0xF)
++#define DEST_BURST_SFT      (20)
++#define DEST_BURST_MSK      (0xF)
++
++/* OSD_CTRL field define */
++#define GLB_ALPHA(val)  ((val) << 8)
++#define MOD_OSD(val)    ((val) << 0)
++
++/* FM_XYOFT field define */
++#define SCREEN_YOFT(val)    ((val) << 16)
++#define SCREEN_XOFT(val)    ((val) << 0)
++
++/* REG_IN_GS field define */
++#define IN_FM_W(val)    ((val) << 16)
++#define IN_FM_H(val)    ((val) << 0)
++
++/* REG_OUT_GS field define */
++#define OUT_FM_W(val)    ((val) << 16)
++#define OUT_FM_H(val)    ((val) << 0)
++
++/* REG_UV_STRIDE field define */
++#define U_STRIDE(val)     ((val) << 16)
++#define V_STRIDE(val)     ((val) << 0)
++
++/* REG_RSZ_COEF field definei */
++#define HCOEF(val)			((val) << 16)
++#define VCOEF(val)			((val) << 0)
++
++#if 1
++#define YUV_CSC_C0 0x4A8        /* 1.164 * 1024 */
++#define YUV_CSC_C1 0x662        /* 1.596 * 1024 */
++#define YUV_CSC_C2 0x191        /* 0.392 * 1024 */
++#define YUV_CSC_C3 0x341        /* 0.813 * 1024 */
++#define YUV_CSC_C4 0x811        /* 2.017 * 1024 */
++
++#define YUV_CSC_OFFSET_PARA         0x800010  /* chroma,luma */
++#else
++#define YUV_CSC_C0 0x400
++#define YUV_CSC_C1 0x59C
++#define YUV_CSC_C2 0x161
++#define YUV_CSC_C3 0x2DC
++#define YUV_CSC_C4 0x718
++#endif
++
++/* select ch */
++#define BK_OSD_PIC_MASK				(18)
++#define BK_OSD_PIC_NV21			( 1 << BK_OSD_PIC_MASK )
++#define BK_OSD_PIC_NV12			( 2 << BK_OSD_PIC_MASK )
++#define BK_OSD_PIC_ARGB			( 3 << BK_OSD_PIC_MASK )
++#define CH3_OSD_PIC_MASK			(15)
++#define CH3_OSD_PIC_NV21		( 1 << CH3_OSD_PIC_MASK )
++#define CH3_OSD_PIC_NV12		( 2 << CH3_OSD_PIC_MASK )
++#define CH3_OSD_PIC_ARGB		( 3 << CH3_OSD_PIC_MASK )
++#define CH2_OSD_PIC_MASK			(12)
++#define CH2_OSD_PIC_NV21		( 1 << CH2_OSD_PIC_MASK )
++#define CH2_OSD_PIC_NV12		( 2 << CH2_OSD_PIC_MASK )
++#define CH2_OSD_PIC_ARGB		( 3 << CH2_OSD_PIC_MASK )
++#define CH1_OSD_PIC_MASK			(9)
++#define CH1_OSD_PIC_NV21		( 1 << CH1_OSD_PIC_MASK )
++#define CH1_OSD_PIC_NV12		( 2 << CH1_OSD_PIC_MASK )
++#define CH1_OSD_PIC_ARGB		( 3 << CH1_OSD_PIC_MASK )
++#define CH0_OSD_PIC_MASK			(6)
++#define CH0_OSD_PIC_NV21		( 1 << CH0_OSD_PIC_MASK )
++#define CH0_OSD_PIC_NV12		( 2 << CH0_OSD_PIC_MASK )
++#define CH0_OSD_PIC_ARGB		( 3 << CH0_OSD_PIC_MASK )
++#define OSD_CHN_EN_MASK				(0)
++#define OSD_CHN_EN_CH0			( 1  << OSD_CHN_EN_MASK )
++#define OSD_CHN_EN_CH1			( 2  << OSD_CHN_EN_MASK )
++#define OSD_CHN_EN_CH2			( 4  << OSD_CHN_EN_MASK )
++#define OSD_CHN_EN_CH3			( 8  << OSD_CHN_EN_MASK )
++#define OSD_CHN_EN_BKG			( 16 << OSD_CHN_EN_MASK )
++#define OSD_CHN_EN_DST			( 32 << OSD_CHN_EN_MASK )
++
++#endif	/* #ifdef __KERNEL__ */
++
++///////////////////////////////////////////
++
++/* Data Format Register, export to libipu */
++#define RGB_888_OUT_FMT				( 1 << 25 )
++
++#define RGB_OUT_OFT_BIT				( 22 )
++#define RGB_OUT_OFT_MASK			( 7 << RGB_OUT_OFT_BIT )
++#define RGB_OUT_OFT_RGB				( 0 << RGB_OUT_OFT_BIT )
++#define RGB_OUT_OFT_RBG				( 1 << RGB_OUT_OFT_BIT )
++#define RGB_OUT_OFT_GBR				( 2 << RGB_OUT_OFT_BIT )
++#define RGB_OUT_OFT_GRB				( 3 << RGB_OUT_OFT_BIT )
++#define RGB_OUT_OFT_BRG				( 4 << RGB_OUT_OFT_BIT )
++#define RGB_OUT_OFT_BGR				( 5 << RGB_OUT_OFT_BIT )
++
++#define OUT_FMT_BIT					( 19 )
++#define OUT_FMT_MASK				( 3 <<  OUT_FMT_BIT )
++#define OUT_FMT_RGB555				( 0 <<  OUT_FMT_BIT )
++#define OUT_FMT_RGB565				( 1 <<  OUT_FMT_BIT )
++#define OUT_FMT_RGB888				( 2 <<  OUT_FMT_BIT )
++#define OUT_FMT_YUV422				( 3 <<  OUT_FMT_BIT )
++#define OUT_FMT_RGBAAA				( 4 <<  OUT_FMT_BIT )
++#define OUT_FMT_NV12				( 6 <<  OUT_FMT_BIT )
++#define OUT_FMT_NV21				( 7 <<  OUT_FMT_BIT )
++#define OUT_FMT_HSV                 ( 1 << 2 )                    /*Add HSV*/
++
++#define YUV_PKG_OUT_OFT_BIT			( 16 )
++#define YUV_PKG_OUT_OFT_MASK		( 7 << YUV_PKG_OUT_OFT_BIT )
++#define YUV_PKG_OUT_OFT_Y1UY0V		( 0 << YUV_PKG_OUT_OFT_BIT )
++#define YUV_PKG_OUT_OFT_Y1VY0U		( 1 << YUV_PKG_OUT_OFT_BIT )
++#define YUV_PKG_OUT_OFT_UY1VY0		( 2 << YUV_PKG_OUT_OFT_BIT )
++#define YUV_PKG_OUT_OFT_VY1UY0		( 3 << YUV_PKG_OUT_OFT_BIT )
++#define YUV_PKG_OUT_OFT_Y0UY1V		( 4 << YUV_PKG_OUT_OFT_BIT )
++#define YUV_PKG_OUT_OFT_Y0VY1U		( 5 << YUV_PKG_OUT_OFT_BIT )
++#define YUV_PKG_OUT_OFT_UY0VY1		( 6 << YUV_PKG_OUT_OFT_BIT )
++#define YUV_PKG_OUT_OFT_VY0UY1		( 7 << YUV_PKG_OUT_OFT_BIT )
++
++#define IN_OFT_BIT					( 2 )
++#define IN_OFT_MASK					( 3 << IN_OFT_BIT )
++#define IN_OFT_Y1UY0V				( 0 << IN_OFT_BIT )
++#define IN_OFT_Y1VY0U				( 1 << IN_OFT_BIT )
++#define IN_OFT_UY1VY0				( 2 << IN_OFT_BIT )
++#define IN_OFT_VY1UY0				( 3 << IN_OFT_BIT )
++
++#define IN_FMT_BIT					( 0 )
++#define IN_FMT_MASK					( 7 << IN_FMT_BIT )
++#define IN_FMT_YUV420				( 0 << IN_FMT_BIT )
++#define IN_FMT_YUV420_B				( 4 << IN_FMT_BIT )
++#define IN_FMT_YUV422				( 1 << IN_FMT_BIT )
++#define IN_FMT_YUV444				( 2 << IN_FMT_BIT )
++#define IN_FMT_RGB_555				( 0 << IN_FMT_BIT )
++#define IN_FMT_RGB_888			    ( 2 << IN_FMT_BIT )
++#define IN_FMT_RGB_565				( 3 << IN_FMT_BIT )
++#define IN_FMT_YUV411				( 3 << IN_FMT_BIT )
++
++//hwang add
++#define NV_SEL						( 1 << 7 )
++#define NV_MODE_NV12				( 0 << 8 )
++#define NV_MODE_NV21				( 1 << 8 )
++
++#define __enable_blk_mode()		reg_bit_set(ipu, IPU_D_FMT, BLK_SEL)
++#define __disable_blk_mode()	reg_bit_clr(ipu, IPU_D_FMT, BLK_SEL)
++#define __clear_ipu_out_end()	reg_bit_clr(ipu, IPU_STATUS, OUT_END)
++#define __ipu_enable_irq()						\
++	do {unsigned int val = IRQ_EN ;				\
++		reg_bit_set(ipu, IPU_GLB_CTRL, val);	\
++	}while(0)
++#define __ipu_disable_irq()						\
++	do {unsigned int val = IRQ_EN ;				\
++		reg_bit_clr(ipu, IPU_GLB_CTRL, val);	\
++	}while(0)
++#define __start_ipu()			reg_bit_set(ipu, IPU_TRIGGER, IPU_RUN)
++#define __reset_ipu()			reg_bit_set(ipu, IPU_TRIGGER, IPU_RESET)
++
++#endif // _REGS_IPU_H_

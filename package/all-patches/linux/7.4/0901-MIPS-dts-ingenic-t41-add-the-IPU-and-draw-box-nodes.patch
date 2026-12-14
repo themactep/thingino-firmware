@@ -1,0 +1,78 @@
+MIPS: dts: ingenic: t41: add the IPU and draw-box nodes
+
+The T41 libimp blends its OSD regions with the IPU (/dev/ipu) and draws
+boxes with the draw-box block (/dev/dbox). The vendor 4.4.94 kernel has
+both built in (drivers/video/ingenic_ipu); with 7.x they come from the
+out-of-tree ipu-t41 module of ingenic-sdk, which needs the nodes.
+
+Addresses and interrupts are those of the vendor device tree of a running
+Wyze Cam v4 (ipu@13080000 irq 6, drawbox@130d0000 irq 42); the interrupt
+numbers of the two trees agree, as the I2D's 45 shows. The clocks are the
+CLKGR1 gates the vendor kernel calls gate_ipu and gate_drawbox.
+
+--- a/arch/mips/boot/dts/ingenic/t41.dtsi
++++ b/arch/mips/boot/dts/ingenic/t41.dtsi
+@@ -735,6 +735,23 @@
+ 		status = "disabled";
+ 	};
+ 
++	/*
++	 * The OSD blender behind the vendor /dev/ipu: libimp draws its
++	 * picture and cover regions with it.
++	 */
++	ipu: ipu@13080000 {
++		compatible = "ingenic,t41-ipu";
++		reg = <0x13080000 0x10000>;
++
++		interrupt-parent = <&intc>;
++		interrupts = <6>;
++
++		clocks = <&cgu T41_CLK_IPU>;
++		clock-names = "ipu";
++
++		status = "disabled";
++	};
++
+ 	i2d: i2d@130b0000 {
+ 		compatible = "ingenic,t41-i2d";
+ 		reg = <0x130b0000 0x10000>;
+@@ -746,6 +763,20 @@
+ 
+ 		status = "disabled";
+ 	};
++
++	/* libimp's draw-box, the vendor /dev/dbox */
++	drawbox: drawbox@130d0000 {
++		compatible = "ingenic,t41-drawbox";
++		reg = <0x130d0000 0x10000>;
++
++		interrupt-parent = <&intc>;
++		interrupts = <42>;
++
++		clocks = <&cgu T41_CLK_DRAWBOX>;
++		clock-names = "drawbox";
++
++		status = "disabled";
++	};
+ 
+ 	/*
+ 	 * The helix JPEG encoder behind the vendor soc_vpu driver; the IVDC
+--- a/arch/mips/boot/dts/ingenic/thingino-t41.dts
++++ b/arch/mips/boot/dts/ingenic/thingino-t41.dts
+@@ -126,6 +126,16 @@
+ 	status = "okay";
+ };
+ 
++&ipu {
++	/* /dev/ipu (libimp OSD), bound by the out-of-tree ipu-t41 module */
++	status = "okay";
++};
++
++&drawbox {
++	/* /dev/dbox (libimp draw-box), bound by the same module */
++	status = "okay";
++};
++
+ &helix {
+ 	status = "okay";
+ };

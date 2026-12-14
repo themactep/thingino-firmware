@@ -341,9 +341,10 @@ endef
 
 # Mainline only: libimp's /dev/rmem and /dev/log_* come from modules that the
 # vendor kernels build in, and the OSD block (plus, off the T31, the encoder)
-# has a module of its own. The T40 and T41 encode on the AVPU and have no IPU
-# module; their I2D (libimp rotation) and the T41's JPEG helix (soc-vpu,
-# libimp's *_Ex encoder calls), built in on 4.4, are modules.
+# has a module of its own. The T40 and T41 encode on the AVPU; the T41's IPU
+# (libimp OSD and draw-box) is ipu-t41, the T40 has no IPU module yet. Their
+# I2D (libimp rotation) and the T41's JPEG helix (soc-vpu, libimp's *_Ex
+# encoder calls), built in on 4.4, are modules.
 ifeq ($(KERNEL_VERSION_7),y)
 define GENERATE_MODULE_LOADER_7X
 	printf 'rmem\nandroid_logger\n' > $(TARGET_DIR)/etc/modules.d/01-rmem
@@ -376,6 +377,7 @@ define GENERATE_MODULE_LOADER_7X
 		elif [ "$(SOC_FAMILY)" = "t40" ] || [ "$(SOC_FAMILY)" = "t41" ]; then \
 			if [ "$(SOC_FAMILY)" = "t41" ]; then \
 				echo "soc-vpu-t41" > $(TARGET_DIR)/etc/modules.d/10-vpu; \
+				echo "ipu-t41" > $(TARGET_DIR)/etc/modules.d/12-ipu; \
 			fi; \
 			echo "i2d" > $(TARGET_DIR)/etc/modules.d/12-i2d; \
 		else \
