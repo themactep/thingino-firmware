@@ -1,4 +1,9 @@
 #!/bin/sh
+# shellcheck disable=SC1091
+
+. /var/www/x/auth.sh
+require_auth
+
 CTL="/etc/init.d/telegrambot"
 echo "Content-Type: application/json"
 echo "Connection: close"
