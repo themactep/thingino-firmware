@@ -37,6 +37,8 @@ In-Memory (RAM Disk) Builds:
   make ram-build      cold build in tmpfs, copy images/logs back to disk
   make ram-dev        like ram-build but keeps the tree to resume
                         (RAM_BUILD_DIR= overrides the tmpfs path)
+  THINGINO_BUILD_IN_RAM=y  build the default targets on tmpfs as well,
+                        copying the images back to the disk output tree
 
 Configuration Management:
   make defconfig      configure buildroot (auto-detects changes)
