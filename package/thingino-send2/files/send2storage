@@ -148,6 +148,9 @@ rm -f "$mount/.write_test"
 # Set defaults
 [ -z "$template" ] && template="$(hostname -s)-%Y%m%d-%H%M%S"
 
+# The WebUI expands %hostname on save; configs written outside it may keep the token.
+device_path=$(printf '%s' "$device_path" | sed "s/%hostname/$(hostname -s)/g")
+
 # Create destination directory
 dest_dir="$mount"
 [ -n "$device_path" ] && dest_dir="$dest_dir/$device_path"
