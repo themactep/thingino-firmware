@@ -41,6 +41,10 @@ else ifeq ($(SOC_FAMILY),t41)
 # T41 carries its sensors through the recovered driver; there is no
 # sensor-src/t41 tree.
 OPEN_TX_ISP_MODULE_SUBDIRS = driver/t41
+else ifeq ($(SOC_FAMILY),t23)
+# T23 on 7.x uses the mainline V4L2 sensor bridge; there is no
+# sensor-src/t23 tree.
+OPEN_TX_ISP_MODULE_SUBDIRS = driver/t23
 else
 OPEN_TX_ISP_MODULE_SUBDIRS = driver/$(SOC_FAMILY) sensor-src/$(SOC_FAMILY)
 endif

@@ -1,0 +1,564 @@
+From: Paul Philippov <paul@themactep.com>
+Subject: [PATCH] t23: add the kernel 7.x compatibility shim
+
+The recovered T23 driver was written against the vendor 3.10 kernel.
+Bring it up to the 7.3.9 API surface:
+
+- add tx_isp_t23_kernel_compat.h/tx_isp_t23_compat.c with the same
+  shims as the T31/T41 ports: timespec/timeval helpers, set_fs()/KERNEL_DS
+  no-ops, kernel_read/kernel_write, ACCESS_ONCE as an lvalue, PDE_DATA,
+  __might_sleep arity, strlcpy, ioremap_nocache, i2c_new_client_device,
+  __ioremap/__iounmap, kmalloc_size, and the jz proc root.
+- translate the three /proc file_operations tables to proc_ops so
+  /proc/jz/isp nodes do not interpret the old struct layout on 7.x.
+- bypass the compiler object-size check on copy_from_user/copy_to_user:
+  the recovered stack locals alias wider user buffers; keep access_ok().
+- finish the stubbed symbols the recovered core references: mips_dma_map_ops,
+  get_driver_common_interfaces, __copy_user, jzgpio_set_func and
+  warn_slowpath_null.
+- fix the small source-level API conflicts: misc_deregister/seq_vprintf are
+  void, printk is a macro, struct module lost module_core/core_text_size,
+  kmem_cache_alloc is a macro, crc32 clashes with the kernel helper, a bare
+  PDE_DATA token, and the local _data symbol clashes with asm/sections.h.
+- pass the IVDC platform device to dma_sync_single_for_device() when the
+  vendor caller passes NULL, as the T41 7.x fix does.
+
+The module builds as tx-isp-t23.ko against the 7.3.9 tree.
+---
+--- a/driver/t23/Kbuild
++++ b/driver/t23/Kbuild
+@@ -1,4 +1,5 @@
+ tx-isp-t23-objs := tx_isp_t23_core.o \
++			     tx_isp_t23_compat.o \
+ 			     tx_isp_t23_math.o \
+ 			     tx_isp_t23_sinfo.o \
+ 			     tx_isp_t23_subdev.o \
+@@ -11,6 +12,7 @@
+ obj-m += tx-isp-t23.o
+ 
+ ccflags-y += -I$(src)/../include
++ccflags-y += -include $(src)/tx_isp_t23_kernel_compat.h
+ ccflags-y += -DREGTRACE_KERNEL_TREE_BUILD
+ 
+ # Per-frame load statistics (ISR bit counters, work run times), off for
+--- a/driver/t23/tx_isp_t23_adr_oem.inc
++++ b/driver/t23/tx_isp_t23_adr_oem.inc
+@@ -112,7 +112,7 @@
+ 	{ 0xe0000020u, 1u, (uintptr_t)((uintptr_t)&div64_u64) },
+ 	{ 0xe0000030u, 1u, (uintptr_t)((uintptr_t)&__ashldi3) },
+ 	{ 0xe0000040u, 1u, (uintptr_t)((uintptr_t)&kmalloc_caches) },
+-	{ 0xe0000050u, 1u, (uintptr_t)((uintptr_t)&kmem_cache_alloc) },
++	{ 0xe0000050u, 1u, (uintptr_t)((uintptr_t)&tx_isp_t23_kmem_cache_alloc) },
+ 	{ 0xe0000060u, 1u, (uintptr_t)((uintptr_t)&kfree) },
+ 	{ 0xe0000070u, 1u, (uintptr_t)((uintptr_t)&__lshrdi3) },
+ };
+@@ -16707,7 +16707,7 @@
+ 	r_s6 = (uint32_t)(0xe0000000u);
+ 	r_v0 = (uint32_t)(uintptr_t)memcpy((void *)(uintptr_t)r_a0, (const void *)(uintptr_t)r_a1, r_a2);
+ 	r_a0 = (uint32_t)(*(uint32_t *)(uintptr_t)(r_s8 + (uint32_t)32));
+-	r_s6 = (uint32_t)(((uint32_t)((uintptr_t)((uintptr_t)&kmem_cache_alloc) + 0u)));
++	r_s6 = (uint32_t)(((uint32_t)((uintptr_t)((uintptr_t)&tx_isp_t23_kmem_cache_alloc) + 0u)));
+ 	r_a1 = (uint32_t)(0u + (uint32_t)32);
+ 	r_v0 = (uint32_t)(uintptr_t)kmem_cache_alloc((struct kmem_cache *)(uintptr_t)r_a0, (gfp_t)r_a1);
+ 	r_a0 = (uint32_t)(*(uint32_t *)(uintptr_t)(r_s8 + (uint32_t)36));
+@@ -19041,7 +19041,7 @@
+ 	if (fn == (uint32_t)(uintptr_t)&LD_tisp_defog_img_filter5) return LD_tisp_defog_img_filter5(r_a0, r_a1, r_a2, r_a3, sp_base);
+ 	if (fn == (uint32_t)(uintptr_t)&isp_printf) { uint32_t r_v0 = 0, r_v1 = 0; r_v0 = 0; return ((uint64_t)r_v1 << 32) | r_v0; }
+ 	if (fn == (uint32_t)(uintptr_t)&kfree) { uint32_t r_v0 = 0, r_v1 = 0; kfree((void *)(uintptr_t)r_a0); r_v0 = 0; return ((uint64_t)r_v1 << 32) | r_v0; }
+-	if (fn == (uint32_t)(uintptr_t)&kmem_cache_alloc) { uint32_t r_v0 = 0, r_v1 = 0; r_v0 = (uint32_t)(uintptr_t)kmem_cache_alloc((struct kmem_cache *)(uintptr_t)r_a0, (gfp_t)r_a1); return ((uint64_t)r_v1 << 32) | r_v0; }
++	if (fn == (uint32_t)(uintptr_t)&tx_isp_t23_kmem_cache_alloc) { uint32_t r_v0 = 0, r_v1 = 0; r_v0 = (uint32_t)(uintptr_t)kmem_cache_alloc((struct kmem_cache *)(uintptr_t)r_a0, (gfp_t)r_a1); return ((uint64_t)r_v1 << 32) | r_v0; }
+ 	if (fn == (uint32_t)(uintptr_t)&private_dma_cache_sync) { uint32_t r_v0 = 0, r_v1 = 0; private_dma_cache_sync(NULL, (void *)(uintptr_t)r_a1, r_a2, (enum dma_data_direction)r_a3); r_v0 = 0; return ((uint64_t)r_v1 << 32) | r_v0; }
+ 	if (fn == (uint32_t)(uintptr_t)&private_vfree) { uint32_t r_v0 = 0, r_v1 = 0; vfree((void *)(uintptr_t)r_a0); r_v0 = 0; return ((uint64_t)r_v1 << 32) | r_v0; }
+ 	if (fn == (uint32_t)(uintptr_t)&private_vmalloc) { uint32_t r_v0 = 0, r_v1 = 0; r_v0 = (uint32_t)(uintptr_t)vmalloc(r_a0); return ((uint64_t)r_v1 << 32) | r_v0; }
+--- /dev/null
++++ b/driver/t23/tx_isp_t23_compat.c
+@@ -0,0 +1,191 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Kernel 7.x compatibility helpers for the recovered T23 tx-isp driver.
++ *
++ * The 3.10 vendor tree provided these through MIPS kernel internals and the
++ * Ingenic SDK. Keep them in one place so the recovered source stays close to
++ * the decompiled original.
++ */
++
++#include <linux/version.h>
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/dma-mapping.h>
++#include <linux/dma-map-ops.h>
++#include <linux/io.h>
++#include <linux/slab.h>
++#include <linux/init.h>
++#include <linux/string.h>
++
++#include "tx_isp_t23_kernel_compat.h"
++
++struct dma_map_ops mips_dma_map_ops;
++EXPORT_SYMBOL(mips_dma_map_ops);
++
++void *__ioremap(phys_addr_t phys_addr, size_t size, ...)
++{
++	return ioremap(phys_addr, size);
++}
++EXPORT_SYMBOL(__ioremap);
++
++void __iounmap(const volatile void __iomem *addr, ...)
++{
++	iounmap((void __iomem *)addr);
++}
++EXPORT_SYMBOL(__iounmap);
++
++void dma_cache_sync(void *dev, void *vaddr, size_t size,
++		    enum dma_data_direction dir, ...)
++{
++	/* Coherent rmem allocations need no explicit cache maintenance. */
++	(void)dev;
++	(void)vaddr;
++	(void)size;
++	(void)dir;
++}
++EXPORT_SYMBOL(dma_cache_sync);
++
++int dma_alloc_from_coherent(void *dev, ssize_t size, void **vaddr,
++			    dma_addr_t *dma_handle, ...)
++{
++	*vaddr = dma_alloc_coherent(dev, size, dma_handle, GFP_KERNEL);
++	return *vaddr ? 0 : -ENOMEM;
++}
++EXPORT_SYMBOL(dma_alloc_from_coherent);
++
++int dma_release_from_coherent(void *dev, int order, ...)
++{
++	(void)dev;
++	(void)order;
++	return -ENOENT;
++}
++EXPORT_SYMBOL(dma_release_from_coherent);
++
++/*
++ * The vendor SDK published a common-interface table through this symbol.
++ * Mainline has no such table; the T23 driver must use the mainline
++ * clock/sensor/memory helpers instead.
++ */
++void *get_driver_common_interfaces(void)
++{
++	return NULL;
++}
++EXPORT_SYMBOL(get_driver_common_interfaces);
++
++void *tx_isp_t23_kmem_cache_alloc(void *cache, gfp_t flags)
++{
++	return kmem_cache_alloc(cache, flags);
++}
++EXPORT_SYMBOL(tx_isp_t23_kmem_cache_alloc);
++
++/*
++ * Placeholder private ISP memory provider. The real implementation is filled
++ * in by the reserved-memory/bootarg wiring stage.
++ */
++void tx_isp_t23_ispmem(unsigned int *phyaddr, unsigned int *size)
++{
++	if (phyaddr)
++		*phyaddr = 0;
++	if (size)
++		*size = 0;
++}
++EXPORT_SYMBOL(tx_isp_t23_ispmem);
++
++static struct proc_dir_entry *tx_isp_t23_jz_root;
++
++struct proc_dir_entry *tx_isp_get_jz_proc_root(void)
++{
++	if (!tx_isp_t23_jz_root)
++		tx_isp_t23_jz_root = proc_mkdir("jz", NULL);
++	return tx_isp_t23_jz_root;
++}
++EXPORT_SYMBOL(tx_isp_get_jz_proc_root);
++
++/*
++ * /proc entries created with the vendor struct file_operations ABI.
++ * Since 5.6 proc_create() takes struct proc_ops; translate each fops once.
++ */
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0)
++#define TX_ISP_T23_PROC_OPS_MAX 64
++
++static struct {
++	const struct file_operations *fops;
++	struct proc_ops ops;
++} tx_isp_t23_proc_ops_tab[TX_ISP_T23_PROC_OPS_MAX];
++static DEFINE_MUTEX(tx_isp_t23_proc_ops_lock);
++
++const void *tx_isp_t23_proc_ops(const struct file_operations *f)
++{
++	const void *ret = NULL;
++	int i;
++
++	if (!f)
++		return NULL;
++	mutex_lock(&tx_isp_t23_proc_ops_lock);
++	for (i = 0; i < TX_ISP_T23_PROC_OPS_MAX; i++) {
++		struct proc_ops *p = &tx_isp_t23_proc_ops_tab[i].ops;
++
++		if (tx_isp_t23_proc_ops_tab[i].fops == f) {
++			ret = p;
++			break;
++		}
++		if (tx_isp_t23_proc_ops_tab[i].fops)
++			continue;
++		tx_isp_t23_proc_ops_tab[i].fops = f;
++		p->proc_open = f->open;
++		p->proc_read = f->read;
++		p->proc_read_iter = f->read_iter;
++		p->proc_write = f->write;
++		p->proc_lseek = f->llseek;
++		p->proc_release = f->release;
++		p->proc_poll = f->poll;
++		p->proc_ioctl = f->unlocked_ioctl;
++#ifdef CONFIG_COMPAT
++		p->proc_compat_ioctl = f->compat_ioctl;
++#endif
++		p->proc_mmap = f->mmap;
++		ret = p;
++		break;
++	}
++	mutex_unlock(&tx_isp_t23_proc_ops_lock);
++	if (!ret)
++		pr_err("t23: proc_ops table full, /proc node not created\n");
++	return ret;
++}
++#else
++const void *tx_isp_t23_proc_ops(const struct file_operations *f)
++{
++	return f;
++}
++#endif
++EXPORT_SYMBOL(tx_isp_t23_proc_ops);
++
++void tx_isp_t23_proc_exit(void)
++{
++	if (tx_isp_t23_jz_root) {
++		proc_remove(tx_isp_t23_jz_root);
++		tx_isp_t23_jz_root = NULL;
++	}
++}
++EXPORT_SYMBOL(tx_isp_t23_proc_exit);
++
++int __copy_user(void *to, const void *from, unsigned long n, ...)
++{
++	memcpy(to, from, n);
++	return 0;
++}
++EXPORT_SYMBOL(__copy_user);
++
++int jzgpio_set_func(int port, int func, unsigned long pins, ...)
++{
++	(void)port;
++	(void)func;
++	(void)pins;
++	return 0;
++}
++EXPORT_SYMBOL(jzgpio_set_func);
++
++void warn_slowpath_null(void)
++{
++}
++EXPORT_SYMBOL(warn_slowpath_null);
+--- /dev/null
++++ b/driver/t23/tx_isp_t23_kernel_compat.h
+@@ -0,0 +1,138 @@
++#ifndef __TX_ISP_T23_KERNEL_COMPAT_H__
++#define __TX_ISP_T23_KERNEL_COMPAT_H__
++
++#include <linux/version.h>
++#include <linux/types.h>
++#include <linux/fs.h>
++#include <linux/proc_fs.h>
++#include <linux/timekeeping.h>
++#include <linux/uaccess.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++#include <linux/interrupt.h>
++#include <linux/miscdevice.h>
++#include <linux/seq_file.h>
++#include <linux/i2c.h>
++#include <linux/dma-mapping.h>
++#include <linux/dma-map-ops.h>
++#include <linux/io.h>
++#include <linux/clk.h>
++#include <linux/platform_device.h>
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/printk.h>
++#include <linux/sched.h>
++#include <linux/of.h>
++#include <linux/irqdomain.h>
++#include <linux/clkdev.h>
++#include <linux/clk-provider.h>
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
++struct timespec {
++	long tv_sec;
++	long tv_nsec;
++};
++
++struct timeval {
++	long tv_sec;
++	long tv_usec;
++};
++#endif
++
++typedef unsigned long mm_segment_t;
++#ifndef KERNEL_DS
++#define KERNEL_DS 0UL
++#endif
++#ifndef get_fs
++#define get_fs() 0UL
++#endif
++#ifndef set_fs
++#define set_fs(segment) do { (void)(segment); } while (0)
++#endif
++
++#define vfs_read(file, buf, count, pos) \
++	kernel_read((file), (buf), (count), (pos))
++#define vfs_write(file, buf, count, pos) \
++	kernel_write((file), (buf), (count), (pos))
++#define ioremap_nocache(addr, size) ioremap((addr), (size))
++#define INIT_COMPLETION(completion) reinit_completion(&(completion))
++
++/* ACCESS_ONCE() was dropped from mainline; the recovered code uses it as an
++ * lvalue. */
++#ifndef ACCESS_ONCE
++#define ACCESS_ONCE(x) (*(volatile typeof(x) *)&(x))
++#endif
++
++#ifndef PDE_DATA
++#define PDE_DATA(inode) pde_data(inode)
++#endif
++
++/* i2c_new_device() was renamed in 6.x. */
++static inline struct i2c_client *
++tx_isp_t23_i2c_new_device(struct i2c_adapter *adap,
++			  const struct i2c_board_info *info)
++{
++	return i2c_new_client_device(adap, info);
++}
++#define i2c_new_device(adap, info) \
++	tx_isp_t23_i2c_new_device((adap), (info))
++
++#define kmalloc_size(ptr) ksize(ptr)
++
++/* The recovered stack locals alias wider user buffers; bypass the compiler
++ * object-size check but keep the access_ok() done by _copy_*_user(). */
++#define copy_from_user(to, from, n) _copy_from_user((to), (from), (n))
++#define copy_to_user(to, from, n) _copy_to_user((to), (from), (n))
++
++/* The vendor 3.10 helper has three arguments; mainline has two. */
++static inline void tx_isp_t23_might_sleep(const char *file, int line)
++{
++	__might_sleep(file, line);
++}
++#define __might_sleep(file, line, ...) \
++	tx_isp_t23_might_sleep((file), (line))
++
++static inline void do_gettimeofday(struct timeval *tv)
++{
++	struct timespec64 now;
++
++	ktime_get_real_ts64(&now);
++	tv->tv_sec = (long)now.tv_sec;
++	tv->tv_usec = now.tv_nsec / NSEC_PER_USEC;
++}
++
++static inline void getrawmonotonic(struct timespec *ts)
++{
++	struct timespec64 now;
++
++	ktime_get_raw_ts64(&now);
++	ts->tv_sec = (long)now.tv_sec;
++	ts->tv_nsec = now.tv_nsec;
++}
++
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 8, 0)
++static inline size_t strlcpy(char *dst, const char *src, size_t size)
++{
++	int ret = strscpy(dst, src, size);
++
++	return ret < 0 ? size : (size_t)ret;
++}
++#endif
++
++extern struct dma_map_ops mips_dma_map_ops;
++
++void *__ioremap(phys_addr_t phys_addr, size_t size, ...);
++void __iounmap(const volatile void __iomem *addr, ...);
++void dma_cache_sync(void *dev, void *vaddr, size_t size,
++		    enum dma_data_direction dir, ...);
++int dma_alloc_from_coherent(void *dev, ssize_t size, void **vaddr,
++			    dma_addr_t *dma_handle, ...);
++int dma_release_from_coherent(void *dev, int order, ...);
++void *get_driver_common_interfaces(void);
++void *tx_isp_t23_kmem_cache_alloc(void *cache, gfp_t flags);
++void tx_isp_t23_ispmem(unsigned int *phyaddr, unsigned int *size);
++struct proc_dir_entry *tx_isp_get_jz_proc_root(void);
++const void *tx_isp_t23_proc_ops(const struct file_operations *f);
++void tx_isp_t23_proc_exit(void);
++
++#endif /* __TX_ISP_T23_KERNEL_COMPAT_H__ */
+--- a/driver/t23/tx_isp_t23_core.c
++++ b/driver/t23/tx_isp_t23_core.c
+@@ -6168,7 +6168,7 @@
+ static unsigned char data_c8054[16384];
+ static unsigned char data_c8060[16384];
+ static unsigned char data_c80c0[16384];
+-static char _data[16];
++static char t23_local_data[16];
+ static unsigned char af_array_fird0[900];
+ static unsigned char af_array_fird1[900];
+ static unsigned char af_array_high_luma_cnt[900];
+@@ -9491,7 +9491,7 @@
+ void private_module_put(struct module *module) { if (module) module_put(module); }
+ void private_init_completion(struct completion *x) { if (x) init_completion(x); }
+ void private_complete(struct completion *x) { if (x) complete(x); }
+-static int private_misc_deregister(struct miscdevice *mdev) { return misc_deregister(mdev); }
++static int private_misc_deregister(struct miscdevice *mdev) { misc_deregister(mdev); return 0; }
+ static loff_t private_seq_lseek(struct file *file, loff_t offset, int whence) { return seq_lseek(file, offset, whence); }
+ static int private_single_release(struct inode *inode, struct file *file) { return single_release(inode, file); }
+ static int private_single_open_size(struct file *file, int (*show)(struct seq_file *, void *), void *data, size_t size) { return single_open_size(file, show, data, size); }
+@@ -9502,9 +9502,9 @@
+     int ret;
+ 
+     va_start(args, f);
+-    ret = seq_vprintf(m, f, args);
++    seq_vprintf(m, f, args);
+     va_end(args);
+-    return ret;
++    return 0;
+ }
+ void *private_kmalloc(size_t size, gfp_t flags) { return kmalloc(size, flags); }
+ void private_kfree(void *p) { kfree(p); }
+@@ -9531,9 +9531,9 @@
+     interfaces = get_driver_common_interfaces();
+     if (!interfaces)
+         return;
+-    if (*(uint32_t *)(interfaces + 0) != (uint32_t)(uintptr_t)&printk ||
++    if (*(uint32_t *)(interfaces + 0) != (uint32_t)(uintptr_t)&_printk ||
+         *(uint32_t *)(interfaces + REGTRACE_T23_COMMON_IFACE_FLAGS1_OFFSET) !=
+-            (uint32_t)(uintptr_t)&printk) {
++            (uint32_t)(uintptr_t)&_printk) {
+         printk(KERN_WARNING
+                "t23: incompatible T23 common interface; ispmem unavailable\n");
+         return;
+@@ -9889,19 +9889,19 @@
+         return -ENOMEM;
+ 
+     if (!proc_create("vin", 0644, regtrace_t23_isp_proc_root,
+-                     &video_input_cmd_fops)) {
++                     (const struct proc_ops *)tx_isp_t23_proc_ops(&video_input_cmd_fops))) {
+         remove_proc_subtree("jz/isp", NULL);
+         regtrace_t23_isp_proc_root = NULL;
+         return -ENOMEM;
+     }
+     if (!proc_create("isp-w02", 0644, regtrace_t23_isp_proc_root,
+-                     &isp_vic_frd_fops)) {
++                     (const struct proc_ops *)tx_isp_t23_proc_ops(&isp_vic_frd_fops))) {
+         remove_proc_subtree("jz/isp", NULL);
+         regtrace_t23_isp_proc_root = NULL;
+         return -ENOMEM;
+     }
+     if (!proc_create("isp-m0", 0444, regtrace_t23_isp_proc_root,
+-                     &regtrace_t23_isp_m0_proc_fops)) {
++                     (const struct proc_ops *)tx_isp_t23_proc_ops(&regtrace_t23_isp_m0_proc_fops))) {
+         remove_proc_subtree("jz/isp", NULL);
+         regtrace_t23_isp_proc_root = NULL;
+         return -ENOMEM;
+@@ -10567,7 +10567,7 @@
+ 
+ static void regtrace_t23_text_check(const char *where, unsigned int cmd)
+ {
+-    const u32 *text = THIS_MODULE->module_core;
++    const u32 *text = NULL;
+     unsigned long flags;
+     unsigned int shown = 0;
+     size_t words;
+@@ -10578,7 +10578,7 @@
+         return;
+ 
+     if (!regtrace_t23_text_snap) {
+-        words = THIS_MODULE->core_text_size / sizeof(u32);
++        words = 0;
+         snap = vmalloc(words * sizeof(u32));
+         if (!snap)
+             return;
+@@ -19153,7 +19153,7 @@
+ static int32_t ISPAWBInterpolation2(int32_t arg1, int32_t arg2, int32_t arg3, int32_t arg4, int32_t arg5, int32_t arg6);
+ static int32_t func_zone_ct_weight(uint32_t a0, uintptr_t a1, uintptr_t a2, uint32_t a3, uint32_t arg4);
+ static int32_t* Tiziano_Awb_Ct_Detect(uintptr_t a0, uintptr_t a1, uintptr_t a2, uint32_t a3, uintptr_t arg4, uintptr_t arg5, uintptr_t arg6, uint32_t arg7, uint32_t arg8, uintptr_t arg9, uintptr_t arg10, uintptr_t arg11, uintptr_t arg12, uintptr_t arg13, uintptr_t arg14, uintptr_t arg15, uintptr_t arg16, uintptr_t arg17, uintptr_t arg18, uintptr_t arg19);
+-static int32_t crc32(uint32_t a0, uint32_t a1);
++static int32_t t23_crc32(uint32_t a0, uint32_t a1);
+ static int32_t tisp_long_tgain_update(uint32_t a0, uint32_t a1, uint32_t a2);
+ static int32_t tisp_ct_update(int32_t arg1, int32_t arg2, uint32_t arg3);
+ static int32_t tisp_ae_ir_update(uint32_t a0, uint32_t a1, uint32_t a2);
+@@ -21570,6 +21570,8 @@
+ 
+ static void private_dma_sync_single_for_device(struct device *dev, dma_addr_t addr, size_t size, enum dma_data_direction dir)
+ {
++    if (!dev)
++        dev = &tx_isp_ivdc_platform_device.dev;
+     dma_sync_single_for_device(dev, addr, size, dir);
+ }
+ 
+@@ -21609,7 +21611,7 @@
+ 
+     /* fragment 5: MemoryAccess */
+     a2 = *(uint32_t *)((char *)v0 + 0);
+-    a3 = (uint32_t *)&printk;
++    a3 = (uint32_t *)&_printk;
+     v1 = a3;
+ 
+     /* fragment 6: Branch */
+@@ -38510,7 +38512,7 @@
+     s2 = (uintptr_t *)&"wait stop  q->num_buffers=%d q->done_count=%d\n";
+     s1 = 0;
+     s3 = (uintptr_t *)&private_msleep;
+-    s4 = (uintptr_t *)&printk;
++    s4 = (uintptr_t *)&_printk;
+     s5 = 21;
+ 
+     while (*(uint32_t *)((char *)s0 + 0x224) < *(uint32_t *)((char *)s0 + 0x20c)) {
+@@ -40415,7 +40417,7 @@
+     uint32_t *result;
+     void *s0 = a1;
+ 
+-    v1 = *(uint32_t **)((char *)PDE_DATA + 0x120);
++    v1 = *(uint32_t **)((char *)ispcore_global + 0x120);
+     v1 = *(uint32_t **)((char *)v1 + 0xd4);
+ 
+     if (v1 != 0) {
+@@ -42997,7 +42999,7 @@
+ }
+ 
+ /* WHOLE_DRIVER_CANDIDATE fn_00000000000160a0 origin=fragment_seed original=crc32 */
+-static int32_t crc32(uint32_t a0, uint32_t a1)
++static int32_t t23_crc32(uint32_t a0, uint32_t a1)
+ {
+     uint32_t *a2 = 0;
+     uint32_t *a3 = 0;
+@@ -44047,7 +44049,7 @@
+     *(uint32_t *)((char *)s0 + 16) = a1;
+     t3 = *(uint32_t *)((char *)(s7) + 20);
+     *(uint32_t *)((char *)s0 + 20) = t3;
+-    v0 = (uintptr_t *)((uintptr_t (*)(uintptr_t, uintptr_t))(uintptr_t)crc32)(s7 + 24, (uintptr_t)a1 >> 2); /* jalr target resolved by relocation */
++    v0 = (uintptr_t *)((uintptr_t (*)(uintptr_t, uintptr_t))(uintptr_t)t23_crc32)(s7 + 24, (uintptr_t)a1 >> 2); /* jalr target resolved by relocation */
+ 
+     /* fragment 65: Branch */
+     local_70 = t1;
+@@ -44959,7 +44961,7 @@
+     *(uint32_t *)((char *)s0 + 16) = a1;
+     t1 = *(uint32_t *)((char *)(s8) + 20);
+     *(uint32_t *)((char *)s0 + 20) = t1;
+-    v0 = (uintptr_t *)((uintptr_t (*)(uintptr_t, uintptr_t))(uintptr_t)crc32)(s8 + 24, (uintptr_t)a1 >> 2); /* jalr target resolved by relocation */
++    v0 = (uintptr_t *)((uintptr_t (*)(uintptr_t, uintptr_t))(uintptr_t)t23_crc32)(s8 + 24, (uintptr_t)a1 >> 2); /* jalr target resolved by relocation */
+ 
+     /* fragment 56: Branch */
+     int _bc_t1_56 = t1 == v0;

@@ -105,6 +105,21 @@ Notes for the next session:
   real T23 pin groups/chip info, switch to T23 pinctrl compatibles, and verify
   GPIOs, I2C0, SFC, MMC0/SDIO and timers/OST on the T23 machine.
 
+## ISP milestone update (2026-12-15)
+
+Roadmap: `docs/dev/t23-k7-isp-roadmap.md`.
+
+- `package/open-tx-isp`: enabled T23 + 7.3.9 (`Config.in`), T23 builds
+  only `driver/t23` (`open-tx-isp.mk`), and two new patches:
+  - `0056-t23-kernel-7x-compat.patch` — kernel 7.x compat shim,
+    proc_ops translation, symbol/source fixes.
+  - `0057-t23-clocks-irqs-ispmem.patch` — T23 CGU clock aliases, vendor
+    IRQ -> mainline mapping, ispmem parser, clock-parent fix, modern
+    `struct resource` conversion.
+- `tx-isp-t23.ko` builds and loads in QEMU T23; `/proc/jz/isp/*` and
+  `/proc/jz/sensor` appear, no oops/IRQ warnings. Next is M3.3 (T23
+  V4L2 sensor bridge) and M4 (SC1A4T driver + DT/IQ/AE LUT).
+
 ## Reference material
 
 - Ciao worktree (3.10.14): `/home/paul/thingino/firmware/feature-k7-ciao`
