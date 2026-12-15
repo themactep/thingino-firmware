@@ -1,0 +1,47 @@
+#!/bin/sh
+# Normalize default-route metrics for the interface class:
+# wired 100, wireless 200. DHCP already sets them; this covers static stanzas.
+# shellcheck disable=SC2086
+# shellcheck disable=SC3043
+# shellcheck source=/dev/null
+. /etc/init.d/lib-network
+
+iface="${IFACE:-}"
+[ -n "$iface" ] || exit 0
+[ "$iface" = "lo" ] && exit 0
+
+if is_wireless_iface "$iface"; then
+	metric=200
+else
+	metric=100
+fi
+
+fix_family() {
+	local family="$1" line gw current
+	if [ "$family" = 6 ]; then
+		cmd="ip -6 route"
+	else
+		cmd="ip route"
+	fi
+	$cmd show default 2>/dev/null | while IFS= read -r line; do
+		[ -n "$line" ] || continue
+		case " $line " in
+			*" dev $iface "*) ;;
+			*) continue ;;
+		esac
+		current=$(printf '%s\n' "$line" | awk '{ for (i = 1; i < NF; i++) if ($i == "metric") { print $(i + 1); exit } }')
+		[ "$current" = "$metric" ] && continue
+		gw=$(printf '%s\n' "$line" | awk '{ for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
+		$cmd del $line 2>/dev/null || true
+		if [ -n "$gw" ]; then
+			$cmd add default via "$gw" dev "$iface" metric "$metric" 2>/dev/null || true
+		else
+			$cmd add default dev "$iface" metric "$metric" 2>/dev/null || true
+		fi
+	done
+}
+
+fix_family 4
+fix_family 6
+
+exit 0

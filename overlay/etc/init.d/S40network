@@ -4,15 +4,38 @@
 
 # shellcheck source=/dev/null
 . /etc/init.d/lib-log
+# shellcheck source=/dev/null
+. /etc/init.d/lib-network
+
+start_wired_direct() {
+	local iface
+	for iface in $(list_auto_ifaces); do
+		[ "$iface" = "lo" ] && continue
+		is_wireless_iface "$iface" && continue
+		[ -d "/sys/class/net/$iface" ] || continue
+		ifup "$iface" 2>/dev/null || true
+	done
+}
+
+start_wireless_sta() {
+	local iface
+	if [ -f /run/wlan_ap_mode ] || [ -f /run/portal_mode ]; then
+		return 0
+	fi
+	for iface in $(list_auto_ifaces); do
+		[ "$iface" = "lo" ] && continue
+		is_wireless_iface "$iface" || continue
+		ifup "$iface" 2>/dev/null || true
+	done
+}
 
 start() {
 	log -c 15 "Starting network"
 
 	# Wake the Ethernet PHY if the board declares a reset line.
-	# This runs BEFORE the portal/AP short-circuit below: the pulse is a
-	# no-op on boards that do not declare gpio.eth.toggle, and the PHY
-	# must be out of reset for any later ifup to succeed. The line is
-	# left in the deasserted state.
+	# This runs before interface bring-up: the pulse is a no-op on boards
+	# that do not declare gpio.eth.toggle, and the PHY must be out of reset
+	# for any later ifup to succeed. The line is left deasserted.
 	local toggle
 	toggle=$(jct /etc/thingino.json get gpio.eth.toggle 2>/dev/null)
 	if [ "true" = "$toggle" ]; then
@@ -33,26 +56,38 @@ start() {
 		gpio set $pin $deassert
 	fi
 
-	if [ -f /run/wlan_ap_mode ] || [ -f /run/portal_mode ]; then
-		log -c 160 -e "WiFi in AP/portal mode, bringing up wired interfaces only" >&2
-		# Ensure loopback is up (normally done by ifup -a)
-		ip addr add 127.0.0.1/8 dev lo 2>/dev/null || true
-		ip link set lo up 2>/dev/null || true
-		# The portal only saves WiFi credentials, so a wired camera must
-		# still get DHCP here instead of exiting before ifup -a.
-		for iface in $(ip -o link show | awk -F': ' '{ n = $2; sub(/@.*/, "", n); if (n ~ /^(eth|usb)/) print n }'); do
-			ifup "$iface" 2>/dev/null || true
-		done
-		exit 0
+	mkdir -p /run/interfaces.d /run/resolv.d 2>/dev/null || true
+
+	ip addr add 127.0.0.1/8 dev lo 2>/dev/null || true
+	ip link set lo up 2>/dev/null || true
+
+	# Enable mdev netdev event handling from this point on.
+	touch /run/network.ready
+
+	if [ -x /etc/init.d/S41ifplugd ]; then
+		/etc/init.d/S41ifplugd start
+	else
+		start_wired_direct
 	fi
 
-	ifup -v -a
+	# Wireless station gets DHCP here; portal/AP modes configure wlan0
+	# themselves and must not be brought up as a DHCP client.
+	start_wireless_sta
+
+	if [ -x /usr/sbin/netarbiter ]; then
+		/usr/sbin/netarbiter boot >/dev/null 2>&1 &
+	fi
 }
 
 stop() {
 	log -c 15 "Stopping network"
 
-	ifdown -v -a
+	if [ -x /etc/init.d/S41ifplugd ]; then
+		/etc/init.d/S41ifplugd stop
+	fi
+	mkdir -p /run/interfaces.d 2>/dev/null || true
+	ifdown -v -a 2>/dev/null || true
+	rm -f /run/network.ready
 }
 
 case "$1" in

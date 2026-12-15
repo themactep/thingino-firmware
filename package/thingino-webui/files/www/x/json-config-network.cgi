@@ -208,6 +208,10 @@ setup_iface() {
 			printf '\tnetmask %s\n' "$netmask"
 			[ -n "$gateway" ] && printf '\tgateway %s\n' "$gateway"
 			[ -n "$broadcast" ] && printf '\tbroadcast %s\n' "$broadcast"
+			case "$interface" in
+				wlan* | wl* | ap* | ra*) printf '\tmetric 200\n' ;;
+				*) printf '\tmetric 100\n' ;;
+			esac
 		fi
 		printf '\tdhcp-v6-enabled %s\n' "$ipv6"
 	} >"$(iface_path "$interface")"

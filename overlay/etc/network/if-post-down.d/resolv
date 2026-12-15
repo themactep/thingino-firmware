@@ -1,0 +1,7 @@
+#!/bin/sh
+# Drop the interface's DNS answers and recompose /tmp/resolv.conf.
+
+rm -f "/run/resolv.d/$IFACE" 2>/dev/null || true
+[ -x /usr/sbin/resolv-sync ] && /usr/sbin/resolv-sync
+
+exit 0

@@ -9,6 +9,12 @@ RESOLV_WORKING_FILE="/tmp/resolv.conf"
 start() {
 	log -c 15 "Configuring DNS"
 
+	if [ -x /usr/sbin/resolv-sync ]; then
+		/usr/sbin/resolv-sync
+		log -c 240 -e "- DNS configuration initialized"
+		return 0
+	fi
+
 	if [ -f "$RESOLV_DEFAULT_FILE" ]; then
 		cat "$RESOLV_DEFAULT_FILE" >"$RESOLV_WORKING_FILE"
 		log -c 240 -e "- Using default DNS servers"

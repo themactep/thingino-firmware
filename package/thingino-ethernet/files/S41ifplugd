@@ -1,90 +1,170 @@
 #!/bin/sh
-
-DAEMON="ifplugd"
-
-# Each ifplugd instance handles only one interface, so this script is
-# designed to be symlinked per interface. For each interface create a
-# symlink with .IFACE appended to the name. E.g. to launch ifplugd for
-# eth1 create a symlink from /etc/init.d/S41ifplugd.eth1 to this
-# script. DEFAULT_IFACE sets the interface the non-symlink script will
-# use, set it to empty in /etc/default/ifplugd to disable the default
-# instance and use symlinked instances only.
-DEFAULT_IFACE="eth0"
-# If your action script is not in the default location
-# /etc/ifplugd/ifplugd.action, use the "-r" option to set the
-# location.
-# -M waits for the interface to appear. -l runs the script once at
-# startup when the link is down or the interface is absent. Without -l
-# a link that never changes leaves the DHCP client ifup started.
-IFPLUGD_ARGS="-M -l"
-
+# Per-interface link manager. One ifplugd instance per non-wireless netdev;
+# -M waits for interfaces that do not exist yet and follows netlink
+# creation/destruction events.
+# shellcheck shell=sh
+# shellcheck disable=SC3043
 # shellcheck source=/dev/null
-[ -r "/etc/default/$DAEMON" ] && . "/etc/default/$DAEMON"
+. /etc/init.d/lib-network
 
-NAME_IFACE="$(basename "$0" | cut -s -d. -f2)"
-if [ -n "$NAME_IFACE" ]; then
-	IFACE="${NAME_IFACE}"
-elif [ -n "$DEFAULT_IFACE" ]; then
-	IFACE="${DEFAULT_IFACE}"
-else
-	# no interface configured
-	exit 0
-fi
+DAEMON="/usr/sbin/ifplugd"
+ACTION="/etc/ifplugd/ifplugd.action"
+PIDDIR="/run/ifplugd"
 
-# check-package disable Variables
-PIDFILE="/var/run/${DAEMON}.${IFACE}.pid"
-IFPLUGD_ARGS="${IFPLUGD_ARGS} -i ${IFACE}"
+log_msg() {
+	logger -t S41ifplugd "$*" 2>/dev/null || true
+}
 
-# BusyBox' ifplugd does not create a pidfile, so pass "-n" in the
-# command line and use "-m" to instruct start-stop-daemon to create one.
-start() {
-	printf 'Starting %s for %s: ' "$DAEMON" "$IFACE"
-	# shellcheck disable=SC2086 # we need the word splitting
-	start-stop-daemon -S -b -m \
-		-p "$PIDFILE" -x "/usr/sbin/$DAEMON" \
-		-- -n $IFPLUGD_ARGS
-	status=$?
-	if [ "$status" -eq 0 ]; then
-		echo "OK"
-	else
-		echo "FAIL"
+ifplugd_pidfile() {
+	echo "$PIDDIR/$1.pid"
+}
+
+ifplugd_running() {
+	local pidfile="$PIDDIR/$1.pid" pid
+	[ -f "$pidfile" ] || return 1
+	pid=$(cat "$pidfile" 2>/dev/null)
+	[ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+start_ifplugd() {
+	local iface="$1" pidfile
+	[ -n "$iface" ] || return 0
+	[ "$iface" = "lo" ] && return 0
+	is_wireless_iface "$iface" && return 0
+	if ifplugd_running "$iface"; then
+		return 0
 	fi
-	return "$status"
+	mkdir -p "$PIDDIR" 2>/dev/null || true
+	pidfile=$(ifplugd_pidfile "$iface")
+	rm -f "$pidfile"
+	log_msg "starting ifplugd for $iface"
+	start-stop-daemon -S -b -m -p "$pidfile" -x "$DAEMON" -- \
+		-n -M -f -I -q -r "$ACTION" -i "$iface" -t 1 -d 1
+}
+
+stop_ifplugd() {
+	local iface="$1" pidfile i
+	pidfile=$(ifplugd_pidfile "$iface")
+	if [ ! -f "$pidfile" ]; then
+		return 0
+	fi
+	log_msg "stopping ifplugd for $iface"
+	start-stop-daemon -K -p "$pidfile" -x "$DAEMON" 2>/dev/null || true
+	i=0
+	while [ "$i" -lt 20 ] && start-stop-daemon -K -t -q -p "$pidfile" -x "$DAEMON" 2>/dev/null; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	rm -f "$pidfile"
+}
+
+scan_present() {
+	local path iface
+	for path in /sys/class/net/*; do
+		[ -d "$path" ] || continue
+		iface=${path##*/}
+		iface_is_ethernet_link "$iface" || continue
+		if stanza_exists "$iface"; then
+			iface_is_auto "$iface" || continue
+		else
+			ensure_transient_stanza "$iface" || continue
+		fi
+		start_ifplugd "$iface"
+	done
+}
+
+scan_declared() {
+	local iface
+	for iface in $(list_auto_ifaces); do
+		[ "$iface" = "lo" ] && continue
+		is_wireless_iface "$iface" && continue
+		if [ -d "/sys/class/net/$iface" ] &&
+			[ "$(cat "/sys/class/net/$iface/type" 2>/dev/null)" != "1" ]; then
+			continue
+		fi
+		start_ifplugd "$iface"
+	done
+}
+
+start() {
+	mkdir -p "$PIDDIR" /run/interfaces.d 2>/dev/null || true
+	scan_present
+	scan_declared
 }
 
 stop() {
-	printf 'Stopping %s for %s: ' "$DAEMON" "$IFACE"
-	start-stop-daemon -K -p "$PIDFILE" -x "/usr/sbin/$DAEMON"
-	status=$?
-	if [ "$status" -eq 0 ]; then
-		echo "OK"
-	else
-		echo "FAIL"
-		return "$status"
-	fi
-	while start-stop-daemon -K -t -q -p "$PIDFILE" \
-		-x "/usr/sbin/$DAEMON"; do
-		sleep 0.1
+	local pidfile iface
+	for pidfile in "$PIDDIR"/*.pid; do
+		[ -f "$pidfile" ] || continue
+		iface=${pidfile##*/}
+		iface=${iface%.pid}
+		stop_ifplugd "$iface"
 	done
-	rm -f "$PIDFILE"
-	return "$status"
+	rmdir "$PIDDIR" 2>/dev/null || true
 }
 
-restart() {
-	stop
-	start
+add_iface() {
+	local iface="$1"
+	iface_is_ethernet_link "$iface" || return 0
+	mkdir -p /run/interfaces.d 2>/dev/null || true
+	if stanza_exists "$iface"; then
+		iface_is_auto "$iface" || return 0
+	else
+		ensure_transient_stanza "$iface" || return 0
+	fi
+	start_ifplugd "$iface"
+}
+
+remove_iface() {
+	local iface="$1"
+	[ -n "$iface" ] || return 0
+	[ "$iface" = "lo" ] && return 0
+	is_wireless_iface "$iface" && return 0
+	stop_ifplugd "$iface"
+	if stanza_exists "$iface"; then
+		ifdown "$iface" 2>/dev/null || true
+	fi
+	rm -f "/run/interfaces.d/$iface" 2>/dev/null || true
+	rm -f "/run/resolv.d/$iface" 2>/dev/null || true
+	[ -x /usr/sbin/resolv-sync ] && /usr/sbin/resolv-sync
+}
+
+list() {
+	local pidfile iface
+	for pidfile in "$PIDDIR"/*.pid; do
+		[ -f "$pidfile" ] || continue
+		iface=${pidfile##*/}
+		iface=${iface%.pid}
+		if ifplugd_running "$iface"; then
+			echo "$iface $(cat "$pidfile" 2>/dev/null)"
+		fi
+	done
 }
 
 case "$1" in
-	start | stop | restart)
-		"$1"
+	start)
+		start
 		;;
-	reload)
-		# Restart, since there is no true "reload" feature.
-		restart
+	stop)
+		stop
+		;;
+	restart)
+		stop
+		start
+		;;
+	add)
+		add_iface "$2"
+		;;
+	remove)
+		remove_iface "$2"
+		;;
+	list)
+		list
 		;;
 	*)
-		echo "Usage: $0 {start|stop|restart|reload}"
+		echo "Usage: $0 {start|stop|restart|add <iface>|remove <iface>|list}" >&2
 		exit 1
 		;;
 esac
+
+exit 0

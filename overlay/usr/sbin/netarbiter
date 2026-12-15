@@ -1,0 +1,164 @@
+#!/bin/sh
+# Recompute the wired/wireless uplink policy from current state.
+# Called from ifplugd.action, udhcpc hooks, S40network and netdev-event.
+# Fast and idempotent; radio work runs in a serialized background worker.
+# shellcheck disable=SC3043
+# shellcheck source=/dev/null
+. /etc/init.d/lib-network
+
+PORTAL_FLAG="/run/portal_mode"
+PORTAL_SUPPRESSED_FLAG="/run/portal_suppressed"
+PORTAL_READY_FLAG="/run/net_portal_ready"
+WIFI_STOPPED_FLAG="/run/wired_wifi_stopped"
+ACTION_LOCK="/run/net_action.lock"
+NET_WIFI="/usr/sbin/net-wifi"
+
+log_n() {
+	logger -t netarbiter "$*" 2>/dev/null || true
+}
+
+policy() {
+	local p
+	p=$(jct /etc/thingino.json get network.wired_policy 2>/dev/null)
+	case "$p" in
+		coexist | yield)
+			echo "$p"
+			return 0
+			;;
+	esac
+	WIRED_POLICY=coexist
+	# shellcheck source=/dev/null
+	[ -r /etc/default/network ] && . /etc/default/network
+	case "$WIRED_POLICY" in
+		coexist | yield) echo "$WIRED_POLICY" ;;
+		*) echo coexist ;;
+	esac
+}
+
+wired_uplink_present() {
+	local path iface
+	for path in /sys/class/net/*; do
+		[ -d "$path" ] || continue
+		iface=${path##*/}
+		iface_is_uplink "$iface" && return 0
+	done
+	return 1
+}
+
+spawn_action() {
+	local action="$1"
+	if ! mkdir "$ACTION_LOCK" 2>/dev/null; then
+		return 0
+	fi
+	(
+		# Do not inherit the arbiter lock fd.
+		exec 9>&-
+		trap 'rmdir "$ACTION_LOCK" 2>/dev/null
+			/usr/sbin/netarbiter action-done >/dev/null 2>&1' EXIT
+		case "$action" in
+			stop-portal)
+				"$NET_WIFI" stop-portal || true
+				rm -f "$PORTAL_READY_FLAG"
+				touch "$PORTAL_SUPPRESSED_FLAG"
+				;;
+			start-portal)
+				rm -f "$PORTAL_SUPPRESSED_FLAG"
+				"$NET_WIFI" start-portal || true
+				;;
+			confirm-portal)
+				if "$NET_WIFI" confirm-portal; then
+					touch "$PORTAL_READY_FLAG"
+				else
+					rm -f "$PORTAL_READY_FLAG"
+				fi
+				;;
+			stop-wireless)
+				"$NET_WIFI" stop-wireless || true
+				rm -f "$PORTAL_READY_FLAG" "$PORTAL_SUPPRESSED_FLAG"
+				touch "$WIFI_STOPPED_FLAG"
+				;;
+			start-wireless)
+				"$NET_WIFI" start-wireless || true
+				rm -f "$WIFI_STOPPED_FLAG" "$PORTAL_SUPPRESSED_FLAG"
+				;;
+		esac
+	) >/dev/null 2>&1 &
+}
+
+apply_coexist() {
+	local wired="$1" mode="$2"
+	[ -x "$NET_WIFI" ] || return 0
+	if [ -f "$WIFI_STOPPED_FLAG" ]; then
+		log_n "restoring wireless for coexist policy"
+		spawn_action start-wireless
+		return 0
+	fi
+	if [ "$wired" = 1 ]; then
+		if [ "$mode" = portal ] && [ ! -f "$PORTAL_SUPPRESSED_FLAG" ]; then
+			log_n "wired uplink present, stopping captive portal"
+			spawn_action stop-portal
+		fi
+		return 0
+	fi
+	case "$mode" in
+		portal)
+			if [ -f "$PORTAL_SUPPRESSED_FLAG" ]; then
+				log_n "wired uplink gone, restarting captive portal"
+				spawn_action start-portal
+			elif [ -f "$PORTAL_FLAG" ] && [ ! -f "$PORTAL_READY_FLAG" ]; then
+				log_n "portal prepared with no wired uplink, confirming"
+				spawn_action confirm-portal
+			fi
+			;;
+	esac
+}
+
+apply_yield() {
+	local wired="$1" mode="$2"
+	[ -x "$NET_WIFI" ] || return 0
+	if [ "$wired" = 1 ]; then
+		if [ ! -f "$WIFI_STOPPED_FLAG" ]; then
+			log_n "wired uplink present, stopping wireless"
+			spawn_action stop-wireless
+		fi
+		return 0
+	fi
+	if [ -f "$WIFI_STOPPED_FLAG" ]; then
+		log_n "wired uplink gone, restarting wireless"
+		spawn_action start-wireless
+		return 0
+	fi
+	if [ "$mode" = portal ] && [ -f "$PORTAL_FLAG" ] && [ ! -f "$PORTAL_READY_FLAG" ]; then
+		log_n "portal prepared with no wired uplink, confirming"
+		spawn_action confirm-portal
+	fi
+}
+
+main() {
+	local reason="${1:-event}" wired=0 mode pol
+
+	exec 9>/run/netarbiter.lock
+	until flock -n 9; do
+		sleep 0.1
+	done
+
+	wired_uplink_present && wired=1
+	mode=$(wifi_config_mode)
+	pol=$(policy)
+
+	# Drop the confirmed marker once the portal flag is gone.
+	[ -f "$PORTAL_FLAG" ] || rm -f "$PORTAL_READY_FLAG"
+
+	log_n "$reason: policy=$pol wired=$wired wifi_mode=$mode"
+
+	case "$pol" in
+		yield) apply_yield "$wired" "$mode" ;;
+		*) apply_coexist "$wired" "$mode" ;;
+	esac
+
+	flock -u 9 2>/dev/null || true
+}
+
+main "$@" >/dev/null 2>&1
+
+exit 0

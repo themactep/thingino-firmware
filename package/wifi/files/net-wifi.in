@@ -1,0 +1,92 @@
+#!/bin/sh
+# Wireless lifecycle actions requested by the network arbiter.
+# shellcheck shell=sh
+# shellcheck disable=SC2086
+# shellcheck disable=SC3043
+# shellcheck source=/dev/null
+. /etc/init.d/lib-log
+# shellcheck source=/dev/null
+. /etc/init.d/lib-network
+
+WLAN_MODULE_NAME="@WLAN_MODULE_NAME@"
+
+unload_wlan_module() {
+	[ -n "$WLAN_MODULE_NAME" ] || return 0
+	if grep -q "^$WLAN_MODULE_NAME\b" /proc/modules 2>/dev/null; then
+		log -c 240 -e "- Unloading WLAN module $WLAN_MODULE_NAME"
+		rmmod "$WLAN_MODULE_NAME" || log -c 160 -e "Failed to unload $WLAN_MODULE_NAME" >&2
+	fi
+}
+
+start_web_server() {
+	local init
+	for init in /etc/init.d/S60uhttpd /etc/init.d/S90httpd; do
+		[ -x "$init" ] || continue
+		"$init" restart
+		return 0
+	done
+}
+
+start_portal() {
+	/etc/init.d/S38wpa_supplicant start
+}
+
+confirm_portal() {
+	/etc/init.d/S38wpa_supplicant portal_confirmed
+}
+
+stop_portal() {
+	/etc/init.d/S38wpa_supplicant stop
+}
+
+start_wireless() {
+	local iface
+	[ -x /etc/init.d/S36wireless ] && /etc/init.d/S36wireless start
+	[ -x /etc/init.d/S38wpa_supplicant ] && /etc/init.d/S38wpa_supplicant start
+	if [ ! -f /run/portal_mode ] && [ ! -f /run/wlan_ap_mode ]; then
+		for iface in $(list_auto_ifaces); do
+			[ "$iface" = "lo" ] && continue
+			is_wireless_iface "$iface" || continue
+			ifup "$iface" 2>/dev/null || true
+		done
+	fi
+}
+
+stop_wireless() {
+	[ -x /etc/init.d/S38wpa_supplicant ] && /etc/init.d/S38wpa_supplicant stop
+	[ -x /etc/init.d/S36wireless ] && /etc/init.d/S36wireless stop
+	unload_wlan_module
+	@if WIFI_MODULE_IS_SDIO@
+	@if !WIFI_SDIO_UNSUPPORTED@
+	@if !WIFI_SDIO_RETURN_EARLY@
+	log -c 240 -e "- Send REMOVE to MMC1"
+	mmc 1 -r
+	@endif@
+	@endif@
+	@endif@
+	start_web_server
+}
+
+case "$1" in
+	start-portal)
+		start_portal
+		;;
+	confirm-portal)
+		confirm_portal
+		;;
+	stop-portal)
+		stop_portal
+		;;
+	start-wireless)
+		start_wireless
+		;;
+	stop-wireless)
+		stop_wireless
+		;;
+	*)
+		echo "Usage: $0 {start-portal|confirm-portal|stop-portal|start-wireless|stop-wireless}" >&2
+		exit 1
+		;;
+esac
+
+exit 0

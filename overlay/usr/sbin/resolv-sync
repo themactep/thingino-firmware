@@ -1,0 +1,49 @@
+#!/bin/sh
+# Compose /tmp/resolv.conf from per-interface DNS answers written by the udhcpc
+# hooks and static interface config. Wired interfaces come before wireless.
+# Falls back to /etc/default/resolv.conf when no interface file exists.
+# shellcheck disable=SC3043
+# shellcheck source=/dev/null
+. /etc/init.d/lib-network
+
+RESOLV_DIR="/run/resolv.d"
+DEFAULT_FILE="/etc/default/resolv.conf"
+OUT="/tmp/resolv.conf"
+
+append_lines() {
+	local file="$1"
+	[ -f "$file" ] || return 0
+	while IFS= read -r line; do
+		case "$line" in
+			'' | '#'*) continue ;;
+		esac
+		grep -qxF "$line" "$OUT.tmp" 2>/dev/null || printf '%s\n' "$line" >>"$OUT.tmp"
+	done <"$file"
+}
+
+mkdir -p "$RESOLV_DIR" 2>/dev/null || true
+: >"$OUT.tmp"
+
+found=0
+for pass in wired wireless; do
+	for f in "$RESOLV_DIR"/*; do
+		[ -f "$f" ] || continue
+		iface=${f##*/}
+		[ -d "/sys/class/net/$iface" ] || continue
+		if is_wireless_iface "$iface"; then
+			kind=wireless
+		else
+			kind=wired
+		fi
+		[ "$kind" = "$pass" ] || continue
+		found=1
+		append_lines "$f"
+	done
+done
+
+if [ "$found" = 0 ] && [ -f "$DEFAULT_FILE" ]; then
+	append_lines "$DEFAULT_FILE"
+fi
+
+mv "$OUT.tmp" "$OUT"
+exit 0

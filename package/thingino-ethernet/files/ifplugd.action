@@ -1,21 +1,23 @@
 #!/bin/sh
 # Called by ifplugd on link state changes: ifplugd.action <iface> <up|down>
-# Without this script every ifplugd exec fails and the daemon exits on
-# its first link probe, so cable plug/unplug goes unhandled.
+# Always exits 0 so ifplugd keeps watching the interface.
 
-case "$2" in
+iface="$1"
+event="$2"
+
+mkdir -p /run/interfaces.d 2>/dev/null || true
+
+case "$event" in
 	up)
-		ifup "$1"
+		ifup "$iface" || true
 		;;
 	down)
-		ifdown "$1"
+		ifdown "$iface" || true
 		;;
 esac
 
-# Let the gateway script decide whether this link changes the WLAN state for
-# any wired uplink, not only the one whose ifplugd event fired.
-if [ -x /etc/init.d/S40wired-gateway ]; then
-	/etc/init.d/S40wired-gateway recheck "$2"
+if [ -x /usr/sbin/netarbiter ]; then
+	/usr/sbin/netarbiter "ifplugd:$iface:$event" >/dev/null 2>&1 &
 fi
 
 exit 0

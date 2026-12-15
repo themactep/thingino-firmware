@@ -29,6 +29,16 @@ config BR2_PACKAGE_WIFI_SDIO_SHARED_GMAC
 	  together, the SDIO card stays disabled. Enable this only for
 	  a board whose hardware has been verified to support both.
 
+config BR2_PACKAGE_WIFI_WIRED_POLICY_YIELD
+	bool "Yield WiFi to a wired uplink by default"
+	help
+	  Default value of network.wired_policy in /etc/thingino.json when
+	  the key is unset. With yield the WiFi link is torn down while a
+	  wired uplink is usable and restored when it disappears. The
+	  default keeps both links up and prefers wired by route metric.
+	  Override at runtime with:
+	    jct /etc/thingino.json set network.wired_policy yield|coexist
+
 menu "AICSemi"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/wifi-aic8800/Config.in"
 endmenu

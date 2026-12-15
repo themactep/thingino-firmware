@@ -135,6 +135,7 @@ WIFI_SDIO_SET_GPIO_FLAG := 0
 WIFI_SDIO_RETURN_EARLY_FLAG := 0
 WIFI_SDIO_UNSUPPORTED_FLAG := 0
 WIFI_SDIO_SHARED_GMAC_FLAG := $(if $(BR2_PACKAGE_WIFI_SDIO_SHARED_GMAC),1,0)
+WIFI_WIRED_POLICY := $(if $(BR2_PACKAGE_WIFI_WIRED_POLICY_YIELD),yield,coexist)
 
 WIFI_MODULE_IS_SDIO_FLAG := $(if $(filter sdio,$(WIFI_INTERFACE)),1,0)
 
@@ -195,12 +196,17 @@ define WIFI_INSTALL_TARGET_CMDS
 		$(WIFI_PKGDIR)/files/S38wpa_supplicant.in > $(TARGET_DIR)/etc/init.d/S38wpa_supplicant
 	chmod 0755 $(TARGET_DIR)/etc/init.d/S38wpa_supplicant
 
-	# Wired-gateway preempt shim (runs after network, stops WiFi if wired is up)
+	# Wireless lifecycle helper for the network arbiter
+	$(INSTALL) -d $(TARGET_DIR)/usr/sbin
 	$(WIFI_TEMPLATE_PYTHON) $(WIFI_TEMPLATE_RENDERER) \
-		--template $(WIFI_PKGDIR)/files/S40wired-gateway \
-		--output $(TARGET_DIR)/etc/init.d/S40wired-gateway \
+		--template $(WIFI_PKGDIR)/files/net-wifi.in \
+		--output $(TARGET_DIR)/usr/sbin/net-wifi \
 		$(WIFI_TEMPLATE_VARS)
-	chmod 0755 $(TARGET_DIR)/etc/init.d/S40wired-gateway
+	chmod 0755 $(TARGET_DIR)/usr/sbin/net-wifi
+
+	# Build-time default for the wired uplink policy
+	$(INSTALL) -d $(TARGET_DIR)/etc/default
+	printf 'WIRED_POLICY=%s\n' '$(WIFI_WIRED_POLICY)' > $(TARGET_DIR)/etc/default/network
 
 	# Network interface config
 	$(INSTALL) -D -m 0644 $(WIFI_PKGDIR)/files/wlan0 \
