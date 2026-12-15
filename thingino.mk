@@ -516,7 +516,9 @@ endif
 # the generated bootargs must match the kernel driver's mtd name, which differs
 # per SoC kernel tree ("sfc_nand" on the t40 4.4 tree, "sfc0_nand" on t41).
 # Substituted into flash-nand.fragment by SED_CONFIG_VARS.
-ifeq ($(SOC_FAMILY),t41)
+# 7.x names the MTD after the flash node's label, which inject-kernel-dt.sh sets
+# to sfc_nand on every SoC.
+ifeq ($(SOC_FAMILY)$(KERNEL_VERSION_7),t41)
 NAND_FLASH_CONTROLLER_SYM := SFC0_NAND
 NAND_FLASH_CONTROLLER := sfc0_nand
 else

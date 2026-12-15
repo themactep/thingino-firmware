@@ -77,6 +77,11 @@
 #                   RMII pins are not muxed on a board that wires them to
 #                   something else or not at all; U-Boot drops the MAC on the
 #                   same condition. Empty leaves the MAC as the board has it.
+#   SPI NAND      - with BR2_THINGINO_FLASH_NAND, the generic board's &sfc
+#                   flash@0 becomes compatible = "spi-nand" with label
+#                   "sfc_nand" (the MTD name the generated mtdparts= uses) and
+#                   quad transfers on XBurst2 (single line on the T31); partitions stay the
+#                   boot loader's.
 #   leds          - the status LEDs of the profile's BR2_THINGINO_LED_<c>_GPIO
 #                   and _ACTIVE_LOW, read from the Buildroot .config passed
 #                   in: a gpio-leds node with one led_<c> each, off at boot,
@@ -463,6 +468,26 @@ if eth == "0":
     if re.search(r"^&mac\s*\{", tree, re.M):
         out.append("&mac {\t/* no BR2_ETHERNET */\n\tstatus = \"disabled\";\n};\n")
         say("no Ethernet, MAC disabled")
+
+# ---- SPI NAND: the SFC flash node is spi-nand, named for mtdparts= ----------
+# The generic board describes a jedec,spi-nor chip. mtd_set_of_node() takes the
+# MTD name from the label property, and the mtdparts= the boot loader passes
+# (NAND_FLASH_CONTROLLER in thingino.mk) must name that MTD, so every SoC gets
+# the same label. The controller is &sfc, or &sfc0 on the SoCs that have two.
+if re.search(r"^BR2_THINGINO_FLASH_NAND=y$", cfg, re.M):
+    blk = re.search(r"^&(sfc0?)\s*\{(.*?)^\};", tree, re.M | re.S)
+    if blk and re.search(r"^\s*flash@0\s*\{", blk.group(2), re.M):
+        # a NOR partition table in the generic board must not outlive the chip
+        drop = "\t\t/delete-node/ partitions;\n" if re.search(r"^\s*partitions\s*\{", blk.group(2), re.M) else ""
+        # quad on the XBurst2 SoCs (silicon-tested on the T40XP); the T31's WP/HOLD pads are
+        # shared with board GPIOs on some boards, so it stays on a single line
+        quad = "\t\tspi-rx-bus-width = <4>;\n\t\tspi-tx-bus-width = <4>;\n" \
+            if re.search(r'^BR2_SOC_FAMILY="(t40|t41|a1)"$', cfg, re.M) else ""
+        out.append("&%s {\t/* BR2_THINGINO_FLASH_NAND */\n\tflash@0 {\n\t\tcompatible = \"spi-nand\";\n"
+                   "\t\tlabel = \"sfc_nand\";\n%s%s\t};\n};\n" % (blk.group(1), quad, drop))
+        say("SPI NAND on the SFC (MTD name sfc_nand)")
+    else:
+        say("no &sfc flash@0 in the generic board, SPI NAND left alone")
 
 # ---- the status LEDs of the profile -----------------------------------------
 leds = []
