@@ -1,7 +1,7 @@
 THINGINO_ONVIF_SITE_METHOD = git
 THINGINO_ONVIF_SITE = https://github.com/thingino/thingino-onvif
 THINGINO_ONVIF_SITE_BRANCH = master
-THINGINO_ONVIF_VERSION = 9528389c1b0273decfec952b0b3c8bea6652ae7a
+THINGINO_ONVIF_VERSION = 096344010a47fb145ee9f50743990dc8915fb676
 
 THINGINO_ONVIF_LICENSE = MIT
 THINGINO_ONVIF_LICENSE_FILES = LICENSE
@@ -33,9 +33,22 @@ define THINGINO_ONVIF_BUILD_CMDS
 		LDFLAGS="$(TARGET_LDFLAGS)" -C $(@D) $(MAKE_OPTS)
 endef
 
-# Builds that keep the old single-letter motors (same condition as
-# thingino-motors.mk: WS or timps) need the old command lines in the template.
+# The v2 PTZ command lines go with thingino-motors v2, which only 7.x builds
+# get and only outside WS and timps (same condition as thingino-motors.mk).
+# Every other build keeps the old single-letter commands from the template.
 ifneq ($(filter y,$(BR2_PACKAGE_THINGINO_MOTORS_WS) $(if $(BR2_PACKAGE_THINGINO_MOTORS_DW9714_ONLY),,$(BR2_PACKAGE_THINGINO_STREAMER_TIMPS))),)
+THINGINO_ONVIF_LEGACY_MOTORS = y
+else ifneq ($(KERNEL_VERSION_7),y)
+THINGINO_ONVIF_LEGACY_MOTORS = y
+endif
+
+ifneq ($(THINGINO_ONVIF_LEGACY_MOTORS),)
+# SetPreset asks the daemon to re-read its config; the old CLI calls that -R.
+define THINGINO_ONVIF_LEGACY_MOTORS_SOURCE
+	sed -i 's|/bin/motors reload|/bin/motors -R|' $(@D)/src/ptz_service.c
+endef
+THINGINO_ONVIF_POST_PATCH_HOOKS += THINGINO_ONVIF_LEGACY_MOTORS_SOURCE
+
 define THINGINO_ONVIF_LEGACY_MOTORS_TEMPLATE
 	sed -i \
 		-e '/"move_\(x\|y\|both\)_speed":/d' \
