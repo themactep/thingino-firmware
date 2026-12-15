@@ -466,6 +466,16 @@ View" title (tooltip: tracker status). The panel:
   on, 15 s while open and off or closed and on (for the button dot), not at
   all while closed and off; paused while the tab is hidden. Closing the panel
   forgets the shown link.
+- Talk-back switch (`#wt-talk`, timps v1.15.0+; hidden when GET
+  `webtorrent` has no `talk` member): POST `{"webtorrent":{"talk":1|0}}`,
+  live, persisted like the main switch. Turning it on asks first (anyone with
+  the link can speak through the speaker). GET `webtorrent.talk` is the
+  effective value (sharing on, backchannel set up at boot, speaker on, PCMU
+  remote audio), so the switch shows that. Disabled while off when sharing is
+  off or one of `caps.backchannel.available`, `audio.spk_enabled`,
+  `webtorrent.audio = pcmu` is missing; the line below names which. While on,
+  the note is red and the badge reads "Sharing + talk-back". A configured
+  `webtorrent.talk = 1` comes back on with sharing.
 
 Opening a panel from the toolbar (stats, test pattern, share) scrolls it into
 view below the sticky navbar when it is not fully visible: a small inline

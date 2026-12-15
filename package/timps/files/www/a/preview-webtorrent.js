@@ -16,12 +16,19 @@
     dot = $("wt-dot"),
     stateEl = $("wt-state"),
     note = $("wt-note");
+  const talkRow = $("wt-talk-row"),
+    talkSw = $("wt-talk"),
+    talkNote = $("wt-talk-note");
   const HINT_OFF =
     "Off. When on, the camera keeps connections to public WebTorrent trackers and asks a public " +
     "STUN server for its address; both see its public IP. Anyone with the link can then watch from the internet.";
   const HINT_ON =
     "While on, the camera keeps connections to public WebTorrent trackers (they see its public IP). " +
     "Anyone with the link can watch. A new link ends current remote viewers and the old link stops working.";
+  const TALK_OFF =
+    "Off. When on, the Talk button on the viewer page plays on the camera speaker: anyone with the link can speak.";
+  const TALK_ON =
+    "On: anyone with the link can speak through the camera speaker.";
   const HINT_NA =
     "Needs WebRTC on this camera: webrtc.enabled in /etc/timps.conf, then restart the streamer.";
 
@@ -32,7 +39,10 @@
     busy = false,
     gone = false,
     viewers = 0,
-    status = "";
+    status = "",
+    talkHas = false,
+    talk = false,
+    talkWhy = "";
   let timer = null,
     msg = "",
     msgErr = false,
@@ -88,11 +98,23 @@
     openA.setAttribute("aria-disabled", !live || !link ? "true" : "false");
     openA.tabIndex = !live || !link ? -1 : 0;
     rotBtn.disabled = !live;
+    if (talkRow) {
+      talkRow.hidden = !talkHas;
+      talkSw.checked = talk;
+      talkSw.disabled = busy || (!talk && (!on || !!talkWhy));
+      talkNote.textContent = talk
+        ? TALK_ON
+        : talkWhy || (on ? TALK_OFF : "Turn sharing on first.");
+      talkNote.classList.toggle("text-danger", talk);
+      talkNote.classList.toggle("text-secondary", !talk);
+    }
     toggle.classList.toggle("wt-live", on && !gone);
     if (badge) {
       badge.hidden = !on || gone;
       badgeTxt.textContent =
-        "Sharing" + (viewers > 0 ? " - " + plural(viewers, "viewer") : "");
+        "Sharing" +
+        (talk ? " + talk-back" : "") +
+        (viewers > 0 ? " - " + plural(viewers, "viewer") : "");
       badge.title = "Remote sharing is on: " + status;
     }
     note.textContent = msg || (!on ? (avail ? HINT_OFF : HINT_NA) : HINT_ON);
@@ -109,6 +131,16 @@
     const w = j.webtorrent || {};
     avail = !!caps.available;
     on = !!w.enabled;
+    talkHas = "talk" in w && !!talkRow;
+    talk = on && !!w.talk;
+    const bc = j.caps.backchannel || {};
+    talkWhy = !bc.available
+      ? "Needs the audio backchannel: audio.backchannel = 1 (Audio settings), then restart the streamer."
+      : j.audio && !j.audio.spk_enabled
+        ? "Needs the camera speaker on (Audio settings)."
+        : w.audio !== "pcmu"
+          ? "Needs G.711 PCMU audio for remote viewers (audio.codec or audio.codec2 = pcmu)."
+          : "";
     if (!on && link) setLink("");
     const trk = w.trackers || [];
     const up = trk.filter((t) => t.state === "announced").length;
@@ -218,6 +250,33 @@
       .catch((e) => say(e.message, true))
       .then(() => poll(1500));
   });
+
+  if (talkSw)
+    talkSw.addEventListener("change", async () => {
+      const want = talkSw.checked;
+      talkSw.checked = talk;
+      if (want) {
+        const ok = await window.confirm({
+          title: "Turn on talk-back",
+          message:
+            "Anyone with the share link can then speak through the camera speaker.",
+          confirmLabel: "Turn on",
+        });
+        if (!ok) return;
+      }
+      post({ webtorrent: { talk: want ? 1 : 0 } })
+        .then((r) => {
+          const err = replyErrors(r);
+          if (err) say(err, true);
+          else if (r && r.not_persisted > 0)
+            say(
+              "Applied, but not saved to /etc/timps.conf: lost at the next restart.",
+              true,
+            );
+        })
+        .catch((e) => say(e.message, true))
+        .then(() => poll(500));
+    });
 
   showBtn.addEventListener("click", () => {
     if (link) {
