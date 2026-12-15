@@ -6,8 +6,8 @@
 
 THINGINO_RHKD_SITE_METHOD = git
 THINGINO_RHKD_SITE = https://github.com/Small6oy/thingino-homekit
-# v0.10.3 (fixcodecs with the mic off, talk-back speaker release, live-view fallback to main); builds against faac >= 3.0
-THINGINO_RHKD_VERSION = 037ade9f94e8874638eeea4ae7aa44e87fc32f06
+# v0.11.0 (video doorbell mode); builds against faac >= 3.0
+THINGINO_RHKD_VERSION = 4f029aaa6685e94088e9e32193925fe256872d72
 THINGINO_RHKD_LICENSE = GPL-3.0-or-later (rhkd, raptor-ipc), Apache-2.0 (HomeKitADK, mbedTLS, parts of rhkd)
 # The extra downloads are unpacked into src/ at extract time (below), so their licenses reach legal-info.
 THINGINO_RHKD_LICENSE_FILES = LICENSE src/HomeKitADK/LICENSE.md src/mbedtls/LICENSE src/raptor-ipc/LICENSE
