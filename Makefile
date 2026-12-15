@@ -416,9 +416,9 @@ U_BOOT_GITHUB_URL := https://github.com/gtxaspec/u-boot-ingenic/releases/downloa
 
 U_BOOT_BIN = $(OUTPUT_DIR)/images/$(UBOOT_BIN_NAME)
 GENERIC_U_BOOT_BIN = $(GENERIC_OUTPUT_DIR)/images/$(UBOOT_BIN_NAME)
-# Resolve an image in the active output tree, falling back to the generic
-# (untagged) tree when only that one was built.
-resolve_image = $(if $(wildcard $(OUTPUT_DIR)/images/$(1)),$(OUTPUT_DIR)/images/$(1),$(GENERIC_OUTPUT_DIR)/images/$(1))
+# Resolve an image from the active output tree or the generic (untagged)
+# tree, preferring whichever was built most recently.
+resolve_image = $(shell f1='$(OUTPUT_DIR)/images/$(1)'; f2='$(GENERIC_OUTPUT_DIR)/images/$(1)'; if [ -f "$$f1" ] && { [ ! -f "$$f2" ] || [ "$$f1" -nt "$$f2" ]; }; then printf '%s\n' "$$f1"; elif [ -f "$$f2" ]; then printf '%s\n' "$$f2"; else printf '%s\n' "$$f1"; fi)
 U_BOOT_VERSION = $(patsubst "%",%,$(BR2_TARGET_UBOOT_VERSION))
 U_BOOT_BUILD_DIR = $(OUTPUT_DIR)/build/uboot-$(U_BOOT_VERSION)
 
