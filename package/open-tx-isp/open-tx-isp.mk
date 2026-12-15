@@ -77,6 +77,13 @@ OPEN_TX_ISP_MODULE_MAKE_OPTS += CONFIG_TX_ISP_T41_V4L2=y
 endif
 endif
 
+# The T23 V4L2 sensor bridge is behind a Kbuild switch too.
+ifeq ($(SOC_FAMILY),t23)
+ifeq ($(KERNEL_VERSION),7.3.9)
+OPEN_TX_ISP_MODULE_MAKE_OPTS += CONFIG_TX_ISP_T23_V4L2=y
+endif
+endif
+
 # The vendor 5.15 tree predates the mainline kernel APIs the T31 driver was
 # recovered against (CONFIG_SET_FS was dropped, mediabus was renamed, ...);
 # build it with the compatibility shim added by patch 0004.
@@ -144,9 +151,9 @@ endif
 # and the vendor sensor module is neither built nor loaded. Enable only the
 # driver this camera uses; CONFIG_VIDEO_<MODEL> matches the driver symbol.
 ifeq ($(KERNEL_VERSION),7.3.9)
-OPEN_TX_ISP_MAINLINE_SENSORS = sc2336 gc2053 gc4653 imx307 gc2083 gc4023 \
-	gc8613 imx327 jxf23 jxf37 jxq03 jxq03p os03b10 sc223a sc231hai sc2332 \
-	sc2336p sc301iot sc3235 sc3335 sc3336 sc3338 sc401ai sc4236 \
+OPEN_TX_ISP_MAINLINE_SENSORS = sc1a4t sc2336 gc2053 gc4653 imx307 gc2083 \
+	gc4023 gc8613 imx327 jxf23 jxf37 jxq03 jxq03p os03b10 sc223a sc231hai \
+	sc2332 sc2336p sc301iot sc3235 sc3335 sc3336 sc3338 sc401ai sc4236 \
 	sc4336 sc4336p sc5235 sc5336
 ifneq ($(SENSOR_1_MODEL),)
 OPEN_TX_ISP_SENSOR_1_CONFIG := CONFIG_VIDEO_$(shell echo $(SENSOR_1_MODEL) | tr a-z A-Z)
@@ -164,6 +171,8 @@ define OPEN_TX_ISP_LINUX_CONFIG_FIXUPS
 	$(call KCONFIG_ENABLE_OPT,CONFIG_MEDIA_CONTROLLER)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_VIDEO_V4L2_SUBDEV_API)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_V4L_PLATFORM_DRIVERS)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_REGULATOR)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_REGULATOR_FIXED_VOLTAGE)
 	$(call KCONFIG_DISABLE_OPT,CONFIG_MEDIA_SUBDRV_AUTOSELECT)
 	$(if $(OPEN_TX_ISP_SENSOR_1_CONFIG),$(call KCONFIG_ENABLE_OPT,$(OPEN_TX_ISP_SENSOR_1_CONFIG)))
 	$(if $(OPEN_TX_ISP_SENSOR_2_CONFIG),$(call KCONFIG_ENABLE_OPT,$(OPEN_TX_ISP_SENSOR_2_CONFIG)))

@@ -1,0 +1,1108 @@
+From: Paul Philippov <paul@themactep.com>
+Subject: [PATCH] t23: add the mainline V4L2 sensor bridge
+
+The T23 recovered driver expects an Ingenic vendor sensor subdev.  On
+the mainline kernel there is no vendor sensor module (the SDK is not
+built for 7.x), so translate a probed mainline V4L2 sensor subdev into
+the T23 vendor ABI, modelled on the T41 bridge.
+
+The T23 ABI offsets are taken from the recovered core and the T23
+3.10.14 SDK headers:
+  - sd ops 0xc4, module notify 0x7c, host_priv 0xd8
+  - tx_isp_video_in at 0x23c (80 bytes); video.attr pointer at 0x270
+    (52 from video), fps at 0x27c
+  - tx_isp_sensor_attribute 0x100 bytes: data_type 0x94, max_again
+    0x98, total_width 0xb4, sensor_ctrl 0xc4 with six function
+    pointers (alloc_again 0xc4, alloc_dgain 0xcc,
+    alloc_integration_time 0xd4)
+  - MIPI bus 0x7c bytes, lans 0x29, image_twidth 0x30, CSI format 0x80
+
+The bridge:
+  - matches an optional sensor_name / sensor_i2c_adapter module
+    parameter pair (scans adapter 0 for the first bound V4L2 sensor when
+    no name is given)
+  - implements T23 core/video/sensor ops with the T23 signatures
+    (init(sd,int), s_stream(sd,int), sensor ioctl with single u32 value)
+  - translates exposure/gain/FPS/VFLIP events to the sensor controls
+  - fills the T23 attribute, video geometry and sensor ctrl hooks, and
+    attaches before tx_isp_subdev_init() so T23's capture path seeds its
+    sensor caches immediately
+  - publishes through the shared sinfo registry on bind and unpublishes
+    on module exit
+  - uses the SC1A4T 191-entry Q16 log2 gain table from the vendor driver
+    (max gain 391733, min integration time 2, vblank/exposure limits)
+
+Core hooks call tx_isp_t23_v4l2_sensor_attach() after platform/framechans
+registration and detach before teardown.
+---
+--- a/driver/t23/Kbuild
++++ b/driver/t23/Kbuild
+@@ -9,6 +9,8 @@
+ 			     tx_isp_t23_frame_layout.o \
+ 			     tx_isp_t23_scaler.o \
+ 			     tx_isp_t23_tuning_abi.o
++tx-isp-t23-$(CONFIG_TX_ISP_T23_V4L2) += tx_isp_t23_v4l2_sensor.o
++ccflags-$(CONFIG_TX_ISP_T23_V4L2) += -DCONFIG_TX_ISP_T23_V4L2
+ obj-m += tx-isp-t23.o
+ 
+ ccflags-y += -I$(src)/../include
+--- a/driver/t23/tx_isp_t23_core.c
++++ b/driver/t23/tx_isp_t23_core.c
+@@ -12,6 +12,7 @@
+ #include "../include/tx_isp/tx_isp_sensor_format.h"
+ #include "../include/tx_isp/tx_isp_sinfo.h"
+ #include "include/tx_isp_t23_mode.h"
++#include "tx_isp_t23_v4l2_sensor.h"
+ #include "tx_isp_t23_scaler.h"
+ #include "tx_isp_t23_subdev.h"
+ #include "tx_isp_t23_crumbs.h"
+@@ -103571,8 +103572,10 @@
+      * "snapraw" command and freed after it; a fragmented reload must not
+      * fail here for a debug feature.
+      */
+-    if (!ret)
++    if (!ret) {
+         regtrace_t23_text_check("module-init", 0);
++        tx_isp_t23_v4l2_sensor_attach();
++    }
+     return ret;
+ #endif
+     return tx_isp_init();
+@@ -103585,6 +103588,7 @@
+     vfree(regtrace_t23_text_snap);
+     regtrace_t23_text_snap = NULL;
+     /* No file is open (fops hold a module reference): nodes go first. */
++    tx_isp_t23_v4l2_sensor_detach();
+     regtrace_unregister_framechans();
+     regtrace_unregister_misc_ivdc();
+     regtrace_unregister_isp_m0_miscdev();
+--- /dev/null
++++ b/driver/t23/tx_isp_t23_v4l2_sensor.c
+@@ -0,0 +1,1007 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Mainline V4L2 sensor bridge for the T23 tx-isp driver.
++ *
++ * The recovered T23 driver expects a sensor subdev that implements the
++ * Ingenic vendor sensor ABI (tx_isp_sensor_attribute, alloc_again,
++ * synchronous register programming).  Mainline kernels expose sensors as
++ * V4L2 subdevices owned by drivers/media/i2c.  This bridge finds the already
++ * probed V4L2 subdevice on the I2C bus and implements the T23 vendor ABI on
++ * top of the mainline subdev pad ops and controls.
++ *
++ * The vendor ABI offsets below are taken from the OEM 4.4 binary and the
++ * 4.4.94 T23 SDK headers.  The structs are spelled out here rather than
++ * included from the SDK because the SDK structs embed kernel objects whose
++ * size changed (miscdevice, spinlock_t).
++ */
++
++#include <linux/delay.h>
++#include <linux/device.h>
++#include <linux/i2c.h>
++#include <linux/list.h>
++#include <linux/math64.h>
++#include <linux/module.h>
++#include <linux/kmod.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/slab.h>
++#include <linux/string.h>
++
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-fwnode.h>
++#include <media/v4l2-subdev.h>
++
++#include "../include/tx_isp/tx_isp_sinfo.h"
++#include "tx_isp_t23_v4l2_sensor.h"
++
++#define T23_V4L2_NAME_LEN		32
++#define T23_V4L2_CHIP_ID		0x0001
++#define T23_V4L2_GAIN_MAX_Q16		391733U
++#define T23_V4L2_MIN_EXPOSURE		2
++
++#define T23_SD_OPS_OFF			0xc4
++#define T23_SD_NOTIFY_OFF		0x7c
++#define T23_SD_HOST_PRIV_OFF		0xd8
++
++#define T23_VIDEO_OFF			0x23c
++#define T23_VIDEO_ATTR_OFF		52
++
++#define T23_CBUS_I2C			1
++#define T23_DBUS_MIPI			1
++#define T23_DATA_LINEAR			0
++#define T23_MIPI_OTHER_MODE		0
++#define T23_CSI_RAW10			1
++#define T23_VI_FMT_SRGGB10_1X10	0x5207
++#define T23_COLORSPACE_SRGB		8
++
++#define T23_MODULE_DEINIT		2
++#define T23_MODULE_RUNNING		4
++
++/* TX_ISP_EVENT_SENSOR_* (NOTIFICATION_TYPE_SENSOR_OPS = 0x02000000). */
++#define T23_EVENT_SENSOR_INT_TIME	0x02000005U
++#define T23_EVENT_SENSOR_AGAIN		0x02000007U
++#define T23_EVENT_SENSOR_DGAIN		0x02000009U
++#define T23_EVENT_SENSOR_FPS		0x0200000aU
++#define T23_EVENT_SENSOR_BLACK_LEVEL	0x0200000bU
++#define T23_EVENT_SENSOR_RESIZE		0x0200000dU
++#define T23_EVENT_SENSOR_PREPARE_CHANGE	0x0200000eU
++#define T23_EVENT_SENSOR_FINISH_CHANGE	0x0200000fU
++#define T23_EVENT_SENSOR_VFLIP		0x02000010U
++#define T23_EVENT_SENSOR_EXPO		0x02000016U
++
++struct t23_mipi_sc {
++	u32 hcrop_diff_en;
++	u32 mipi_vcomp_en;
++	u32 mipi_hcomp_en;
++	u16 crop[8];
++	u32 line_sync_mode;
++	u32 work_start_flag;
++	u32 data_type_en;
++	u32 data_type_value;
++	u32 del_start;
++	u32 sensor_fid_mode;
++	u32 sensor_frame_mode;
++	u32 sensor_mode;
++	u32 sensor_csi_fmt;
++};
++
++struct t23_mipi_bus {
++	u32 mode;
++	u32 clk;
++	u32 clk_nocontinue;
++	u32 data;
++	u8 index;
++	u8 lans;
++	u8 pad[2];
++	u32 def2wdr;
++	u32 image_twidth;
++	u32 image_theight;
++	u32 front_invlid_pix;
++	u32 after_invlid_pix;
++	u32 settle_time_apative_en;
++	struct t23_mipi_sc mipi_sc;
++	struct {
++		u32 del0;
++		u32 del1;
++		u32 del2;
++		u32 del3;
++	} mipi_vcropdel;
++};
++
++typedef unsigned int (*t23_alloc_fn)(unsigned int, unsigned char,
++				     unsigned int *);
++
++/* T23 SDK tx_isp_sensor_ctrl: six function pointers. */
++struct t23_sensor_ctrl {
++	t23_alloc_fn alloc_again;
++	t23_alloc_fn alloc_again_short;
++	t23_alloc_fn alloc_dgain;
++	t23_alloc_fn alloc_dgain_short;
++	t23_alloc_fn alloc_integration_time;
++	t23_alloc_fn alloc_integration_time_short;
++};
++
++struct t23_sensor_attr {
++	const char *name;
++	u32 chip_id;
++	u32 cbus_type;
++	u32 cbus_mask;
++	u32 cbus_device;
++	u32 dbus_type;
++	union {
++		struct t23_mipi_bus mipi;
++		u32 raw[31];
++		char string[64];
++	} bus;
++	u32 data_type;
++	u32 max_again;
++	u32 max_dgain;
++	u32 again;
++	u32 dgain;
++	u16 min_integration_time;
++	u16 min_integration_time_native;
++	u16 max_integration_time_native;
++	u16 integration_time_limit;
++	u32 integration_time;
++	u16 total_width;
++	u16 total_height;
++	u16 max_integration_time;
++	u16 integration_time_apply_delay;
++	u16 again_apply_delay;
++	u16 dgain_apply_delay;
++	u16 one_line_expr_in_us;
++	u16 pad_c2;
++	struct t23_sensor_ctrl sensor_ctrl;
++	u16 min_integration_time_short;
++	u16 max_integration_time_short;
++	u32 integration_time_short;
++	u32 max_again_short;
++	u32 again_short;
++	u32 wdr_cache;
++	u32 expo;
++	u32 expo_fs;
++	void *priv;
++	u32 pad_fc;
++};
++
++struct t23_mbus_framefmt {
++	u32 width;
++	u32 height;
++	u32 code;
++	u32 field;
++	u32 colorspace;
++	u16 ycbcr_enc;
++	u16 quantization;
++	u16 xfer_func;
++	u16 reserved[11];
++};
++
++struct t23_video_in {
++	struct t23_mbus_framefmt mbus;
++	u32 mbus_change;
++	struct t23_sensor_attr *attr;
++	u32 vi_max_width;
++	u32 vi_max_height;
++	u32 fps;
++	s32 grp_id;
++	u32 shvflip;
++	s32 state;
++};
++
++struct t23_sensor {
++	u8 sd[T23_VIDEO_OFF];
++	struct t23_video_in video;
++	struct t23_sensor_attr attr;
++	struct clk *mclk;
++	void *priv;
++};
++
++struct t23_chip_ident {
++	char name[32];
++	char *revision;
++	unsigned int ident;
++};
++
++struct t23_v4l2_sensor {
++	struct t23_sensor sensor;
++	struct platform_device pdev;
++
++	struct v4l2_subdev *vsd;
++	struct i2c_client *client;
++	struct module *owner;
++
++	struct v4l2_ctrl *exposure;
++	struct v4l2_ctrl *gain;
++	struct v4l2_ctrl *hblank;
++	struct v4l2_ctrl *vblank;
++	struct v4l2_ctrl *hflip;
++	struct v4l2_ctrl *vflip;
++	struct v4l2_ctrl *link_freq;
++	struct v4l2_ctrl *pixel_rate;
++
++	char name[T23_V4L2_NAME_LEN];
++	u32 chip_id;
++	u32 width;
++	u32 height;
++	u32 hts;
++	u32 vts;
++	u32 lanes;
++	u64 link_freq_hz;
++	u32 pixel_rate_hz;
++};
++
++int tx_isp_subdev_init(struct platform_device *pdev, void *sd, void *ops);
++void tx_isp_subdev_deinit(void *sd);
++
++/*
++ * GC8613 vendor gain table, log2(gain) in Q16 as used by the T23 AE
++ * (0 = 1x, 65536 = 2x, 382780 = ~57.3x).  The T23 vendor driver caps the
++ * usable range at max_again = 393216 (6.0, i.e. 64x).
++ */
++static const u32 t23_gain_lut[] = {
++	0, 2886, 5776, 8494, 11136, 13706, 16287, 18723,
++	21097, 23413, 25746, 27952, 30108, 32216, 34344, 36361,
++	38335, 40269, 42225, 44082, 45903, 47689, 49499, 51220,
++	52910, 54570, 56253, 57856, 59433, 60983, 62557, 64058,
++	65535, 68421, 71311, 74029, 76671, 79241, 81822, 84258,
++	86632, 88948, 91281, 93487, 95643, 97751, 99879, 101896,
++	103870, 105804, 107760, 109617, 111438, 113224, 115034, 116755,
++	118445, 120105, 121788, 123391, 124968, 126518, 128092, 129593,
++	131070, 133956, 136846, 139564, 142206, 144776, 147357, 149793,
++	152167, 154483, 156816, 159022, 161178, 163286, 165414, 167431,
++	169405, 171339, 173295, 175152, 176973, 178759, 180569, 182290,
++	183980, 185640, 187323, 188926, 190503, 192053, 193627, 195128,
++	196605, 199491, 202381, 205099, 207741, 210311, 212892, 215328,
++	217702, 220018, 222351, 224557, 226713, 228821, 230949, 232966,
++	234940, 236874, 238830, 240687, 242508, 244294, 246104, 247825,
++	249515, 251175, 252858, 254461, 256038, 257588, 259162, 260663,
++	262140, 265026, 270634, 273276, 275846, 278427, 280863, 283237,
++	285553, 287886, 290092, 292248, 294356, 296484, 298501, 300475,
++	302409, 304365, 306222, 308043, 309829, 311639, 313360, 315050,
++	316710, 318393, 319996, 321573, 323123, 324697, 326198, 327675,
++	330561, 333451, 336169, 338811, 341381, 343962, 346398, 348772,
++	351088, 353421, 355627, 357783, 359891, 362019, 364036, 366010,
++	367944, 369900, 371757, 373578, 375364, 377174, 378895, 380585,
++	382245, 383928, 385531, 387108, 388658, 390232, 391733,
++};
++
++static struct t23_v4l2_sensor *t23_v4l2_active_sensor;
++
++static struct t23_v4l2_sensor *sd_to_v4l2_sensor(void *sd)
++{
++	return (struct t23_v4l2_sensor *)sd;
++}
++
++static unsigned int t23_v4l2_alloc_again(unsigned int isp_gain,
++					 unsigned char shift,
++					 unsigned int *sensor_again)
++{
++	unsigned int i, last = 0;
++
++	(void)shift;
++
++	for (i = 0; i < ARRAY_SIZE(t23_gain_lut); i++) {
++		if (t23_gain_lut[i] > T23_V4L2_GAIN_MAX_Q16)
++			break;
++		last = i;
++	}
++
++	if (isp_gain == 0) {
++		*sensor_again = 0;
++		return t23_gain_lut[0];
++	}
++	for (i = 1; i <= last; i++) {
++		if (isp_gain < t23_gain_lut[i]) {
++			*sensor_again = i - 1;
++			return t23_gain_lut[i - 1];
++		}
++	}
++
++	*sensor_again = last;
++	return t23_gain_lut[last];
++}
++
++static unsigned int t23_v4l2_alloc_dgain(unsigned int isp_gain,
++					 unsigned char shift,
++					 unsigned int *sensor_dgain)
++{
++	(void)isp_gain;
++	(void)shift;
++	*sensor_dgain = 0;
++	return 0;
++}
++
++static unsigned int t23_v4l2_alloc_integration_time(unsigned int it,
++						    unsigned char shift,
++						    unsigned int *sensor_it)
++{
++	unsigned int v = it >> shift;
++
++	*sensor_it = v;
++	return v << shift;
++}
++
++/*
++ * The sensor driver owns the exposure/VTS relationship: it clamps
++ * V4L2_CID_EXPOSURE to VTS minus a sensor-specific number of lines and
++ * refreshes that range whenever VBLANK changes. Use that clamp instead of a
++ * bridge-wide constant, or the AE is told it can integrate lines the
++ * hardware will not accept.
++ */
++static void t23_v4l2_sensor_sync_limits(struct t23_v4l2_sensor *s)
++{
++	struct t23_sensor_attr *attr = &s->sensor.attr;
++	s32 max = s->exposure->maximum;
++
++	if (max <= 0 || max >= (s32)s->vts) {
++		dev_warn(&s->client->dev,
++			 "tx-isp-v4l2: exposure max %d is not below vts %u\n",
++			 max, s->vts);
++		max = s->vts - 1;
++	}
++	if (max > 0xffff)
++		max = 0xffff;
++
++	attr->total_height = s->vts;
++	attr->max_integration_time_native = max;
++	attr->integration_time_limit = max;
++	attr->max_integration_time = max;
++}
++
++static int t23_v4l2_sensor_update(struct t23_v4l2_sensor *s)
++{
++	struct t23_sensor_attr *attr = &s->sensor.attr;
++	struct t23_video_in *video = &s->sensor.video;
++	struct v4l2_subdev_state *state;
++	struct v4l2_subdev_format fmt = {
++		.which = V4L2_SUBDEV_FORMAT_ACTIVE,
++		.pad = 0,
++		.stream = 0,
++	};
++	s64 pixel_rate;
++	int ret;
++
++	state = v4l2_subdev_lock_and_get_active_state(s->vsd);
++	if (!state)
++		return -EIO;
++
++	ret = v4l2_subdev_call(s->vsd, pad, get_fmt, state, &fmt);
++	v4l2_subdev_unlock_state(state);
++	if (ret) {
++		dev_err(&s->client->dev, "tx-isp-v4l2: get_fmt failed: %d\n",
++			ret);
++		return ret;
++	}
++
++	s->width = fmt.format.width;
++	s->height = fmt.format.height;
++	s->hts = s->width + (u32)v4l2_ctrl_g_ctrl(s->hblank);
++	s->vts = s->height + (u32)v4l2_ctrl_g_ctrl(s->vblank);
++
++	pixel_rate = v4l2_ctrl_g_ctrl_int64(s->pixel_rate);
++	if (pixel_rate <= 0 || pixel_rate > U32_MAX)
++		return -EINVAL;
++	s->pixel_rate_hz = pixel_rate;
++
++	if (!s->link_freq->qmenu_int)
++		return -EINVAL;
++	s->link_freq_hz = s->link_freq->qmenu_int[v4l2_ctrl_g_ctrl(s->link_freq)];
++
++	if (!s->hts || !s->vts || !s->link_freq_hz)
++		return -EINVAL;
++
++	attr->total_width = s->hts;
++	t23_v4l2_sensor_sync_limits(s);
++	attr->one_line_expr_in_us = DIV_ROUND_CLOSEST_ULL(
++		(u64)s->hts * 1000000, s->pixel_rate_hz);
++
++	video->mbus.width = s->width;
++	video->mbus.height = s->height;
++	video->mbus.code = T23_VI_FMT_SRGGB10_1X10;
++	video->mbus.colorspace = T23_COLORSPACE_SRGB;
++	video->vi_max_width = s->width;
++	video->vi_max_height = s->height;
++	video->fps = ((u32)DIV_ROUND_CLOSEST_ULL((u64)s->pixel_rate_hz,
++						 (u64)s->hts * s->vts) << 16) | 1;
++	video->attr = attr;
++
++	dev_dbg(&s->client->dev,
++		"tx-isp-v4l2: %ux%u hts %u vts %u lanes %u link %llu Hz pixel %u Hz\n",
++		s->width, s->height, s->hts, s->vts, s->lanes,
++		s->link_freq_hz, s->pixel_rate_hz);
++
++	return 0;
++}
++
++static int t23_v4l2_sensor_g_chip_ident(void *sd, void *arg)
++{
++	struct t23_v4l2_sensor *s = sd_to_v4l2_sensor(sd);
++	struct t23_chip_ident *chip = arg;
++
++	if (!s)
++		return -EINVAL;
++	if (!chip)
++		return 0;
++
++	memset(chip, 0, sizeof(*chip));
++	strscpy(chip->name, s->name, sizeof(chip->name));
++	chip->revision = "v4l2";
++	chip->ident = s->chip_id;
++
++	return 0;
++}
++
++static int t23_v4l2_sensor_notify(struct t23_v4l2_sensor *s)
++{
++	void *notify = *(void **)((u8 *)s + 124);
++
++	if (!notify)
++		return -ENOIOCTLCMD;
++
++	return ((int (*)(void *, unsigned int, void *))notify)
++		(s, 0x01000001U, &s->sensor.video);
++}
++
++static int t23_v4l2_sensor_init(void *sd, int on)
++{
++	struct t23_v4l2_sensor *s = sd_to_v4l2_sensor(sd);
++	int ret;
++
++	if (!s)
++		return -ENODEV;
++	if (!on)
++		return 0;
++
++	ret = t23_v4l2_sensor_update(s);
++	if (ret)
++		return ret;
++
++	s->sensor.video.state = T23_MODULE_DEINIT;
++
++	return t23_v4l2_sensor_notify(s);
++}
++
++static int t23_v4l2_sensor_reset(void *sd, void *arg)
++{
++	(void)sd;
++	(void)arg;
++	return 0;
++}
++
++static int t23_v4l2_sensor_s_stream(void *sd, int enable)
++{
++	struct t23_v4l2_sensor *s = sd_to_v4l2_sensor(sd);
++	int ret;
++
++	if (!s)
++		return -ENODEV;
++
++	if (enable) {
++		ret = t23_v4l2_sensor_update(s);
++		if (ret)
++			return ret;
++	}
++
++	ret = v4l2_subdev_call(s->vsd, video, s_stream, enable);
++	if (ret == -ENOIOCTLCMD)
++		ret = 0;
++	if (!ret && enable)
++		s->sensor.video.state = T23_MODULE_RUNNING;
++
++	dev_dbg(&s->client->dev, "tx-isp-v4l2: s_stream(%d) -> %d\n",
++		enable, ret);
++
++	return ret;
++}
++
++static int t23_v4l2_sensor_set_fps(struct t23_v4l2_sensor *s, int fps)
++{
++	u32 num = (u32)fps >> 16;
++	u32 den = (u32)fps & 0xffff;
++	u32 vblank;
++	u64 vts;
++	int ret;
++
++	if (!num || !den)
++		return -EINVAL;
++
++	/* Round: truncating a 25/30 fps target lands a line short. */
++	vts = DIV_ROUND_CLOSEST_ULL((u64)s->pixel_rate_hz * den,
++				    (u64)s->hts * num);
++	if (vts <= s->height || vts - s->height > (u64)s->vblank->maximum)
++		return -ERANGE;
++
++	ret = v4l2_ctrl_s_ctrl(s->vblank, (s32)(vts - s->height));
++	if (ret)
++		return ret;
++
++	/*
++	 * Believe the applied blanking: the driver may clamp it to the mode's
++	 * range, and the frame period and exposure limit both follow from it.
++	 */
++	vblank = v4l2_ctrl_g_ctrl(s->vblank);
++	s->vts = s->height + vblank;
++	t23_v4l2_sensor_sync_limits(s);
++	s->sensor.video.fps = ((u32)DIV_ROUND_CLOSEST_ULL((u64)s->pixel_rate_hz,
++					(u64)s->hts * s->vts) << 16) | 1;
++	dev_dbg(&s->client->dev,
++		"tx-isp-v4l2: fps %u/%u requested vts %llu, applied vts %u\n",
++		num, den, vts, s->vts);
++
++	return t23_v4l2_sensor_notify(s);
++}
++
++static int t23_v4l2_sensor_set_expo(struct t23_v4l2_sensor *s, int value)
++{
++	int it = value & 0xffff;
++	int again = (value >> 16) & 0xffff;
++	int ret;
++
++	if (!s->exposure || !s->gain)
++		return -ENODEV;
++
++	if (it) {
++		ret = v4l2_ctrl_s_ctrl(s->exposure, it);
++		if (ret)
++			return ret;
++	}
++
++	if (again) {
++		u32 max = s->gain->maximum;
++
++		if ((u32)again > max)
++			again = max;
++		ret = v4l2_ctrl_s_ctrl(s->gain, again);
++		if (ret)
++			return ret;
++	}
++
++	return 0;
++}
++
++static int t23_v4l2_sensor_set_vflip(struct t23_v4l2_sensor *s, int enable)
++{
++	int ret;
++
++	if (s->hflip) {
++		ret = v4l2_ctrl_s_ctrl(s->hflip, !!(enable & 0x1));
++		if (ret)
++			return ret;
++	}
++	if (s->vflip) {
++		ret = v4l2_ctrl_s_ctrl(s->vflip, !!(enable & 0x2));
++		if (ret)
++			return ret;
++	}
++
++	return 0;
++}
++
++static int t23_v4l2_sensor_ioctl(void *sd, unsigned int cmd, void *arg)
++{
++	struct t23_v4l2_sensor *s = sd_to_v4l2_sensor(sd);
++	int value;
++
++	if (!s)
++		return -ENODEV;
++
++	/* T23 passes a pointer to a single u32 event value. */
++	value = arg ? (int)*(u32 *)arg : 0;
++
++	switch (cmd) {
++	case T23_EVENT_SENSOR_EXPO:
++		return arg ? t23_v4l2_sensor_set_expo(s, value) : 0;
++	case T23_EVENT_SENSOR_INT_TIME:
++		if (!arg || !s->exposure)
++			return 0;
++		return v4l2_ctrl_s_ctrl(s->exposure, value ? value : 1);
++	case T23_EVENT_SENSOR_AGAIN:
++		if (!arg || !s->gain)
++			return 0;
++		if ((u32)value > s->gain->maximum)
++			value = s->gain->maximum;
++		return v4l2_ctrl_s_ctrl(s->gain, value);
++	case T23_EVENT_SENSOR_FPS:
++		return arg ? t23_v4l2_sensor_set_fps(s, value) : 0;
++	case T23_EVENT_SENSOR_VFLIP:
++		return arg ? t23_v4l2_sensor_set_vflip(s, value) : 0;
++	case T23_EVENT_SENSOR_RESIZE:
++		return t23_v4l2_sensor_update(s);
++	case T23_EVENT_SENSOR_PREPARE_CHANGE: {
++		int ret = v4l2_subdev_call(s->vsd, video, s_stream, 0);
++
++		return ret == -ENOIOCTLCMD ? 0 : ret;
++	}
++	case T23_EVENT_SENSOR_FINISH_CHANGE: {
++		int ret = v4l2_subdev_call(s->vsd, video, s_stream, 1);
++
++		return ret == -ENOIOCTLCMD ? 0 : ret;
++	}
++	case T23_EVENT_SENSOR_DGAIN:
++	case T23_EVENT_SENSOR_BLACK_LEVEL:
++		return 0;
++	default:
++		return 0;
++	}
++}
++
++struct t23_subdev_core_ops {
++	int (*g_chip_ident)(void *, void *);
++	int (*init)(void *, int);
++	int (*reset)(void *, void *);
++	int (*fsync)(void *, void *);
++	int (*g_register)(void *, void *);
++	int (*g_register_list)(void *, void *);
++	int (*g_register_all)(void *, void *);
++	int (*s_register)(void *, void *);
++	int (*ioctl)(void *, unsigned int, void *);
++	int (*interrupt_service_routine)(void *, u32, void *);
++	int (*interrupt_service_thread)(void *, void *);
++};
++
++struct t23_subdev_video_ops {
++	int (*s_stream)(void *, int);
++	int (*link_stream)(void *, void *);
++	int (*link_setup)(void *, void *, void *, u32);
++};
++
++struct t23_subdev_sensor_ops {
++	int (*release_all_sensor)(void *);
++	int (*sync_sensor_attr)(void *, void *);
++	int (*ioctl)(void *, unsigned int, void *);
++};
++
++struct t23_subdev_ops {
++	struct t23_subdev_core_ops *core;
++	struct t23_subdev_video_ops *video;
++	void *pad;
++	struct t23_subdev_sensor_ops *sensor;
++	void *internal;
++};
++
++static struct t23_subdev_core_ops t23_core_ops = {
++	.g_chip_ident = t23_v4l2_sensor_g_chip_ident,
++	.init = t23_v4l2_sensor_init,
++	.reset = t23_v4l2_sensor_reset,
++};
++
++static struct t23_subdev_video_ops t23_video_ops = {
++	.s_stream = t23_v4l2_sensor_s_stream,
++};
++
++static struct t23_subdev_sensor_ops t23_sensor_ops = {
++	.ioctl = t23_v4l2_sensor_ioctl,
++};
++
++static struct t23_subdev_ops t23_ops = {
++	.core = &t23_core_ops,
++	.video = &t23_video_ops,
++	.sensor = &t23_sensor_ops,
++};
++
++struct t23_v4l2_lookup {
++	const char *name;
++	struct i2c_client *client;
++	struct v4l2_subdev *vsd;
++};
++
++static int t23_v4l2_lookup_client(struct device *dev, void *data)
++{
++	struct t23_v4l2_lookup *lookup = data;
++	struct i2c_client *client;
++	struct v4l2_subdev *vsd;
++
++	client = i2c_verify_client(dev);
++	if (!client)
++		return 0;
++	if (lookup->name && lookup->name[0] &&
++	    strcmp(client->name, lookup->name))
++		return 0;
++
++	/*
++	 * The DT client may exist with its driver loaded but not bound yet
++	 * (modular sensor driver, probe not run or deferred): probe it now.
++	 */
++	if (client->dev.of_node && !client->dev.driver)
++		device_attach(&client->dev);
++	if (!client->dev.of_node || !client->dev.driver) {
++		dev_info(dev, "tx-isp-v4l2: %s: no DT node or driver bound\n",
++			 lookup->name);
++		return 0;
++	}
++
++	if (!client->dev.driver->of_match_table ||
++	    !of_match_node(client->dev.driver->of_match_table,
++			   client->dev.of_node)) {
++		dev_info(dev, "tx-isp-v4l2: %s: driver %s does not match the node\n",
++			 lookup->name, client->dev.driver->name);
++		return 0;
++	}
++
++	vsd = i2c_get_clientdata(client);
++	if (!vsd || !vsd->ctrl_handler) {
++		dev_info(dev, "tx-isp-v4l2: %s: no V4L2 subdev/control handler\n",
++			 lookup->name);
++		return 0;
++	}
++
++	lookup->client = client;
++	lookup->vsd = vsd;
++
++	return 1;
++}
++
++static int t23_v4l2_parse_lanes(struct t23_v4l2_sensor *s)
++{
++	struct v4l2_fwnode_endpoint ep = {
++		.bus_type = V4L2_MBUS_CSI2_DPHY,
++	};
++	struct fwnode_handle *endpoint;
++	int ret = 0;
++
++	s->lanes = 2;
++
++	endpoint = fwnode_graph_get_next_endpoint(s->client->dev.fwnode, NULL);
++	if (!endpoint)
++		return 0;
++
++	if (!v4l2_fwnode_endpoint_parse(endpoint, &ep) &&
++	    ep.bus.mipi_csi2.num_data_lanes)
++		s->lanes = ep.bus.mipi_csi2.num_data_lanes;
++	else
++		ret = -EINVAL;
++
++	fwnode_handle_put(endpoint);
++
++	return ret;
++}
++
++static void t23_v4l2_fill_attr(struct t23_v4l2_sensor *s)
++{
++	struct t23_sensor_attr *attr = &s->sensor.attr;
++
++	attr->name = s->name;
++	attr->chip_id = s->chip_id;
++	attr->cbus_type = T23_CBUS_I2C;
++	attr->cbus_mask = 0x03;
++	attr->cbus_device = s->client->addr;
++	attr->dbus_type = T23_DBUS_MIPI;
++	attr->data_type = T23_DATA_LINEAR;
++	attr->max_again = T23_V4L2_GAIN_MAX_Q16;
++	attr->max_dgain = 0;
++	attr->min_integration_time = T23_V4L2_MIN_EXPOSURE;
++	attr->min_integration_time_native = T23_V4L2_MIN_EXPOSURE;
++	attr->integration_time_apply_delay = 2;
++	attr->again_apply_delay = 2;
++	attr->dgain_apply_delay = 0;
++	attr->expo_fs = 1;
++	attr->sensor_ctrl.alloc_again = t23_v4l2_alloc_again;
++	attr->sensor_ctrl.alloc_dgain = t23_v4l2_alloc_dgain;
++	attr->sensor_ctrl.alloc_integration_time = t23_v4l2_alloc_integration_time;
++
++	attr->bus.mipi.mode = T23_MIPI_OTHER_MODE;
++	attr->bus.mipi.clk = DIV_ROUND_CLOSEST_ULL(s->link_freq_hz * 2,
++						   1000000);
++	attr->bus.mipi.lans = s->lanes;
++	attr->bus.mipi.image_twidth = s->width;
++	attr->bus.mipi.image_theight = s->height;
++	attr->bus.mipi.settle_time_apative_en = 0;
++	attr->bus.mipi.mipi_sc.sensor_csi_fmt = T23_CSI_RAW10;
++	attr->bus.mipi.mipi_sc.sensor_frame_mode = 0;
++	attr->bus.mipi.mipi_sc.sensor_fid_mode = 0;
++	attr->bus.mipi.mipi_sc.sensor_mode = 0;
++}
++
++static void t23_v4l2_sensor_free(struct t23_v4l2_sensor *s)
++{
++	if (!s)
++		return;
++	if (s->owner)
++		module_put(s->owner);
++	kfree(s);
++}
++
++void *tx_isp_t23_v4l2_sensor_get(struct i2c_adapter *adapter, const char *name)
++{
++	struct t23_v4l2_lookup lookup = { .name = name };
++	struct t23_v4l2_sensor *s;
++	int ret;
++
++	BUILD_BUG_ON(sizeof(struct t23_sensor_attr) != 0x100);
++	BUILD_BUG_ON(sizeof(struct t23_mipi_bus) != 0x7c);
++	BUILD_BUG_ON(offsetof(struct t23_sensor_attr, data_type) != 0x94);
++	BUILD_BUG_ON(offsetof(struct t23_sensor_attr, max_again) != 0x98);
++	BUILD_BUG_ON(offsetof(struct t23_sensor_attr, total_width) != 0xb4);
++	BUILD_BUG_ON(offsetof(struct t23_sensor_attr, sensor_ctrl) != 0xc4);
++	BUILD_BUG_ON(offsetof(struct t23_sensor_attr, sensor_ctrl.alloc_again) != 0xc4);
++	BUILD_BUG_ON(offsetof(struct t23_sensor_attr, sensor_ctrl.alloc_dgain) != 0xcc);
++	BUILD_BUG_ON(offsetof(struct t23_sensor_attr, sensor_ctrl.alloc_integration_time) != 0xd4);
++	BUILD_BUG_ON(sizeof(struct t23_video_in) != 80);
++	BUILD_BUG_ON(offsetof(struct t23_sensor, video) != T23_VIDEO_OFF);
++	BUILD_BUG_ON(offsetof(struct t23_video_in, attr) != T23_VIDEO_ATTR_OFF);
++	BUILD_BUG_ON(offsetof(struct t23_sensor, video) +
++		     offsetof(struct t23_video_in, attr) != 0x270);
++	BUILD_BUG_ON(offsetof(struct t23_sensor, video) +
++		     offsetof(struct t23_video_in, fps) != 0x27c);
++	BUILD_BUG_ON(offsetof(struct t23_sensor_attr, bus.mipi.lans) != 0x29);
++	BUILD_BUG_ON(offsetof(struct t23_sensor_attr, bus.mipi.image_twidth) != 0x30);
++	BUILD_BUG_ON(offsetof(struct t23_sensor_attr, bus.mipi.mipi_sc.sensor_csi_fmt) != 0x80);
++	if (!adapter)
++		return NULL;
++
++	if (t23_v4l2_active_sensor)
++		return t23_v4l2_active_sensor;
++
++	/*
++	 * A modular mainline sensor driver may not be loaded yet (CONFIG_VIDEO_
++	 * <SENSOR>=m): load it so it binds to its DT node before the lookup,
++	 * as the vendor path does with request_module(info->type).
++	 */
++	if (name && name[0])
++		request_module("%s", name);
++
++	device_for_each_child(&adapter->dev, &lookup, t23_v4l2_lookup_client);
++	if (!lookup.vsd)
++		return NULL;
++
++	s = kzalloc(sizeof(*s), GFP_KERNEL);
++	if (!s)
++		return NULL;
++
++	s->client = lookup.client;
++	s->vsd = lookup.vsd;
++	if (s->vsd->dev && s->vsd->dev->driver)
++		s->owner = s->vsd->dev->driver->owner;
++	if (s->owner && !try_module_get(s->owner)) {
++		kfree(s);
++		return NULL;
++	}
++
++	strscpy(s->name, (name && name[0]) ? name : lookup.client->name,
++		sizeof(s->name));
++	s->chip_id = T23_V4L2_CHIP_ID;
++	if (!strncmp(s->name, "gc", 2)) {
++		u32 id;
++
++		if (!kstrtou32(s->name + 2, 16, &id))
++			s->chip_id = id;
++	}
++
++	s->exposure = v4l2_ctrl_find(s->vsd->ctrl_handler, V4L2_CID_EXPOSURE);
++	s->gain = v4l2_ctrl_find(s->vsd->ctrl_handler, V4L2_CID_ANALOGUE_GAIN);
++	s->hblank = v4l2_ctrl_find(s->vsd->ctrl_handler, V4L2_CID_HBLANK);
++	s->vblank = v4l2_ctrl_find(s->vsd->ctrl_handler, V4L2_CID_VBLANK);
++	s->hflip = v4l2_ctrl_find(s->vsd->ctrl_handler, V4L2_CID_HFLIP);
++	s->vflip = v4l2_ctrl_find(s->vsd->ctrl_handler, V4L2_CID_VFLIP);
++	s->link_freq = v4l2_ctrl_find(s->vsd->ctrl_handler,
++				      V4L2_CID_LINK_FREQ);
++	s->pixel_rate = v4l2_ctrl_find(s->vsd->ctrl_handler,
++				       V4L2_CID_PIXEL_RATE);
++
++	if (!s->exposure || !s->gain || !s->hblank || !s->vblank ||
++	    !s->link_freq || !s->pixel_rate) {
++		dev_err(&s->client->dev,
++			"tx-isp-v4l2: missing controls exp=%p gain=%p hb=%p vb=%p lf=%p pr=%p\n",
++			s->exposure, s->gain, s->hblank, s->vblank,
++			s->link_freq, s->pixel_rate);
++		t23_v4l2_sensor_free(s);
++		return NULL;
++	}
++
++	if (t23_v4l2_parse_lanes(s)) {
++		t23_v4l2_sensor_free(s);
++		return NULL;
++	}
++
++	ret = t23_v4l2_sensor_update(s);
++	if (ret) {
++		dev_err(&s->client->dev, "initial sensor update failed: %d\n",
++			ret);
++		t23_v4l2_sensor_free(s);
++		return NULL;
++	}
++	t23_v4l2_fill_attr(s);
++	s->sensor.video.attr = &s->sensor.attr;
++	s->sensor.video.state = T23_MODULE_DEINIT;
++	*(void **)((u8 *)s + T23_SD_HOST_PRIV_OFF) = s;
++
++	s->pdev.name = s->name;
++	s->pdev.id = -1;
++	s->pdev.dev.platform_data = NULL;
++	ret = tx_isp_subdev_init(&s->pdev, s, &t23_ops);
++	if (ret) {
++		dev_err(&s->client->dev, "tx_isp_subdev_init failed: %d\n", ret);
++		t23_v4l2_sensor_free(s);
++		return NULL;
++	}
++
++	t23_v4l2_active_sensor = s;
++
++	pr_info("tx-isp-v4l2: attached %s at i2c-%d/0x%02x (%ux%u, %u lanes, link %llu Hz)\n",
++		s->name, s->client->adapter->nr, s->client->addr,
++		s->width, s->height, s->lanes, s->link_freq_hz);
++
++	return s;
++}
++
++int tx_isp_t23_v4l2_sensor_is(void *sd)
++{
++	if (!sd)
++		return 0;
++
++	return *(void **)((u8 *)sd + T23_SD_OPS_OFF) == (void *)&t23_ops;
++}
++
++static struct module *t23_v4l2_slot_owner(struct t23_v4l2_sensor *s)
++{
++	return s->owner ? s->owner : THIS_MODULE;
++}
++
++void tx_isp_t23_v4l2_sensor_publish(void *sd)
++{
++	struct t23_v4l2_sensor *s = sd_to_v4l2_sensor(sd);
++
++	if (!s)
++		return;
++
++	if (!tx_isp_sinfo_sensor_bind(sd, t23_v4l2_slot_owner(s)))
++		tx_isp_sinfo_sensor_addr(sd, s->client->addr);
++}
++
++void tx_isp_t23_v4l2_sensor_unpublish(void *sd)
++{
++	struct t23_v4l2_sensor *s = sd_to_v4l2_sensor(sd);
++
++	if (!s)
++		return;
++	tx_isp_sinfo_sensor_unbind(sd, t23_v4l2_slot_owner(s));
++}
++
++void tx_isp_t23_v4l2_sensor_put(void *sd)
++{
++	struct t23_v4l2_sensor *s;
++
++	if (!tx_isp_t23_v4l2_sensor_is(sd))
++		return;
++
++	s = sd_to_v4l2_sensor(sd);
++	t23_v4l2_active_sensor = NULL;
++	tx_isp_subdev_deinit(s);
++	t23_v4l2_sensor_free(s);
++}
++
++static char *t23_sensor_name;
++static int t23_sensor_i2c_adapter = 0;
++module_param_named(sensor_name, t23_sensor_name, charp, 0644);
++module_param_named(sensor_i2c_adapter, t23_sensor_i2c_adapter, int, 0644);
++
++int tx_isp_t23_v4l2_sensor_attach(void)
++{
++	struct i2c_adapter *adapter;
++	void *sd;
++
++	if (t23_v4l2_active_sensor)
++		return 0;
++
++	adapter = i2c_get_adapter(t23_sensor_i2c_adapter);
++	if (!adapter)
++		return -ENODEV;
++	sd = tx_isp_t23_v4l2_sensor_get(adapter, t23_sensor_name);
++	i2c_put_adapter(adapter);
++	if (!sd)
++		return -ENODEV;
++	tx_isp_t23_v4l2_sensor_publish(sd);
++	return 0;
++}
++EXPORT_SYMBOL_GPL(tx_isp_t23_v4l2_sensor_attach);
++
++void tx_isp_t23_v4l2_sensor_detach(void)
++{
++	struct t23_v4l2_sensor *s = t23_v4l2_active_sensor;
++
++	if (!s)
++		return;
++	tx_isp_t23_v4l2_sensor_unpublish(&s->sensor);
++	tx_isp_t23_v4l2_sensor_put(&s->sensor);
++}
++EXPORT_SYMBOL_GPL(tx_isp_t23_v4l2_sensor_detach);
+--- /dev/null
++++ b/driver/t23/tx_isp_t23_v4l2_sensor.h
+@@ -0,0 +1,17 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __TX_ISP_T23_V4L2_SENSOR_H__
++#define __TX_ISP_T23_V4L2_SENSOR_H__
++
++struct i2c_adapter;
++
++int tx_isp_t23_v4l2_sensor_attach(void);
++void tx_isp_t23_v4l2_sensor_detach(void);
++
++void *tx_isp_t23_v4l2_sensor_get(struct i2c_adapter *adapter,
++				 const char *name);
++void tx_isp_t23_v4l2_sensor_put(void *sd);
++int tx_isp_t23_v4l2_sensor_is(void *sd);
++void tx_isp_t23_v4l2_sensor_publish(void *sd);
++void tx_isp_t23_v4l2_sensor_unpublish(void *sd);
++
++#endif /* __TX_ISP_T23_V4L2_SENSOR_H__ */

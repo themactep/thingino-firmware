@@ -120,6 +120,27 @@ Roadmap: `docs/dev/t23-k7-isp-roadmap.md`.
   `/proc/jz/sensor` appear, no oops/IRQ warnings. Next is M3.3 (T23
   V4L2 sensor bridge) and M4 (SC1A4T driver + DT/IQ/AE LUT).
 
+## ISP milestone update 2 (2026-12-15)
+
+- `0058-t23-v4l2-sensor-bridge.patch`: mainline V4L2 sensor bridge for
+  T23 (ABI offsets, attach/detach in core, T23 ops signatures, sinfo
+  publish, SC1A4T 191-entry Q16 log2 gain table) behind
+  `CONFIG_TX_ISP_T23_V4L2`.
+- `0171-media-i2c-add-sc1a4t.patch`: mainline SC1A4T driver (1280x720,
+  1-lane MIPI 360 MHz link, 0xda4d chip ID, exposure/gain/flip/HTS/VTS
+  controls, vendor register table).
+- `configs/sensors/t23/sc1a4t.dtsi`, `t23` added to the `SENSOR_DTSI_FILE`
+  gate in `thingino.mk`, `sc1a4t` in `OPEN_TX_ISP_MAINLINE_SENSORS`,
+  and `CONFIG_REGULATOR`/`CONFIG_REGULATOR_FIXED_VOLTAGE` enabled in the
+  open-tx-isp fixups (fixed sensor regulators create fw_devlink
+  suppliers and otherwise block probe).
+- Camera defconfig sets `KERNEL_PARTITION_SIZE_KB=2560` for the k7
+  kernel + media build (data partition becomes 1024 KB, no overflow).
+- Validated in QEMU: SC1A4T probes to the lane check (fixed to allow the
+  SC1A4T 1-lane port), bridge loads and `/proc/jz/isp/{vin,isp-m0,isp-w02}`
+  appear; no hardware sensor is present in QEMU, so chip-ID/MIPI/AE
+  validation moves to M6 on the real board.
+
 ## Reference material
 
 - Ciao worktree (3.10.14): `/home/paul/thingino/firmware/feature-k7-ciao`

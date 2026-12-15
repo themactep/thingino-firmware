@@ -63,13 +63,17 @@ Order of work:
     `/proc/jz/sensor` without oops or IRQ warnings; no sensor attached
     yet, so no stream and `/dev/isp-fs` not active.
 
-- [ ] **M3.3 Mainline V4L2 sensor bridge for T23**
+- [x] **M3.3 Mainline V4L2 sensor bridge for T23**
   - Add `driver/t23/tx_isp_t23_v4l2_sensor.c` (modelled on T41/T31):
     find the probed V4L2 subdev on the I2C adapter and implement T23's
     vendor sensor ABI offsets (`client` 0xd4, `attr` 0x270, width 0x23c,
     height 0x240, fps 0x27c, adapter 0x190, chip-id attr+4) and sensor
     controls/pad ops on top of it, publishing through T23 sinfo hooks.
   - Build it behind `CONFIG_TX_ISP_T23_V4L2`.
+  - Done: `0058-t23-v4l2-sensor-bridge.patch` (T23 ABI offsets,
+    attach/detach hooks in core, SC1A4T Q16 log2 gain table, T23
+    init/s_stream/ioctl signatures, sinfo publish). Bridge compiles and
+    runs in QEMU; `/proc/jz/isp/{vin,isp-m0,isp-w02}` appear.
 
 - [ ] **M3.4 Module load and probe smoke test**
   - Load `tx_isp_t23.ko` on QEMU T23 (expect probe/init logs; QEMU does
@@ -81,13 +85,20 @@ Order of work:
 
 ## M4 - SC1A4T mainline driver
 
-- Add `drivers/media/i2c/sc1a4t.c` patch (register init, MIPI/RAW10
-  geometry, exposure/gain controls, reset/power GPIOs and clock).
-- Add `configs/sensors/t23/sc1a4t.dtsi` and add `t23` to the
+- [x] Add `drivers/media/i2c/sc1a4t.c` patch (`0171-media-i2c-add-sc1a4t.patch`:
+  register init, 1280x720@15 1-lane MIPI/RAW10, exposure/gain/flip/HTS/VTS
+  controls, 0x3004 interface enable, chip ID 0xda4d).
+- [x] Add `configs/sensors/t23/sc1a4t.dtsi` and add `t23` to the
   `SENSOR_DTSI_FILE` gate in `thingino.mk`.
-- Add the SC1A4T AE gain LUT to the T23 V4L2 bridge.
-- Wire IQ bin selection (`sc1a4t-t23.bin`) and `BR2_SENSOR_1_IQ_FILE`.
-- Validate sensor probe, chip-id, MIPI link and AE stability.
+- [x] Add the SC1A4T AE gain LUT to the T23 V4L2 bridge (191 entries,
+  max gain 391733).
+- [ ] Wire IQ bin selection (`sc1a4t-t23.bin`) and `BR2_SENSOR_1_IQ_FILE`.
+- [ ] Validate sensor probe, chip-id, MIPI link and AE stability on hardware.
+
+Notes from build: enabled `CONFIG_REGULATOR`/`CONFIG_REGULATOR_FIXED_VOLTAGE`
+via open-tx-isp fixups (sensor DT fixed regulators were creating fw_devlink
+suppliers and blocking probe); `KERNEL_PARTITION_SIZE_KB=2560` in the camera
+defconfig fits the k7 kernel+media build (data partition 1024 KB).
 
 ## M5 - Board profile
 
