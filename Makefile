@@ -290,17 +290,22 @@ OUTPUT_DIR ?= $(OUTPUT_BASE_DIR)$(if $(IP_OUTPUT_TAG),-$(IP_OUTPUT_TAG))
 else
 OUTPUT_DIR ?= $(OUTPUT_ROOT_DIR)/$(GIT_BRANCH)
 endif
-# THINGINO_BUILD_IN_RAM=y redirects the build to the tmpfs tree; the disk tree
-# is still where artifacts land.  The explicit RAM targets manage the tmpfs
-# themselves and are left alone.
+# THINGINO_BUILD_IN_RAM=y redirects the default build targets to the tmpfs
+# tree; the disk tree is still where artifacts land.  Explicit RAM targets
+# manage the tmpfs themselves, and non-build targets read the disk tree.
 _IN_RAM_OUTPUT_DIR :=
+_RAM_DISK_OUTPUT_DIR :=
+_THINGINO_RAM_GOALS := $(if $(MAKECMDGOALS),$(MAKECMDGOALS),all)
 ifneq ($(_THINGINO_IN_RAM),)
 ifeq ($(THINGINO_OUTPUT_DIR),)
-ifneq ($(words $(filter-out ram-build ram-dev ram-setup ram-setup-persist help show-vars,$(if $(MAKECMDGOALS),$(MAKECMDGOALS),all))),0)
-_RAM_DISK_OUTPUT_DIR := $(OUTPUT_DIR)
-OUTPUT_BASE_DIR := $(RAM_BUILD_DIR)/$(GIT_BRANCH)/$(CAMERA)-$(KERNEL_VERSION)-$(TOOLCHAIN_LIBC)
-_IN_RAM_OUTPUT_DIR := $(OUTPUT_BASE_DIR)$(if $(IP_OUTPUT_TAG),-$(IP_OUTPUT_TAG))
-OUTPUT_DIR := $(_IN_RAM_OUTPUT_DIR)
+ifeq ($(words $(filter-out all fast dev cleanbuild,$(_THINGINO_RAM_GOALS))),0)
+ifeq ($(words $(_THINGINO_RAM_GOALS)),1)
+# Keep these deferred: KERNEL_VERSION is set by thingino.mk, included below.
+_RAM_DISK_OUTPUT_DIR = $(OUTPUT_ROOT_DIR)/$(GIT_BRANCH)/$(CAMERA)-$(KERNEL_VERSION)-$(TOOLCHAIN_LIBC)$(if $(IP_OUTPUT_TAG),-$(IP_OUTPUT_TAG))
+OUTPUT_BASE_DIR = $(RAM_BUILD_DIR)/$(GIT_BRANCH)/$(CAMERA)-$(KERNEL_VERSION)-$(TOOLCHAIN_LIBC)
+_IN_RAM_OUTPUT_DIR = $(OUTPUT_BASE_DIR)$(if $(IP_OUTPUT_TAG),-$(IP_OUTPUT_TAG))
+OUTPUT_DIR = $(_IN_RAM_OUTPUT_DIR)
+endif
 endif
 endif
 endif
@@ -411,6 +416,9 @@ U_BOOT_GITHUB_URL := https://github.com/gtxaspec/u-boot-ingenic/releases/downloa
 
 U_BOOT_BIN = $(OUTPUT_DIR)/images/$(UBOOT_BIN_NAME)
 GENERIC_U_BOOT_BIN = $(GENERIC_OUTPUT_DIR)/images/$(UBOOT_BIN_NAME)
+# Resolve an image in the active output tree, falling back to the generic
+# (untagged) tree when only that one was built.
+resolve_image = $(if $(wildcard $(OUTPUT_DIR)/images/$(1)),$(OUTPUT_DIR)/images/$(1),$(GENERIC_OUTPUT_DIR)/images/$(1))
 U_BOOT_VERSION = $(patsubst "%",%,$(BR2_TARGET_UBOOT_VERSION))
 U_BOOT_BUILD_DIR = $(OUTPUT_DIR)/build/uboot-$(U_BOOT_VERSION)
 

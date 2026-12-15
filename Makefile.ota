@@ -224,20 +224,33 @@ ifeq ($(SKIP_CAMERA_SELECTION),)
 ifneq ($(BR2_THINGINO_FLASH_NAND),y)
 ifneq ($(BR2_PACKAGE_THINGINO_KOPT_MMC0_BOOT),y)
 	@bad=0; \
-	if [ -f "$(U_BOOT_BIN)" ] && [ $(U_BOOT_BIN_SIZE) -gt $(U_BOOT_PARTITION_SIZE) ]; then \
-		$(RED) "U_BOOT PARTITION OVERFLOW: $(U_BOOT_BIN_SIZE) > $(U_BOOT_PARTITION_SIZE) bytes"; bad=1; \
+	size_of() { [ -f "$$1" ] && stat -c%s "$$1" 2>/dev/null || echo 0; }; \
+	uboot="$(call resolve_image,$(UBOOT_BIN_NAME))"; \
+	kernel="$(call resolve_image,uImage)"; \
+	rootfs="$(call resolve_image,rootfs.squashfs)"; \
+	data="$(call resolve_image,data.jffs2)"; \
+	firmware="$(call resolve_image,$(FIRMWARE_NAME_FULL))"; \
+	uboot_size=$$(size_of "$$uboot"); \
+	kernel_size=$$(size_of "$$kernel"); \
+	rootfs_size=$$(size_of "$$rootfs"); \
+	data_size=$$(size_of "$$data"); \
+	firmware_size=$$(size_of "$$firmware"); \
+	rootfs_partition_size=$$(( rootfs_size > 0 ? (rootfs_size + $(ALIGN_BLOCK) - 1) / $(ALIGN_BLOCK) * $(ALIGN_BLOCK) : 0 )); \
+	data_partition_size=$$(( $(FLASH_SIZE) - $(ROOTFS_OFFSET) - rootfs_partition_size )); \
+	if [ -f "$$uboot" ] && [ "$$uboot_size" -gt $(U_BOOT_PARTITION_SIZE) ]; then \
+		$(RED) "U_BOOT PARTITION OVERFLOW: $$uboot_size > $(U_BOOT_PARTITION_SIZE) bytes"; bad=1; \
 	fi; \
-	if [ -f "$(KERNEL_BIN)" ] && [ $(KERNEL_BIN_SIZE) -gt $(KERNEL_PARTITION_SIZE) ]; then \
-		$(RED) "KERNEL PARTITION OVERFLOW: $(KERNEL_BIN_SIZE) > $(KERNEL_PARTITION_SIZE) bytes"; bad=1; \
+	if [ -f "$$kernel" ] && [ "$$kernel_size" -gt $(KERNEL_PARTITION_SIZE) ]; then \
+		$(RED) "KERNEL PARTITION OVERFLOW: $$kernel_size > $(KERNEL_PARTITION_SIZE) bytes"; bad=1; \
 	fi; \
-	if [ $(DATA_PARTITION_SIZE) -lt $(JFFS2_MIN_SIZE) ]; then \
-		$(RED) "DATA PARTITION TOO SMALL FOR JFFS2 (min 5 erase blocks): $(DATA_PARTITION_SIZE) bytes"; bad=1; \
+	if [ "$$data_partition_size" -lt $(JFFS2_MIN_SIZE) ]; then \
+		$(RED) "DATA PARTITION TOO SMALL FOR JFFS2 (min 5 erase blocks): $$data_partition_size bytes"; bad=1; \
 	fi; \
-	if [ -f "$(DATA_BIN)" ] && [ $(DATA_BIN_SIZE) -gt $(DATA_PARTITION_SIZE) ]; then \
-		$(RED) "DATA PARTITION OVERFLOW: $(DATA_BIN_SIZE) > $(DATA_PARTITION_SIZE) bytes"; bad=1; \
+	if [ -f "$$data" ] && [ "$$data_size" -gt "$$data_partition_size" ]; then \
+		$(RED) "DATA PARTITION OVERFLOW: $$data_size > $$data_partition_size bytes"; bad=1; \
 	fi; \
-	if [ -f "$(FIRMWARE_BIN_FULL)" ] && [ $(FIRMWARE_BIN_FULL_SIZE) -gt $(FLASH_SIZE) ]; then \
-		$(RED) "OVERSIZE: image $(FIRMWARE_BIN_FULL_SIZE) > flash $(FLASH_SIZE) bytes"; bad=1; \
+	if [ -f "$$firmware" ] && [ "$$firmware_size" -gt $(FLASH_SIZE) ]; then \
+		$(RED) "OVERSIZE: image $$firmware_size > flash $(FLASH_SIZE) bytes"; bad=1; \
 	fi; \
 	if [ $$bad -ne 0 ]; then \
 		$(RED) "Refusing to flash a build that does not fit the partition layout."; \
@@ -254,8 +267,7 @@ ota: ota-full
 ota-full: check-image-fits
 	@$(TEAL) "$@"
 	@[ -n "$(CAMERA_IP_ADDRESS)" ] || { echo "ERROR: IP is required for $@. Use 'make $@ IP=<camera-ip>'."; exit 1; }
-	@fw_path="$(FIRMWARE_BIN_FULL)"; \
-	if [ ! -f "$$fw_path" ]; then fw_path="$(GENERIC_FIRMWARE_BIN_FULL)"; fi; \
+	@fw_path="$(call resolve_image,$(FIRMWARE_NAME_FULL))"; \
 	test -f "$$fw_path" || { echo "ERROR: Neither $(FIRMWARE_BIN_FULL) nor $(GENERIC_FIRMWARE_BIN_FULL) was found. Run make first."; exit 1; }; \
 	if [ -n "$(FLASH_SIZE)" ] && [ "$$(stat -c%s "$$fw_path")" -gt "$(FLASH_SIZE)" ]; then \
 		echo "ERROR: $$fw_path is larger than the $(FLASH_LAYOUT_MB)MB flash layout; refusing to flash."; exit 1; \
@@ -266,32 +278,36 @@ ota-full: check-image-fits
 ota-kernel: check-image-fits
 	@$(TEAL) "$@"
 	@[ -n "$(CAMERA_IP_ADDRESS)" ] || { echo "ERROR: IP is required for $@. Use 'make $@ IP=<camera-ip>'."; exit 1; }
-	@test -f "$(KERNEL_BIN)" || { echo "ERROR: $(KERNEL_BIN) not found. Run make first."; exit 1; }; \
-	$(SCRIPTS_DIR)/fw_ota.sh -a $(CAMERA_IP_ADDRESS) -p "$(KERNEL_BIN)" -m kernel
+	@kernel="$(call resolve_image,uImage)"; \
+	test -f "$$kernel" || { echo "ERROR: $(KERNEL_BIN) not found. Run make first."; exit 1; }; \
+	$(SCRIPTS_DIR)/fw_ota.sh -a $(CAMERA_IP_ADDRESS) -p "$$kernel" -m kernel
 	# $(if $(filter 1 y yes true,$(FORCE)),-f) $(if $(filter 1 y yes true,$(BACKUP)),-B)
 
 # Bootloader-only OTA
 ota-uboot: check-image-fits
 	@$(TEAL) "$@"
 	@[ -n "$(CAMERA_IP_ADDRESS)" ] || { echo "ERROR: IP is required for $@. Use 'make $@ IP=<camera-ip>'."; exit 1; }
-	@test -f "$(U_BOOT_BIN)" || { echo "ERROR: $(U_BOOT_BIN) not found. Run make first."; exit 1; }; \
-	$(SCRIPTS_DIR)/fw_ota.sh -a $(CAMERA_IP_ADDRESS) -p "$(U_BOOT_BIN)" -s "$(U_BOOT_PARTITION_SIZE)" -m boot
+	@uboot="$(call resolve_image,$(UBOOT_BIN_NAME))"; \
+	test -f "$$uboot" || { echo "ERROR: $(U_BOOT_BIN) not found. Run make first."; exit 1; }; \
+	$(SCRIPTS_DIR)/fw_ota.sh -a $(CAMERA_IP_ADDRESS) -p "$$uboot" -s "$(U_BOOT_PARTITION_SIZE)" -m boot
 	# $(if $(filter 1 y yes true,$(FORCE)),-f) $(if $(filter 1 y yes true,$(BACKUP)),-B)
 
 # Rootfs+data upgrade with config backup (safe upgrade)
 ota-upgrade: check-image-fits
 	@$(TEAL) "$@"
 	@[ -n "$(CAMERA_IP_ADDRESS)" ] || { echo "ERROR: IP is required for $@. Use 'make $@ IP=<camera-ip>'."; exit 1; }
-	@test -f "$(ROOTFS_BIN)" || { echo "ERROR: $(ROOTFS_BIN) not found. Run make first."; exit 1; }; \
-	$(SCRIPTS_DIR)/fw_ota.sh -a $(CAMERA_IP_ADDRESS) -p "$(ROOTFS_BIN)" -B -m rootfs
+	@rootfs="$(call resolve_image,rootfs.squashfs)"; \
+	test -f "$$rootfs" || { echo "ERROR: $(ROOTFS_BIN) not found. Run make first."; exit 1; }; \
+	$(SCRIPTS_DIR)/fw_ota.sh -a $(CAMERA_IP_ADDRESS) -p "$$rootfs" -B -m rootfs
 	# $(if $(filter 1 y yes true,$(FORCE)),-f)
 
 # Rootfs-only OTA (flashes rootfs + data)
 ota-rootfs: check-image-fits
 	@$(TEAL) "$@"
 	@[ -n "$(CAMERA_IP_ADDRESS)" ] || { echo "ERROR: IP is required for $@. Use 'make $@ IP=<camera-ip>'."; exit 1; }
-	@test -f "$(ROOTFS_BIN)" || { echo "ERROR: $(ROOTFS_BIN) not found. Run make first."; exit 1; }; \
-	$(SCRIPTS_DIR)/fw_ota.sh -m rootfs "$(ROOTFS_BIN)" $(CAMERA_IP_ADDRESS)
+	@rootfs="$(call resolve_image,rootfs.squashfs)"; \
+	test -f "$$rootfs" || { echo "ERROR: $(ROOTFS_BIN) not found. Run make first."; exit 1; }; \
+	$(SCRIPTS_DIR)/fw_ota.sh -m rootfs "$$rootfs" $(CAMERA_IP_ADDRESS)
 	# $(if $(filter 1 y yes true,$(FORCE)),-f) $(if $(filter 1 y yes true,$(BACKUP)),-B)
 
 # backup /overlay from a camera to a local tarball
