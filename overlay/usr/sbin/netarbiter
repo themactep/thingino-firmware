@@ -10,7 +10,7 @@ PORTAL_FLAG="/run/portal_mode"
 PORTAL_SUPPRESSED_FLAG="/run/portal_suppressed"
 PORTAL_READY_FLAG="/run/net_portal_ready"
 WIFI_STOPPED_FLAG="/run/wired_wifi_stopped"
-ACTION_LOCK="/run/net_action.lock"
+ACTION_LOCK_FILE="/run/net_action.lock"
 NET_WIFI="/usr/sbin/net-wifi"
 
 log_n() {
@@ -47,13 +47,12 @@ wired_uplink_present() {
 
 spawn_action() {
 	local action="$1"
-	if ! mkdir "$ACTION_LOCK" 2>/dev/null; then
-		return 0
-	fi
 	(
 		# Do not inherit the arbiter lock fd.
 		exec 9>&-
-		trap 'rmdir "$ACTION_LOCK" 2>/dev/null
+		exec 8>"$ACTION_LOCK_FILE"
+		flock -n 8 || exit 0
+		trap 'exec 8>&-
 			/usr/sbin/netarbiter action-done >/dev/null 2>&1' EXIT
 		case "$action" in
 			stop-portal)
