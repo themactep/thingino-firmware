@@ -48,10 +48,14 @@ case "$1" in
 		;;
 esac
 
-tmpfile=$(mktemp /tmp/tell.XXXXXX)
-trap 'rm -f "$tmpfile"' EXIT INT TERM
+tmpdir=$(mktemp -d /tmp/tell.XXXXXX)
+tmpfile="$tmpdir/speech.opus"
 
 set -- $CURL_CMD
 set -- "$@" --silent --get --url https://thingino.com/say2 --data-urlencode "q=$phrase" -o "$tmpfile"
-"$@"
-play "$tmpfile"
+if ! "$@" || ! play "$tmpfile"; then
+	rm -rf "$tmpdir"
+	exit 1
+fi
+# play only queues the path; the streamer opens it asynchronously.
+(sleep 120 && rm -rf "$tmpdir") &

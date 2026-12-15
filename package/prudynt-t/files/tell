@@ -46,8 +46,17 @@ case "$1" in
 		;;
 esac
 
-tmpfile="$(mktemp -u).opus"
-$CURL --silent --get --url https://thingino.com/say2 --data-urlencode q="$phrase" -o $tmpfile
-play "$tmpfile" && rm -f "$tmpfile"
+tmpdir=$(mktemp -d /tmp/tell.XXXXXX)
+tmpfile="$tmpdir/speech.opus"
+if ! $CURL --silent --get --url https://thingino.com/say2 --data-urlencode q="$phrase" -o "$tmpfile"; then
+	rm -rf "$tmpdir"
+	exit 1
+fi
+if ! play "$tmpfile"; then
+	rm -rf "$tmpdir"
+	exit 1
+fi
+# play only queues the path; prudynt opens it asynchronously.
+(sleep 120 && rm -rf "$tmpdir") &
 
 exit 0
