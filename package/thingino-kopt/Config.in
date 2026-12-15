@@ -387,6 +387,8 @@ config BR2_PACKAGE_THINGINO_KOPT_DWC2_OTG
 	select BR2_PACKAGE_USBNET_CDC_ETHER
 	select BR2_PACKAGE_USBNET_CDC_NCM
 	select BR2_PACKAGE_USBNET_ASIX
+	select BR2_PACKAGE_USBNET_ASIX_179_178A
+	select BR2_PACKAGE_USBNET_R8152
 	help
 	  Host mode: attach a USB device to the camera (e.g. via an OTG
 	  adapter) - USB-Ethernet, storage, etc. Enables the usbnet drivers.
@@ -398,6 +400,8 @@ config BR2_PACKAGE_THINGINO_KOPT_DWC2_DUAL_ROLE
 	select BR2_PACKAGE_USBNET_CDC_ETHER
 	select BR2_PACKAGE_USBNET_CDC_NCM
 	select BR2_PACKAGE_USBNET_ASIX
+	select BR2_PACKAGE_USBNET_ASIX_179_178A
+	select BR2_PACKAGE_USBNET_R8152
 	help
 	  Dual-role + USB gadget stack, for cameras that themselves act as a
 	  USB device - UVC webcam or usb-direct network (NCM). Only needed
