@@ -11,7 +11,9 @@ access point and automatic rollback of network configuration changes.
 The rescue AP brings up the regular WebUI (`/var/www`, not the captive portal)
 on a dedicated subnet so a locked-out camera can be fixed without serial or a
 factory reset. The open portal remains only for a camera with no credentials
-(first boot / factory reset).
+(first boot / factory reset). The rescue scripts (`S42rescue`, `rescue`,
+`rescue-psk`) are installed by the WiFi package, so images without WiFi do not
+ship them.
 
 ### Triggers
 

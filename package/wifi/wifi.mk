@@ -188,6 +188,14 @@ define WIFI_INSTALL_TARGET_CMDS
 		--output $(TARGET_DIR)/etc/init.d/S36wireless $(WIFI_TEMPLATE_VARS)
 	chmod 0755 $(TARGET_DIR)/etc/init.d/S36wireless
 
+	# Rescue AP: watcher, control tool, and password-derived PSK helper
+	$(INSTALL) -D -m 0755 $(WIFI_PKGDIR)/files/S42rescue \
+		$(TARGET_DIR)/etc/init.d/S42rescue
+	$(INSTALL) -D -m 0755 $(WIFI_PKGDIR)/files/rescue \
+		$(TARGET_DIR)/usr/sbin/rescue
+	$(INSTALL) -D -m 0755 $(WIFI_PKGDIR)/files/rescue-psk \
+		$(TARGET_DIR)/usr/sbin/rescue-psk
+
 	# WPA supplicant script (runs before network, so DHCP can get a lease)
 	sed -e 's,@WLAN_STA_NETDEV@,$(WIFI_STA_NETDEV),g' \
 		-e 's,@WLAN_AP_NETDEV@,$(WIFI_AP_NETDEV),g' \
