@@ -53,6 +53,7 @@ for pkg in thingino-motors/files/www/x timps/files/www/motors-ui; do
 		w_move='[move][10][-20]'
 		w_move0='[move][0][0]'
 		w_status='[status][--json]'
+		# shellcheck disable=SC2016 # the literal $IFS is the injection under test
 		w_inj='[move][1;touch$IFS'"$T/ran"'][2]'
 		w_stop='[calibrate]'
 		w_save='[preset][save][-1][Preset one&;]'
@@ -66,6 +67,7 @@ for pkg in thingino-motors/files/www/x timps/files/www/motors-ui; do
 		w_move='[-d][g][-x][10][-y][-20]'
 		w_move0='[-d][g][-x][0][-y][0]'
 		w_status='[-j]'
+		# shellcheck disable=SC2016 # the literal $IFS is the injection under test
 		w_inj='[-d][g][-x][1;touch$IFS'"$T/ran"'][-y][2]'
 		w_stop='[-r]'
 		w_save='[-a][-1][Preset one&;]'
