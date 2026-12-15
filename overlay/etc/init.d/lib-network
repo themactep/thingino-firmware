@@ -1,0 +1,127 @@
+#!/bin/sh
+# Shared network interface helpers for the link manager, arbiter and hooks.
+# Sourced, not executed.
+# shellcheck disable=SC3043
+
+is_wireless_iface() {
+	local iface="$1"
+	[ -n "$iface" ] || return 1
+	[ -d "/sys/class/net/$iface/wireless" ] && return 0
+	[ -d "/sys/class/net/$iface/phy80211" ] && return 0
+	case "$iface" in
+		wlan* | wl* | ap* | ra*) return 0 ;;
+	esac
+	return 1
+}
+
+# Gadget ethernet sets a "gadget" device type; host USB adapters do not.
+# Names alone cannot tell them apart (usb0 can be either).
+is_gadget_iface() {
+	local iface="$1"
+	[ -r "/sys/class/net/$iface/uevent" ] || return 1
+	grep -q '^DEVTYPE=gadget$' "/sys/class/net/$iface/uevent" 2>/dev/null
+}
+
+iface_carrier_up() {
+	[ "$(cat "/sys/class/net/$1/carrier" 2>/dev/null)" = "1" ]
+}
+
+# Non-wireless, non-loopback Ethernet netdev (ARPHRD_ETHER).
+iface_is_ethernet_link() {
+	local iface="$1"
+	[ -n "$iface" ] || return 1
+	[ "$iface" = "lo" ] && return 1
+	is_wireless_iface "$iface" && return 1
+	[ "$(cat "/sys/class/net/$iface/type" 2>/dev/null)" = "1" ]
+}
+
+iface_has_usable_addr() {
+	local iface="$1"
+	ip -4 addr show dev "$iface" 2>/dev/null |
+		awk '$1 == "inet" { split($2, a, "/"); if (a[1] !~ /^169\.254\./) found = 1 } END { exit !found }' &&
+		return 0
+	ip -6 addr show dev "$iface" 2>/dev/null |
+		awk '$1 == "inet6" && /scope global/ { found = 1 } END { exit !found }' &&
+		return 0
+	return 1
+}
+
+iface_is_uplink() {
+	local iface="$1"
+	iface_is_ethernet_link "$iface" || return 1
+	is_gadget_iface "$iface" && return 1
+	iface_carrier_up "$iface" || return 1
+	iface_has_usable_addr "$iface"
+}
+
+list_auto_ifaces() {
+	for f in /etc/network/interfaces /etc/network/interfaces.d/* /run/interfaces.d/*; do
+		[ -f "$f" ] || continue
+		awk '$1 == "auto" { for (i = 2; i <= NF; i++) if ($i !~ /^#/) print $i }' "$f" 2>/dev/null
+	done | sort -u
+}
+
+wifi_config_mode() {
+	local f="${1:-/etc/wpa_supplicant.conf}"
+	[ -f "$f" ] || {
+		echo portal
+		return 0
+	}
+	grep -q 'ssid=' "$f" || {
+		echo portal
+		return 0
+	}
+	grep -q 'psk=' "$f" || {
+		echo portal
+		return 0
+	}
+	if grep -q 'mode=2' "$f"; then
+		echo ap
+	else
+		echo client
+	fi
+}
+
+iface_default_metric() {
+	case "$1" in
+		wlan* | wl* | ap* | ra*) echo 200 ;;
+		*) echo 100 ;;
+	esac
+}
+
+stanza_exists() {
+	local iface="$1" f
+	[ -n "$iface" ] || return 1
+	for f in /etc/network/interfaces /etc/network/interfaces.d/* /run/interfaces.d/*; do
+		[ -f "$f" ] || continue
+		grep -qE "^[[:space:]]*iface[[:space:]]+${iface}[[:space:]]" "$f" 2>/dev/null && return 0
+	done
+	return 1
+}
+
+iface_is_auto() {
+	local iface="$1" f
+	[ -n "$iface" ] || return 1
+	for f in /etc/network/interfaces /etc/network/interfaces.d/* /run/interfaces.d/*; do
+		[ -f "$f" ] || continue
+		awk -v want="$iface" '$1 == "auto" { for (i = 2; i <= NF; i++) if ($i == want) found = 1 } END { exit !found }' "$f" 2>/dev/null && return 0
+	done
+	return 1
+}
+
+# Give an undeclared wired interface a DHCP stanza in /run/interfaces.d.
+ensure_transient_stanza() {
+	local iface="$1" dir="/run/interfaces.d" tmp
+	[ -n "$iface" ] || return 0
+	stanza_exists "$iface" && return 0
+	mkdir -p "$dir" 2>/dev/null || return 1
+	tmp="$dir/.$iface.$$"
+	{
+		printf 'auto %s\n' "$iface"
+		printf 'iface %s inet dhcp\n' "$iface"
+	} >"$tmp" || {
+		rm -f "$tmp"
+		return 1
+	}
+	mv "$tmp" "$dir/$iface"
+}

@@ -315,11 +315,14 @@ ap_is_up() {
 }
 
 finish_portal() {
+	[ -f "$PORTAL_MODE_FLAG" ] || return 0
 	i=0
 	while [ $i -lt 10 ] && ! ap_is_up; do
+		[ -f "$PORTAL_MODE_FLAG" ] || return 0
 		sleep 1
 		i=$((i + 1))
 	done
+	[ -f "$PORTAL_MODE_FLAG" ] || return 0
 	if ! ap_is_up; then
 		log -c 160 "ERROR: portal AP is not up; not starting DHCP/DNS" >&2
 		log "Portal AP config: $(tr '\n' ' ' <"$PORTAL_CONF")"

@@ -1,29 +1,25 @@
 #!/bin/sh
 # shellcheck disable=SC2154
 
-RESOLV_WORKING_FILE="/tmp/resolv.conf"
+RESOLV_DIR="/run/resolv.d"
 
 case "$1" in
 	bound | renew)
-		echo "Use DHCP provided DNS servers"
-
-		if [ -L $RESOLV_WORKING_FILE ]; then
-			echo "Create linked $RESOLV_WORKING_FILE"
-			[ -e $RESOLV_WORKING_FILE ] || touch $RESOLV_WORKING_FILE
-		fi
-
-		: >"$RESOLV_WORKING_FILE"
-
-		if [ -n "$domain" ]; then
-			echo "Populate $RESOLV_WORKING_FILE with domain $domain"
-			echo "search $domain" >>"$RESOLV_WORKING_FILE"
-		fi
-
-		for i in $dns; do
-			echo "Populate $RESOLV_WORKING_FILE with nameserver $i"
-			echo "nameserver $i" >>"$RESOLV_WORKING_FILE"
-		done
+		mkdir -p "$RESOLV_DIR" 2>/dev/null || true
+		{
+			if [ -n "$domain" ]; then
+				echo "search $domain"
+			fi
+			for i in $dns; do
+				echo "nameserver $i"
+			done
+		} >"$RESOLV_DIR/$interface"
+		;;
+	deconfig)
+		rm -f "$RESOLV_DIR/$interface" 2>/dev/null || true
 		;;
 esac
+
+[ -x /usr/sbin/resolv-sync ] && /usr/sbin/resolv-sync
 
 exit 0

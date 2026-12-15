@@ -1,0 +1,10 @@
+#!/bin/sh
+# shellcheck disable=SC2154
+
+case "$1" in
+	bound | renew | deconfig)
+		[ -x /usr/sbin/netarbiter ] && /usr/sbin/netarbiter "dhcp:$interface:$1" >/dev/null 2>&1 &
+		;;
+esac
+
+exit 0

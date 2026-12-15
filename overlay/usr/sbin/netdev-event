@@ -1,0 +1,49 @@
+#!/bin/sh
+# mdev net uevent handler (ACTION=add|remove, INTERFACE=<iface>).
+# Runs from the $SUBSYSTEM=net rule in /etc/mdev.conf.
+# shellcheck source=/dev/null
+. /etc/init.d/lib-network
+
+# Ignore uevents before S40network has set up /run and started the manager.
+[ -f /run/network.ready ] || exit 0
+
+iface=${INTERFACE:-}
+action=${ACTION:-}
+[ -n "$iface" ] || exit 0
+[ "$iface" = "lo" ] && exit 0
+
+case "$action" in
+	add)
+		iface_is_ethernet_link "$iface" || exit 0
+		mkdir -p /run/interfaces.d 2>/dev/null || true
+		if [ -x /etc/init.d/S41ifplugd ]; then
+			/etc/init.d/S41ifplugd add "$iface"
+		else
+			if stanza_exists "$iface"; then
+				iface_is_auto "$iface" || exit 0
+			else
+				ensure_transient_stanza "$iface" || exit 0
+			fi
+			ifup "$iface" 2>/dev/null || true
+		fi
+		;;
+	remove)
+		is_wireless_iface "$iface" && exit 0
+		if [ -x /etc/init.d/S41ifplugd ]; then
+			/etc/init.d/S41ifplugd remove "$iface"
+		else
+			ifdown "$iface" 2>/dev/null || true
+			rm -f "/run/interfaces.d/$iface" "/run/resolv.d/$iface"
+			[ -x /usr/sbin/resolv-sync ] && /usr/sbin/resolv-sync
+		fi
+		;;
+	*)
+		exit 0
+		;;
+esac
+
+if [ -x /usr/sbin/netarbiter ]; then
+	/usr/sbin/netarbiter "netdev-$action:$iface" >/dev/null 2>&1 &
+fi
+
+exit 0

@@ -1,1 +1,2 @@
 source-dir /etc/network/interfaces.d
+source-dir /run/interfaces.d

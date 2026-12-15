@@ -26,7 +26,7 @@ WIRED_METRIC=100
 # Function to determine the interface type
 get_interface_type() {
 	case "$1" in
-		wlan* | wlp* | wls*)
+		wlan* | wlp* | wls* | wl* | ap* | ra*)
 			echo "wireless"
 			;;
 		eth* | enp* | ens* | usb* | enx*)
