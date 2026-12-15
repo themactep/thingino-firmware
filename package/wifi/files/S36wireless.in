@@ -311,8 +311,15 @@ start() {
 
 	kernel_version=$(uname -r | cut -d. -f1-2)
 
-	case "$kernel_version" in
-		3.10 | 4.4)
+	# 7.x: an SDIO module is powered by the device tree; a USB one has no
+	# such node, so the sequence runs here as on 3.10 and 4.4.
+	wlan_gpio_versions="3.10 4.4"
+	@if !WIFI_MODULE_IS_SDIO@
+	wlan_gpio_versions="$wlan_gpio_versions 7.4"
+	@endif@
+
+	case " $wlan_gpio_versions " in
+		*" $kernel_version "*)
 			if ! wlan_sequence=$(get_wlan_sequence); then
 				wlan_sequence=""
 			fi
