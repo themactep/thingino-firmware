@@ -20,6 +20,11 @@ else
 	@:
 endif
 
+# Default targets.  With THINGINO_BUILD_IN_RAM set they build in RAM instead:
+# OUTPUT_DIR already points at the tmpfs tree (Makefile), a nested make does
+# the real build, and the images/logs are copied back to the disk tree.
+ifeq ($(_IN_RAM_OUTPUT_DIR),)
+
 # Default: fast parallel incremental build
 all: user-dirs defconfig build_fast pack
 	@$(TEAL) "$@"
@@ -37,6 +42,13 @@ cleanbuild: user-dirs distclean defconfig build_fast pack
 	@$(TEAL) "$@"
 	@date +%T
 
+else
+
+all fast dev cleanbuild:
+	$(call ram_run_default,$(word 1,$@))
+
+endif
+
 # --- RAM build ----------------------------------------------------------
 # Build the entire output tree on a tmpfs so compile/install writes never
 # touch the SSD, then copy the finished images (and logs) back to disk.
@@ -49,23 +61,111 @@ cleanbuild: user-dirs distclean defconfig build_fast pack
 # Usage:
 #   CAMERA=<camera> make ram-build
 #   CAMERA=<camera> make ram-build RAM_BUILD_DIR=/mnt/ramdisk   # custom tmpfs
+#
+# Set THINGINO_BUILD_IN_RAM=y (or 1) in the environment to make the default
+# targets (all, fast, dev, cleanbuild) build on the tmpfs too: OUTPUT_DIR
+# points at the tmpfs tree, and on success the images/logs/config are copied
+# back to the disk output tree.  The tmpfs tree is kept so the next build
+# resumes from it; the explicit ram-build/ram-dev targets manage the tmpfs
+# themselves.
 
-RAM_BUILD_DIR ?= /tmp/thingino-build
+ifneq ($(_RAM_DISK_OUTPUT_DIR),)
+# Default target inside a THINGINO_BUILD_IN_RAM=y wrapper: OUTPUT_DIR is the
+# tmpfs tree and _RAM_DISK_OUTPUT_DIR the disk one.
+RAM_OUTPUT_DIR = $(RAM_BUILD_DIR)/$(patsubst $(RAM_BUILD_DIR)/%,%,$(OUTPUT_DIR))
+RAM_DISK_OUTPUT_DIR = $(_RAM_DISK_OUTPUT_DIR)
+else
 RAM_OUTPUT_DIR = $(RAM_BUILD_DIR)/$(notdir $(OUTPUT_DIR))
 RAM_DISK_OUTPUT_DIR = $(OUTPUT_DIR)
+endif
+
+
+# Mountpoint holding a path.
+define ram_mountpoint
+$$(findmnt -n -o TARGET -T "$(1)" 2>/dev/null || echo "$(1)")
+endef
 
 # Raise the tmpfs inode limit so a full build (~1.1M files/dirs, mostly
-# per-package dirs) fits.  Run once; the remount is lost on reboot.
+# per-package dirs) fits.  The remount is lost on reboot; ram-setup-persist
+# installs a boot unit that re-applies it on every boot.
 ram-setup:
 	@$(TEAL) "$@"
 	@mkdir -p "$(RAM_BUILD_DIR)"
-	@mnt=$$(findmnt -n -o TARGET -T "$(RAM_BUILD_DIR)" 2>/dev/null || echo "$(RAM_BUILD_DIR)"); \
+	@mnt=$(call ram_mountpoint,$(RAM_BUILD_DIR)); \
 	if [ "$$(stat -f -c %T "$$mnt" 2>/dev/null)" != "tmpfs" ]; then \
 		echo "ERROR: $$mnt is not tmpfs. Mount a dedicated tmpfs and set RAM_BUILD_DIR."; \
 		exit 1; \
 	fi; \
-	sudo mount -o remount,nr_inodes=4m "$$mnt" && \
+	if ! sudo mount -o remount,nr_inodes=4m "$$mnt"; then \
+		echo "NOTE: tmpfs rejects remounting nr_inodes after mount; use 'make ram-setup-persist'"; \
+		echo "      to set nr_inodes at boot (or mount a dedicated tmpfs with nr_inodes=4m)."; \
+		exit 1; \
+	fi; \
 	echo "Done: $$(stat -f -c %d "$(RAM_BUILD_DIR)") free inodes on $$mnt."
+
+# Make the inode-limit increase survive reboots.  tmpfiles.d cannot change
+# mount options, so install an early boot unit that remounts the tmpfs.
+# Also export THINGINO_BUILD_IN_RAM=y in the user's shell rc so cleanbuild
+# and the other default targets build on the tmpfs.
+ram-setup-persist:
+	@$(TEAL) "$@"
+	@mkdir -p "$(RAM_BUILD_DIR)"
+	@mnt=$(call ram_mountpoint,$(RAM_BUILD_DIR)); \
+	if [ "$$(stat -f -c %T "$$mnt" 2>/dev/null)" != "tmpfs" ]; then \
+		echo "ERROR: $$mnt is not tmpfs. Mount a dedicated tmpfs and set RAM_BUILD_DIR."; \
+		exit 1; \
+	fi; \
+	unit=/etc/systemd/system/thingino-ram-build.service; \
+	printf '%s\n' \
+		'[Unit]' \
+		'Description=Raise tmpfs inode limit for Thingino RAM builds' \
+		'After=local-fs.target' \
+		'Before=systemd-tmpfiles-setup.service' \
+		'' \
+		'[Service]' \
+		'Type=oneshot' \
+		"ExecStart=/usr/bin/mount -o remount,nr_inodes=4m $$mnt" \
+		'' \
+		'[Install]' \
+		'WantedBy=sysinit.target' | sudo tee "$$unit" >/dev/null; \
+	sudo systemctl daemon-reload; \
+	sudo systemctl enable --now thingino-ram-build.service; \
+	envfile="$$HOME/.thingino/env"; \
+	mkdir -p "$$(dirname "$$envfile")"; \
+	touch "$$envfile"; \
+	if grep -q 'export THINGINO_BUILD_IN_RAM=' "$$envfile"; then \
+		echo "Done: THINGINO_BUILD_IN_RAM already set in $$envfile"; \
+	else \
+		printf '\n# Thingino RAM builds\nexport THINGINO_BUILD_IN_RAM=y\n' >> "$$envfile"; \
+		echo "Done: added THINGINO_BUILD_IN_RAM=y to $$envfile"; \
+	fi; \
+	rc="$$HOME/.bashrc"; \
+	if [ "$${SHELL:-}" = "/bin/zsh" ] || [ "$${SHELL:-}" = "/usr/bin/zsh" ]; then \
+		rc="$${ZDOTDIR:-$$HOME}/.zshrc"; \
+	fi; \
+	touch "$$rc"; \
+	if ! grep -q 'thingino/env' "$$rc"; then \
+		printf '\n[ -f "$$HOME/.thingino/env" ] && . "$$HOME/.thingino/env"\n' >> "$$rc"; \
+		echo "Done: sourced $$envfile from $$rc"; \
+	fi; \
+	profile="$$HOME/.bash_profile"; \
+	touch "$$profile"; \
+	if ! grep -q 'thingino/env' "$$profile"; then \
+		printf '\n[ -f "$$HOME/.thingino/env" ] && . "$$HOME/.thingino/env"\n' >> "$$profile"; \
+		echo "Done: sourced $$envfile from $$profile"; \
+	fi; \
+	echo "Done: persisted via $$unit" && \
+	echo "      Current free inodes: $$(stat -f -c %d "$(RAM_BUILD_DIR)")" && \
+	echo "      THINGINO_BUILD_IN_RAM: $$(grep -o 'THINGINO_BUILD_IN_RAM=.*' "$$envfile" 2>/dev/null || echo missing)"
+	@# make runs recipes in a sub-shell, so an export cannot leak upward; only
+	@# a source run in the caller's shell can.  Print the line to run (csh/zsh
+	@# style is the caller's job, so keep it POSIX).
+	@echo "NOTE: current shell session not updated; run: source $$HOME/.thingino/env"
+	@if [ -n "$$THINGINO_BUILD_IN_RAM" ]; then \
+		echo "      Already exported in this shell: THINGINO_BUILD_IN_RAM=$$THINGINO_BUILD_IN_RAM"; \
+	else \
+		echo "      Not set in this shell; source the file above first."; \
+	fi
 
 # Copy images/logs/config from the tmpfs output tree back to disk. Shared by
 # ram-build (wipes the tree) and ram-dev (keeps it for resuming).
@@ -87,25 +187,48 @@ define ram_copy_artifacts
 	done
 endef
 
-ram-build:
-	@$(TEAL) "$@"
+# Verify the tmpfs is usable for a build.  A missing tree is checked for
+# inode/space headroom; an existing one is resumed.
+define ram_preflight
 	@mkdir -p "$(RAM_BUILD_DIR)"
 	@fstype=$$(stat -f -c %T "$(RAM_BUILD_DIR)" 2>/dev/null || true); \
 	ifree=$$(stat -f -c %d "$(RAM_BUILD_DIR)" 2>/dev/null || echo 0); \
 	free_kb=$$(( $$(stat -f -c %a "$(RAM_BUILD_DIR)" 2>/dev/null || echo 0) * $$(stat -f -c %S "$(RAM_BUILD_DIR)" 2>/dev/null || echo 1) / 1024 )); \
 	if [ "$$fstype" != "tmpfs" ]; then \
 		echo "ERROR: $(RAM_BUILD_DIR) is not tmpfs (filesystem: '$$fstype')."; \
+		echo "       Mount a tmpfs and/or set RAM_BUILD_DIR, then run 'make ram-setup' once."; \
 		exit 1; \
 	fi; \
-	if [ "$$ifree" -lt 2000000 ]; then \
-		echo "ERROR: only $$ifree free inodes; a full build needs ~2M. Run 'make ram-setup' once."; \
-		exit 1; \
-	fi; \
-	if [ ! -d "$(RAM_OUTPUT_DIR)" ] && [ "$$free_kb" -lt 8388608 ]; then \
-		echo "ERROR: only $$(( $$free_kb / 1024 / 1024 )) GiB free; a clean build needs ~7 GiB."; \
-		echo "       Wipe the previous tree (rm -rf $(RAM_OUTPUT_DIR)) and retry."; \
-		exit 1; \
+	if [ ! -d "$(RAM_OUTPUT_DIR)" ]; then \
+		if [ "$$ifree" -lt 2000000 ]; then \
+			echo "ERROR: only $$ifree free inodes; a full build needs ~2M."; \
+			echo "       Run 'make ram-setup' once (or 'make ram-setup-persist' to keep it across reboots)."; \
+			exit 1; \
+		fi; \
+		if [ "$$free_kb" -lt 8388608 ]; then \
+			echo "ERROR: only $$(( $$free_kb / 1024 / 1024 )) GiB free; a clean build needs ~7 GiB."; \
+			echo "       Wipe the previous tree (rm -rf $(RAM_OUTPUT_DIR)) and retry."; \
+			exit 1; \
+		fi; \
+	else \
+		echo "Resuming existing tree at $(RAM_OUTPUT_DIR) (free: $$(( $$free_kb / 1024 / 1024 )) GiB, $$ifree free inodes)."; \
 	fi
+endef
+
+# Default targets wrapped onto the tmpfs when THINGINO_BUILD_IN_RAM is set.
+define ram_run_default
+	@$(TEAL) "$(1) (in RAM)"
+	@$(ram_preflight)
+	@echo "RAM output:  $(RAM_OUTPUT_DIR)"
+	@echo "Disk output: $(RAM_DISK_OUTPUT_DIR)"
+	@$(MAKE) THINGINO_OUTPUT_DIR="$(RAM_OUTPUT_DIR)" $(1)
+	$(ram_copy_artifacts)
+	@$(GREEN) "Build complete. Tree kept at $(RAM_OUTPUT_DIR) - re-run 'make $(1)' to resume as needed."
+endef
+
+ram-build:
+	@$(TEAL) "$@"
+	@$(ram_preflight)
 	@echo "RAM output:  $(RAM_OUTPUT_DIR)"
 	@echo "Disk output: $(RAM_DISK_OUTPUT_DIR)"
 	@$(MAKE) THINGINO_OUTPUT_DIR="$(RAM_OUTPUT_DIR)" all
@@ -125,28 +248,7 @@ ram-build:
 # by hand: rm -rf "$(RAM_OUTPUT_DIR)"
 ram-dev:
 	@$(TEAL) "$@"
-	@mkdir -p "$(RAM_BUILD_DIR)"
-	@fstype=$$(stat -f -c %T "$(RAM_BUILD_DIR)" 2>/dev/null || true); \
-	ifree=$$(stat -f -c %d "$(RAM_BUILD_DIR)" 2>/dev/null || echo 0); \
-	free_kb=$$(( $$(stat -f -c %a "$(RAM_BUILD_DIR)" 2>/dev/null || echo 0) * $$(stat -f -c %S "$(RAM_BUILD_DIR)" 2>/dev/null || echo 1) / 1024 )); \
-	if [ "$$fstype" != "tmpfs" ]; then \
-		echo "ERROR: $(RAM_BUILD_DIR) is not tmpfs (filesystem: '$$fstype')."; \
-		echo "       Mount a tmpfs and/or set RAM_BUILD_DIR, then run 'make ram-setup' once."; \
-		exit 1; \
-	fi; \
-	if [ ! -d "$(RAM_OUTPUT_DIR)" ]; then \
-		if [ "$$ifree" -lt 2000000 ]; then \
-			echo "ERROR: only $$ifree free inodes; a fresh build needs ~2M."; \
-			echo "       Run 'make ram-setup' once (raises the tmpfs inode limit)."; \
-			exit 1; \
-		fi; \
-		if [ "$$free_kb" -lt 8388608 ]; then \
-			echo "ERROR: only $$(( $$free_kb / 1024 / 1024 )) GiB free; a clean build needs ~7 GiB."; \
-			exit 1; \
-		fi; \
-	else \
-		echo "Resuming existing tree at $(RAM_OUTPUT_DIR) (free: $$(( $$free_kb / 1024 / 1024 )) GiB, $$ifree free inodes)."; \
-	fi
+	@$(ram_preflight)
 	@echo "RAM output:  $(RAM_OUTPUT_DIR)"
 	@echo "Disk output: $(RAM_DISK_OUTPUT_DIR)"
 	@$(MAKE) THINGINO_OUTPUT_DIR="$(RAM_OUTPUT_DIR)" fast
