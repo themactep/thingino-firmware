@@ -209,8 +209,8 @@ build_state_payload() {
     "last_output_b64": "$(json_escape "$format_last_output_b64")"
   },
   "filesystems": [
-    {"id":"exfat","label":"ExFAT","description":"Best for large files and modern OS support.","recommended":true},
-    {"id":"fat32","label":"FAT32","description":"Maximum compatibility with legacy devices."}
+    {"id":"fat32","label":"FAT32","description":"Maximum compatibility. Best choice for continuous recording.","recommended":true},
+    {"id":"exfat","label":"ExFAT","description":"Large files (4 GB+); legacy driver, not advised for 24/7 recording."}
   ],
   "messages": {
     "format_warning": "Formatting erases every file on the SD card.",
@@ -239,11 +239,11 @@ send_state_response() {
 format_sdcard() {
 	detect_sdcard
 	[ "$sd_present" = "true" ] || json_error 404 "No SD card detected." "404 Not Found"
-	local fs="${POST_fstype:-exfat}"
+	local fs="${POST_fstype:-fat32}"
 	fs=$(printf '%s' "$fs" | tr 'A-Z' 'a-z')
 	case "$fs" in
 		exfat | fat32) : ;;
-		"") fs="exfat" ;;
+		"") fs="fat32" ;;
 		*) json_error 422 "Filesystem '$fs' is not supported." ;;
 	esac
 	if ! LAST_FORMAT_OUTPUT=$(formatsd "$fs" 2>&1); then
