@@ -14,11 +14,11 @@ factory reset. The open portal remains only for a camera with no credentials
 
 - **Automatic:** after `rescue.timeout` seconds (default 180) without a usable
   uplink (no non-loopback interface with a non-link-local address and a default
-  route). Disabled while a network apply-confirm transaction is pending and
-  when the WiFi config mode is `portal` or `ap`.
+  route). Disabled while the boot-time network apply-confirm health check is
+  running and when the WiFi config mode is `portal` or `ap`.
 - **Explicit:** hold the reset button for 8 s (chime at 7 s). This replaces the
-  old 5 s `wlan reset; reboot` action. Also `rescue on` / `rescue off` /
-  `rescue status`.
+  old 5 s `wlan reset; reboot` action. `wlan reset` (alias `wlanreset`) runs
+  the same trigger. Also `rescue on` / `rescue off` / `rescue status`.
 
 Explicit trigger latches the AP until reboot or `rescue off`. The automatic
 trigger cycles: AP for `rescue.ap_time` (default 600 s), then normal wireless

@@ -53,7 +53,7 @@ SCRIPT_ACTION="$1"
 # fallback_to_preset() is a one-boot rescue: it copies the preset over CONFIG
 # so the camera stays reachable, and marks it. Clear that copy before mode
 # detection so a reboot - even an unclean power cycle, where stop() never ran -
-# falls through to portal mode and retries the AP. wlan configure/reset clears
+# falls through to portal mode and retries the AP. wlan configure clears
 # the marker, so a deliberately configured network is never removed here.
 if [ "$SCRIPT_ACTION" = "start" ] && [ -f "$PRESET_FALLBACK_FLAG" ]; then
 	log -c 142 "Clearing preset fallback, retrying portal mode" >&2
