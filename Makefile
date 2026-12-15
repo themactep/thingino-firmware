@@ -13,6 +13,14 @@ ifeq ($(__BASH_MAKE_COMPLETION__),1)
 	exit
 endif
 
+# Per-user environment (THINGINO_BUILD_IN_RAM and the Thingino paths).  Written
+# by ram-setup-persist; loaded here, before anything reads those variables.
+ifneq ($(wildcard $(HOME)/.thingino/env),)
+include $(HOME)/.thingino/env
+endif
+export THINGINO_BUILDROOT_DIR THINGINO_OUTPUT_ROOT_DIR THINGINO_USER_DIR
+export THINGINO_DL_CACHE BR2_DL_DIR DL_MIRROR_DIR THINGINO_BUILD_IN_RAM
+
 # project directories
 BR2_EXTERNAL := $(CURDIR)
 SCRIPTS_DIR := $(BR2_EXTERNAL)/scripts
@@ -263,7 +271,7 @@ endif
 _IN_RAM_OUTPUT_DIR :=
 ifneq ($(_THINGINO_IN_RAM),)
 ifeq ($(THINGINO_OUTPUT_DIR),)
-ifneq ($(words $(filter-out ram-build ram-dev ram-setup help show-vars,$(if $(MAKECMDGOALS),$(MAKECMDGOALS),all))),0)
+ifneq ($(words $(filter-out ram-build ram-dev ram-setup ram-setup-persist help show-vars,$(if $(MAKECMDGOALS),$(MAKECMDGOALS),all))),0)
 _RAM_DISK_OUTPUT_DIR := $(OUTPUT_DIR)
 OUTPUT_BASE_DIR := $(RAM_BUILD_DIR)/$(GIT_BRANCH)/$(CAMERA)-$(KERNEL_VERSION)-$(TOOLCHAIN_LIBC)
 _IN_RAM_OUTPUT_DIR := $(OUTPUT_BASE_DIR)$(if $(IP_OUTPUT_TAG),-$(IP_OUTPUT_TAG))
@@ -568,7 +576,7 @@ define thingino_run_build
 endef
 
 .PHONY: all bootstrap build build_fast build-info clean clean-nfs-debug cleanbuild \
-	defconfig dev distclean fast help pack ram-build ram-dev ram-setup repack remove_bins \
+	defconfig dev distclean fast help pack ram-build ram-dev ram-setup ram-setup-persist repack remove_bins \
 	sdk toolchain update update-certs br-% \
 	check-config force-config show-config-deps clean-config \
 	tftpd-start tftpd-stop tftpd-restart tftpd-status tftpd-logs tftp-copy tftp-upload \
