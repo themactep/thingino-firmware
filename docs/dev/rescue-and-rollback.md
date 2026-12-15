@@ -32,7 +32,9 @@ the automatic trigger.
 
 ### Access
 
-- SSID: `THINGINO-RESCUE` (fixed, so the PMK does not depend on MAC/hostname).
+- SSID: `THINGINO-RESCUE-<suffix>`, where `<suffix>` is the four-hex serial
+  tail used in the default hostname (e.g. `THINGINO-RESCUE-f8a3`), so multiple
+  cameras in rescue are distinguishable.
 - WPA2-PSK passphrase: `thingino<root password>`; on a pristine image the root
   password is `root`, giving `thinginoroot`.
 - Rescue subnet: `172.16.1.1/24`, DHCP range `.10`-`.100`, DNS for

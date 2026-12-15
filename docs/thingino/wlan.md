@@ -117,8 +117,9 @@ for 8 s. Does not change stored Wi-Fi credentials.
 wlan reset
 ```
 
-The camera starts AP `THINGINO-RESCUE` with passphrase
-`thingino<root password>` (pristine image `thinginoroot`); connect to it and
+The camera starts AP `THINGINO-RESCUE-<suffix>` (serial-tail suffix) with
+passphrase `thingino<root password>` (pristine image `thinginoroot`); connect
+to it and
 open `http://thingino.local/` or `http://172.16.1.1/` for the regular WebUI.
 See `docs/dev/rescue-and-rollback.md`.
 

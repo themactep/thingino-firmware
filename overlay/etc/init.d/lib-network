@@ -4,11 +4,31 @@
 # shellcheck disable=SC3043
 # shellcheck disable=SC2034
 
-RESCUE_SSID="THINGINO-RESCUE"
+RESCUE_SSID_PREFIX="THINGINO-RESCUE"
 RESCUE_IP="172.16.1.1"
 RESCUE_NET="172.16.1.0"
 RESCUE_DHCP_START="172.16.1.10"
 RESCUE_DHCP_END="172.16.1.100"
+
+# SSID with the same serial-derived suffix as the default hostname.
+rescue_ssid() {
+	local suffix="" m4="" m5=""
+	if [ -r /etc/init.d/lib-serial-mac ]; then
+		# shellcheck source=/dev/null
+		. /etc/init.d/lib-serial-mac
+		if derive_serial_tail; then
+			suffix=$(printf '%02x%02x' "$m4" "$m5")
+		fi
+	fi
+	if [ -z "$suffix" ]; then
+		suffix=$(hostname 2>/dev/null | sed -n 's/.*-\([0-9a-fA-F]\{4\}\)$/\1/p')
+	fi
+	if [ -n "$suffix" ]; then
+		printf '%s-%s\n' "$RESCUE_SSID_PREFIX" "$suffix"
+	else
+		printf '%s\n' "$RESCUE_SSID_PREFIX"
+	fi
+}
 
 is_wireless_iface() {
 	local iface="$1"
