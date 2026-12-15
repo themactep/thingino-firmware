@@ -1,22 +1,28 @@
-# thingino-motors v2 (subcommand CLI, JSON line protocol, gpio / vendor /
-# gc6153 backends) is the default. The Lu-Fi fork (WebSocket PTZ, the old
-# single-letter CLI) stays for WS builds and timps, with the old callers from
-# legacy/files; they do not speak v2.
+# Selected by kernel. 7.x gets thingino-motors v2 (subcommand CLI, JSON line
+# protocol, gpio / vendor / gc6153 backends) with the v2 callers in files/.
+# 3.10 and 4.4 keep the single-letter motors and their callers (legacy/files)
+# exactly as before, and so do WS and timps builds on any kernel (they use
+# Lu-Fi's fork, which speaks the old CLI only).
 # Fork (WebSocket PTZ, not yet upstream) when WS is wanted or timps is the
-# streamer; upstream otherwise. Keyed on timps too so a timps build never
-# falls back to plain upstream just because the WS toggle is stale/off - but
-# not on a DW9714-only build, where WS is unavailable anyway (Config.in's
-# !DW9714_ONLY depends on), so there's nothing to gain from the fork there.
+# streamer. Keyed on timps too so a timps build never falls back to plain
+# upstream just because the WS toggle is stale/off - but not on a DW9714-only
+# build, where WS is unavailable anyway (Config.in's !DW9714_ONLY depends on),
+# so there's nothing to gain from the fork there.
 THINGINO_MOTORS_SITE_METHOD = git
 ifneq ($(filter y,$(BR2_PACKAGE_THINGINO_MOTORS_WS) $(if $(BR2_PACKAGE_THINGINO_MOTORS_DW9714_ONLY),,$(BR2_PACKAGE_THINGINO_STREAMER_TIMPS))),)
 THINGINO_MOTORS_SITE = https://github.com/Lu-Fi/thingino-motors.git
 THINGINO_MOTORS_SITE_BRANCH = thingino-motors-websocket
 THINGINO_MOTORS_VERSION = c257c2d18cfc053f82d9b03948151490ab6d59d7
 THINGINO_MOTORS_LEGACY = y
+else ifeq ($(KERNEL_VERSION_7),y)
+THINGINO_MOTORS_SITE = https://github.com/thingino/thingino-motors.git
+THINGINO_MOTORS_SITE_BRANCH = main
+THINGINO_MOTORS_VERSION = aa28843efb9a81a5717fd6faab2d683ad3f02099
 else
 THINGINO_MOTORS_SITE = https://github.com/thingino/thingino-motors.git
 THINGINO_MOTORS_SITE_BRANCH = main
-THINGINO_MOTORS_VERSION = 69e78a3ddce8c8f550453885094291ee624ef97a
+THINGINO_MOTORS_VERSION = dcfdc27473d23a528e7bb57407fbc242de9b7053
+THINGINO_MOTORS_LEGACY = y
 endif
 THINGINO_MOTORS_FILES = $(THINGINO_MOTORS_PKGDIR)/$(if $(THINGINO_MOTORS_LEGACY),legacy/)files
 ifneq ($(THINGINO_MOTORS_LEGACY),)

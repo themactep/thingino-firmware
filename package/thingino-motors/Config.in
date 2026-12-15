@@ -10,7 +10,8 @@ config BR2_PACKAGE_THINGINO_MOTORS
 
 config BR2_PACKAGE_THINGINO_MOTORS_BACKEND_GPIO
 	bool "gpio backend (user-space steppers)"
-	default y if KERNEL_VERSION_7 && !BR2_PACKAGE_THINGINO_MOTORS_BACKEND_GC6153
+	depends on KERNEL_VERSION_7
+	default y if !BR2_PACKAGE_THINGINO_MOTORS_BACKEND_GC6153
 	# Not "depends on BR2_PACKAGE_THINGINO_MOTORS": the package selects on
 	# these symbols, which would be a dependency cycle. They only matter
 	# when the package is built.
@@ -20,13 +21,16 @@ config BR2_PACKAGE_THINGINO_MOTORS_BACKEND_GPIO
 
 config BR2_PACKAGE_THINGINO_MOTORS_BACKEND_VENDOR
 	bool "vendor backend (/dev/motor kernel module)"
-	default y if !KERNEL_VERSION_7 || BR2_PACKAGE_GC6153_MOTOR || BR2_PACKAGE_SPI_TMI8152 || BR2_THINGINO_MOTORS_SPI
+	depends on KERNEL_VERSION_7
+	default y if BR2_PACKAGE_GC6153_MOTOR || BR2_PACKAGE_SPI_TMI8152 || BR2_THINGINO_MOTORS_SPI
 	help
-	  Talks to the SDK motor module (3.10, 4.4) or to a chip module that
-	  fakes its /dev/motor ioctl ABI.
+	  Talks to a chip module that fakes the SDK /dev/motor ioctl ABI.
+	  3.10 and 4.4 builds use the old motors and do not look at the
+	  backend options.
 
 config BR2_PACKAGE_THINGINO_MOTORS_BACKEND_GC6153
 	bool "gc6153 backend (I2C motor chip)"
+	depends on KERNEL_VERSION_7
 	help
 	  Drives the GC6153 I2C stepper and IR-cut chip (okam QC5) through
 	  i2c-dev. Replaces the gc6153-motor kernel module.
