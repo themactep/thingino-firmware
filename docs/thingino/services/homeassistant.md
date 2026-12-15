@@ -40,7 +40,7 @@ Within a few seconds HA will show a new device containing all enabled entities.
 | `mqtt.use_ssl` | `false` | Connect to the MQTT broker with TLS using the system CA bundle |
 | `mqtt.tls_skip_verify` | `false` | Skip broker certificate verification when TLS is enabled. Insecure; use only for self-signed or otherwise untrusted broker certificates |
 | `enable_motion` | `true` | Binary sensor: motion detected |
-| `enable_doorbell` | `false` | Binary sensor: doorbell button pressed |
+| `enable_doorbell` | `false` (`true` on doorbells) | Binary sensor: doorbell button pressed |
 | `enable_motion_guard` | `true` | Switch: enable/disable motion detection |
 | `enable_ircut` | `true` | Switch: IR cut filter |
 | `enable_daynight` | `true` | Select: day / night mode |

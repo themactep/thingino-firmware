@@ -2,10 +2,13 @@ WYZE_ACCESSORY_VERSION = 1.0
 WYZE_ACCESSORY_SITE_METHOD = local
 WYZE_ACCESSORY_SITE = $(WYZE_ACCESSORY_PKGDIR)/files
 
+# Wyze Video Doorbell v1: the wireless chime (CC1310 radio). The doorbell
+# button's rules and doorbell_event come from thingino-doorbell; the chime
+# rings from its event.d hook.
 define WYZE_ACCESSORY_INSTALL_TARGET_CMDS_DOORBELL_CTRL
 	$(TARGET_CC) $(TARGET_CFLAGS) -o $(TARGET_DIR)/usr/sbin/doorbell_ctrl $(WYZE_ACCESSORY_PKGDIR)/files/doorbell_chime.c $(TARGET_LDFLAGS)
-	$(INSTALL) -D -m 0755 $(WYZE_ACCESSORY_PKGDIR)/files/doorbell_event \
-		$(TARGET_DIR)/usr/sbin/doorbell_event
+	$(INSTALL) -D -m 0755 $(WYZE_ACCESSORY_PKGDIR)/files/doorbell-wireless-chime \
+		$(TARGET_DIR)/usr/share/doorbell/event.d/50-wireless-chime
 	$(INSTALL) -D -m 0755 $(WYZE_ACCESSORY_PKGDIR)/files/doorbell_alarm \
 		$(TARGET_DIR)/usr/sbin/doorbell_alarm
 	$(INSTALL) -D -m 0755 $(WYZE_ACCESSORY_PKGDIR)/files/S14doorbell-alarm \
@@ -25,12 +28,6 @@ define WYZE_ACCESSORY_INSTALL_TARGET_CMDS_DOORBELL_CTRL
 		$(TARGET_DIR)/var/www/x/json-chime-status.cgi
 	$(INSTALL) -D -m 0644 $(WYZE_ACCESSORY_PKGDIR)/files/doorbell.webui.json \
 		$(TARGET_DIR)/var/www/a/plugins/doorbell.webui.json
-endef
-
-define WYZE_ACCESSORY_INSTALL_DOORBELL_BUTTON_CONF
-	$(INSTALL) -m 0755 -d $(TARGET_DIR)/etc
-	echo -e "KEY_1 RELEASE 0 doorbell_event button_press\nKEY_1 TIMED 0.1 play /usr/share/sounds/doorbell_3.opus" \
-		>> $(TARGET_DIR)/etc/thingino-button.conf
 endef
 
 define WYZE_ACCESSORY_INSTALL_TARGET_CMDS_FLOODLIGHT
@@ -140,7 +137,6 @@ endif
 
 ifeq ($(BR2_PACKAGE_WYZE_ACCESSORY_DOORBELL_CTRL),y)
 	WYZE_ACCESSORY_INSTALL_TARGET_CMDS += $(WYZE_ACCESSORY_INSTALL_TARGET_CMDS_DOORBELL_CTRL)$(sep)
-	WYZE_ACCESSORY_TARGET_FINALIZE_HOOKS += WYZE_ACCESSORY_INSTALL_DOORBELL_BUTTON_CONF
 ifeq ($(BR2_PACKAGE_THINGINO_WEBUI),y)
 	WYZE_ACCESSORY_DEPENDENCIES += thingino-webui
 endif

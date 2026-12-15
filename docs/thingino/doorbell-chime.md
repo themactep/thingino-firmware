@@ -9,6 +9,10 @@ Multiple chimes are supported. Paired chimes are stored by name in
 `/etc/thingino.json`, grouped for selective playback, and dispatched by
 day/night-aware events.
 
+Only the Video Doorbell v1 has this chime. What the doorbell button does on
+every doorbell (speaker sound, LED, Home Assistant) is described in
+[doorbell.md](doorbell.md); the wireless chime is a hook of that.
+
 Hardware
 --------
 
@@ -310,9 +314,11 @@ When a chime is paired with a name, it is automatically added to the
 Event-driven dispatch
 ---------------------
 
-The `doorbell_event` script (`/usr/sbin/doorbell_event`) reads an event
-configuration from `thingino.json` and routes it to the correct chime
-group based on the time of day.
+`doorbell_event` (`/usr/sbin/doorbell_event`, from thingino-doorbell; see
+[doorbell.md](doorbell.md)) runs the wireless chime's hook,
+`/usr/share/doorbell/event.d/50-wireless-chime`, which reads the event's
+configuration from `thingino.json` and routes it to the correct chime group
+based on the time of day.
 
 ### doorbell_event
 
@@ -320,16 +326,19 @@ group based on the time of day.
 doorbell_event <event_name>
 ```
 
-Looks up `chime.events.<event_name>` in `/etc/thingino.json`, determines
-whether it is currently day or night (from `/tmp/nightmode.txt`, set by
-the dusk2dawn service), applies mode-specific overrides, and calls
+Blinks the LED and notifies Home Assistant, then the hook looks up
+`chime.events.<event_name>` in `/etc/thingino.json`, determines whether it
+is currently day or night (from `/tmp/nightmode.txt`; see the note under
+Day/night state), applies mode-specific overrides, and calls
 `doorbell_ctrl play-group` or `play-all`.
 
 ### chime.events schema
 
 The `events` object lives inside the `chime` key. Each event has `day`
-and `night` objects, each containing the complete set of parameters —
-sound, volume, repeat, and group. There are no top-level common fields:
+and `night` objects, each containing the parameters — sound, volume,
+repeat, and group. A field missing from the period is taken from the event
+itself, so the layout the v1 camera profiles ship (`sound`, `volume` and
+`repeat` on the event, only `group` and overrides per period) works too:
 
 ```json
 {
@@ -373,14 +382,15 @@ sound, volume, repeat, and group. There are no top-level common fields:
 ### How it works
 
 1. **Per-period configuration:** Each event has separate `day` and
-   `night` sections. Both contain the same fields (sound, volume,
-   repeat, group) — nothing is shared.
+   `night` sections with the same fields (sound, volume, repeat, group).
+   A field a period leaves out comes from the event, if it has it.
 2. **Group selection:** If a `group` is set for the current period,
    `doorbell_ctrl play-group <group>` is called. If no group is set,
    `play-all` is used (every chime rings).
-3. **Day/night state:** Read from `/tmp/nightmode.txt` (set by the
-   dusk2dawn cron service based on sunrise/sunset). If the file doesn't
-   exist or is empty, "day" is assumed.
+3. **Day/night state:** Read from `/tmp/nightmode.txt`. If the file
+   doesn't exist or is empty, "day" is assumed. No package in this tree
+   writes the file any more (the dusk2dawn service that did is gone), so
+   the day settings are always used for now.
 
 ### Example: daytime vs nighttime button press
 
@@ -406,20 +416,11 @@ Or to add a chime to an existing MQTT or webhook action, call
 Doorbell button integration
 ---------------------------
 
-Thingino automatically configures the doorbell button to trigger the chime
-via `doorbell_event`. The generated configuration in
-`/etc/thingino-button.conf`:
-
-```
-KEY_1 RELEASE 0 doorbell_event button_press
-KEY_1 TIMED 0.1 play /usr/share/sounds/th-doorbell_3.opus
-```
-
-- **RELEASE action:** Calls `doorbell_event button_press`, which applies
-  day/night routing from `thingino.json` and plays the appropriate sound
-  on the configured group of chimes.
-- **TIMED action:** Plays a local doorbell sound through the camera's
-  speaker for immediate audible feedback.
+The doorbell button's rules come from thingino-doorbell (see
+[doorbell.md](doorbell.md)). On release it runs
+`doorbell_event button_press`, which applies day/night routing from
+`thingino.json` and plays the appropriate sound on the configured group of
+chimes; it also plays a local doorbell sound through the camera's speaker.
 
 To change the button behaviour, edit the `chime.events.button_press`
 section in `/etc/thingino.json`. Changes take effect on the next button
@@ -461,10 +462,11 @@ When bypass is active:
 
 - The alternating blue/yellow no-chime alarm is suppressed.
 - The warning banner on the web UI is hidden.
-- Button presses still fire Home Assistant MQTT notifications
-  (`doorbell` entity) and trigger the brief LED blink.
 - No attempt is made to contact a physical chime — the
   `doorbell_ctrl` call is skipped entirely.
+
+Button presses fire Home Assistant MQTT notifications (`doorbell` entity)
+and the LED blink either way; that is `doorbell_event`'s, not the chime's.
 
 To disable bypass and restore normal chime operation:
 
@@ -491,8 +493,9 @@ Chime MAC addresses are no longer configured at build time. Instead,
 pair chimes at runtime with `doorbell_ctrl pair <name>` — they are stored
 in `/etc/thingino.json` and persist across reboots.
 
-The `doorbell_ctrl` binary and `doorbell_event` script are installed
-automatically when the option is enabled.
+The `doorbell_ctrl` binary and the chime's `doorbell_event` hook are
+installed when the option is enabled. It selects thingino-doorbell, which
+provides `doorbell_event` and the button rules.
 
 Web UI and CGI API
 -----------------

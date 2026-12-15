@@ -42,8 +42,8 @@ define THINGINO_HA_INSTALL_TARGET_CMDS
   $(INSTALL) -D -m 0755 $(@D)/json-config-ha.cgi \
 		$(TARGET_DIR)/var/www/x/json-config-ha.cgi
 
-	# Auto-enable doorbell entity on doorbell-equipped cameras
-	$(if $(BR2_PACKAGE_WYZE_ACCESSORY_DOORBELL_CTRL),
+	# Auto-enable doorbell entity on doorbells
+	$(if $(BR2_PACKAGE_THINGINO_DOORBELL),
 		printf '{"ha":{"enable_doorbell":true}}\n' > $(TARGET_DIR)/usr/share/thingino-defaults/55-ha-doorbell.json)
 
 	# Auto-enable floodlight entity on floodlight-equipped cameras

@@ -64,7 +64,7 @@ define THINGINO_SOUNDS_INSTALL_TARGET_CMDS
 			$(THINGINO_SOUNDS_PKGDIR)/files/wireguardvpnisup.$(THINGINO_SOUNDS_FORMAT); \
 	fi
 
-	if [ "$(BR2_THINGINO_DEV_DOORBELL)" = "y" ]; then \
+	if [ "$(BR2_PACKAGE_THINGINO_DOORBELL)" = "y" ]; then \
 		$(INSTALL) -m 0644 -t $(TARGET_DIR)/usr/share/sounds \
 			$(THINGINO_SOUNDS_PKGDIR)/files/doorbell_1.$(THINGINO_SOUNDS_FORMAT) \
 			$(THINGINO_SOUNDS_PKGDIR)/files/doorbell_2.$(THINGINO_SOUNDS_FORMAT) \

@@ -1,0 +1,69 @@
+#!/bin/sh
+# shellcheck disable=SC3043
+#
+# Wyze Video Doorbell v1 wireless chime: a doorbell_event hook
+# (event.d/50-wireless-chime) that rings the chimes for chime.events.<event>.
+#
+# Usage: 50-wireless-chime <event> <day|night>
+#
+# A field missing from the day/night period is taken from the event itself.
+
+CONFIG_FILE="${CONFIG_FILE:-/etc/thingino.json}"
+
+EVENT="$1"
+MODE="${2:-day}"
+[ -n "$EVENT" ] || {
+	echo "Usage: $0 <event> <day|night>" >&2
+	exit 1
+}
+
+jctval() {
+	local val
+	val=$(jct "$CONFIG_FILE" get "$1" 2>/dev/null | tr -d '"')
+	case "$val" in
+		null | NULL) val= ;;
+	esac
+	echo "$val"
+}
+
+field() {
+	local val
+	val=$(jctval "chime.events.$EVENT.$MODE.$1")
+	[ -z "$val" ] && val=$(jctval "chime.events.$EVENT.$1")
+	echo "$val"
+}
+
+if [ "$(jctval chime.bypass)" = "true" ]; then
+	echo "[wireless-chime] $EVENT ($MODE) -> bypassed (no chime)"
+	exit 0
+fi
+
+sound=$(field sound)
+volume=$(field volume)
+repeat=$(field repeat)
+group=$(field group)
+
+[ -z "$sound" ] && {
+	echo "wireless-chime: no sound for event '$EVENT' in $MODE mode" >&2
+	exit 2
+}
+
+# doorbell_alarm keeps this colour while chimes are paired
+if [ "$MODE" = "night" ]; then
+	led y 2>/dev/null
+else
+	led b 2>/dev/null
+fi
+
+set -- doorbell_ctrl
+if [ -n "$group" ]; then
+	set -- "$@" play-group "$group"
+else
+	set -- "$@" play-all
+fi
+set -- "$@" "$sound"
+[ -n "$volume" ] && set -- "$@" "$volume"
+[ -n "$repeat" ] && set -- "$@" "$repeat"
+
+echo "[wireless-chime] $EVENT ($MODE) -> $*"
+exec "$@"

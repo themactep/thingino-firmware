@@ -46,8 +46,9 @@ endef
 LINUX_PRE_BUILD_HOOKS += THINGINO_BUTTON_LINUX_DT_KEYS_MAINLINE
 endif
 
+# A doorbell's KEY_1 is its doorbell button; thingino-doorbell sets its rules.
 define CHECK_MULTIPLE_GPIO_BUTTONS
-	if [ "$(BR2_THINGINO_DEV_DOORBELL)" != "y" ] && [ "$(BR2_PACKAGE_WYZE_ACCESSORY_DOORBELL_CTRL)" != "y" ]; then \
+	if [ "$(BR2_PACKAGE_THINGINO_DOORBELL)" != "y" ]; then \
 		if [ -r $(THINGINO_BUTTON_CAMERA_JSON) ]; then \
 			if [ ! -x $(THINGINO_BUTTON_JCT) ]; then \
 				echo "ERROR: host jct tool missing: $(THINGINO_BUTTON_JCT)"; exit 1; \
@@ -65,16 +66,6 @@ define THINGINO_BUTTON_BUILD_CMDS
 	$(MAKE) $(TARGET_CONFIGURE_OPTS) -C $(@D) thingino-button
 endef
 
-define DOORBELL_BUTTON_CONF
-	if [ "$(BR2_PACKAGE_WYZE_ACCESSORY_DOORBELL_CTRL)" = "y" ]; then \
-		: ; \
-	elif [ "$(BR2_THINGINO_DEV_DOORBELL)" = "y" ]; then \
-		$(INSTALL) -m 0755 -d $(TARGET_DIR)/etc; \
-		echo -e "KEY_1 TIMED 0.1 play /usr/share/sounds/doorbell_3.opus" \
-			>> $(TARGET_DIR)/etc/thingino-button.conf; \
-	fi
-endef
-
 define THINGINO_BUTTON_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/thingino-button $(TARGET_DIR)/usr/bin/thingino-button
 
@@ -84,7 +75,6 @@ define THINGINO_BUTTON_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0644 $(THINGINO_BUTTON_PKGDIR)/files/thingino-button.conf \
 		$(TARGET_DIR)/etc/thingino-button.conf
 
-	$(DOORBELL_BUTTON_CONF)
 	$(CHECK_MULTIPLE_GPIO_BUTTONS)
 endef
 

@@ -33,7 +33,12 @@ config BR2_PACKAGE_WYZE_ACCESSORY_CAR
 config BR2_PACKAGE_WYZE_ACCESSORY_DOORBELL_CTRL
 	bool "Wyze Doorbell Chime"
 	depends on BR2_PACKAGE_WYZE_ACCESSORY
+	select BR2_PACKAGE_THINGINO_DOORBELL
 	help
 	  Userspace program for pairing and controlling the wireless chime on the Wyze Doorbell V1.
 	  Supports multiple chimes stored in /etc/thingino.json with day/night-aware
-	  event routing via doorbell_event.
+	  event routing via doorbell_event (thingino-doorbell).
+
+	  Only the Video Doorbell v1 has this radio chime. The stock Video
+	  Doorbell v2 firmware has no code for it; the v2 rings the house's
+	  wired chime instead.
