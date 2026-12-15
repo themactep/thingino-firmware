@@ -107,6 +107,22 @@ config BR2_THINGINO_LED_V_ACTIVE_LOW
 	help
 	  Invert the violet LED output logic.
 
+config BR2_PACKAGE_THINGINO_KOPT_CRYPTO_HW
+	bool "Hardware crypto engines"
+	depends on BR2_PACKAGE_THINGINO_KOPT && KERNEL_VERSION_7
+	help
+	  Builds the kernel crypto API and the drivers for the SoC's hash,
+	  AES and DES engines, so that they show up in /proc/crypto and are
+	  used through the kernel API and AF_ALG.
+
+config BR2_PACKAGE_THINGINO_KOPT_CRYPTO_SELFTESTS
+	bool "Crypto self-tests at registration"
+	depends on BR2_PACKAGE_THINGINO_KOPT_CRYPTO_HW
+	help
+	  Runs the kernel's algorithm self-tests, the full set, when each
+	  crypto driver registers. A failing driver is reported in dmesg and
+	  its algorithms are left unusable. Development aid, costs boot time.
+
 endmenu
 
 endif
@@ -495,5 +511,21 @@ config BR2_PACKAGE_THINGINO_KOPT_DMIC
 	depends on BR2_PACKAGE_THINGINO_KOPT && KERNEL_VERSION_3
 	help
 	  Enables I2S DMIC (Digital Microphone) support.
+
+config BR2_PACKAGE_THINGINO_KOPT_CRYPTO_HW
+	bool "Hardware crypto engines"
+	depends on BR2_PACKAGE_THINGINO_KOPT && KERNEL_VERSION_7
+	help
+	  Builds the kernel crypto API and the drivers for the SoC's hash,
+	  AES and DES engines, so that they show up in /proc/crypto and are
+	  used through the kernel API and AF_ALG.
+
+config BR2_PACKAGE_THINGINO_KOPT_CRYPTO_SELFTESTS
+	bool "Crypto self-tests at registration"
+	depends on BR2_PACKAGE_THINGINO_KOPT_CRYPTO_HW
+	help
+	  Runs the kernel's algorithm self-tests, the full set, when each
+	  crypto driver registers. A failing driver is reported in dmesg and
+	  its algorithms are left unusable. Development aid, costs boot time.
 
 endmenu
