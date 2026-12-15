@@ -10,23 +10,30 @@
 # not rebuild the dtb. The tree that is edited is the one the kernel config
 # names in CONFIG_BUILTIN_DTB_NAME.
 #
-#   gpio.wlan     - an SDIO Wi-Fi module's power/enable/reset line(s), with the
-#                   same json shapes as the U-Boot injector and S36wireless:
-#                   bare pin (high enables), suffixed token ("47o" low enables,
-#                   "47O" high), {pin, active_low, state/value} objects, or
-#                   lists of those; the last level a pin is driven to is the
-#                   level that enables the module. It becomes an
-#                   mmc-pwrseq-simple on MSC1 (reset-gpios, asserted while the
-#                   module is off) and enables MSC1 as a non-removable 4-bit
-#                   host, so the mmc core powers the module and finds it at
-#                   probe: a non-removable host scans once, so a userspace
-#                   gpio write afterwards would be too late. Only when the
-#                   Wi-Fi module is SDIO (the interface is passed in); USB and
-#                   PCIe modules are left alone. A pin whose last action is a
-#                   toggle depends on prior state and cannot be a static level:
-#                   it is skipped. With MSC1 enabled the fragment also names
-#                   the hosts (aliases mmc0 = &msc0, mmc1 = &msc1) on a board
-#                   that does not, so the card slot stays mmcblk0.
+#   Wi-Fi         - when the profile's Wi-Fi interface is SDIO (the interface
+#                   is passed in), MSC1 is enabled as the Wi-Fi host: the
+#                   generic board's &msc1 carries the host capabilities (bus
+#                   width, clock limit, non-removable, pinctrl), this adds
+#                   only status and, with gpio.wlan, the power sequence. A
+#                   non-removable host scans once at probe, so a module that a
+#                   userspace gpio write powers afterwards would be found too
+#                   late. USB and PCIe modules are left alone. With MSC1
+#                   enabled the fragment also names the hosts (aliases
+#                   mmc0 = &msc0, mmc1 = &msc1) on a board that does not, so
+#                   the card slot stays mmcblk0.
+#   gpio.wlan     - optional, an SDIO Wi-Fi module's power/enable/reset
+#                   line(s), with the same json shapes as the U-Boot injector
+#                   and S36wireless: bare pin (high enables), suffixed token
+#                   ("47o" low enables, "47O" high), {pin, active_low,
+#                   state/value} objects, or lists of those; the last level a
+#                   pin is driven to is the level that enables the module. It
+#                   becomes an mmc-pwrseq-simple on MSC1 (reset-gpios,
+#                   asserted while the module is off), so the mmc core powers
+#                   the module before it scans. Without the key the host is
+#                   enabled with no power sequence (a module that is always
+#                   powered). A pin whose last action is a toggle depends on
+#                   prior state and cannot be a static level: it is skipped,
+#                   and a key with no usable pin enables no host.
 #   [usb]         - "0": the profile has no USB user (THINGINO_USES_USB), so &otg and
 #                   &otg_phy are set to disabled; nothing probes or autoloads.
 #   [usb-mode]    - "peripheral" (DWC2_DUAL_ROLE: the camera plugs into a host, as
@@ -46,7 +53,15 @@
 #                   two regulators never claim the same gpio. It is named
 #                   "sd-power", never "vmmc": a host without a vmmc-supply
 #                   (the SDIO Wi-Fi on MSC1) would otherwise find it by name
-#                   and switch the SD slot as its own supply.
+#                   and switch the SD slot as its own supply. The object may
+#                   also carry "startup_delay_ms" (the supply's rise time
+#                   before the card is clocked, default 100 on a regulator the
+#                   injector declares, the generic board's own otherwise) and
+#                   "off_on_delay_ms" (the least time the supply stays off
+#                   before it is switched on again, default none): the
+#                   regulator counts that from its probe, so a card the boot
+#                   loader left powered is discharged for that long before
+#                   the host powers it.
 #   gpio.mmc_cd   - the SD card detect, active low with the pull-up on the pin,
 #                   closed to ground by a card, like the U-Boot one: it
 #                   replaces broken-cd and any detect the generic board has.
@@ -281,33 +296,36 @@ def msc1_has_pins():
     return bool(m and "pinctrl-0" in m.group(1))
 
 
-if wifi == "sdio" and "wlan" in g:
-    walk(g["wlan"])
-    final, order = {}, []
-    for pin, lvl in events:
-        if pin not in order:
-            order.append(pin)
-        final[pin] = lvl
-    pins = [(p, final[p]) for p in order if final[p] is not None]
+if wifi == "sdio":
     cells = []
-    for p, lvl in pins:
-        b = bank(p)
-        if b is None:
-            say("gpio.wlan pin %d has no gpio bank label, skipped" % p)
-            continue
-        # reset-gpios is asserted while the module is off: asserted must be
-        # the level that disables it, so a high-enabled pin is ACTIVE_LOW
-        cells.append("<&%s %d %d>" % (b, p % 32, 1 if lvl == 1 else 0))
-        say("gpio.wlan %d enables at %s" % (p, "high" if lvl == 1 else "low"))
-    if not cells:
+    if "wlan" in g:
+        walk(g["wlan"])
+        final, order = {}, []
+        for pin, lvl in events:
+            if pin not in order:
+                order.append(pin)
+            final[pin] = lvl
+        pins = [(p, final[p]) for p in order if final[p] is not None]
+        for p, lvl in pins:
+            b = bank(p)
+            if b is None:
+                say("gpio.wlan pin %d has no gpio bank label, skipped" % p)
+                continue
+            # reset-gpios is asserted while the module is off: asserted must be
+            # the level that disables it, so a high-enabled pin is ACTIVE_LOW
+            cells.append("<&%s %d %d>" % (b, p % 32, 1 if lvl == 1 else 0))
+            say("gpio.wlan %d enables at %s" % (p, "high" if lvl == 1 else "low"))
+    if "wlan" in g and not cells:
         say("gpio.wlan: no static level to use, no Wi-Fi host")
     elif not msc1_has_pins():
         say("no &msc1 with its pins in the generic board, no Wi-Fi host")
     else:
-        out.append("/ {\n\twlan_pwrseq: msc1-pwrseq {\n\t\tcompatible = \"mmc-pwrseq-simple\";\n"
-                   "\t\treset-gpios = %s;\n\t\tpost-power-on-delay-ms = <100>;\n\t};\n};\n" % ", ".join(cells))
-        out.append("&msc1 {\t/* SDIO Wi-Fi module */\n\tstatus = \"okay\";\n\tbus-width = <4>;\n"
-                   "\tnon-removable;\n\tmmc-pwrseq = <&wlan_pwrseq>;\n};\n")
+        pwrseq = ""
+        if cells:
+            out.append("/ {\n\twlan_pwrseq: msc1-pwrseq {\n\t\tcompatible = \"mmc-pwrseq-simple\";\n"
+                       "\t\treset-gpios = %s;\n\t\tpost-power-on-delay-ms = <100>;\n\t};\n};\n" % ", ".join(cells))
+            pwrseq = "\tmmc-pwrseq = <&wlan_pwrseq>;\n"
+        out.append("&msc1 {\t/* SDIO Wi-Fi module */\n\tstatus = \"okay\";\n%s};\n" % pwrseq)
         # two hosts probe in either order: without aliases the card slot is
         # mmcblk0 on one boot and mmcblk1 on the next
         if not re.search(r"^\s*mmc0\s*=", tree, re.M) and re.search(r"^\s*msc0\s*:", tree, re.M):
@@ -316,8 +334,15 @@ if wifi == "sdio" and "wlan" in g:
 
 # ---- gpio.mmc_power: slot supply, single pin only -------------------------
 mp = g.get("mmc_power")
+delays = {"startup": None, "off_on": None}
 if isinstance(mp, dict):
     pin, al = mp.get("pin"), is_true(mp.get("active_low"))
+    for key, k in (("startup_delay_ms", "startup"), ("off_on_delay_ms", "off_on")):
+        v = mp.get(key)
+        if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+            delays[k] = v
+        elif v is not None:
+            say("gpio.mmc_power %s is not a non-negative integer, ignored" % key)
 elif isinstance(mp, int) and not isinstance(mp, bool) and mp >= 0:
     pin, al = mp, False
 else:
@@ -332,13 +357,19 @@ if isinstance(pin, int) and not isinstance(pin, bool) and pin >= 0:
         gpio = "gpio = <&%s %d %d>;" % (b, pin % 32, 1 if al else 0)
         # without enable-active-high the gpio core treats the pin as active low
         eah = "" if al else "\n\tenable-active-high;"
+        dly = ""
+        if delays["off_on"] is not None:
+            dly = "\n\toff-on-delay-us = <%d>;" % (delays["off_on"] * 1000)
+        # the generic board's own regulator keeps its startup delay unless the profile sets one
+        sdly = "\n\tstartup-delay-us = <%d>;" % (delays["startup"] * 1000) if delays["startup"] is not None else ""
+        new_sdly = "\n\tstartup-delay-us = <%d>;" % ((100 if delays["startup"] is None else delays["startup"]) * 1000)
         if re.search(r"^\s*vmmc\s*:", tree, re.M):
-            out.append("&vmmc {\t/* MMC slot supply, board gpio.mmc_power=%d */\n\tregulator-name = \"sd-power\";\n\t%s%s\n};\n" % (pin, gpio, eah or "\n\t/delete-property/ enable-active-high;"))
+            out.append("&vmmc {\t/* MMC slot supply, board gpio.mmc_power=%d */\n\tregulator-name = \"sd-power\";\n\t%s%s%s%s\n};\n" % (pin, gpio, eah or "\n\t/delete-property/ enable-active-high;", sdly, dly))
         else:
             out.append("/ {\n\tvmmc: regulator-vmmc {\t/* MMC slot supply, board gpio.mmc_power=%d */\n"
                        "\t\tcompatible = \"regulator-fixed\";\n\t\tregulator-name = \"sd-power\";\n"
                        "\t\tregulator-min-microvolt = <3300000>;\n\t\tregulator-max-microvolt = <3300000>;\n"
-                       "\t\t%s%s\n\t\tstartup-delay-us = <100000>;\n\t};\n};\n" % (pin, gpio, eah.replace("\n\t", "\n\t\t")))
+                       "\t\t%s%s%s\n\t};\n};\n" % (pin, gpio, eah.replace("\n\t", "\n\t\t"), (new_sdly + dly).replace("\n\t", "\n\t\t")))
         out.append("&msc0 {\n\tvmmc-supply = <&vmmc>;\n};\n")
         say("gpio.mmc_power %d (%s)" % (pin, "active low" if al else "active high"))
 
