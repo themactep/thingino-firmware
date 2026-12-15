@@ -301,16 +301,20 @@ apply_tmi() {
 		echo -n "$target" >"$dev"
 		return
 	fi
-	# No kernel node: the motors daemon drives the chip itself, when its caps say so
-	if command -v motors >/dev/null 2>&1 && motors status --json 2>/dev/null | grep -q '"caps":\[[^]]*"ircut"'; then
-		if [ "$target" -eq 0 ]; then
-			motors ircut night
-		else
-			motors ircut day
+	# No kernel node: on 7.x the motors v2 daemon drives the chip itself, when its caps say so
+	case "$(uname -r)" in
+	7.*)
+		if command -v motors >/dev/null 2>&1 && motors status --json 2>/dev/null | grep -q '"caps":\[[^]]*"ircut"'; then
+			if [ "$target" -eq 0 ]; then
+				motors ircut night
+			else
+				motors ircut day
+			fi
+			return
 		fi
-		return
-	fi
-	echo -c 160 -e "Missing /dev/tmi8152_ir_cut, /dev/gc6153_ir_cut and a motors ir-cut" >&2
+		;;
+	esac
+	echo -c 160 -e "Missing /dev/tmi8152_ir_cut or /dev/gc6153_ir_cut" >&2
 	return 1
 }
 
