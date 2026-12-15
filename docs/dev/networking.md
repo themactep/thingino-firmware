@@ -238,7 +238,8 @@ Important functions:
 | `config_get_int` / `config_get_bool` | read an integer/boolean from `/etc/thingino.json` with fallback/default and validation |
 
 Rescue constants: `RESCUE_SSID=THINGINO-RESCUE`, `RESCUE_IP=172.16.1.1`,
-`RESCUE_NET=172.16.1.0`, DHCP range `.10`-`.100`.
+`RESCUE_NET=172.16.1.0`, DHCP range `.10`-`.100`, DNS aliases `thingino.local`
+and `<hostname>` / `<hostname>.local`.
 
 ### 4.2 `S40network`
 
@@ -646,7 +647,8 @@ The old 5 s `wlan reset; reboot` action is gone.
 - Camera address: `172.16.1.1/24`
 - DHCP server: `udhcpd` on the AP interface, range `172.16.1.10`-`.100`,
   lease file `/run/udhcpd-rescue.leases`
-- DNS: `dnsd` on `172.16.1.1` answering `<hostname>` and `<hostname>.local`
+- DNS: `dnsd` on `172.16.1.1` answering `thingino.local`, `<hostname>`, and
+  `<hostname>.local`
 - Web UI: the regular `/var/www` WebUI, never the captive portal. Rescue
   removes `/run/portal_mode` and `/run/wlan_ap_mode` before restarting the web
   server, so `uhttpd` serves the normal docroot. Log in with the root password.
@@ -852,7 +854,8 @@ grep -H . /sys/class/net/*/uevent | grep DEVTYPE
 - If the credentials were changed through the WebUI/CLI with apply-confirm
   armed, the boot health check fails after `network.apply_timeout` (120 s),
   restores the previous credentials, and reboots before rescue arms.
-- Fix via rescue WebUI (`http://172.16.1.1/`) or serial.
+- Fix via rescue WebUI (`http://thingino.local/` or `http://172.16.1.1/`)
+  or serial.
 
 ### Bad static IP/netmask/gateway
 
@@ -1147,7 +1150,8 @@ Before shipping a camera profile:
    camera reconnects.
 7. Unplug all uplinks (or use a wrong static config from CLI) and wait
    `rescue.timeout`: `THINGINO-RESCUE` appears; connect with
-   `thingino<root password>`, open `http://172.16.1.1/`, log in with root.
+   `thingino<root password>`, open `http://thingino.local/` (or
+   `http://172.16.1.1/`), log in with root.
 8. Hold the reset button 8 s: rescue AP appears immediately without reboot.
 9. Change the root password via WebUI and via `passwd`/`chpasswd`: verify
    `/usr/sbin/rescue-psk check` passes and the rescue passphrase matches the

@@ -135,5 +135,6 @@ cat /tmp/resolv.conf
 
 ## Recovery
 
-See `docs/dev/rescue-and-rollback.md` for the secured rescue AP, the
-reset-button trigger, and automatic rollback of network config changes.
+See `docs/dev/rescue-and-rollback.md` for the secured rescue AP (WebUI at
+`http://thingino.local/`), the reset-button trigger, and automatic rollback of
+network config changes.

@@ -196,6 +196,7 @@ EOF
 	{
 		printf '%s.local %s\n' "$host" "$RESCUE_IP"
 		printf '%s %s\n' "$host" "$RESCUE_IP"
+		[ "$host" = thingino ] || printf 'thingino.local %s\n' "$RESCUE_IP"
 	} >"$RESCUE_DNSD_CONF"
 
 	start-stop-daemon -S -x /sbin/udhcpd -- -S -I "$RESCUE_IP" "$RESCUE_UDHCPD_CONF"
