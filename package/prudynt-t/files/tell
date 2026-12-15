@@ -34,8 +34,8 @@ fi
 
 case "$1" in
 	%ip)
-		iface="$(ip r | awk '/default/{print $5}' | uniq)"
-		ipaddr=$(ip r | sed -nE "/$iface/s/.+src ([0-9\.]+).+?/\1/p" | uniq)
+		ipaddr=$(ip -4 route get 1.1.1.1 2>/dev/null |
+			awk '{ for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit } }')
 		phrase="IP address is $ipaddr"
 		;;
 	%time)
