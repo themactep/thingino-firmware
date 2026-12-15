@@ -129,3 +129,8 @@ ls -l /run/ifplugd/
 grep -H . /sys/class/net/*/uevent | grep DEVTYPE
 cat /tmp/resolv.conf
 ```
+
+## Recovery
+
+See `docs/dev/rescue-and-rollback.md` for the secured rescue AP, the
+reset-button trigger, and automatic rollback of network config changes.

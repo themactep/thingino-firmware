@@ -148,6 +148,10 @@ configure() {
 		exit 1
 	fi
 
+	if [ -z "$NETCFG_SKIP" ] && [ -x /usr/sbin/netcfg ]; then
+		/usr/sbin/netcfg begin >/dev/null 2>&1 || echo "Warning: failed to arm network configuration rollback" >&2
+	fi
+
 	@if WIFI_ATBM6461@
 	# ATBM6461 uses mcu_test for WiFi connection via MCU, not wpa_supplicant.
 	# Store plain text credentials for mcu_test to read at boot.

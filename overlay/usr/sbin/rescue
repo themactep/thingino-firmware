@@ -1,0 +1,251 @@
+#!/bin/sh
+# Rescue AP control and automatic no-uplink watcher.
+# shellcheck disable=SC2086
+# shellcheck disable=SC3043
+# shellcheck source=/dev/null
+. /etc/init.d/lib-network
+
+LATCH="/run/rescue_latch"
+MODE="/run/rescue_mode"
+LOCK="/run/rescue.lock"
+NET_WIFI="/usr/sbin/net-wifi"
+
+log_n() {
+	logger -t rescue "$*" 2>/dev/null || true
+}
+
+lock_rescue() {
+	exec 8>"$LOCK"
+	while ! flock -n 8; do
+		sleep 0.2
+	done
+}
+
+unlock_rescue() {
+	flock -u 8 2>/dev/null || true
+}
+
+enter_rescue() {
+	[ -f "$MODE" ] && return 0
+	[ -x "$NET_WIFI" ] || return 1
+	/usr/sbin/rescue-psk ensure >/dev/null 2>&1 || true
+	if ! /usr/sbin/rescue-psk check >/dev/null 2>&1; then
+		log_n "rescue PSK unavailable or stale; skipping rescue AP"
+		return 1
+	fi
+	touch "$MODE" || return 1
+	if "$NET_WIFI" start-rescue; then
+		log_n "rescue AP started"
+		return 0
+	fi
+	rm -f "$MODE"
+	log_n "failed to start rescue AP"
+	return 1
+}
+
+leave_rescue() {
+	if [ -f "$MODE" ]; then
+		"$NET_WIFI" stop-rescue || true
+		rm -f "$MODE"
+	fi
+	if [ -x "$NET_WIFI" ]; then
+		"$NET_WIFI" resume-wireless || true
+	fi
+	if [ -x /usr/sbin/netarbiter ]; then
+		/usr/sbin/netarbiter rescue-end >/dev/null 2>&1
+	fi
+}
+
+rescue_client_active() {
+	local iface
+	iface=$(cat /run/rescue_iface 2>/dev/null)
+	[ -n "$iface" ] || return 1
+	ip neigh show 2>/dev/null | awk -v d="$iface" '
+		{
+			dev = 0
+			for (i = 1; i < NF; i++)
+				if ($i == "dev" && $(i + 1) == d) dev = 1
+			if (dev && $NF ~ /^(REACHABLE|STALE|DELAY|PROBE|PERMANENT)$/) found = 1
+		}
+		END { exit !found }'
+}
+
+cmd_on() {
+	touch "$LATCH" || return 1
+	[ -f /run/network.ready ] || return 0
+	lock_rescue
+	enter_rescue || true
+	unlock_rescue
+}
+
+cmd_off() {
+	rm -f "$LATCH"
+	lock_rescue
+	if [ -f "$MODE" ]; then
+		leave_rescue
+	fi
+	unlock_rescue
+}
+
+cmd_status() {
+	printf 'latch: %s\n' "$([ -f "$LATCH" ] && echo yes || echo no)"
+	printf 'mode:  %s\n' "$([ -f "$MODE" ] && echo rescue || echo normal)"
+	if uplink_present; then
+		printf 'uplink: yes\n'
+	else
+		printf 'uplink: no\n'
+	fi
+}
+
+watch_loop() {
+	local timeout ap_time retry_time enabled mode
+	local no_uplink=0 ap_elapsed=0 retry_elapsed=0 state=normal
+	local backoff=0
+
+	timeout=$(config_get_int rescue.timeout 180 10 3600)
+	ap_time=$(config_get_int rescue.ap_time 600 30 86400)
+	retry_time=$(config_get_int rescue.retry_time 120 10 3600)
+	enabled=$(config_get_bool rescue.enabled true)
+
+	log_n "watcher started (timeout=${timeout} ap=${ap_time} retry=${retry_time} enabled=${enabled})"
+
+	while :; do
+		sleep 5
+		if [ "$backoff" -gt 0 ]; then
+			backoff=$((backoff - 5))
+		fi
+
+		if [ -f "$LATCH" ]; then
+			if [ ! -f "$MODE" ] && [ "$backoff" -le 0 ]; then
+				lock_rescue
+				if enter_rescue; then
+					state=rescue
+					backoff=0
+				else
+					backoff=60
+				fi
+				unlock_rescue
+			fi
+			no_uplink=0
+			retry_elapsed=0
+			ap_elapsed=0
+			continue
+		fi
+
+		# A pending apply-confirm owns the next state change: hold rescue if
+		# already in it, and suppress auto-arming while the boot check runs.
+		if [ -f /etc/netcfg/pending ]; then
+			if [ -f "$MODE" ]; then
+				no_uplink=0
+				continue
+			fi
+			if [ "$(cat /etc/netcfg/pending 2>/dev/null)" = "checking" ]; then
+				no_uplink=0
+				continue
+			fi
+		fi
+
+		if [ -f "$MODE" ]; then
+			if uplink_present; then
+				log_n "uplink restored, leaving rescue mode"
+				lock_rescue
+				leave_rescue
+				unlock_rescue
+				state=normal
+				no_uplink=0
+				ap_elapsed=0
+				retry_elapsed=0
+				continue
+			fi
+			if rescue_client_active; then
+				ap_elapsed=0
+				continue
+			fi
+			ap_elapsed=$((ap_elapsed + 5))
+			if [ "$ap_elapsed" -ge "$ap_time" ]; then
+				log_n "rescue AP window elapsed, retrying normal wireless"
+				lock_rescue
+				leave_rescue
+				unlock_rescue
+				state=retry
+				ap_elapsed=0
+				retry_elapsed=0
+			fi
+			continue
+		fi
+
+		if [ "$enabled" != "true" ]; then
+			no_uplink=0
+			retry_elapsed=0
+			continue
+		fi
+
+		if uplink_present; then
+			no_uplink=0
+			retry_elapsed=0
+			state=normal
+			continue
+		fi
+
+		mode=$(wifi_config_mode)
+		case "$mode" in
+			portal | ap)
+				no_uplink=0
+				retry_elapsed=0
+				continue
+				;;
+		esac
+
+		if [ "$state" = retry ]; then
+			retry_elapsed=$((retry_elapsed + 5))
+			if [ "$retry_elapsed" -ge "$retry_time" ] && [ "$backoff" -le 0 ]; then
+				lock_rescue
+				if enter_rescue; then
+					state=rescue
+					backoff=0
+				else
+					backoff=60
+				fi
+				unlock_rescue
+				retry_elapsed=0
+				ap_elapsed=0
+			fi
+		else
+			no_uplink=$((no_uplink + 5))
+			if [ "$no_uplink" -ge "$timeout" ] && [ "$backoff" -le 0 ]; then
+				log_n "no uplink for ${timeout}s, starting rescue AP"
+				lock_rescue
+				if enter_rescue; then
+					state=rescue
+					backoff=0
+				else
+					backoff=60
+				fi
+				unlock_rescue
+				no_uplink=0
+				ap_elapsed=0
+			fi
+		fi
+	done
+}
+
+case "$1" in
+	on)
+		cmd_on
+		;;
+	off)
+		cmd_off
+		;;
+	status)
+		cmd_status
+		;;
+	watch)
+		watch_loop
+		;;
+	*)
+		echo "Usage: $0 {on|off|status}" >&2
+		exit 1
+		;;
+esac
+
+exit 0

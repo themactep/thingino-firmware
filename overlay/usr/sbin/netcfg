@@ -1,0 +1,174 @@
+#!/bin/sh
+# Network configuration snapshot, apply-confirm health check, and rollback.
+# Snapshot and marker live under /etc/netcfg (persisted via overlayfs).
+# shellcheck disable=SC3043
+# shellcheck source=/dev/null
+. /etc/init.d/lib-network
+
+NETCFG_DIR="/etc/netcfg"
+PREV_TAR="$NETCFG_DIR/prev.tar"
+PENDING="$NETCFG_DIR/pending"
+NETCFG_BASE_PATHS="etc/network/interfaces etc/network/interfaces.d etc/wpa_supplicant.conf etc/default/resolv.conf etc/hostname etc/hosts"
+
+netcfg_paths() {
+	local p
+	for p in $NETCFG_BASE_PATHS; do
+		printf '%s\n' "$p"
+	done
+	if [ -f /rom/etc/thingino.json ]; then
+		printf '%s\n' etc/thingino.user.json
+	else
+		printf '%s\n' etc/thingino.json
+	fi
+}
+
+log_n() {
+	logger -t netcfg "$*" 2>/dev/null || true
+}
+
+write_state() {
+	local tmp="$PENDING.$$"
+	printf '%s\n' "$1" >"$tmp" || return 1
+	mv -f "$tmp" "$PENDING"
+}
+
+cmd_begin() {
+	local existing="" p tmp
+	mkdir -p "$NETCFG_DIR" || return 1
+	chmod 700 "$NETCFG_DIR" 2>/dev/null || true
+	if [ ! -f "$PENDING" ] || [ ! -f "$PREV_TAR" ]; then
+		for p in $(netcfg_paths); do
+			[ -e "/$p" ] && existing="$existing $p"
+		done
+		tmp="$NETCFG_DIR/.prev.tar.$$"
+		# shellcheck disable=SC2086 # existing is a list of relative paths
+		tar -C / -cf "$tmp" $existing || {
+			rm -f "$tmp"
+			return 1
+		}
+		chmod 600 "$tmp" 2>/dev/null || true
+		mv -f "$tmp" "$PREV_TAR" || return 1
+	fi
+	# Keep the last known-good snapshot if a transaction is already pending;
+	# reset the marker so a check that is running aborts until next boot.
+	write_state staged
+}
+
+netcfg_health() {
+	local probe gateways gw fam gws
+	uplink_present || return 1
+
+	probe=$(jct /etc/thingino.json get network.probe_target 2>/dev/null | tr -d '\r\n"')
+	if [ -n "$probe" ] && [ "$probe" != "null" ]; then
+		ping -c 1 -W 2 "$probe" >/dev/null 2>&1
+		return $?
+	fi
+
+	gateways=""
+	for fam in 4 6; do
+		gws=$(ip "-$fam" route show default 2>/dev/null |
+			awk '{ for (i = 1; i < NF; i++) if ($i == "via") print $(i + 1) }')
+		gateways="$gateways $gws"
+	done
+	# shellcheck disable=SC2086 # word list of gateway addresses
+	gateways=$(printf '%s\n' $gateways | awk '!seen[$0]++')
+	if [ -z "$gateways" ]; then
+		# Default route without a gateway; uplink_present already passed.
+		return 0
+	fi
+
+	for gw in $gateways; do
+		if ping -c 1 -W 2 "$gw" >/dev/null 2>&1; then
+			return 0
+		fi
+		# Some routers drop ICMP; an ARP/neighbour entry proves the gateway
+		# is reachable on the link.
+		if ip neigh show 2>/dev/null | awk -v gw="$gw" '
+			$1 == gw && $NF ~ /^(REACHABLE|STALE|DELAY|PROBE|PERMANENT)$/ { found = 1 }
+			END { exit !found }'; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+cmd_rollback() {
+	local p
+	if [ ! -f "$PREV_TAR" ]; then
+		log_n "rollback requested but snapshot is missing"
+		rm -f "$PENDING"
+		return 1
+	fi
+	if ! tar -tf "$PREV_TAR" >/dev/null 2>&1; then
+		log_n "rollback snapshot is unreadable; leaving current config"
+		rm -f "$PENDING"
+		return 1
+	fi
+	log_n "restoring previous network configuration"
+	for p in $(netcfg_paths); do
+		rm -rf "/${p:?}"
+	done
+	if ! tar -C / -xf "$PREV_TAR"; then
+		log_n "failed to extract previous network configuration"
+	fi
+	rm -f "$PENDING" "$PREV_TAR"
+	sync
+	reboot -f
+}
+
+cmd_check() {
+	local timeout elapsed
+
+	[ -f "$PENDING" ] || exit 0
+	timeout=$(config_get_int network.apply_timeout 120 10 3600)
+
+	write_state checking || exit 1
+	log_n "checking new network configuration (${timeout}s deadline)"
+
+	elapsed=0
+	while :; do
+		[ -f "$PENDING" ] || exit 0
+		[ "$(cat "$PENDING" 2>/dev/null)" = "checking" ] || exit 0
+		if netcfg_health; then
+			log_n "network configuration healthy, commit"
+			rm -f "$PENDING" "$PREV_TAR"
+			exit 0
+		fi
+		[ "$elapsed" -ge "$timeout" ] && break
+		sleep 5
+		elapsed=$((elapsed + 5))
+	done
+
+	[ -f "$PENDING" ] || exit 0
+	[ "$(cat "$PENDING" 2>/dev/null)" = "checking" ] || exit 0
+	log_n "network configuration unhealthy after ${timeout}s, rolling back"
+	cmd_rollback
+}
+
+case "$1" in
+	begin)
+		cmd_begin
+		;;
+	health)
+		netcfg_health
+		;;
+	check)
+		cmd_check
+		;;
+	rollback)
+		cmd_rollback
+		;;
+	status)
+		if [ -f "$PENDING" ]; then
+			printf 'pending %s\n' "$(cat "$PENDING" 2>/dev/null)"
+		else
+			printf 'none\n'
+		fi
+		;;
+	*)
+		echo "Usage: $0 {begin|health|check|rollback|status}" >&2
+		exit 1
+		;;
+esac
+
+exit $?

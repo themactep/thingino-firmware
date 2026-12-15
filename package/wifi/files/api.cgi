@@ -387,6 +387,16 @@ save_config() {
 		return
 	fi
 
+	if [ -x /usr/sbin/netcfg ] && ! /usr/sbin/netcfg begin >/dev/null 2>&1; then
+		cat <<-EOF
+			{
+				"success": false,
+				"error": "Failed to arm network configuration rollback"
+			}
+		EOF
+		return
+	fi
+
 	# Update hostname
 	hostname "$hostname"
 	echo "$hostname" >/etc/hostname

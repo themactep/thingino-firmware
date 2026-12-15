@@ -141,6 +141,12 @@ main() {
 		sleep 0.1
 	done
 
+	if [ -f /run/rescue_mode ]; then
+		log_n "$reason: rescue mode active"
+		flock -u 9 2>/dev/null || true
+		return 0
+	fi
+
 	wired_uplink_present && wired=1
 	mode=$(wifi_config_mode)
 	pol=$(policy)

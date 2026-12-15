@@ -1,0 +1,127 @@
+#!/bin/sh
+# Derive and verify the rescue AP PSK from the root password.
+# Passphrase = "thingino" + root password, SSID = RESCUE_SSID.
+# Only the derived PMK and the root shadow hash it came from are stored.
+# shellcheck disable=SC3043
+# shellcheck source=/dev/null
+. /etc/init.d/lib-network
+
+PSK_FILE="/etc/rescue.psk"
+
+log_msg() {
+	logger -t rescue-psk "$*" 2>/dev/null || true
+}
+
+root_shadow() {
+	awk -F: '$1 == "root" { print $2; exit }' /etc/shadow 2>/dev/null
+}
+
+stored_field() {
+	sed -n "s/^$1=//p" "$PSK_FILE" 2>/dev/null | head -n 1
+}
+
+valid_hex64() {
+	case "$1" in
+		*[!0-9a-fA-F]*) return 1 ;;
+	esac
+	[ "${#1}" -eq 64 ]
+}
+
+derive_psk() {
+	local pass="$1" len psk
+	pass="thingino$pass"
+	len=${#pass}
+	if [ "$len" -lt 8 ] || [ "$len" -gt 63 ]; then
+		log_msg "cannot derive rescue PSK: passphrase length $len out of WPA2 range"
+		return 1
+	fi
+	[ -x /usr/sbin/wpa_passphrase ] || return 1
+	psk=$(printf '%s\n' "$pass" | /usr/sbin/wpa_passphrase "$RESCUE_SSID" 2>/dev/null |
+		sed -n 's/^[[:space:]]*psk=//p' | head -n 1)
+	valid_hex64 "$psk" || return 1
+	printf '%s' "$psk"
+}
+
+write_psk_file() {
+	local psk="$1" shadow="$2" tmp
+	umask 077
+	tmp="/etc/rescue.psk.$$"
+	printf 'ssid=%s\npsk=%s\nshadow=%s\n' "$RESCUE_SSID" "$psk" "$shadow" >"$tmp" || {
+		rm -f "$tmp"
+		return 1
+	}
+	chmod 600 "$tmp" 2>/dev/null || true
+	mv -f "$tmp" "$PSK_FILE"
+}
+
+cmd_update() {
+	local password="$1" shadow psk
+	shadow=$(root_shadow)
+	[ -n "$shadow" ] || return 1
+
+	if [ -f "$PSK_FILE" ] &&
+		[ "$(stored_field shadow)" = "$shadow" ] &&
+		[ "$(stored_field ssid)" = "$RESCUE_SSID" ] &&
+		valid_hex64 "$(stored_field psk)"; then
+		return 0
+	fi
+
+	psk=$(derive_psk "$password") || return 1
+	write_psk_file "$psk" "$shadow"
+}
+
+cmd_ensure() {
+	local shadow salt defhash
+	[ -f "$PSK_FILE" ] && return 0
+	shadow=$(root_shadow)
+	[ -n "$shadow" ] || return 0
+	case "$shadow" in
+		\$6\$*) ;;
+		*) return 0 ;;
+	esac
+	salt=${shadow#\$6\$}
+	salt=${salt%%\$*}
+	[ -n "$salt" ] || return 0
+	[ -x /usr/bin/mkpasswd ] || return 0
+	defhash=$(/usr/bin/mkpasswd -m sha512 root "$salt" 2>/dev/null)
+	if [ -n "$defhash" ] && [ "$defhash" = "$shadow" ]; then
+		cmd_update root
+	fi
+}
+
+cmd_check() {
+	local shadow
+	[ -f "$PSK_FILE" ] || return 1
+	shadow=$(root_shadow)
+	[ -n "$shadow" ] || return 1
+	[ "$(stored_field shadow)" = "$shadow" ] || return 1
+	[ "$(stored_field ssid)" = "$RESCUE_SSID" ] || return 1
+	valid_hex64 "$(stored_field psk)"
+}
+
+case "$1" in
+	update)
+		[ $# -ge 2 ] || exit 1
+		cmd_update "$2"
+		;;
+	ensure)
+		cmd_ensure
+		;;
+	check)
+		cmd_check
+		;;
+	get)
+		cmd_check || exit 1
+		stored_field psk
+		;;
+	get-ssid)
+		cmd_check || exit 1
+		printf '%s\n' "$RESCUE_SSID"
+		;;
+	*)
+		echo "Usage: $0 {update <password>|ensure|check|get|get-ssid}" >&2
+		exit 1
+		;;
+esac
+
+exit $?

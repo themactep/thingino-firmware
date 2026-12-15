@@ -104,7 +104,7 @@ credentials_from_card() {
 
 	ssid="$(grep '^wlan_ssid=' $envfile | cut -d= -f2-)"
 	password="$(grep '^wlan_pass=' $envfile | cut -d= -f2-)"
-	wlan configure "$ssid" "$password"
+	NETCFG_SKIP=1 wlan configure "$ssid" "$password"
 }
 
 preset_available() {
