@@ -20,6 +20,11 @@ else
 	@:
 endif
 
+# Default targets.  With THINGINO_BUILD_IN_RAM set they build in RAM instead:
+# OUTPUT_DIR already points at the tmpfs tree (Makefile), a nested make does
+# the real build, and the images/logs are copied back to the disk tree.
+ifeq ($(_IN_RAM_OUTPUT_DIR),)
+
 # Default: fast parallel incremental build
 all: user-dirs defconfig build_fast pack
 	@$(TEAL) "$@"
@@ -36,6 +41,13 @@ dev: user-dirs defconfig build pack
 cleanbuild: user-dirs distclean defconfig build_fast pack
 	@$(TEAL) "$@"
 	@date +%T
+
+else
+
+all fast dev cleanbuild:
+	$(call ram_run_default,$(word 1,$@))
+
+endif
 
 # --- RAM build ----------------------------------------------------------
 # Build the entire output tree on a tmpfs so compile/install writes never
