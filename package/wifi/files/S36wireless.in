@@ -431,6 +431,13 @@ stop() {
 	echo -c 15 "Stopping wireless interface"
 
 	ifdown $IFACE
+	@if !WIFI_MODULE_IS_SDIO@
+	# 7.x: a USB radio still bound at the final restart hangs the camera
+	# (ATBM6012B on the T31L); start() loads the module again.
+	if [ "$(uname -r | cut -d. -f1-2)" = "7.4" ]; then
+		rmmod "$WLAN_MODULE_NAME" 2>/dev/null
+	fi
+	@endif@
 	# play /usr/share/sounds/wifidisconnected.opus
 }
 
