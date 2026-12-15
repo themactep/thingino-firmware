@@ -1,0 +1,753 @@
+From: Paul Philippov <paul@themactep.com>
+Subject: [PATCH] clk: ingenic: add the T23 CGU
+
+The T23 CGU is laid out like the T31 one: CPCCR and the CPU/bus
+dividers, APLL and MPLL (no VPLL), the same per-peripheral CDR format
+and the CLKGR0/CLKGR1 gate banks. The differences found in the vendor
+3.10 clock driver are:
+
+  - the H selector and the MSC mux only reach SCLKA and MPLL, there is
+    no VPLL source to select;
+  - the SSI divider lives at 0x60 and a separate SFC divider at 0x74,
+    so the SFC gate hangs off its own divider instead of SSI;
+  - the VPU divider is on VPUCDR (0x30) with its gate on CLKGR1 bit 0;
+  - I2C2, IVDC and the fractional I2S dividers are present.
+
+Register the T23 clock tree and binding numbers, with the same
+fractional I2S and USB PHY helpers as the T31 driver.
+
+Signed-off-by: Paul Philippov <paul@themactep.com>
+---
+--- a/drivers/clk/ingenic/Kconfig
++++ b/drivers/clk/ingenic/Kconfig
+@@ -105,6 +105,16 @@
+ 
+ 	  If building for a T41 SoC, you want to say Y here.
+ 
++config INGENIC_CGU_T23
++	bool "Ingenic T23 CGU driver"
++	default MACH_T23
++	select INGENIC_CGU_COMMON
++	help
++	  Support the clocks provided by the CGU hardware on Ingenic T23
++	  and compatible SoCs.
++
++	  If building for a T23 SoC, you want to say Y here.
++
+ config INGENIC_TCU_CLK
+ 	bool "Ingenic JZ47xx TCU clocks driver"
+ 	default MACH_INGENIC
+--- a/drivers/clk/ingenic/Makefile
++++ b/drivers/clk/ingenic/Makefile
+@@ -10,4 +10,5 @@
+ obj-$(CONFIG_INGENIC_CGU_X1830)		+= x1830-cgu.o
+ obj-$(CONFIG_INGENIC_CGU_T31)		+= t31-cgu.o
+ obj-$(CONFIG_INGENIC_CGU_T41)		+= t41-cgu.o
++obj-$(CONFIG_INGENIC_CGU_T23)		+= t23-cgu.o
+ obj-$(CONFIG_INGENIC_TCU_CLK)		+= tcu.o
+--- /dev/null
++++ b/drivers/clk/ingenic/t23-cgu.c
+@@ -0,0 +1,634 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Ingenic T23 SoC CGU driver
++ *
++ * The T23 CGU follows the T31 layout: CPCCR and the CPI bus dividers,
++ * APLL/MPLL (no VPLL), the same per-peripheral CDR format and the
++ * CLKGR0/CLKGR1 gate banks.  The differences are the mux sources (no
++ * VPLL, so the H and 3 selectors only reach SCLKA and MPLL), the SSI
++ * divider moving to 0x60, the SFC divider moving to 0x74, and the VPU
++ * divider on VPUCDR (0x30).
++ */
++
++#include <linux/bitfield.h>
++#include <linux/clk-provider.h>
++#include <linux/delay.h>
++#include <linux/io.h>
++#include <linux/math64.h>
++#include <linux/of.h>
++#include <linux/rational.h>
++#include <linux/slab.h>
++
++#include <dt-bindings/clock/ingenic,t23-cgu.h>
++
++#include "cgu.h"
++#include "pm.h"
++
++/* CGU register offsets */
++#define CGU_REG_CPCCR		0x00
++#define CGU_REG_CPPCR		0x0c
++#define CGU_REG_APLL		0x10
++#define CGU_REG_MPLL		0x14
++#define CGU_REG_CLKGR0		0x20
++#define CGU_REG_OPCR		0x24
++#define CGU_REG_CLKGR1		0x28
++#define CGU_REG_DDRCDR		0x2c
++#define CGU_REG_VPUCDR		0x30
++#define CGU_REG_USBPCR		0x3c
++#define CGU_REG_USBRDT		0x40
++#define CGU_REG_USBVBFIL	0x44
++#define CGU_REG_USBPCR1		0x48
++#define CGU_REG_RSACDR		0x4c
++#define CGU_REG_MACCDR		0x54
++#define CGU_REG_SSICDR		0x60
++#define CGU_REG_LPCDR		0x64
++#define CGU_REG_MSC0CDR		0x68
++#define CGU_REG_I2SSPKCDR	0x70
++#define CGU_REG_SFCCDR		0x74
++#define CGU_REG_CIMCDR		0x7c
++#define CGU_REG_ISPCDR		0x80
++#define CGU_REG_I2SMICCDR	0x84
++#define CGU_REG_MSC1CDR		0xa4
++#define CGU_REG_MACPHYC		0xe8
++
++/* bits within the OPCR register */
++#define OPCR_GATE_USBPHYCLK	BIT(23)
++#define OPCR_SPENDN0		BIT(7)
++
++/* fields of the I2S dividers I2SSPKCDR/I2SMICCDR: Fout = Fin * M / N */
++#define I2SCDR_CE		BIT(29)
++#define I2SCDR_M_MASK		GENMASK(28, 20)
++#define I2SCDR_N_MASK		GENMASK(19, 0)
++
++/* bits within the USBPCR register */
++#define USBPCR_SIDDQ		BIT(21)
++#define USBPCR_OTG_DISABLE	BIT(20)
++
++static struct ingenic_cgu *cgu;
++
++static int t23_usb_phy_enable(struct clk_hw *hw)
++{
++	return 0;
++}
++
++static void t23_usb_phy_disable(struct clk_hw *hw)
++{
++	void __iomem *reg_opcr	= cgu->base + CGU_REG_OPCR;
++	void __iomem *reg_usbpcr = cgu->base + CGU_REG_USBPCR;
++
++	writel((readl(reg_opcr) & ~OPCR_SPENDN0) | OPCR_GATE_USBPHYCLK,
++	       reg_opcr);
++	writel(readl(reg_usbpcr) | USBPCR_OTG_DISABLE | USBPCR_SIDDQ,
++	       reg_usbpcr);
++}
++
++static int t23_usb_phy_is_enabled(struct clk_hw *hw)
++{
++	void __iomem *reg_opcr	= cgu->base + CGU_REG_OPCR;
++	void __iomem *reg_usbpcr = cgu->base + CGU_REG_USBPCR;
++
++	return (readl(reg_opcr) & OPCR_SPENDN0) &&
++	       !(readl(reg_usbpcr) & USBPCR_SIDDQ) &&
++	       !(readl(reg_usbpcr) & USBPCR_OTG_DISABLE);
++}
++
++static const struct clk_ops t23_otg_phy_ops = {
++	.enable		= t23_usb_phy_enable,
++	.disable	= t23_usb_phy_disable,
++	.is_enabled	= t23_usb_phy_is_enabled,
++};
++
++/*
++ * The two I2S dividers (speaker/playback and microphone/capture) are M/N
++ * fractional dividers without a stop bit.  The parent select [31:30] of
++ * I2SSPKCDR is shared: I2SMICCDR[31:30] is read-only and follows it, so
++ * setting the parent of either clock moves both.  On the T23 the selector
++ * only reaches SCLKA (0) and MPLL (1); 2 and 3 are invalid.
++ */
++static void __iomem *t23_i2s_reg(struct clk_hw *hw)
++{
++	unsigned int idx = to_ingenic_clk(hw)->idx;
++
++	return cgu->base + (idx == T23_CLK_I2S_MIC ? CGU_REG_I2SMICCDR :
++						      CGU_REG_I2SSPKCDR);
++}
++
++static unsigned long t23_i2s_recalc_rate(struct clk_hw *hw,
++					 unsigned long parent_rate)
++{
++	u32 v = readl(t23_i2s_reg(hw));
++	u32 m = FIELD_GET(I2SCDR_M_MASK, v);
++	u32 n = FIELD_GET(I2SCDR_N_MASK, v);
++
++	if (!m || !n)
++		return 0;
++
++	return div_u64((u64)parent_rate * m, n);
++}
++
++static int t23_i2s_calc(unsigned long rate, unsigned long parent_rate,
++			unsigned long *m, unsigned long *n)
++{
++	if (!rate || !parent_rate)
++		return -EINVAL;
++
++	rational_best_approximation(rate, parent_rate, 0x1ff, 0xfffff, m, n);
++
++	if (!*m || !*n || *n < 2 * *m)
++		return -EINVAL;
++
++	return 0;
++}
++
++static int t23_i2s_determine_rate(struct clk_hw *hw,
++				  struct clk_rate_request *req)
++{
++	unsigned long m, n;
++	int ret;
++
++	ret = t23_i2s_calc(req->rate, req->best_parent_rate, &m, &n);
++	if (ret)
++		return ret;
++
++	req->rate = div_u64((u64)req->best_parent_rate * m, n);
++	return 0;
++}
++
++static int t23_i2s_set_rate(struct clk_hw *hw, unsigned long rate,
++			    unsigned long parent_rate)
++{
++	void __iomem *reg = t23_i2s_reg(hw);
++	unsigned long m, n, flags;
++	int ret;
++	u32 v;
++
++	ret = t23_i2s_calc(rate, parent_rate, &m, &n);
++	if (ret)
++		return ret;
++
++	spin_lock_irqsave(&cgu->lock, flags);
++	v = readl(reg) & ~(I2SCDR_M_MASK | I2SCDR_N_MASK);
++	v |= FIELD_PREP(I2SCDR_M_MASK, m) | FIELD_PREP(I2SCDR_N_MASK, n);
++	writel(v, reg);
++	spin_unlock_irqrestore(&cgu->lock, flags);
++
++	return 0;
++}
++
++static int t23_i2s_enable(struct clk_hw *hw)
++{
++	void __iomem *reg = t23_i2s_reg(hw);
++	unsigned long flags;
++
++	spin_lock_irqsave(&cgu->lock, flags);
++	writel(readl(reg) | I2SCDR_CE, reg);
++	spin_unlock_irqrestore(&cgu->lock, flags);
++
++	return 0;
++}
++
++static int t23_i2s_is_enabled(struct clk_hw *hw)
++{
++	return !!(readl(t23_i2s_reg(hw)) & I2SCDR_CE);
++}
++
++static u8 t23_i2s_get_parent(struct clk_hw *hw)
++{
++	u32 sel = readl(cgu->base + CGU_REG_I2SSPKCDR) >> 30;
++
++	/* 2 and 3 are invalid on the T23; keep the parent in range. */
++	return sel > 1 ? 0 : sel;
++}
++
++static int t23_i2s_set_parent(struct clk_hw *hw, u8 index)
++{
++	unsigned long flags;
++	u32 v;
++
++	if (index > 1)
++		return -EINVAL;
++
++	/* the mux lives in I2SSPKCDR only; I2SMICCDR follows it */
++	spin_lock_irqsave(&cgu->lock, flags);
++	v = readl(cgu->base + CGU_REG_I2SSPKCDR) & ~GENMASK(31, 30);
++	writel(v | ((u32)index << 30), cgu->base + CGU_REG_I2SSPKCDR);
++	spin_unlock_irqrestore(&cgu->lock, flags);
++
++	return 0;
++}
++
++static const struct clk_ops t23_i2s_ops = {
++	.recalc_rate	= t23_i2s_recalc_rate,
++	.determine_rate	= t23_i2s_determine_rate,
++	.set_rate	= t23_i2s_set_rate,
++	.enable		= t23_i2s_enable,
++	.is_enabled	= t23_i2s_is_enabled,
++	.get_parent	= t23_i2s_get_parent,
++	.set_parent	= t23_i2s_set_parent,
++};
++
++/*
++ * T23 PLL OD encoding.
++ *
++ * T23 PLLs have OD1 (bits 13:11), the same encoding as the T31.  The
++ * bootloader always leaves OD0 at 1, so only OD1 is modelled here.
++ * The register value maps directly to the divider value (1-based).
++ */
++static const s8 t23_pll_od_encoding[8] = {
++	0x1, 0x2, 0x3, 0x4, 0x5, 0x6, 0x7, -1,
++};
++
++static const struct ingenic_cgu_clk_info t23_cgu_clocks[] = {
++
++	/* External clocks */
++
++	[T23_CLK_EXCLK] = { "ext", CGU_CLK_EXT },
++	[T23_CLK_RTCLK] = { "rtc", CGU_CLK_EXT },
++
++	/* PLLs */
++
++	[T23_CLK_APLL] = {
++		"apll", CGU_CLK_PLL,
++		.parents = { T23_CLK_EXCLK, -1, -1, -1 },
++		.pll = {
++			.reg = CGU_REG_APLL,
++			.rate_multiplier = 1,
++			.m_shift = 20,
++			.m_bits = 12,
++			.m_offset = 0,
++			.n_shift = 14,
++			.n_bits = 6,
++			.n_offset = 0,
++			.od_shift = 11,
++			.od_bits = 3,
++			.od_max = 8,
++			.od_encoding = t23_pll_od_encoding,
++			.bypass_reg = CGU_REG_APLL,
++			.bypass_bit = -1,
++			.enable_bit = 0,
++			.stable_bit = 3,
++		},
++	},
++
++	[T23_CLK_MPLL] = {
++		"mpll", CGU_CLK_PLL,
++		.parents = { T23_CLK_EXCLK, -1, -1, -1 },
++		.pll = {
++			.reg = CGU_REG_MPLL,
++			.rate_multiplier = 1,
++			.m_shift = 20,
++			.m_bits = 12,
++			.m_offset = 0,
++			.n_shift = 14,
++			.n_bits = 6,
++			.n_offset = 0,
++			.od_shift = 11,
++			.od_bits = 3,
++			.od_max = 8,
++			.od_encoding = t23_pll_od_encoding,
++			.bypass_reg = CGU_REG_MPLL,
++			.bypass_bit = -1,
++			.enable_bit = 0,
++			.stable_bit = 3,
++		},
++	},
++
++	/* Custom (SoC-specific) OTG PHY */
++
++	[T23_CLK_OTGPHY] = {
++		"otg_phy", CGU_CLK_CUSTOM,
++		.parents = { T23_CLK_EXCLK, -1, -1, -1 },
++		.custom = { &t23_otg_phy_ops },
++	},
++
++	/* Muxes & dividers */
++
++	[T23_CLK_SCLKA] = {
++		"sclk_a", CGU_CLK_MUX,
++		.parents = { -1, T23_CLK_EXCLK, T23_CLK_APLL, -1 },
++		.mux = { CGU_REG_CPCCR, 30, 2 },
++	},
++
++	[T23_CLK_CPUMUX] = {
++		"cpu_mux", CGU_CLK_MUX,
++		.parents = { -1, T23_CLK_SCLKA, T23_CLK_MPLL, -1 },
++		.mux = { CGU_REG_CPCCR, 28, 2 },
++	},
++
++	[T23_CLK_CPU] = {
++		"cpu", CGU_CLK_DIV | CGU_CLK_GATE,
++		.flags = CLK_IS_CRITICAL,
++		.parents = { T23_CLK_CPUMUX, -1, -1, -1 },
++		.div = { CGU_REG_CPCCR, 0, 1, 4, 22, -1, -1 },
++		.gate = { CGU_REG_CLKGR1, 15 },
++	},
++
++	[T23_CLK_L2CACHE] = {
++		"l2cache", CGU_CLK_DIV,
++		.flags = CLK_IS_CRITICAL,
++		.parents = { T23_CLK_CPUMUX, -1, -1, -1 },
++		.div = { CGU_REG_CPCCR, 4, 1, 4, 22, -1, -1 },
++	},
++
++	[T23_CLK_AHB0] = {
++		"ahb0", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
++		.flags = CLK_IS_CRITICAL,
++		.parents = { -1, T23_CLK_SCLKA, T23_CLK_MPLL, -1 },
++		.mux = { CGU_REG_CPCCR, 26, 2 },
++		.div = { CGU_REG_CPCCR, 8, 1, 4, 21, -1, -1 },
++		.gate = { CGU_REG_CLKGR1, 10 },
++	},
++
++	[T23_CLK_AHB2] = {
++		"ahb2", CGU_CLK_MUX | CGU_CLK_DIV,
++		.parents = { -1, T23_CLK_SCLKA, T23_CLK_MPLL, -1 },
++		.mux = { CGU_REG_CPCCR, 24, 2 },
++		.div = { CGU_REG_CPCCR, 12, 1, 4, 20, -1, -1 },
++	},
++
++	[T23_CLK_PCLK] = {
++		"pclk", CGU_CLK_DIV | CGU_CLK_GATE,
++		.parents = { T23_CLK_AHB2, -1, -1, -1 },
++		.div = { CGU_REG_CPCCR, 16, 1, 4, 20, -1, -1 },
++		.gate = { CGU_REG_CLKGR1, 14 },
++	},
++
++	[T23_CLK_DDR] = {
++		"ddr", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
++		.flags = CLK_IS_CRITICAL,
++		.parents = { -1, T23_CLK_SCLKA, T23_CLK_MPLL, -1 },
++		.mux = { CGU_REG_DDRCDR, 30, 2 },
++		.div = { CGU_REG_DDRCDR, 0, 1, 4, 29, 28, 27 },
++		.gate = { CGU_REG_CLKGR0, 31 },
++	},
++
++	[T23_CLK_MAC] = {
++		"mac", CGU_CLK_MUX | CGU_CLK_DIV,
++		.parents = { T23_CLK_SCLKA, T23_CLK_MPLL, -1, -1 },
++		.mux = { CGU_REG_MACCDR, 30, 2 },
++		.div = { CGU_REG_MACCDR, 0, 1, 8, 29, 28, 27 },
++	},
++
++	[T23_CLK_LCD] = {
++		"lcd", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
++		.parents = { T23_CLK_SCLKA, T23_CLK_MPLL, -1, -1 },
++		.mux = { CGU_REG_LPCDR, 30, 2 },
++		.div = { CGU_REG_LPCDR, 0, 1, 8, 28, 27, 26 },
++		.gate = { CGU_REG_CLKGR0, 24 },
++	},
++
++	/*
++	 * The T23 DSP/MSC mux maps both values of bit 30 to the same
++	 * parent: bit 31 alone selects SCLKA (0) or MPLL (1).
++	 */
++	[T23_CLK_MSCMUX] = {
++		"msc_mux", CGU_CLK_MUX,
++		.parents = { T23_CLK_SCLKA, T23_CLK_MPLL, -1, -1 },
++		.mux = { CGU_REG_MSC0CDR, 31, 1 },
++	},
++
++	[T23_CLK_MSC0] = {
++		"msc0", CGU_CLK_DIV | CGU_CLK_GATE,
++		.parents = { T23_CLK_MSCMUX, -1, -1, -1 },
++		.div = { CGU_REG_MSC0CDR, 0, 2, 8, 29, 28, 27 },
++		.gate = { CGU_REG_CLKGR0, 4 },
++	},
++
++	[T23_CLK_MSC1] = {
++		"msc1", CGU_CLK_DIV | CGU_CLK_GATE,
++		.parents = { T23_CLK_MSCMUX, -1, -1, -1 },
++		.div = { CGU_REG_MSC1CDR, 0, 2, 8, 29, 28, 27 },
++		.gate = { CGU_REG_CLKGR0, 5 },
++	},
++
++	[T23_CLK_SSIPLL] = {
++		"ssi_pll", CGU_CLK_MUX | CGU_CLK_DIV,
++		.parents = { T23_CLK_SCLKA, T23_CLK_MPLL, -1, -1 },
++		.mux = { CGU_REG_SSICDR, 30, 2 },
++		.div = { CGU_REG_SSICDR, 0, 1, 8, 28, 27, 26 },
++	},
++
++	[T23_CLK_SFCPLL] = {
++		"sfc_pll", CGU_CLK_MUX | CGU_CLK_DIV,
++		.parents = { T23_CLK_SCLKA, T23_CLK_MPLL, -1, -1 },
++		.mux = { CGU_REG_SFCCDR, 30, 2 },
++		.div = { CGU_REG_SFCCDR, 0, 1, 8, 28, 27, 26 },
++	},
++
++	[T23_CLK_ISP] = {
++		"isp", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
++		.parents = { T23_CLK_SCLKA, T23_CLK_MPLL, -1, -1 },
++		.mux = { CGU_REG_ISPCDR, 30, 2 },
++		.div = { CGU_REG_ISPCDR, 0, 1, 4, 29, 28, 27 },
++		.gate = { CGU_REG_CLKGR0, 23 },
++	},
++
++	[T23_CLK_CIM] = {
++		"cim", CGU_CLK_MUX | CGU_CLK_DIV,
++		.parents = { T23_CLK_SCLKA, T23_CLK_MPLL, -1, -1 },
++		.mux = { CGU_REG_CIMCDR, 30, 2 },
++		.div = { CGU_REG_CIMCDR, 0, 1, 8, 29, 28, 27 },
++	},
++
++	[T23_CLK_RSA] = {
++		"rsa", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
++		.parents = { T23_CLK_SCLKA, T23_CLK_MPLL, -1, -1 },
++		.mux = { CGU_REG_RSACDR, 30, 2 },
++		.div = { CGU_REG_RSACDR, 0, 1, 4, 29, 28, 27 },
++		.gate = { CGU_REG_CLKGR0, 27 },
++	},
++
++	[T23_CLK_VPU] = {
++		"vpu", CGU_CLK_MUX | CGU_CLK_DIV | CGU_CLK_GATE,
++		.parents = { T23_CLK_SCLKA, T23_CLK_MPLL, -1, -1 },
++		.mux = { CGU_REG_VPUCDR, 30, 2 },
++		.div = { CGU_REG_VPUCDR, 0, 1, 4, 29, 28, 27 },
++		.gate = { CGU_REG_CLKGR1, 0 },
++	},
++
++	/* Gate-only clocks */
++
++	[T23_CLK_EFUSE] = {
++		"efuse", CGU_CLK_GATE,
++		.parents = { T23_CLK_AHB2, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 1 },
++	},
++
++	[T23_CLK_OTG] = {
++		"otg", CGU_CLK_GATE,
++		.parents = { T23_CLK_AHB2, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 3 },
++	},
++
++	[T23_CLK_SSI0] = {
++		"ssi0", CGU_CLK_GATE,
++		.parents = { T23_CLK_SSIPLL, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 6 },
++	},
++
++	[T23_CLK_I2C0] = {
++		"i2c0", CGU_CLK_GATE,
++		.parents = { T23_CLK_PCLK, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 7 },
++	},
++
++	[T23_CLK_I2C1] = {
++		"i2c1", CGU_CLK_GATE,
++		.parents = { T23_CLK_PCLK, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 8 },
++	},
++
++	[T23_CLK_I2C2] = {
++		"i2c2", CGU_CLK_GATE,
++		.parents = { T23_CLK_PCLK, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 9 },
++	},
++
++	[T23_CLK_AIC] = {
++		"aic", CGU_CLK_GATE,
++		.parents = { T23_CLK_PCLK, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 11 },
++	},
++
++	[T23_CLK_SADC] = {
++		"sadc", CGU_CLK_GATE,
++		.parents = { T23_CLK_PCLK, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 13 },
++	},
++
++	[T23_CLK_UART0] = {
++		"uart0", CGU_CLK_GATE,
++		.parents = { T23_CLK_EXCLK, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 14 },
++	},
++
++	[T23_CLK_UART1] = {
++		"uart1", CGU_CLK_GATE,
++		.parents = { T23_CLK_EXCLK, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 15 },
++	},
++
++	[T23_CLK_UART2] = {
++		"uart2", CGU_CLK_GATE,
++		.parents = { T23_CLK_EXCLK, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 16 },
++	},
++
++	[T23_CLK_HASH] = {
++		"hash", CGU_CLK_GATE,
++		.parents = { T23_CLK_AHB2, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 18 },
++	},
++
++	[T23_CLK_SFC] = {
++		"sfc", CGU_CLK_GATE,
++		.parents = { T23_CLK_SFCPLL, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 20 },
++	},
++
++	[T23_CLK_PDMA] = {
++		"pdma", CGU_CLK_GATE,
++		.parents = { T23_CLK_AHB2, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 21 },
++	},
++
++	[T23_CLK_CSI] = {
++		"csi", CGU_CLK_GATE,
++		.parents = { T23_CLK_PCLK, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 25 },
++	},
++
++	[T23_CLK_RISCV] = {
++		"riscv", CGU_CLK_GATE,
++		.parents = { T23_CLK_L2CACHE, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 26 },
++	},
++
++	[T23_CLK_DES] = {
++		"des", CGU_CLK_GATE,
++		.parents = { T23_CLK_PCLK, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 28 },
++	},
++
++	[T23_CLK_TCU] = {
++		"tcu_gate", CGU_CLK_GATE,
++		.flags = CLK_IS_CRITICAL,
++		.parents = { T23_CLK_PCLK, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR0, 30 },
++	},
++
++	[T23_CLK_DTRNG] = {
++		"dtrng", CGU_CLK_GATE,
++		.parents = { T23_CLK_PCLK, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR1, 1 },
++	},
++
++	[T23_CLK_IPU] = {
++		"ipu", CGU_CLK_GATE,
++		.parents = { T23_CLK_AHB0, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR1, 2 },
++	},
++
++	[T23_CLK_IVDC] = {
++		"ivdc", CGU_CLK_GATE,
++		.parents = { T23_CLK_VPU, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR1, 3 },
++	},
++
++	[T23_CLK_GMAC] = {
++		"gmac", CGU_CLK_GATE,
++		.parents = { T23_CLK_MAC, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR1, 4 },
++	},
++
++	[T23_CLK_AES] = {
++		"aes", CGU_CLK_GATE,
++		.parents = { T23_CLK_AHB2, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR1, 5 },
++	},
++
++	[T23_CLK_OST] = {
++		"ost_gate", CGU_CLK_GATE,
++		.flags = CLK_IS_CRITICAL,
++		.parents = { T23_CLK_EXCLK, -1, -1, -1 },
++		.gate = { CGU_REG_CLKGR1, 11 },
++	},
++
++	[T23_CLK_I2S_SPK] = {
++		"i2s_spk", CGU_CLK_CUSTOM,
++		.parents = { T23_CLK_SCLKA, T23_CLK_MPLL, -1, -1 },
++		.custom = { &t23_i2s_ops },
++	},
++
++	[T23_CLK_I2S_MIC] = {
++		"i2s_mic", CGU_CLK_CUSTOM,
++		.parents = { T23_CLK_SCLKA, T23_CLK_MPLL, -1, -1 },
++		.custom = { &t23_i2s_ops },
++	},
++};
++
++static void __init t23_cgu_init(struct device_node *np)
++{
++	int retval;
++
++	cgu = ingenic_cgu_new(t23_cgu_clocks, ARRAY_SIZE(t23_cgu_clocks),
++			      np);
++	if (!cgu) {
++		pr_err("%s: failed to initialise CGU\n", __func__);
++		return;
++	}
++
++	retval = ingenic_cgu_register_clocks(cgu);
++	if (retval) {
++		pr_err("%s: failed to register CGU clocks\n", __func__);
++		return;
++	}
++
++	ingenic_cgu_register_syscore(cgu);
++}
++
++/*
++ * CGU has some children devices, this is useful for probing children devices
++ * in the case where the device node is compatible with "simple-mfd".
++ */
++CLK_OF_DECLARE_DRIVER(t23_cgu, "ingenic,t23-cgu", t23_cgu_init);
+--- /dev/null
++++ b/include/dt-bindings/clock/ingenic,t23-cgu.h
+@@ -0,0 +1,66 @@
++/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
++/*
++ * This header provides clock numbers for the ingenic,t23-cgu DT binding.
++ *
++ * They are roughly ordered as:
++ *   - external clocks
++ *   - PLLs
++ *   - muxes/dividers in the order they appear in the T23 programmers manual
++ *   - gates in order of their bit in the CLKGR* registers
++ */
++
++#ifndef __DT_BINDINGS_CLOCK_T23_CGU_H__
++#define __DT_BINDINGS_CLOCK_T23_CGU_H__
++
++#define T23_CLK_EXCLK		0
++#define T23_CLK_RTCLK		1
++#define T23_CLK_APLL		2
++#define T23_CLK_MPLL		3
++#define T23_CLK_OTGPHY		4
++#define T23_CLK_SCLKA		5
++#define T23_CLK_CPUMUX		6
++#define T23_CLK_CPU		7
++#define T23_CLK_L2CACHE		8
++#define T23_CLK_AHB0		9
++#define T23_CLK_AHB2		10
++#define T23_CLK_PCLK		11
++#define T23_CLK_DDR		12
++#define T23_CLK_MAC		13
++#define T23_CLK_LCD		14
++#define T23_CLK_MSCMUX		15
++#define T23_CLK_MSC0		16
++#define T23_CLK_MSC1		17
++#define T23_CLK_SSIPLL		18
++#define T23_CLK_SFCPLL		19
++#define T23_CLK_ISP		20
++#define T23_CLK_CIM		21
++#define T23_CLK_RSA		22
++#define T23_CLK_VPU		23
++#define T23_CLK_EFUSE		24
++#define T23_CLK_OTG		25
++#define T23_CLK_SSI0		26
++#define T23_CLK_I2C0		27
++#define T23_CLK_I2C1		28
++#define T23_CLK_I2C2		29
++#define T23_CLK_AIC		30
++#define T23_CLK_SADC		31
++#define T23_CLK_UART0		32
++#define T23_CLK_UART1		33
++#define T23_CLK_UART2		34
++#define T23_CLK_HASH		35
++#define T23_CLK_SFC		36
++#define T23_CLK_PDMA		37
++#define T23_CLK_CSI		38
++#define T23_CLK_RISCV		39
++#define T23_CLK_DES		40
++#define T23_CLK_TCU		41
++#define T23_CLK_DTRNG		42
++#define T23_CLK_IPU		43
++#define T23_CLK_IVDC		44
++#define T23_CLK_GMAC		45
++#define T23_CLK_AES		46
++#define T23_CLK_OST		47
++#define T23_CLK_I2S_SPK		48
++#define T23_CLK_I2S_MIC		49
++
++#endif /* __DT_BINDINGS_CLOCK_T23_CGU_H__ */
