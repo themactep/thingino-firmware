@@ -100,7 +100,7 @@ cmd_status() {
 watch_loop() {
 	local timeout ap_time retry_time enabled mode
 	local no_uplink=0 ap_elapsed=0 retry_elapsed=0 state=normal
-	local backoff=0
+	local backoff=0 auto_armed=1
 
 	timeout=$(config_get_int rescue.timeout 180 10 3600)
 	ap_time=$(config_get_int rescue.ap_time 600 30 86400)
@@ -147,6 +147,8 @@ watch_loop() {
 
 		if [ -f "$MODE" ]; then
 			if uplink_present; then
+				[ "$auto_armed" = 1 ] && log_n "uplink restored, automatic rescue disarmed until reboot"
+				auto_armed=0
 				log_n "uplink restored, leaving rescue mode"
 				lock_rescue
 				leave_rescue
@@ -181,9 +183,19 @@ watch_loop() {
 		fi
 
 		if uplink_present; then
+			if [ "$auto_armed" = 1 ]; then
+				auto_armed=0
+				log_n "uplink established, automatic rescue disarmed until reboot"
+			fi
 			no_uplink=0
 			retry_elapsed=0
 			state=normal
+			continue
+		fi
+
+		if [ "$auto_armed" = 0 ]; then
+			no_uplink=0
+			retry_elapsed=0
 			continue
 		fi
 

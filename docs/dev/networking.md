@@ -603,8 +603,10 @@ touch wireless policy. Rescue owns the radio until it exits.
 
 ### 8.1 Triggers
 
-1. **Automatic:** no `uplink_present` for `rescue.timeout` seconds (default
-   180) after boot. Skipped when:
+1. **Automatic (boot only):** no `uplink_present` for `rescue.timeout`
+   seconds (default 180) after boot. Once any usable uplink has been seen,
+   automatic rescue is disarmed for the rest of the session so a mid-session
+   outage does not expose an AP. Skipped when:
    - `rescue.enabled` is false
    - `/etc/netcfg/pending` is in `checking` state (apply-confirm owns the
      transition)
@@ -634,6 +636,8 @@ The old 5 s `wlan reset; reboot` action is gone.
     Wi-Fi, state becomes `retry`
   - retry elapsed >= `rescue.retry_time` (default 120) with no uplink ->
     enter rescue again
+  - whenever an uplink is present (normal or leaving rescue), automatic
+    arming is disabled until the next boot
 - If rescue entry fails (e.g. invalid PSK), the watcher waits 60 s before
   retrying.
 - A pending network config save while already in rescue holds the AP until
@@ -820,7 +824,7 @@ Persistent state (overlay or `/etc`):
 | `network.apply_timeout` | `120` | seconds, clamped 10..3600; boot health-check deadline |
 | `network.probe_target` | `""` | optional IP/host for apply health ping; replaces gateway check |
 | `rescue.enabled` | `true` | disables only the automatic rescue trigger |
-| `rescue.timeout` | `180` | seconds without uplink before auto rescue; clamped 10..3600 |
+| `rescue.timeout` | `180` | seconds without uplink at boot before auto rescue; clamped 10..3600 |
 | `rescue.ap_time` | `600` | AP window seconds; clamped 30..86400 |
 | `rescue.retry_time` | `120` | STA retry window seconds; clamped 10..3600 |
 
