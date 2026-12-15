@@ -11,7 +11,7 @@ command -v jct >/dev/null 2>&1 || exit 0
 # If eth.mac already set, nothing to do
 jct "$CONFIG_JSON" get eth.mac >/dev/null 2>&1 && exit 0
 
-# Shared serial -> MAC derivation (also used for the hostname suffix)
+# Shared serial register reader and serial -> MAC derivation
 . /etc/init.d/lib-serial-mac
 
 derive_serial_mac || exit 0
