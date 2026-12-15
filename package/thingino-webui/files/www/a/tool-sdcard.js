@@ -484,7 +484,7 @@
       );
       return;
     }
-    const filesystem = getSelectedFs() || "exfat";
+    const filesystem = getSelectedFs() || "fat32";
     showFormatConfirmModal(filesystem);
   });
 

@@ -239,11 +239,11 @@ send_state_response() {
 format_sdcard() {
 	detect_sdcard
 	[ "$sd_present" = "true" ] || json_error 404 "No SD card detected." "404 Not Found"
-	local fs="${POST_fstype:-exfat}"
+	local fs="${POST_fstype:-fat32}"
 	fs=$(printf '%s' "$fs" | tr 'A-Z' 'a-z')
 	case "$fs" in
 		exfat | fat32) : ;;
-		"") fs="exfat" ;;
+		"") fs="fat32" ;;
 		*) json_error 422 "Filesystem '$fs' is not supported." ;;
 	esac
 	if ! LAST_FORMAT_OUTPUT=$(formatsd "$fs" 2>&1); then
