@@ -132,6 +132,21 @@ load_module() {
 	}
 }
 
+# /etc/onvif.json is an overlay copy that keeps the PTZ command lines of the
+# firmware it was first created on; re-take those keys from the ROM template.
+# Only v2 builds get here (this S59motor ships with motors v2 only).
+refresh_onvif_commands() {
+	local rom=${ONVIF_ROM_CONFIG:-/rom/etc/onvif.json} cfg=${ONVIF_CONFIG:-/etc/onvif.json} key new
+	[ -f "$rom" ] && [ -f "$cfg" ] || return 0
+	grep -q '/bin/motors position' "$rom" || return 0
+	for key in get_position is_moving move_x move_y move_both move_stop goto_home_position \
+		jump_to_abs jump_to_rel move_x_speed move_y_speed move_both_speed; do
+		new=$(jct "$rom" get "ptz.$key" 2>/dev/null)
+		[ -n "$new" ] || continue
+		[ "$new" = "$(jct "$cfg" get "ptz.$key" 2>/dev/null)" ] || jct "$cfg" set "ptz.$key" "$new"
+	done
+}
+
 start() {
 	echo -c 15 "Setting up motors"
 	ensure_command motors
@@ -139,6 +154,8 @@ start() {
 	local driver homing
 	driver=$(motor_driver)
 	homing=$(jct $MOTORS_CONFIG get motors.homing)
+
+	refresh_onvif_commands
 
 	[ "$driver" = "vendor" ] && load_module
 
