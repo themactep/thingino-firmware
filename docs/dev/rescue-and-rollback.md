@@ -36,8 +36,9 @@ the automatic trigger.
 - WPA2-PSK passphrase: `thingino<root password>`; on a pristine image the root
   password is `root`, giving `thinginoroot`.
 - Rescue subnet: `172.16.1.1/24`, DHCP range `.10`-`.100`, DNS for
-  `hostname.local`; open `http://172.16.1.1/` and log in with the root
-  password through the regular WebUI.
+  `thingino.local` and `hostname.local`; open `http://thingino.local/` or
+  `http://172.16.1.1/` and log in with the root password through the regular
+  WebUI.
 - `/run/portal_mode` is never set in rescue mode; `uhttpd` is restarted with
   the normal `/var/www` docroot.
 

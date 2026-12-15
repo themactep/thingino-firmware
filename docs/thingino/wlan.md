@@ -119,8 +119,8 @@ wlan reset
 
 The camera starts AP `THINGINO-RESCUE` with passphrase
 `thingino<root password>` (pristine image `thinginoroot`); connect to it and
-open `http://172.16.1.1/` for the regular WebUI. See
-`docs/dev/rescue-and-rollback.md`.
+open `http://thingino.local/` or `http://172.16.1.1/` for the regular WebUI.
+See `docs/dev/rescue-and-rollback.md`.
 
 Shortcut commands
 -----------------
