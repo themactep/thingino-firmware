@@ -161,7 +161,7 @@ out = []
 
 # ---- no USB user in the profile: the controller and its PHY stay off ----------
 if usb == "0":
-    for lbl in ("otg", "otg_phy"):
+    for lbl in ("otg", "otg_phy", "otg0", "otg1", "otg2", "otg_phy0", "otg_phy1", "otg_phy2"):
         if re.search(r"^&%s\s*\{" % lbl, tree, re.M):
             out.append("&%s {\t/* no USB user in the profile */\n\tstatus = \"disabled\";\n};\n" % lbl)
 
