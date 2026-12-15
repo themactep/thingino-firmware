@@ -237,9 +237,10 @@ Important functions:
 | `iface_default_metric <if>` | 200 for wireless names, 100 otherwise |
 | `config_get_int` / `config_get_bool` | read an integer/boolean from `/etc/thingino.json` with fallback/default and validation |
 
-Rescue constants: `RESCUE_SSID=THINGINO-RESCUE`, `RESCUE_IP=172.16.1.1`,
+Rescue constants: `RESCUE_SSID_PREFIX=THINGINO-RESCUE`, `RESCUE_IP=172.16.1.1`,
 `RESCUE_NET=172.16.1.0`, DHCP range `.10`-`.100`, DNS aliases `thingino.local`
-and `<hostname>` / `<hostname>.local`.
+and `<hostname>` / `<hostname>.local`. `rescue_ssid()` appends the four-hex
+serial tail (same suffix as the default hostname) to the prefix.
 
 ### 4.2 `S40network`
 
@@ -641,7 +642,8 @@ The old 5 s `wlan reset; reboot` action is gone.
 
 ### 8.3 Network parameters
 
-- SSID: `THINGINO-RESCUE` (fixed; no MAC/hostname suffix)
+- SSID: `THINGINO-RESCUE-<suffix>` (serial-tail suffix, e.g.
+  `THINGINO-RESCUE-f8a3`)
 - WPA2-PSK passphrase: `thingino<root password>`; pristine image root
   password `root` -> `thinginoroot`
 - Camera address: `172.16.1.1/24`
@@ -658,7 +660,7 @@ The old 5 s `wlan reset; reboot` action is gone.
 `/usr/sbin/rescue-psk` manages `/etc/rescue.psk` (mode 600):
 
 ```
-ssid=THINGINO-RESCUE
+ssid=THINGINO-RESCUE-<suffix>
 psk=<64 hex PMK>
 shadow=<root shadow hash used to derive it>
 ```
@@ -667,20 +669,21 @@ Only the derived PMK is stored, never the plaintext root password.
 
 Commands:
 
-- `update <password>`: compute `wpa_passphrase "THINGINO-RESCUE" "thingino<password>"`
-  via stdin, decode the 64-hex PMK, and write the file with the current root
-  shadow hash. If the stored shadow hash already matches and the file is valid
-  it exits without writing (no flash wear on repeated logins).
-- `ensure`: runs at boot; if the file is missing and the root shadow hash is
-  the default password `root`, creates `thinginoroot`.
-- `check`: succeeds only if the file exists, the SSID matches, the PMK is a
-  valid 64-hex string, and the stored shadow hash equals the current root
-  shadow hash.
+- `update <password>`: compute `wpa_passphrase "THINGINO-RESCUE-<suffix>" "thingino<password>"`
+  via stdin, decode the 64-hex PMK, and write the file with the current SSID
+  and root shadow hash. If the stored SSID and shadow hash already match and
+  the file is valid it exits without writing (no flash wear on repeated logins).
+- `ensure`: runs at boot; if the file is missing or stale and the root shadow
+  hash is the default password `root`, creates `thinginoroot` for the current
+  SSID.
+- `check`: succeeds only if the file exists, the stored SSID matches the
+  current `rescue_ssid()`, the PMK is a valid 64-hex string, and the stored
+  shadow hash equals the current root shadow hash.
 - `get` / `get-ssid`: used by the rescue AP startup; fail if `check` fails.
 
-If the shadow hash no longer matches, rescue refuses to start and logs
+If the shadow hash or SSID no longer matches, rescue refuses to start and logs
 `rescue PSK unavailable or stale` rather than advertising a passphrase that
-does not match the current root password.
+does not match the current root password or network name.
 
 Password-change integration:
 
@@ -850,7 +853,7 @@ grep -H . /sys/class/net/*/uevent | grep DEVTYPE
 - Boot: S38 starts client wpa_supplicant; `ifup wlan0` starts udhcpc;
   association fails, no address/default route. `uplink_present` stays false.
 - After `rescue.timeout` (180 s) the watcher enters rescue AP. The camera
-  stops STA and broadcasts `THINGINO-RESCUE`.
+  stops STA and broadcasts `THINGINO-RESCUE-<suffix>`.
 - If the credentials were changed through the WebUI/CLI with apply-confirm
   armed, the boot health check fails after `network.apply_timeout` (120 s),
   restores the previous credentials, and reboots before rescue arms.
@@ -1063,11 +1066,14 @@ DHCP hooks). The arbiter is a small idempotent script that can be called from
 any of them, with `flock` for serialization and a short-lived action worker
 for radio changes. No long-running state machine besides the rescue watcher.
 
-**Why fixed SSID `THINGINO-RESCUE`?**
-The PMK is PBKDF2(passphrase, SSID, 4096). Computing it at password-change
-time requires knowing the SSID. A fixed SSID keeps the stored PMK valid
-without storing the plaintext passphrase, independent of MAC/hostname changes.
-If multiple cameras in rescue are nearby, select the right BSSID.
+**Why a serial suffix in the rescue SSID?**
+The PMK is PBKDF2(passphrase, SSID, 4096), so it is bound to the SSID. The
+rescue SSID uses the same four-hex serial tail as the default hostname
+(`THINGINO-RESCUE-<suffix>`), which distinguishes multiple cameras in rescue
+without depending on MAC assignment or a customized hostname. `rescue-psk`
+derives the PMK for the current SSID and stores it in `/etc/rescue.psk`; if
+the SSID changes, `check` fails closed until the next password update/login
+refreshes the file.
 
 **Why store PMK + shadow hash instead of the plaintext passphrase?**
 Storing the PMK is enough for `wpa_supplicant` (`psk=<hex>`) and avoids
@@ -1149,7 +1155,7 @@ Before shipping a camera profile:
    `network.apply_timeout` the previous credentials are restored and the
    camera reconnects.
 7. Unplug all uplinks (or use a wrong static config from CLI) and wait
-   `rescue.timeout`: `THINGINO-RESCUE` appears; connect with
+   `rescue.timeout`: `THINGINO-RESCUE-<suffix>` appears; connect with
    `thingino<root password>`, open `http://thingino.local/` (or
    `http://172.16.1.1/`), log in with root.
 8. Hold the reset button 8 s: rescue AP appears immediately without reboot.

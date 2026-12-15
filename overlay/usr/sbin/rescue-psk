@@ -1,6 +1,6 @@
 #!/bin/sh
 # Derive and verify the rescue AP PSK from the root password.
-# Passphrase = "thingino" + root password, SSID = RESCUE_SSID.
+# Passphrase = "thingino" + root password, SSID = rescue_ssid.
 # Only the derived PMK and the root shadow hash it came from are stored.
 # shellcheck disable=SC3043
 # shellcheck source=/dev/null
@@ -28,7 +28,7 @@ valid_hex64() {
 }
 
 derive_psk() {
-	local pass="$1" len psk
+	local ssid="$1" pass="$2" len psk
 	pass="thingino$pass"
 	len=${#pass}
 	if [ "$len" -lt 8 ] || [ "$len" -gt 63 ]; then
@@ -36,17 +36,17 @@ derive_psk() {
 		return 1
 	fi
 	[ -x /usr/sbin/wpa_passphrase ] || return 1
-	psk=$(printf '%s\n' "$pass" | /usr/sbin/wpa_passphrase "$RESCUE_SSID" 2>/dev/null |
+	psk=$(printf '%s\n' "$pass" | /usr/sbin/wpa_passphrase "$ssid" 2>/dev/null |
 		sed -n 's/^[[:space:]]*psk=//p' | head -n 1)
 	valid_hex64 "$psk" || return 1
 	printf '%s' "$psk"
 }
 
 write_psk_file() {
-	local psk="$1" shadow="$2" tmp
+	local ssid="$1" psk="$2" shadow="$3" tmp
 	umask 077
 	tmp="/etc/rescue.psk.$$"
-	printf 'ssid=%s\npsk=%s\nshadow=%s\n' "$RESCUE_SSID" "$psk" "$shadow" >"$tmp" || {
+	printf 'ssid=%s\npsk=%s\nshadow=%s\n' "$ssid" "$psk" "$shadow" >"$tmp" || {
 		rm -f "$tmp"
 		return 1
 	}
@@ -55,24 +55,25 @@ write_psk_file() {
 }
 
 cmd_update() {
-	local password="$1" shadow psk
+	local password="$1" shadow ssid psk
 	shadow=$(root_shadow)
 	[ -n "$shadow" ] || return 1
+	ssid=$(rescue_ssid) || return 1
 
 	if [ -f "$PSK_FILE" ] &&
 		[ "$(stored_field shadow)" = "$shadow" ] &&
-		[ "$(stored_field ssid)" = "$RESCUE_SSID" ] &&
+		[ "$(stored_field ssid)" = "$ssid" ] &&
 		valid_hex64 "$(stored_field psk)"; then
 		return 0
 	fi
 
-	psk=$(derive_psk "$password") || return 1
-	write_psk_file "$psk" "$shadow"
+	psk=$(derive_psk "$ssid" "$password") || return 1
+	write_psk_file "$ssid" "$psk" "$shadow"
 }
 
 cmd_ensure() {
 	local shadow salt defhash
-	[ -f "$PSK_FILE" ] && return 0
+	cmd_check && return 0
 	shadow=$(root_shadow)
 	[ -n "$shadow" ] || return 0
 	case "$shadow" in
@@ -90,12 +91,13 @@ cmd_ensure() {
 }
 
 cmd_check() {
-	local shadow
+	local shadow ssid
 	[ -f "$PSK_FILE" ] || return 1
 	shadow=$(root_shadow)
 	[ -n "$shadow" ] || return 1
+	ssid=$(rescue_ssid) || return 1
 	[ "$(stored_field shadow)" = "$shadow" ] || return 1
-	[ "$(stored_field ssid)" = "$RESCUE_SSID" ] || return 1
+	[ "$(stored_field ssid)" = "$ssid" ] || return 1
 	valid_hex64 "$(stored_field psk)"
 }
 
@@ -116,7 +118,7 @@ case "$1" in
 		;;
 	get-ssid)
 		cmd_check || exit 1
-		printf '%s\n' "$RESCUE_SSID"
+		rescue_ssid
 		;;
 	*)
 		echo "Usage: $0 {update <password>|ensure|check|get|get-ssid}" >&2
