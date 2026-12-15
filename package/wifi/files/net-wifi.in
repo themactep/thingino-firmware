@@ -1,5 +1,5 @@
 #!/bin/sh
-# Wireless lifecycle actions requested by the network arbiter.
+# Wireless lifecycle actions requested by the network arbiter and rescue watcher.
 # shellcheck shell=sh
 # shellcheck disable=SC2086
 # shellcheck disable=SC3043
@@ -9,6 +9,17 @@
 . /etc/init.d/lib-network
 
 WLAN_MODULE_NAME="@WLAN_MODULE_NAME@"
+STA_IFACE="@WLAN_STA_NETDEV@"
+AP_IFACE="@WLAN_AP_NETDEV@"
+
+RESCUE_CONF="/run/wpa_supplicant.rescue.conf"
+RESCUE_PIDFILE="/run/wpa_supplicant.rescue.pid"
+RESCUE_UDHCPD_CONF="/run/udhcpd-rescue.conf"
+RESCUE_UDHCPD_PIDFILE="/run/udhcpd-rescue.pid"
+RESCUE_DNSD_CONF="/run/dnsd-rescue.conf"
+RESCUE_DNSD_PIDFILE="/run/dnsd-rescue.pid"
+RESCUE_LEASES="/run/udhcpd-rescue.leases"
+RESCUE_IFACE_FILE="/run/rescue_iface"
 
 unload_wlan_module() {
 	[ -n "$WLAN_MODULE_NAME" ] || return 0
@@ -18,7 +29,7 @@ unload_wlan_module() {
 	fi
 }
 
-start_web_server() {
+restart_web_server() {
 	local init
 	for init in /etc/init.d/S60uhttpd /etc/init.d/S90httpd; do
 		[ -x "$init" ] || continue
@@ -49,6 +60,25 @@ start_wireless() {
 			is_wireless_iface "$iface" || continue
 			ifup "$iface" 2>/dev/null || true
 		done
+	else
+		restart_web_server
+	fi
+}
+
+resume_wireless() {
+	local iface
+	if [ ! -d "/sys/class/net/$STA_IFACE" ] && [ -x /etc/init.d/S36wireless ]; then
+		/etc/init.d/S36wireless start
+	fi
+	[ -x /etc/init.d/S38wpa_supplicant ] && /etc/init.d/S38wpa_supplicant start
+	if [ ! -f /run/portal_mode ] && [ ! -f /run/wlan_ap_mode ]; then
+		for iface in $(list_auto_ifaces); do
+			[ "$iface" = "lo" ] && continue
+			is_wireless_iface "$iface" || continue
+			ifup "$iface" 2>/dev/null || true
+		done
+	else
+		restart_web_server
 	fi
 }
 
@@ -64,7 +94,125 @@ stop_wireless() {
 	@endif@
 	@endif@
 	@endif@
-	start_web_server
+	restart_web_server
+}
+
+cleanup_rescue_radio() {
+	local pidfile pid
+	for pidfile in "$RESCUE_UDHCPD_PIDFILE" "$RESCUE_DNSD_PIDFILE" "$RESCUE_PIDFILE"; do
+		if [ -f "$pidfile" ]; then
+			pid=$(cat "$pidfile" 2>/dev/null)
+			[ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+			rm -f "$pidfile"
+		fi
+	done
+	rm -f "$RESCUE_CONF" "$RESCUE_UDHCPD_CONF" "$RESCUE_DNSD_CONF" "$RESCUE_LEASES"
+}
+
+start_rescue() {
+	local psk ssid host iface i
+
+	psk=$(/usr/sbin/rescue-psk get 2>/dev/null) || return 1
+	ssid=$(/usr/sbin/rescue-psk get-ssid 2>/dev/null) || return 1
+	iface="$AP_IFACE"
+
+	[ -x /etc/init.d/S38wpa_supplicant ] && /etc/init.d/S38wpa_supplicant stop
+	rm -f /run/portal_mode /run/wlan_ap_mode
+	cleanup_rescue_radio
+
+	ifdown "$STA_IFACE" 2>/dev/null || true
+	if [ "$AP_IFACE" != "$STA_IFACE" ]; then
+		ifdown "$AP_IFACE" 2>/dev/null || true
+	fi
+
+	ip addr flush dev "$AP_IFACE" 2>/dev/null || true
+	if [ "$AP_IFACE" != "$STA_IFACE" ]; then
+		ip addr flush dev "$STA_IFACE" 2>/dev/null || true
+	fi
+	ip link set "$AP_IFACE" up 2>/dev/null || true
+	ip address add "${RESCUE_IP}/24" dev "$AP_IFACE" 2>/dev/null || true
+	ip route replace "${RESCUE_NET}/24" dev "$AP_IFACE" 2>/dev/null || true
+
+	mkdir -p /run/wpa_supplicant 2>/dev/null || true
+	umask 077
+	cat >"$RESCUE_CONF" <<EOF
+ctrl_interface=/run/wpa_supplicant
+ap_scan=2
+
+network={
+	ssid="$ssid"
+	mode=2
+	frequency=2412
+	key_mgmt=WPA-PSK
+	proto=RSN
+	pairwise=CCMP
+	group=CCMP
+	psk=$psk
+}
+EOF
+	chmod 600 "$RESCUE_CONF" 2>/dev/null || true
+
+	log -c 118 -e "- Starting rescue AP $ssid on $iface"
+	start-stop-daemon -S -x /usr/sbin/wpa_supplicant -- \
+		-i "$AP_IFACE" -P "$RESCUE_PIDFILE" -B -s -c "$RESCUE_CONF" 2>&1
+
+	i=0
+	while [ "$i" -lt 10 ]; do
+		wpa_cli -p /run/wpa_supplicant -i "$AP_IFACE" status 2>/dev/null |
+			grep -q '^wpa_state=COMPLETED' && break
+		sleep 1
+		i=$((i + 1))
+	done
+	if ! wpa_cli -p /run/wpa_supplicant -i "$AP_IFACE" status 2>/dev/null |
+		grep -q '^wpa_state=COMPLETED'; then
+		log -c 160 -e "Rescue AP did not come up" >&2
+		cleanup_rescue_radio
+		return 1
+	fi
+
+	cat >"$RESCUE_UDHCPD_CONF" <<EOF
+start           $RESCUE_DHCP_START
+end             $RESCUE_DHCP_END
+interface       $iface
+max_leases      8
+remaining       no
+auto_time       7200
+decline_time    3600
+conflict_time   3600
+offer_time      60
+min_lease       60
+lease_file      $RESCUE_LEASES
+pidfile         $RESCUE_UDHCPD_PIDFILE
+
+opt     dns     $RESCUE_IP
+option  subnet  255.255.255.0
+opt     router  $RESCUE_IP
+option  domain  local
+option  lease   864000
+EOF
+
+	host=$(hostname 2>/dev/null)
+	[ -n "$host" ] || host="thingino"
+	{
+		printf '%s.local %s\n' "$host" "$RESCUE_IP"
+		printf '%s %s\n' "$host" "$RESCUE_IP"
+	} >"$RESCUE_DNSD_CONF"
+
+	start-stop-daemon -S -x /sbin/udhcpd -- -S -I "$RESCUE_IP" "$RESCUE_UDHCPD_CONF"
+	start-stop-daemon -S -b -m -p "$RESCUE_DNSD_PIDFILE" -x /sbin/dnsd -- \
+		-i "$RESCUE_IP" -c "$RESCUE_DNSD_CONF"
+
+	printf '%s\n' "$iface" >"$RESCUE_IFACE_FILE"
+	restart_web_server
+	return 0
+}
+
+stop_rescue() {
+	cleanup_rescue_radio
+	ip addr flush dev "$AP_IFACE" 2>/dev/null || true
+	ip route del "${RESCUE_NET}/24" dev "$AP_IFACE" 2>/dev/null || true
+	ip link set "$AP_IFACE" down 2>/dev/null || true
+	rm -f "$RESCUE_IFACE_FILE"
 }
 
 case "$1" in
@@ -83,8 +231,17 @@ case "$1" in
 	stop-wireless)
 		stop_wireless
 		;;
+	resume-wireless)
+		resume_wireless
+		;;
+	start-rescue)
+		start_rescue
+		;;
+	stop-rescue)
+		stop_rescue
+		;;
 	*)
-		echo "Usage: $0 {start-portal|confirm-portal|stop-portal|start-wireless|stop-wireless}" >&2
+		echo "Usage: $0 {start-portal|confirm-portal|stop-portal|start-wireless|stop-wireless|resume-wireless|start-rescue|stop-rescue}" >&2
 		exit 1
 		;;
 esac

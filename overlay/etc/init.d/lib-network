@@ -2,6 +2,13 @@
 # Shared network interface helpers for the link manager, arbiter and hooks.
 # Sourced, not executed.
 # shellcheck disable=SC3043
+# shellcheck disable=SC2034
+
+RESCUE_SSID="THINGINO-RESCUE"
+RESCUE_IP="172.16.1.1"
+RESCUE_NET="172.16.1.0"
+RESCUE_DHCP_START="172.16.1.10"
+RESCUE_DHCP_END="172.16.1.100"
 
 is_wireless_iface() {
 	local iface="$1"
@@ -52,6 +59,54 @@ iface_is_uplink() {
 	is_gadget_iface "$iface" && return 1
 	iface_carrier_up "$iface" || return 1
 	iface_has_usable_addr "$iface"
+}
+
+iface_has_default_route() {
+	local iface="$1"
+	ip route show default 2>/dev/null |
+		awk -v d="$iface" '{ for (i = 1; i < NF; i++) if ($i == "dev" && $(i + 1) == d) found = 1 } END { exit !found }' &&
+		return 0
+	ip -6 route show default 2>/dev/null |
+		awk -v d="$iface" '{ for (i = 1; i < NF; i++) if ($i == "dev" && $(i + 1) == d) found = 1 } END { exit !found }'
+}
+
+# Any non-loopback interface that has an address and a default route.
+uplink_present() {
+	local path iface
+	for path in /sys/class/net/*; do
+		[ -d "$path" ] || continue
+		iface=${path##*/}
+		[ "$iface" = "lo" ] && continue
+		iface_has_usable_addr "$iface" || continue
+		iface_has_default_route "$iface" && return 0
+	done
+	return 1
+}
+
+config_get_int() {
+	local key="$1" def="$2" min="${3:-0}" max="${4:-2147483647}" value
+	value=$(jct /etc/thingino.json get "$key" 2>/dev/null | tr -d '\r\n"')
+	case "$value" in
+		'' | *[!0-9]*)
+			echo "$def"
+			return 0
+			;;
+	esac
+	if [ "$value" -ge "$min" ] 2>/dev/null && [ "$value" -le "$max" ] 2>/dev/null; then
+		echo "$value"
+	else
+		echo "$def"
+	fi
+}
+
+config_get_bool() {
+	local key="$1" def="$2" value
+	value=$(jct /etc/thingino.json get "$key" 2>/dev/null | tr -d '\r\n"')
+	case "$value" in
+		true | 1 | yes | on) echo true ;;
+		false | 0 | no | off) echo false ;;
+		*) echo "$def" ;;
+	esac
 }
 
 list_auto_ifaces() {

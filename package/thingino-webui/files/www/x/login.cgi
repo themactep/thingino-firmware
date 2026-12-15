@@ -86,6 +86,10 @@ case "$REQUEST_METHOD" in
 
 		# Verify credentials
 		if verify_password "$username" "$password"; then
+			if [ "$username" = "root" ] && [ -x /usr/sbin/rescue-psk ]; then
+				/usr/sbin/rescue-psk update "$password" >/dev/null 2>&1 || true
+			fi
+
 			# Check if using default password
 			is_default="false"
 			if [ "$username" = "root" ] && [ "$password" = "root" ]; then

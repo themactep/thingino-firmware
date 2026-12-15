@@ -1,0 +1,33 @@
+#!/bin/sh
+# Wrap BusyBox chpasswd so a plaintext root password change also refreshes
+# the rescue AP PSK. Encrypted (-e) and chroot (-R) invocations pass through.
+# shellcheck disable=SC3043
+
+encrypted=0
+chrooted=0
+for arg in "$@"; do
+	case "$arg" in
+		-e | --encrypted) encrypted=1 ;;
+		-R | --root | -R* | --root=*) chrooted=1 ;;
+	esac
+done
+
+if [ "$encrypted" = 1 ] || [ "$chrooted" = 1 ]; then
+	exec /bin/busybox chpasswd "$@"
+fi
+
+input=$(cat)
+if [ -z "$input" ]; then
+	exec /bin/busybox chpasswd "$@" </dev/null
+fi
+
+root_pw=$(printf '%s\n' "$input" | awk -F: '$1 == "root" { pw = $0; sub(/^root:/, "", pw) } END { print pw }')
+
+printf '%s\n' "$input" | /bin/busybox chpasswd "$@"
+rc=$?
+
+if [ "$rc" -eq 0 ] && [ -n "$root_pw" ] && [ -x /usr/sbin/rescue-psk ]; then
+	/usr/sbin/rescue-psk update "$root_pw" >/dev/null 2>&1 || true
+fi
+
+exit "$rc"

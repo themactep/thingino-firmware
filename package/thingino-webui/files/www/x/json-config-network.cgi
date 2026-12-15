@@ -542,6 +542,10 @@ handle_post() {
 		[ ${#wifi_pass} -ge 8 ] || json_error "400 Bad Request" "Wi-Fi password must be at least 8 characters" "invalid_wifi_pass"
 	fi
 
+	if [ -x /usr/sbin/netcfg ]; then
+		/usr/sbin/netcfg begin >/dev/null 2>&1 || json_error 500 "Failed to arm network rollback" "500 Internal Server Error"
+	fi
+
 	apply_interface_settings eth0 "$eth0_enabled" "$eth0_mode" "$eth0_address" "$eth0_netmask" "$eth0_gateway" "$eth0_broadcast" "$eth0_ipv6" "$eth0_mac"
 	apply_interface_settings wlan0 "$wlan0_enabled" "$wlan0_mode" "$wlan0_address" "$wlan0_netmask" "$wlan0_gateway" "$wlan0_broadcast" "$wlan0_ipv6" "$wlan0_mac"
 	apply_interface_settings usb0 "$usb0_enabled" "$usb0_mode" "$usb0_address" "$usb0_netmask" "$usb0_gateway" "$usb0_broadcast" "$usb0_ipv6" "$usb0_mac"

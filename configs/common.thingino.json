@@ -9,6 +9,16 @@
     "fail_count": 3,
     "interval": 30
   },
+  "network": {
+    "apply_timeout": 120,
+    "probe_target": ""
+  },
+  "rescue": {
+    "ap_time": 600,
+    "enabled": true,
+    "retry_time": 120,
+    "timeout": 180
+  },
   "rsyslog": {
     "host": "",
     "local": false,
