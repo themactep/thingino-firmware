@@ -23,8 +23,13 @@ fix_family() {
 	else
 		cmd="ip route"
 	fi
-	$cmd show default 2>/dev/null | while IFS= read -r line; do
+	$cmd show 2>/dev/null | while IFS= read -r line; do
 		[ -n "$line" ] || continue
+		# BusyBox ip does not filter a "default" argument; skip non-default routes.
+		case "$line" in
+			"default "*) ;;
+			*) continue ;;
+		esac
 		case " $line " in
 			*" dev $iface "*) ;;
 			*) continue ;;

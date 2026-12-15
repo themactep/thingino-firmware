@@ -66,8 +66,8 @@ netcfg_health() {
 
 	gateways=""
 	for fam in 4 6; do
-		gws=$(ip "-$fam" route show default 2>/dev/null |
-			awk '{ for (i = 1; i < NF; i++) if ($i == "via") print $(i + 1) }')
+		gws=$(ip "-$fam" route show 2>/dev/null |
+			awk '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "via") print $(i + 1) }')
 		gateways="$gateways $gws"
 	done
 	# shellcheck disable=SC2086 # word list of gateway addresses

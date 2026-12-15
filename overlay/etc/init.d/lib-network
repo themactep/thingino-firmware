@@ -63,11 +63,11 @@ iface_is_uplink() {
 
 iface_has_default_route() {
 	local iface="$1"
-	ip route show default 2>/dev/null |
-		awk -v d="$iface" '{ for (i = 1; i < NF; i++) if ($i == "dev" && $(i + 1) == d) found = 1 } END { exit !found }' &&
+	ip route show 2>/dev/null |
+		awk -v d="$iface" '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "dev" && $(i + 1) == d) found = 1 } END { exit !found }' &&
 		return 0
-	ip -6 route show default 2>/dev/null |
-		awk -v d="$iface" '{ for (i = 1; i < NF; i++) if ($i == "dev" && $(i + 1) == d) found = 1 } END { exit !found }'
+	ip -6 route show 2>/dev/null |
+		awk -v d="$iface" '$1 == "default" { for (i = 1; i < NF; i++) if ($i == "dev" && $(i + 1) == d) found = 1 } END { exit !found }'
 }
 
 # Any non-loopback interface that has an address and a default route.
