@@ -1,5 +1,8 @@
 # Rescue AP and network apply-confirm
 
+See [`networking.md`](networking.md) for the full networking paper and
+troubleshooting guide.
+
 Two safety layers for a camera that has become unreachable: a secured rescue
 access point and automatic rollback of network configuration changes.
 

@@ -1,5 +1,8 @@
 # Dynamic network bring-up
 
+For the full design paper, rationale, failure cookbook and configuration
+reference, see [`networking.md`](networking.md).
+
 How a Thingino camera brings up networking: wired Ethernet, USB Ethernet,
 wireless, or any combination of them.
 
