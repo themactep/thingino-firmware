@@ -1,0 +1,5 @@
+# Locally calculated: thingino-matter's third-party sources, fetched as THINGINO_MATTER_EXTRA_DOWNLOADS so
+# they land in the download cache and are hash-checked. The main thingino-matter git tarball is exempted
+# via BR_NO_CHECK_HASH_FOR in thingino-matter.mk.
+sha256  0f2e0525903a89ae1d39ce439d858be66933bda54c5b6102b72a29ed8fe7c088  v2.28.10.tar.gz
+sha256  5f5b83300cc7ecb0a2cd7dca8fffbc679011c5244d3a0318638cfbccd5db2acb  00810bb7b91c3e21210b5a76d43748a23758f36a.tar.gz

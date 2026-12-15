@@ -1,0 +1,32 @@
+{
+  "name": "matter",
+  "label": "Matter",
+  "apiVersion": 1,
+  "nav": [
+    {
+      "section": "ddServices",
+      "position": "append",
+      "items": [
+        {
+          "label": "Matter",
+          "href": "/config-matter.html"
+        }
+      ]
+    }
+  ],
+  "scripts": [],
+  "styles": [],
+  "preview": {
+    "scripts": [],
+    "html": null
+  },
+  "featureFlags": {
+    "matter": true
+  },
+  "cgi": [
+    "/x/json-matter.cgi"
+  ],
+  "pages": [
+    "/config-matter.html"
+  ]
+}

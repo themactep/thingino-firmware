@@ -1,0 +1,36 @@
+config BR2_PACKAGE_THINGINO_MATTER
+	bool "Thingino Matter camera (rmtd)"
+	default n
+	depends on BR2_PACKAGE_THINGINO_RAPTOR
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	select BR2_PACKAGE_THINGINO_RAPTOR_RVD
+	select BR2_PACKAGE_THINGINO_RAPTOR_RAD
+	select BR2_PACKAGE_THINGINO_RAPTOR_OPUS
+	help
+	  rmtd: a small Matter camera daemon in C for raptor cameras,
+	  so the camera can be added to Matter controllers (Home
+	  Assistant, Apple Home, Google Home).
+
+	  WebRTC live view (H.264 and Opus straight from raptor's rings,
+	  DTLS-SRTP), snapshots from raptor's JPEG rings, and motion
+	  (rvd's IVS) as Matter Zone Management events. About 0.4 MB,
+	  under 1 MB of RAM in live view. It is a test (uncertified)
+	  device: it uses the CHIP example attestation credentials, so
+	  controllers warn when it is added.
+
+	  The service is off until it is turned on, in the web UI
+	  (Services > Matter) or with "rmtd-setup enable". The page then
+	  shows the pairing code and QR, opens and closes the pairing
+	  window, lists the paired controllers and can unpair.
+
+	  Installs /usr/bin/rmtd, /usr/sbin/rmtd-setup,
+	  /etc/init.d/S97rmtd and /etc/default/rmtd. Pairing survives
+	  sysupgrade -B (cfg-backup.list).
+
+	  mbedTLS 2.28 (release tag) and raptor-ipc (pinned commit) are
+	  fetched as extra downloads and hash-checked.
+
+	  https://github.com/Small6oy/thingino-matter
+
+comment "rmtd needs raptor and a toolchain with threads"
+	depends on !BR2_PACKAGE_THINGINO_RAPTOR || !BR2_TOOLCHAIN_HAS_THREADS
