@@ -59,8 +59,8 @@ The fallback is a one-boot rescue, not a new configuration: `S38wpa_supplicant`
 removes the copy (and its marker) on shutdown, and again at the top of the next
 boot in case the camera was power-cycled, so the portal is retried on every
 boot. `wlan configure` clears the marker, so a network configured deliberately
-survives reboots; `wlan reset` removes `/overlay/etc/wpa_supplicant.conf` and
-returns the camera to portal mode.
+survives reboots; `wlan reset` enters the rescue AP (see
+`docs/dev/rescue-and-rollback.md`) instead of clearing the configuration.
 
 The preset must contain both `ssid=` and `psk=`, and (as with any station
 config) `ap_scan=1`. The file carries the network key: keep it in the

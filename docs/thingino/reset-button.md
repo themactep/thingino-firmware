@@ -14,8 +14,9 @@ Reset Button
 The 8 s action replaces the old `wlan reset; reboot` portal fallback with the
 secured rescue AP (see `docs/dev/rescue-and-rollback.md`): SSID
 `THINGINO-RESCUE`, passphrase `thingino<root password>` (pristine image
-`thinginoroot`), regular WebUI at `http://172.16.1.1/`. The open portal is now
-only used by an unconfigured camera on first boot or after a factory reset.
+`thinginoroot`), regular WebUI at `http://172.16.1.1/`. `wlan reset` (and
+`wlanreset`) runs the same trigger. The open portal is now only used by an
+unconfigured camera on first boot or after a factory reset.
 
 The TIMED action runs on release and picks the longest time the hold
 reached, so a key that is wrongly reported as held is dangerous.

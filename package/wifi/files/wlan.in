@@ -21,7 +21,7 @@ Where command:
   cli         CLI interface on supported modules
   configure <ssid> <pass> [<bssid>|ap]
               Create WPA supplicant config non-interactively
-  reset       Reset all Wi-Fi credentials
+  reset       Enter the rescue AP (same as 8 s reset-button hold)
 " >&2
 	exit 1
 }
@@ -59,9 +59,11 @@ cli() {
 }
 
 reset() {
-	local tmp_file=$(mktemp)
-	rm /overlay/etc/wpa_supplicant.conf
-	rm -f /overlay/etc/wpa_supplicant.preset_fallback
+	if [ -x /usr/sbin/rescue ]; then
+		exec /usr/sbin/rescue on
+	fi
+	echo "Error: rescue trigger /usr/sbin/rescue not found." >&2
+	exit 1
 }
 
 rssi() {

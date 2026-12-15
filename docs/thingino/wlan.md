@@ -110,13 +110,17 @@ Running `wlan cli` without arguments prints usage information.
 
 ### reset
 
-Removes all stored Wi-Fi credentials.
+Enters the secured rescue AP — the same action as holding the reset button
+for 8 s. Does not change stored Wi-Fi credentials.
 
 ```
 wlan reset
 ```
 
-Deletes `/overlay/etc/wpa_supplicant.conf`.
+The camera starts AP `THINGINO-RESCUE` with passphrase
+`thingino<root password>` (pristine image `thinginoroot`); connect to it and
+open `http://172.16.1.1/` for the regular WebUI. See
+`docs/dev/rescue-and-rollback.md`.
 
 Shortcut commands
 -----------------
@@ -154,5 +158,5 @@ Notes
 - All commands that operate on the interface first verify that `wlan0` exists.
   If the interface is absent the command exits with an error.
 - `wlan setup` and `wlan configure` write directly to `/etc/wpa_supplicant.conf`.
-  Use `wlan reset` to remove the configuration and revert to a blank state.
+  `wlan reset` enters the rescue AP; use `firstboot -f` for a full factory reset.
 - A device reboot is required after changing Wi-Fi credentials.
