@@ -13,6 +13,14 @@ ifeq ($(__BASH_MAKE_COMPLETION__),1)
 	exit
 endif
 
+# Per-user environment (THINGINO_BUILD_IN_RAM and the Thingino paths).  Written
+# by ram-setup-persist; loaded here, before anything reads those variables.
+ifneq ($(wildcard $(HOME)/.thingino/env),)
+include $(HOME)/.thingino/env
+endif
+export THINGINO_BUILDROOT_DIR THINGINO_OUTPUT_ROOT_DIR THINGINO_USER_DIR
+export THINGINO_DL_CACHE BR2_DL_DIR DL_MIRROR_DIR THINGINO_BUILD_IN_RAM
+
 # project directories
 BR2_EXTERNAL := $(CURDIR)
 SCRIPTS_DIR := $(BR2_EXTERNAL)/scripts
