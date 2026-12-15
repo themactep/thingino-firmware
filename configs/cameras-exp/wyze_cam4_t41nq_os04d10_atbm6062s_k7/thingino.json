@@ -8,15 +8,12 @@
     "mmc_cd": 58,
     "mmc_power": {
       "pin": 61,
-      "active_low": true
+      "active_low": true,
+      "off_on_delay_ms": 500
     },
     "speaker": 63,
     "white": 48,
-    "white_light_en": 47,
-    "wlan": {
-      "pin": 59,
-      "active_low": true
-    }
+    "white_light_en": 47
   },
   "motion_white_light": {
     "enabled": true,
