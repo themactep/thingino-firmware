@@ -133,6 +133,8 @@ ram-setup:
 
 # Make the inode-limit increase survive reboots.  tmpfiles.d cannot change
 # mount options, so install an early boot unit that remounts the tmpfs.
+# Also export THINGINO_BUILD_IN_RAM=y in the user's shell rc so cleanbuild
+# and the other default targets build on the tmpfs.
 ram-setup-persist:
 	@$(TEAL) "$@"
 	@mkdir -p "$(RAM_BUILD_DIR)"
@@ -156,8 +158,42 @@ ram-setup-persist:
 		'WantedBy=sysinit.target' | sudo tee "$$unit" >/dev/null; \
 	sudo systemctl daemon-reload; \
 	sudo systemctl enable --now thingino-ram-build.service; \
+	envfile="$$HOME/.thingino/env"; \
+	mkdir -p "$$(dirname "$$envfile")"; \
+	touch "$$envfile"; \
+	if grep -q 'export THINGINO_BUILD_IN_RAM=' "$$envfile"; then \
+		echo "Done: THINGINO_BUILD_IN_RAM already set in $$envfile"; \
+	else \
+		printf '\n# Thingino RAM builds\nexport THINGINO_BUILD_IN_RAM=y\n' >> "$$envfile"; \
+		echo "Done: added THINGINO_BUILD_IN_RAM=y to $$envfile"; \
+	fi; \
+	rc="$$HOME/.bashrc"; \
+	if [ "$${SHELL:-}" = "/bin/zsh" ] || [ "$${SHELL:-}" = "/usr/bin/zsh" ]; then \
+		rc="$${ZDOTDIR:-$$HOME}/.zshrc"; \
+	fi; \
+	touch "$$rc"; \
+	if ! grep -q 'thingino/env' "$$rc"; then \
+		printf '\n[ -f "$$HOME/.thingino/env" ] && . "$$HOME/.thingino/env"\n' >> "$$rc"; \
+		echo "Done: sourced $$envfile from $$rc"; \
+	fi; \
+	profile="$$HOME/.bash_profile"; \
+	touch "$$profile"; \
+	if ! grep -q 'thingino/env' "$$profile"; then \
+		printf '\n[ -f "$$HOME/.thingino/env" ] && . "$$HOME/.thingino/env"\n' >> "$$profile"; \
+		echo "Done: sourced $$envfile from $$profile"; \
+	fi; \
 	echo "Done: persisted via $$unit" && \
-	echo "      Current free inodes: $$(stat -f -c %d "$(RAM_BUILD_DIR)")"
+	echo "      Current free inodes: $$(stat -f -c %d "$(RAM_BUILD_DIR)")" && \
+	echo "      THINGINO_BUILD_IN_RAM: $$(grep -o 'THINGINO_BUILD_IN_RAM=.*' "$$envfile" 2>/dev/null || echo missing)"
+	@# make runs recipes in a sub-shell, so an export cannot leak upward; only
+	@# a source run in the caller's shell can.  Print the line to run (csh/zsh
+	@# style is the caller's job, so keep it POSIX).
+	@echo "NOTE: current shell session not updated; run: source $$HOME/.thingino/env"
+	@if [ -n "$$THINGINO_BUILD_IN_RAM" ]; then \
+		echo "      Already exported in this shell: THINGINO_BUILD_IN_RAM=$$THINGINO_BUILD_IN_RAM"; \
+	else \
+		echo "      Not set in this shell; source the file above first."; \
+	fi
 
 # Copy images/logs/config from the tmpfs output tree back to disk. Shared by
 # ram-build (wipes the tree) and ram-dev (keeps it for resuming).
