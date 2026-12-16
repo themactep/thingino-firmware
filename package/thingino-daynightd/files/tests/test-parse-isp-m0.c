@@ -38,6 +38,7 @@
 /* Redirect both parsers at a symlink the test re-points between fixtures. */
 #define ISP_M0_PATH "fixtures/current"
 #define ISP_INFO_PATH "fixtures/current"
+#define HISTORY_FILE "fixtures/history.tmp"
 
 /* The daemon source has its own main(); demote it. */
 #define main daemon_main
@@ -149,6 +150,20 @@ static void write_broken(const char *src, const char *dst) {
     }
 }
 
+/* Records n samples and returns how many of them wrote HISTORY_FILE. */
+static int history_writes(int n) {
+    sensor_sample_t s;
+    int writes = 0;
+    init_sample(&s);
+    for (int i = 0; i < n; i++) {
+        unlink(HISTORY_FILE);
+        history_record(&s);
+        if (access(HISTORY_FILE, F_OK) == 0) writes++;
+    }
+    unlink(HISTORY_FILE);
+    return writes;
+}
+
 int main(void) {
     sensor_sample_t s;
     int rc;
@@ -251,6 +266,20 @@ int main(void) {
     double t31_calc = 65536.0 * log2(104.43 * 1.0);    /* (1+160)/160 gain */
     CHECK_RANGE("t41 EVLog2 identity", (int)(t41_calc + 0.5), 659070 - 1200, 659070 + 1200);
     CHECK_RANGE("t31 EVLog2 identity", (int)(t31_calc + 0.5), 439854 - 1200, 439854 + 1200);
+
+    /* ---------- history file: one write per 60 samples, also once the
+     * 300-entry ring is full */
+    int writes;
+    memset(&g_history, 0, sizeof(g_history));
+    writes = history_writes(59);
+    CHECK_INT("history: first 59 samples", writes, 0);
+    writes = history_writes(1);
+    CHECK_INT("history: 60th sample", writes, 1);
+    writes = history_writes(240);
+    CHECK_INT("history: filling the ring", writes, 4);
+    CHECK_INT("history: ring full", g_history.count, HISTORY_MAX_ENTRIES);
+    writes = history_writes(600);
+    CHECK_INT("history: 600 samples after that", writes, 10);
 
     unlink("fixtures/current");
     if (failures) {

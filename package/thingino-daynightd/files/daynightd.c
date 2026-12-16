@@ -75,10 +75,13 @@
 #define BRIGHTNESS_FILE            "/run/thingino/daynight_brightness"
 #define SENSORS_FILE               "/run/thingino/daynight_sensors"
 #define VALUE_FILE                 "/run/thingino/daynight_value"
+#ifndef HISTORY_FILE
 #define HISTORY_FILE               "/run/thingino/daynight_history"
+#endif
 
 /* Ring buffer */
 #define HISTORY_MAX_ENTRIES        300
+#define HISTORY_SAVE_SAMPLES       60    /* write HISTORY_FILE once per this many samples */
 
 /* Misc */
 #define MAX_COMMAND_LEN            256
@@ -130,6 +133,7 @@ typedef struct {
     sensor_sample_t samples[HISTORY_MAX_ENTRIES];
     int             head;
     int             count;
+    int             unsaved;    /* samples since the last HISTORY_FILE write */
 } history_buffer_t;
 
 /* Daynight configuration */
@@ -227,6 +231,7 @@ static const char *log_level_name(int level);
 static int  main_loop(void);
 static void write_state_files(const sensor_sample_t *s, daynight_mode_t mode);
 static void history_push(const sensor_sample_t *s);
+static void history_record(const sensor_sample_t *s);
 static bool is_within_schedule(void);
 static int  compute_brightness_pct(const sensor_sample_t *s);
 static void write_mode_file(daynight_mode_t mode);
@@ -1192,6 +1197,15 @@ static void history_push(const sensor_sample_t *s) {
         g_history.count++;
 }
 
+/* count stops at HISTORY_MAX_ENTRIES, so it cannot time the writes */
+static void history_record(const sensor_sample_t *s) {
+    history_push(s);
+    if (++g_history.unsaved >= HISTORY_SAVE_SAMPLES) {
+        g_history.unsaved = 0;
+        write_history_json();
+    }
+}
+
 /* =========================================================================
  * PID file
  * ========================================================================= */
@@ -1455,9 +1469,8 @@ static int main_loop(void) {
                     (g_state.current_mode == MODE_NIGHT) ? "night" : "unknown",
                     sizeof(s.daynight_mode) - 1);
 
-            history_push(&s);
+            history_record(&s);
             write_state_files(&s, g_state.current_mode);
-            if (g_history.count % 60 == 0) write_history_json();
 
             usleep(g_config.sample_interval_ms * 1000);
             continue;
@@ -1585,9 +1598,8 @@ static int main_loop(void) {
             last_logged_mode = g_state.current_mode;
         }
 
-        history_push(&s);
+        history_record(&s);
         write_state_files(&s, g_state.current_mode);
-        if (g_history.count % 60 == 0) write_history_json();
 
         usleep(g_config.sample_interval_ms * 1000);
     }
