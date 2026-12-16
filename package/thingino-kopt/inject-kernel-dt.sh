@@ -29,6 +29,13 @@
 #                   that does not, so the card slot stays mmcblk0.
 #   [usb]         - "0": the profile has no USB user (THINGINO_USES_USB), so &otg and
 #                   &otg_phy are set to disabled; nothing probes or autoloads.
+#   [usb-mode]    - "peripheral" (DWC2_DUAL_ROLE: the camera plugs into a host, as
+#                   a UVC webcam or usb-direct network): the generic board's
+#                   &otg gets dr_mode = "peripheral". The generic board is
+#                   host-only, and the Ingenic PHYs have no ID or VBUS input
+#                   wired to the controller on the camera boards, so "otg"
+#                   would never see a valid B session; only a fixed dr_mode
+#                   lets dwc2 tell the PHY to force it (phy_set_mode).
 #   gpio.mmc_power - the SD slot supply, as a regulator-fixed and the slot's
 #                   vmmc-supply. Same short notation as inject-uboot-mmc-dt.sh:
 #                   a bare int is an active-high pin, an object
@@ -117,7 +124,7 @@
 # with a message, never guessed: no &msc1 node with its pins, no gpio bank
 # label, no pinctrl line on &msc0.
 #
-# Usage: inject-kernel-dt.sh <thingino.json> <linux-dir> [wifi-interface] [bus-width] [dmic] [ethernet] [br2-config] [usb]
+# Usage: inject-kernel-dt.sh <thingino.json> <linux-dir> [wifi-interface] [bus-width] [dmic] [ethernet] [br2-config] [usb] [usb-mode]
 set -e
 
 JSON="$1"
@@ -128,6 +135,7 @@ DMIC="$5"
 ETH="$6"
 BR2CFG="$7"
 USB="$8"
+USBMODE="$9"
 DTSDIR="$LINUX/arch/mips/boot/dts/ingenic"
 
 [ -f "$LINUX/.config" ] && [ -d "$DTSDIR" ] || exit 0
@@ -140,10 +148,10 @@ inc="$name-thingino-board.dtsi"
 rm -f "$DTSDIR/$inc.tmp"
 if [ -f "$JSON" ] || [ -n "$BUSW" ] || [ -n "$DMIC" ] || [ -n "$ETH" ] || [ -f "$BR2CFG" ]; then
 	python3 - "$JSON" "$dts" "$WIFI" "$BUSW" "$DMIC" "$ETH" "$BR2CFG" \
-		"$LINUX/drivers/pinctrl/pinctrl-ingenic.c" "$USB" >"$DTSDIR/$inc.tmp" <<'PY'
+		"$LINUX/drivers/pinctrl/pinctrl-ingenic.c" "$USB" "$USBMODE" >"$DTSDIR/$inc.tmp" <<'PY'
 import json, os, re, sys
 
-jpath, dts, wifi, busw, dmic, eth, br2cfg, pinsrc, usb = sys.argv[1:10]
+jpath, dts, wifi, busw, dmic, eth, br2cfg, pinsrc, usb, usbmode = sys.argv[1:11]
 name = os.path.basename(dts)
 root = json.load(open(jpath)) if os.path.isfile(jpath) else {}
 g = root.get("gpio", {})
@@ -169,6 +177,10 @@ if usb == "0":
     for lbl in ("otg", "otg_phy", "otg0", "otg1", "otg2", "otg_phy0", "otg_phy1", "otg_phy2"):
         if re.search(r"^&%s\s*\{" % lbl, tree, re.M):
             out.append("&%s {\t/* no USB user in the profile */\n\tstatus = \"disabled\";\n};\n" % lbl)
+
+# ---- the camera is a USB device: the controller is fixed to peripheral --------
+elif usbmode == "peripheral" and re.search(r"^&otg\s*\{", tree, re.M):
+    out.append("&otg {\t/* the profile is a USB device */\n\tdr_mode = \"peripheral\";\n};\n")
 
 
 def say(msg):
