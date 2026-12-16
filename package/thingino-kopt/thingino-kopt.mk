@@ -701,6 +701,17 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_GADGET_WEBCAM
 endef
 endif
 endif
+# 7.x: the UVC function needs the V4L2 core; the camera-only media filter
+# keeps the rest of the media tree off.
+ifeq ($(KERNEL_VERSION_7),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_GADGET_WEBCAM
+	$(call KCONFIG_SET_OPT,CONFIG_MEDIA_SUPPORT,m)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_MEDIA_SUPPORT_FILTER)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_MEDIA_CAMERA_SUPPORT)
+	$(call KCONFIG_SET_OPT,CONFIG_VIDEO_DEV,m)
+	$(call KCONFIG_SET_OPT,CONFIG_USB_G_WEBCAM,m)
+endef
+endif
 endif
 
 ################### AUDIO #############################
