@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: steadramon <866195+steadramon@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 10:45:46 +0000
+Subject: [PATCH] motor (3.10.14): drive the half-step table with the
+ configured polarity
+
+motor_move_step() writes step_8[step] ^ 0xff to the coil pins, i.e.
+the complement of the half-step table, whatever invert_gpio_dir says.
+The ^ 0xff came in with the invert_gpio_dir parameter (62463ea2), and
+was meant for active-low drivers only.
+
+The rest of the driver treats invert_gpio_dir=0 as "high = coil on":
+motor_power_off() and the idle branch release the coils by driving 0,
+and the 4.4.94 driver drives the same table through
+motor_coil_level(on) = on ^ invert_gpio_dir. With the complement, a
+moving motor on an active-high driver (gpio_invert=false, the default
+and the setting on e.g. the Galayou G2 and Cinnado D1) has three or two
+phases on instead of one or two. On a unipolar motor behind a
+ULN2003-style sink driver two of the three are the halves of one
+winding and cancel, so the rotor still sees the correct half-step
+sequence (shifted by 180 electrical degrees) with no extra torque, but
+each motor draws about 2.5 phase currents on average instead of 1.5,
+and 3 at peak instead of 2; with both axes moving, 6 at peak instead
+of 3 or 4.
+
+XOR with 0xff only when invert_gpio_dir is set. Active-low boards
+(gpio_invert=true) get exactly the pattern they get today.
+
+Signed-off-by: steadramon <866195+steadramon@users.noreply.github.com>
+---
+ 3.10.14/misc/motor/motor.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/3.10.14/misc/motor/motor.c b/3.10.14/misc/motor/motor.c
+index 930e285..a6c8a45 100644
+--- a/3.10.14/misc/motor/motor.c
++++ b/3.10.14/misc/motor/motor.c
+@@ -312,7 +312,8 @@ static void motor_move_step(struct motor_device *mdev, int index)
+ 		step = motor->cur_steps % 8;
+ 		step = step < 0 ? step + 8 : step;
+ 
+-	        value = (step_8[step] ^ 0xff);
++		/* step_8 is active-high (1 = coil on): only active-low drivers invert it */
++		value = step_8[step] ^ (invert_gpio_dir ? 0xff : 0x00);
+ 
+ 		motor_set_direction(mdev, (index == PAN_MOTOR) ? MOTOR_MOVE_RIGHT_UP : MOTOR_MOVE_LEFT_DOWN);
+ 
