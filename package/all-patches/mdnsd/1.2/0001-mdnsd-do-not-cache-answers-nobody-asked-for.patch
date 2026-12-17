@@ -1,0 +1,115 @@
+From 1bb952c6b963b4aed9c9533d33272b5cb1a00f41 Mon Sep 17 00:00:00 2001
+From: Small6oy <14087376+Small6oy@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 23:56:00 +1100
+Subject: [PATCH] mdnsd: do not cache answers nobody asked for
+
+The daemon only responds and never queries, yet libmdnsd caches every
+answer it hears.  A cached record is freed only by a cache-flush or
+goodbye for the same name, a query timeout, or the full GC sweep, which
+runs once a day.  On a busy network, e.g. behind a UniFi mDNS proxy
+repeating records from other VLANs, the cache grows by megabytes per
+hour; 7-12 MB were seen on 54 MB cameras within hours, until OOM.
+
+Add mdnsd_set_cache_unsolicited() to libmdnsd, on by default so mquery
+is unchanged, and turn it off in the daemon.
+
+Upstream: https://github.com/troglobit/mdnsd/pull/105
+[backported to 1.2: code only, without the ChangeLog, unit test and
+library version bump of the upstream PR]
+Signed-off-by: Small6oy <14087376+Small6oy@users.noreply.github.com>
+---
+ libmdnsd/mdnsd.c | 17 ++++++++++++++++-
+ libmdnsd/mdnsd.h |  7 +++++++
+ src/mdnsd.c      |  2 ++
+ 3 files changed, 25 insertions(+), 1 deletion(-)
+
+diff --git a/libmdnsd/mdnsd.c b/libmdnsd/mdnsd.c
+index 503d0fe..04b09dd 100644
+--- a/libmdnsd/mdnsd.c
++++ b/libmdnsd/mdnsd.c
+@@ -94,7 +94,7 @@ struct mdns_record {
+ };
+ 
+ struct mdns_daemon {
+-	char shutdown, disco, local;
++	char shutdown, disco, local, unsolicited;
+ 	unsigned long int expireall, checkqlist;
+ 	struct timeval now, sleep, pause, probe, publish;
+ 	int class, frame;
+@@ -585,6 +585,10 @@ static int _cache(mdns_daemon_t *d, struct resource *r, const inet_addr_t *from)
+ 		return 0;
+ 	}
+ 
++	/* Nobody asked, and we have been told not to keep what we overhear */
++	if (!d->unsolicited && !_q_next(d, NULL, r->name, r->type))
++		return 0;
++
+ 	/* New entry, cache it */
+ 	c = calloc(1, sizeof(struct cached));
+ 	if (!c)
+@@ -939,6 +943,7 @@ mdns_daemon_t *mdnsd_new(int class, int frame)
+ 	d->received_callback = NULL;
+ 	d->local_ifaddrs = NULL;
+ 	d->local_addrs_refreshed = 0;
++	d->unsolicited = 1;
+ 
+ 	return d;
+ }
+@@ -948,6 +953,16 @@ void mdnsd_set_family(mdns_daemon_t *d, sa_family_t family)
+ 	d->family = family;
+ }
+ 
++/*
++ * Cache answers nobody asked for (default), or only answers to our own
++ * queries.  A responder that never queries has no use for the cache,
++ * which otherwise grows with every record seen on a busy network.
++ */
++void mdnsd_set_cache_unsolicited(mdns_daemon_t *d, int enable)
++{
++	d->unsolicited = enable ? 1 : 0;
++}
++
+ /* Process replies from our own host, or ignore them like avahi-browse(1) -l */
+ void mdnsd_set_local(mdns_daemon_t *d, int enable)
+ {
+diff --git a/libmdnsd/mdnsd.h b/libmdnsd/mdnsd.h
+index 20ceed7..0044803 100644
+--- a/libmdnsd/mdnsd.h
++++ b/libmdnsd/mdnsd.h
+@@ -110,6 +110,13 @@ mdns_daemon_t *mdnsd_new(int class, int frame);
+  */
+ void mdnsd_set_family(mdns_daemon_t *d, sa_family_t family);
+ 
++/**
++ * Control whether answers that match none of our queries are cached.  On
++ * by default.  A pure responder can turn this off so the cache does not
++ * grow with every record overheard on the network.
++ */
++void mdnsd_set_cache_unsolicited(mdns_daemon_t *d, int enable);
++
+ /**
+  * Control whether replies originating from this host are processed.  On by
+  * default, so mdnsd_in() (and hence mquery) sees a responder on the same
+diff --git a/src/mdnsd.c b/src/mdnsd.c
+index b837e17..ac07a4e 100644
+--- a/src/mdnsd.c
++++ b/src/mdnsd.c
+@@ -185,6 +185,7 @@ static void setup_iface(struct iface *iface)
+ 			exit(1);
+ 		}
+ 		mdnsd_register_receive_callback(iface->mdns, record_received, NULL);
++		mdnsd_set_cache_unsolicited(iface->mdns, 0);
+ 	}
+ 
+ 	if (iface->sd < 0) {
+@@ -208,6 +209,7 @@ static void setup_iface(struct iface *iface)
+ 		}
+ 		mdnsd_set_family(iface->mdns6, AF_INET6);
+ 		mdnsd_register_receive_callback(iface->mdns6, record_received, NULL);
++		mdnsd_set_cache_unsolicited(iface->mdns6, 0);
+ 	}
+ #endif
+ 
+-- 
+2.54.0 (Apple Git-157)
+
