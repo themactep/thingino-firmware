@@ -14,8 +14,20 @@ if [ -n "$nfsip" ] && ip route get "$nfsip" | grep -q "dev $IFACE" >/dev/null; t
 elif [ -d /sys/class/net/eth0 ] && ! readlink -f /sys/class/net/eth0/device | grep -q "usb" >/dev/null; then
 	ethaddr=$(jct /etc/thingino.json get eth.mac 2>/dev/null || fw_printenv -n ethaddr 2>/dev/null)
 	if [ -n "$ethaddr" ]; then
-		echo -c 240 -e "- Set MAC address $ethaddr (from environment) on $IFACE"
-		ip link set dev "$IFACE" address "$ethaddr"
+		current=$(cat "/sys/class/net/$IFACE/address" 2>/dev/null)
+		if [ "$ethaddr" != "$current" ]; then
+			echo -c 240 -e "- Set MAC address $ethaddr (from environment) on $IFACE"
+			# ifplugd may bring the interface up before ifup runs the
+			# pre-up hooks; older drivers refuse a MAC change while up.
+			flags=$(cat "/sys/class/net/$IFACE/flags" 2>/dev/null)
+			was_up=0
+			if [ -n "$flags" ] && [ $((flags & 1)) -eq 1 ]; then
+				was_up=1
+				ip link set dev "$IFACE" down
+			fi
+			ip link set dev "$IFACE" address "$ethaddr"
+			[ "$was_up" -eq 1 ] && ip link set dev "$IFACE" up
+		fi
 	fi
 else
 	echo -c 160 -e "$IFACE does not exist or is a USB device, skipping MAC address setup" >&2
