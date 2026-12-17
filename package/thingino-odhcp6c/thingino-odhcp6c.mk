@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-THINGINO_ODHCP6C_VERSION = 10a52220aec9d45803518d8cc4d63e552484ed61
+THINGINO_ODHCP6C_VERSION = 3f071959ee2f03c5182ff84f35ae4f9a9843d74d
 THINGINO_ODHCP6C_SITE = https://git.openwrt.org/project/odhcp6c.git
 THINGINO_ODHCP6C_SITE_METHOD = git
 THINGINO_ODHCP6C_SITE_BRANCH = master
