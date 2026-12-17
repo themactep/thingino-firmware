@@ -1,0 +1,233 @@
+From bee10fb86315979461c715435181a11106f74567 Mon Sep 17 00:00:00 2001
+From: Andy <andylee77@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 20:13:39 -0500
+Subject: [PATCH] motor-daemon: take the picture flips from raptor or timps too
+
+apply_flip_inversion() reads the flips only from /etc/prudynt.json. On
+a raptor image they are hflip and vflip under [image] in
+/etc/raptor.conf, on a timps image image.hflip and image.vflip in
+/etc/timps.conf, so there the frame ignores the picture: with both flips
+on, every arrow, preset and tracker move goes the opposite way on
+screen.
+
+Read the flips from the config of the streamer that is installed
+(/usr/bin/rvd, /usr/bin/timpsd, else prudynt as before), each parsed as
+that streamer parses it: raptor.conf as raptor-common's
+rss_config_load() and rss_config_get_int() read it, timps.conf as
+timps's config loader and pbool() read it, a line longer than the
+buffer skipped whole as both do. A config another streamer left behind
+is not read. Log the flips and their file when one is on.
+
+Open /etc/prudynt.json only when it exists. libjct reports a missing
+file on stderr; dcfdc27's daemon leaves descriptor 2 closed, so the text
+could reach a client socket ahead of its reply. An empty or malformed
+file is still reported.
+
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
+ src/motor-daemon.c | 184 +++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 171 insertions(+), 13 deletions(-)
+
+diff --git a/src/motor-daemon.c b/src/motor-daemon.c
+index 293a26b..2323235 100644
+--- a/src/motor-daemon.c
++++ b/src/motor-daemon.c
+@@ -456,27 +456,185 @@ static bool parse_legacy_layout(JsonValue *root) {
+ // tuned invert_* for the mount. Missing config / keys mean "no flips".
+ // A flip change requires a reload ('R' IPC / S59motor reload) or restart to
+ // take effect, exactly like invert_x/invert_y.
+-static void apply_flip_inversion(void) {
+-  JsonValue *root = parse_json_file("/etc/prudynt.json");
+-  if (!root)
+-    return;
+-  if (root->type != JSON_OBJECT) {
+-    free_json_value(root);
++//
++// Each streamer keeps its flips in its own config: prudynt in
++// /etc/prudynt.json (image.hflip / image.vflip), raptor in /etc/raptor.conf
++// (INI: hflip / vflip under [image]) and timps in /etc/timps.conf (flat
++// "image.hflip = 1" lines). The file is chosen by the streamer installed, so
++// a config left behind by another streamer is never read.
++
++#define FLIPS_RAPTOR_BIN "/usr/bin/rvd"
++#define FLIPS_RAPTOR_CONF "/etc/raptor.conf"
++#define FLIPS_TIMPS_BIN "/usr/bin/timpsd"
++#define FLIPS_TIMPS_CONF "/etc/timps.conf"
++#define FLIPS_PRUDYNT_CONF "/etc/prudynt.json"
++
++// Trim leading and trailing whitespace in place.
++static char *flips_trim(char *s) {
++  while (isspace((unsigned char)*s))
++    s++;
++  char *e = s + strlen(s);
++  while (e > s && isspace((unsigned char)e[-1]))
++    *--e = '\0';
++  return s;
++}
++
++// Read one line; a line longer than the buffer is skipped whole, as raptor
++// and timps both skip it (timps also drops a line of exactly size - 1
++// characters and one holding a NUL, which this reads). Returns false at the
++// end of the file.
++static bool flips_getline(FILE *f, char *buf, int size) {
++  while (fgets(buf, size, f)) {
++    size_t len = strlen(buf);
++    if (len == (size_t)size - 1 && buf[len - 1] != '\n') {
++      int ch = fgetc(f);
++      if (ch != '\n' && ch != EOF) {
++        while (ch != '\n' && ch != EOF)
++          ch = fgetc(f);
++        continue;
++      }
++    }
++    return true;
++  }
++  return false;
++}
++
++// raptor.conf, as raptor's own loader (raptor-common rss_config_load())
++// reads it: '#' and ';' start a full-line comment, a section name and a key
++// are trimmed and matched case-insensitively, a later line wins, and rvd
++// takes hflip/vflip under [image] as integers (rss_config_get_int(): a value
++// that does not start with a number is the default, off).
++static void read_raptor_flips(const char *path, bool *hflip, bool *vflip) {
++  FILE *f = fopen(path, "r");
++  if (!f)
+     return;
++
++  char line[512];
++  bool in_image = false;
++  while (flips_getline(f, line, sizeof(line))) {
++    char *s = flips_trim(line);
++    if (*s == '\0' || *s == '#' || *s == ';')
++      continue;
++    if (*s == '[') {
++      char *e = strchr(s, ']');
++      if (e) {
++        *e = '\0';
++        in_image = strcasecmp(flips_trim(s + 1), "image") == 0;
++      }
++      continue;
++    }
++    char *eq = strchr(s, '=');
++    if (!in_image || !eq)
++      continue;
++    *eq = '\0';
++    const char *key = flips_trim(s);
++    char *v = eq + 1, *v_end;
++    long n = strtol(v, &v_end, 0);
++    if (v_end == v)
++      n = 0;
++    if (strcasecmp(key, "hflip") == 0)
++      *hflip = n != 0;
++    else if (strcasecmp(key, "vflip") == 0)
++      *vflip = n != 0;
+   }
++  fclose(f);
++}
+ 
+-  JsonValue *image = get_object_item(root, "image");
+-  if (image && image->type == JSON_OBJECT) {
+-    bool hflip = false, vflip = false;
+-    if (json_get_bool_jct(image, "hflip", &hflip) && hflip)
+-      motor_inversion_state ^= MOTOR_INVERT_X;
+-    if (json_get_bool_jct(image, "vflip", &vflip) && vflip)
+-      motor_inversion_state ^= MOTOR_INVERT_Y;
++// timps.conf, as timps reads it (src/config.c): flat "image.hflip = 1" lines
++// with no sections, '#' and ';' full-line comments, an unquoted value cut at
++// a '#' that starts it or follows a space or a tab, a quoted one ending at
++// the last matching quote followed only by blanks or a comment (unterminated,
++// it keeps its quote); a flip is on for 1, true, on or yes in any case.
++static void read_timps_flips(const char *path, bool *hflip, bool *vflip) {
++  FILE *f = fopen(path, "r");
++  if (!f)
++    return;
++
++  char line[512];
++  while (flips_getline(f, line, sizeof(line))) {
++    char *s = flips_trim(line);
++    if (*s == '\0' || *s == '#' || *s == ';')
++      continue;
++    char *eq = strchr(s, '=');
++    if (!eq)
++      continue;
++    *eq = '\0';
++    const char *key = flips_trim(s);
++    bool *out = strcmp(key, "image.hflip") == 0   ? hflip
++                : strcmp(key, "image.vflip") == 0 ? vflip
++                                                  : NULL;
++    if (!out)
++      continue;
++    char *v = flips_trim(eq + 1);
++    char q = *v;
++    if (q != '"' && q != '\'') {
++      for (char *p = v; *p; p++)
++        if (*p == '#' && (p == v || p[-1] == ' ' || p[-1] == '\t')) {
++          *p = '\0';
++          break;
++        }
++      v = flips_trim(v);
++    } else {
++      for (char *p = v + strlen(v); --p > v;) {
++        if (*p != q)
++          continue;
++        const char *t = p + 1;
++        while (*t == ' ' || *t == '\t')
++          t++;
++        if (*t && *t != '#')
++          continue;
++        *p = '\0';
++        v++;
++        break;
++      }
++    }
++    *out = strcasecmp(v, "1") == 0 || strcasecmp(v, "true") == 0 ||
++           strcasecmp(v, "on") == 0 || strcasecmp(v, "yes") == 0;
+   }
++  fclose(f);
++}
+ 
++static void read_prudynt_flips(bool *hflip, bool *vflip) {
++  // libjct reports a missing file on stderr; an empty or malformed one
++  // is still reported
++  if (access(FLIPS_PRUDYNT_CONF, F_OK) != 0)
++    return;
++  JsonValue *root = parse_json_file(FLIPS_PRUDYNT_CONF);
++  if (!root)
++    return;
++  if (root->type == JSON_OBJECT) {
++    JsonValue *image = get_object_item(root, "image");
++    if (image && image->type == JSON_OBJECT) {
++      json_get_bool_jct(image, "hflip", hflip);
++      json_get_bool_jct(image, "vflip", vflip);
++    }
++  }
+   free_json_value(root);
+ }
+ 
++static void apply_flip_inversion(void) {
++  bool hflip = false, vflip = false;
++  const char *source = FLIPS_PRUDYNT_CONF;
++
++  if (access(FLIPS_RAPTOR_BIN, X_OK) == 0) {
++    source = FLIPS_RAPTOR_CONF;
++    read_raptor_flips(source, &hflip, &vflip);
++  } else if (access(FLIPS_TIMPS_BIN, X_OK) == 0) {
++    source = FLIPS_TIMPS_CONF;
++    read_timps_flips(source, &hflip, &vflip);
++  } else {
++    read_prudynt_flips(&hflip, &vflip);
++  }
++
++  if (hflip)
++    motor_inversion_state ^= MOTOR_INVERT_X;
++  if (vflip)
++    motor_inversion_state ^= MOTOR_INVERT_Y;
++  if (hflip || vflip)
++    syslog(LOG_INFO, "image flips from %s: hflip=%d vflip=%d", source, hflip,
++           vflip);
++}
++
+ // Returns true if /etc/thingino.json was found, was a JSON object, and got
+ // parsed into g_cfg (even if some individual keys were missing and defaults
+ // were used for those); false if the file is missing, unreadable, or not a
