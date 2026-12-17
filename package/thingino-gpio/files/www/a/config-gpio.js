@@ -6,6 +6,7 @@
   let ledData = {};
   let availableStartupIndicators = [];
   let pwmPins = [];
+  let pwmChannels = [];
 
   const gpioConfigs = [
     { name: "ir850", label: "850 nm IR LED" },
@@ -30,8 +31,8 @@
   }
 
   function getPWMChannel(pin) {
-    const channel = pwmPins.indexOf(parseInt(pin));
-    return channel >= 0 ? String(channel) : "";
+    const channel = pwmChannels[pwmPins.indexOf(parseInt(pin))];
+    return channel === undefined ? "" : String(channel);
   }
 
   function parseGPIOPinData(pinData) {
@@ -258,6 +259,10 @@
         .map((value) => value.trim())
         .filter((value) => value.length > 0);
       pwmPins = (data.pwm_pins || "")
+        .split(",")
+        .map((p) => parseInt(p))
+        .filter((p) => !isNaN(p));
+      pwmChannels = (data.pwm_channels || "")
         .split(",")
         .map((p) => parseInt(p))
         .filter((p) => !isNaN(p));
