@@ -30,7 +30,7 @@ ifeq ($(KERNEL_VERSION),5.10)
 # "5.10.61 preempt mod_unload ARMv7 thumb2 p2v8"); nothing checks more than
 # that at load time.
 ifeq ($(SOC_FAMILY),infinity6c)
-KERNEL_BRANCH := main
+KERNEL_BRANCH := sigmastar-infinity6c-5.10
 KERNEL_HASH   := d17f67f1f90259dab41b6b6abb28fb64348d83e9
 endif
 
