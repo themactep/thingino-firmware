@@ -27,6 +27,9 @@ choice
 	# decode, so default to it. Otherwise keep the smaller/higher-quality Opus.
 	default BR2_PACKAGE_THINGINO_SOUNDS_FORMAT_G711 \
 		if BR2_PACKAGE_TIMPS_PLAY && !BR2_PACKAGE_TIMPS_PLAY_OPUS
+	# rac has no G.711 decoder, so raptor needs the Opus set.
+	default BR2_PACKAGE_THINGINO_SOUNDS_FORMAT_OPUS \
+		if BR2_PACKAGE_THINGINO_RAPTOR
 	default BR2_PACKAGE_THINGINO_SOUNDS_FORMAT_OPUS
 	help
 	  Opus is smaller on-disk and higher quality, but needs timps'

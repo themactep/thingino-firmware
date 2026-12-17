@@ -1,0 +1,62 @@
+#!/bin/sh
+# shellcheck disable=SC2086
+# Raptor's equivalent of prudynt's playonspeaker, so the shared WebUI speaker
+# test and send.cgi work on raptor images. Plays through raptor's play wrapper.
+
+config_file="/etc/send2.json"
+
+# $1 names a bundled sound, without extension, to fall back to when no file is
+# configured. An absolute $1 is played as a file, which lets the Test button
+# check the value typed into the form before it is saved.
+default_base=chime_1
+file=""
+case "${1:-}" in
+	/*) file=$1 ;;
+	*) default_base=${1:-chime_1} ;;
+esac
+[ -n "$file" ] || file=$(jct "$config_file" get speaker.file 2>/dev/null)
+volume=$(jct "$config_file" get speaker.volume 2>/dev/null)
+gain=$(jct "$config_file" get speaker.gain 2>/dev/null)
+loop=$(jct "$config_file" get speaker.loop 2>/dev/null)
+
+if [ -z "$file" ]; then
+	for ext in opus ulaw; do
+		candidate="/usr/share/sounds/$default_base.$ext"
+		if [ -f "$candidate" ]; then
+			file="$candidate"
+			break
+		fi
+	done
+fi
+
+[ -z "$file" ] && {
+	echo "playonspeaker: no speaker file configured" >&2
+	exit 1
+}
+[ ! -f "$file" ] && {
+	echo "playonspeaker: speaker file not found: $file" >&2
+	exit 1
+}
+
+# rac decodes PCM16, MP3, AAC and Opus; it has no G.711 decoder.
+case "$file" in
+	*.ulaw)
+		echo "playonspeaker: G.711 mu-law is not supported by the raptor audio backend; use .opus, .mp3 or .aac" >&2
+		exit 1
+		;;
+esac
+
+vol_arg=""
+[ -n "$volume" ] && vol_arg="-v $volume"
+gain_arg=""
+[ -n "$gain" ] && gain_arg="-g $gain"
+
+# rac plays one file and has no queue, so a repeat count other than 1 cannot be
+# honoured. speaker.loop defaults to 1, so stay quiet in the normal case.
+case "$loop" in
+	'' | 1) ;;
+	*) echo "playonspeaker: repeat ($loop) is not supported by the raptor audio backend; playing once" >&2 ;;
+esac
+
+echo "playonspeaker: playing $file" >&2
+play $vol_arg $gain_arg "$file"
