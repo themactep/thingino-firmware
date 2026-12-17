@@ -10,18 +10,16 @@ The ^ 0xff came in with the invert_gpio_dir parameter (62463ea2), and
 was meant for active-low drivers only.
 
 The rest of the driver treats invert_gpio_dir=0 as "high = coil on":
-motor_power_off() and the idle branch release the coils by driving 0,
-and the 4.4.94 driver drives the same table through
-motor_coil_level(on) = on ^ invert_gpio_dir. With the complement, a
-moving motor on an active-high driver (gpio_invert=false, the default
-and the setting on e.g. the Galayou G2 and Cinnado D1) has three or two
-phases on instead of one or two. On a unipolar motor behind a
-ULN2003-style sink driver two of the three are the halves of one
-winding and cancel, so the rotor still sees the correct half-step
-sequence (shifted by 180 electrical degrees) with no extra torque, but
-each motor draws about 2.5 phase currents on average instead of 1.5,
-and 3 at peak instead of 2; with both axes moving, 6 at peak instead
-of 3 or 4.
+motor_power_off() and the idle branch release the coils by driving 0.
+With the complement, a moving motor on an active-high driver
+(gpio_invert=false, the default and the setting on e.g. the Galayou G2
+and Cinnado D1) has three or two phases on instead of one or two. On a
+unipolar motor behind a ULN2003-style sink driver two of the three are
+the halves of one winding and cancel, so the rotor still sees the
+correct half-step sequence (shifted by 180 electrical degrees) with no
+extra torque, but each motor draws about 2.5 phase currents on average
+instead of 1.5, and 3 at peak instead of 2; with both axes moving, 6 at
+peak instead of 3 or 4.
 
 XOR with 0xff only when invert_gpio_dir is set. Active-low boards
 (gpio_invert=true) get exactly the pattern they get today.
