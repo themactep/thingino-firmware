@@ -1,4 +1,11 @@
 obj-m := soc-vpu.o
-soc-vpu-y := main.o soc_vpu.o jz_nvpu.o libdmmu.o
+soc-vpu-y := main.o soc_vpu.o libdmmu.o
 
 ccflags-y += -Wno-error=incompatible-pointer-types -Wno-error=strict-prototypes
+
+ifeq ($(SOC_VPU_T23),1)
+ccflags-y += -DCONFIG_SOC_T23
+soc-vpu-y += helix.o
+else
+soc-vpu-y += jz_nvpu.o
+endif

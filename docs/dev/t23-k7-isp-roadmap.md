@@ -87,13 +87,16 @@ Order of work:
 
 - [x] Add `drivers/media/i2c/sc1a4t.c` patch (`0171-media-i2c-add-sc1a4t.patch`:
   register init, 1280x720@15 1-lane MIPI/RAW10, exposure/gain/flip/HTS/VTS
-  controls, 0x3004 interface enable, chip ID 0xda4d).
+  controls, chip ID 0xda4d after reset/powerdown release).
 - [x] Add `configs/sensors/t23/sc1a4t.dtsi` and add `t23` to the
   `SENSOR_DTSI_FILE` gate in `thingino.mk`.
 - [x] Add the SC1A4T AE gain LUT to the T23 V4L2 bridge (191 entries,
   max gain 391733).
-- [ ] Wire IQ bin selection (`sc1a4t-t23.bin`) and `BR2_SENSOR_1_IQ_FILE`.
-- [ ] Validate sensor probe, chip-id, MIPI link and AE stability on hardware.
+- [x] Wire IQ bin selection (`sc1a4t-t23.bin`) and `BR2_SENSOR_1_IQ_FILE`.
+  Confirmed `open-tx-isp` installs `sc1a4t-t23.bin` from
+  `sensor-iq/t23/sc1a4t.bin` into `/usr/share/sensor/`.
+- [x] Validate sensor probe, chip-id, MIPI link and AE stability on hardware.
+  Verified on Jooan A2R T23N: chip ID 0xda4d, 1280x720@15, AE active.
 
 Notes from build: enabled `CONFIG_REGULATOR`/`CONFIG_REGULATOR_FIXED_VOLTAGE`
 via open-tx-isp fixups (sensor DT fixed regulators were creating fw_devlink

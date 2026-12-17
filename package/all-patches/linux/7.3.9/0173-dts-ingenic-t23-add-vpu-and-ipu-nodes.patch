@@ -1,0 +1,36 @@
+Subject: [PATCH] dt: thingino-t23: add the VPU and IPU nodes
+
+Add the Helix VPU at 0x13100000 (INTC 40, clock vpu) for the
+thingino-soc-vpu module, and the IPU at 0x13080000 (INTC 6, clock ipu)
+for the open-tx-isp IPU module. Both match the vendor 3.10 layout.
+
+---
+--- a/arch/mips/boot/dts/ingenic/thingino-t23.dts
++++ b/arch/mips/boot/dts/ingenic/thingino-t23.dts
+@@ -26,6 +26,26 @@
+ 		device_type = "memory";
+ 		reg = <0x0 0x8000000>;
+ 	};
++
++	vpu: vpu@13100000 {
++		compatible = "ingenic,t20-vpu";
++		reg = <0x13100000 0x100000>;
++		interrupt-parent = <&intc>;
++		interrupts = <40>;
++		clocks = <&cgu T23_CLK_VPU>;
++		clock-names = "vpu";
++		status = "okay";
++	};
++
++	ipu: ipu@13080000 {
++		compatible = "ingenic,t23-ipu";
++		reg = <0x13080000 0x10000>;
++		interrupt-parent = <&intc>;
++		interrupts = <6>;
++		clocks = <&cgu T23_CLK_IPU>;
++		clock-names = "ipu";
++		status = "okay";
++	};
+ };
+ 
+ &exclk {

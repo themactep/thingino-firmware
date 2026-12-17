@@ -1,0 +1,166 @@
+From: Paul Philippov <paul@themactep.com>
+Subject: [PATCH] t23: wire the mainline V4L2 bridge into IMP_ISP_AddSensor
+
+IMP_ISP_AddSensor creates an I2C client from the streamer-supplied
+register info; that cannot bind a DT-probed mainline sensor. Use the
+already-attached V4L2 bridge subdevice, report its real I2C address and
+adapter, expose its sensor name when no i2c_driver is registered, and
+leave the DT-owned client alone on DelSensor. Take the media-bus code
+from the sensor's active format so the core gets a mainline mbus code.
+
+---
+--- a/driver/t23/tx_isp_t23_core.c
++++ b/driver/t23/tx_isp_t23_core.c
+@@ -25898,6 +25898,18 @@
+             return -1;
+         }
+ 
++#if IS_ENABLED(CONFIG_TX_ISP_T23_V4L2)
++        {
++            void *v4l2_sd = tx_isp_t23_v4l2_sensor_active_sd();
++
++            if (v4l2_sd) {
++                s2_val = (uintptr_t)v4l2_sd;
++                sensor_list = (void *)*(uint32_t *)((char *)s2_val + 0xd8);
++                goto label_4d0c;
++            }
++        }
++#endif
++
+         type_field = *(int32_t *)((char *)s0_val + 0x24);
+ 
+         if (type_field == 1) {
+@@ -25935,6 +25947,11 @@
+ 
+     label_4d0c:
+         memcpy((void *)(sensor_list + 0xec), (void *)s0_val, 0x54);
++#if IS_ENABLED(CONFIG_TX_ISP_T23_V4L2)
++        if (tx_isp_t23_v4l2_sensor_is((void *)s2_val))
++            tx_isp_t23_v4l2_sensor_fixup_reginfo((void *)s2_val,
++                                                 (void *)(sensor_list + 0xec));
++#endif
+ 
+         if (s2_val != 0) {
+             v0_tmp = *(uint32_t *)((char *)s2_val + 0xc4);
+@@ -25961,6 +25978,10 @@
+             cmp_val = *(int32_t *)((char *)s0_val + 0x24);
+         }
+ 
++#if IS_ENABLED(CONFIG_TX_ISP_T23_V4L2)
++        if (tx_isp_t23_v4l2_sensor_is((void *)s2_val))
++            return -22;
++#endif
+         if (cmp_val == 1) {
+             s4_val = *(uintptr_t *)((char *)s2_val + 0xd4);
+             v0_tmp = *(uint32_t *)((char *)s4_val + 0x18);
+@@ -26030,6 +26051,10 @@
+             *(uint32_t *)((char *)s2_val + 0xe8) = 0x200200;
+ 
+             private_mutex_unlock(s1_val + 0xe8);
++#if IS_ENABLED(CONFIG_TX_ISP_T23_V4L2)
++            if (tx_isp_t23_v4l2_sensor_is((void *)s2_val))
++                return 0;
++#endif
+             v0_tmp = *(uint32_t *)((char *)s2_val + 0x110);
+ 
+             if (v0_tmp == 1) {
+--- a/driver/t23/tx_isp_t23_v4l2_sensor.c
++++ b/driver/t23/tx_isp_t23_v4l2_sensor.c
+@@ -40,6 +40,7 @@
+ #define T23_V4L2_MIN_EXPOSURE		2
+ 
+ #define T23_SD_OPS_OFF			0xc4
++#define T23_SD_CLIENT_OFF		0xd4
+ #define T23_SD_NOTIFY_OFF		0x7c
+ #define T23_SD_HOST_PRIV_OFF		0xd8
+ 
+@@ -397,7 +398,7 @@
+ 
+ 	video->mbus.width = s->width;
+ 	video->mbus.height = s->height;
+-	video->mbus.code = T23_VI_FMT_SRGGB10_1X10;
++	video->mbus.code = fmt.format.code;
+ 	video->mbus.colorspace = T23_COLORSPACE_SRGB;
+ 	video->vi_max_width = s->width;
+ 	video->vi_max_height = s->height;
+@@ -914,6 +915,7 @@
+ 		t23_v4l2_sensor_free(s);
+ 		return NULL;
+ 	}
++	*(void **)((u8 *)s + T23_SD_CLIENT_OFF) = s->client;
+ 
+ 	t23_v4l2_active_sensor = s;
+ 
+@@ -957,6 +959,22 @@
+ 	tx_isp_sinfo_sensor_unbind(sd, t23_v4l2_slot_owner(s));
+ }
+ 
++void *tx_isp_t23_v4l2_sensor_active_sd(void)
++{
++	return t23_v4l2_active_sensor ?
++		(void *)&t23_v4l2_active_sensor->sensor : NULL;
++}
++
++void tx_isp_t23_v4l2_sensor_fixup_reginfo(void *sd, void *info)
++{
++	struct t23_v4l2_sensor *s = sd_to_v4l2_sensor(sd);
++
++	if (!s || !info || !s->client || !s->client->adapter)
++		return;
++	*(u16 *)((u8 *)info + 0x3c) = s->client->addr;
++	*(u32 *)((u8 *)info + 0x40) = s->client->adapter->nr;
++}
++
+ void tx_isp_t23_v4l2_sensor_put(void *sd)
+ {
+ 	struct t23_v4l2_sensor *s;
+--- a/driver/t23/tx_isp_t23_v4l2_sensor.h
++++ b/driver/t23/tx_isp_t23_v4l2_sensor.h
+@@ -13,5 +13,7 @@
+ int tx_isp_t23_v4l2_sensor_is(void *sd);
+ void tx_isp_t23_v4l2_sensor_publish(void *sd);
+ void tx_isp_t23_v4l2_sensor_unpublish(void *sd);
++void *tx_isp_t23_v4l2_sensor_active_sd(void);
++void tx_isp_t23_v4l2_sensor_fixup_reginfo(void *sd, void *info);
+ 
+ #endif /* __TX_ISP_T23_V4L2_SENSOR_H__ */
+--- a/driver/t23/tx_isp_t23_sinfo.c
++++ b/driver/t23/tx_isp_t23_sinfo.c
+@@ -31,7 +31,7 @@
+ 	.width_offset = 0x23c,
+ 	.height_offset = 0x240,
+ 	.fps_offset = 0x27c,
+-	.adapter_nr_offset = 0x190,
++	.adapter_nr_offset = offsetof(struct i2c_adapter, nr),
+ 	.attr_name_offset = 0,
+ 	.attr_chip_id_offset = 4,
+ 	.driver_added = tx_isp_t23_sinfo_driver_added,
+--- a/driver/common/tx_isp_sinfo.c
++++ b/driver/common/tx_isp_sinfo.c
+@@ -1114,14 +1114,23 @@
+ 	mutex_lock(&tx_isp_sinfo_lock);
+ 	for (i = 0; i < TX_ISP_SINFO_MAX_SENSORS; ++i) {
+ 		struct tx_isp_sinfo_slot *slot = &tx_isp_sinfo_slots[i];
+-		const char *driver_name;
++		const char *driver_name = NULL;
+ 
+-		if (!slot->used || !slot->drv)
++		if (!slot->used)
+ 			continue;
++		if (slot->drv)
++			driver_name = slot->drv->driver.name;
++		else if (!(TX_ISP_SINFO_CONFIG_FLAGS &
++			   TX_ISP_SINFO_STATIC_METADATA) && slot->subdev) {
++			const void *attr = tx_isp_sinfo_pointer_at(
++				slot->subdev, tx_isp_sinfo_config.attr_offset);
++
++			driver_name = tx_isp_sinfo_pointer_at(
++				attr, tx_isp_sinfo_config.attr_name_offset);
++		}
+ 		if (found++ != index)
+ 			continue;
+ 
+-		driver_name = slot->drv->driver.name;
+ 		if (!driver_name || !driver_name[0]) {
+ 			ret = -ENODEV;
+ 			break;

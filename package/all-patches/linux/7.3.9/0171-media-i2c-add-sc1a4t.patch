@@ -7,8 +7,8 @@ sensor_sc1a4t_t23 driver:
 
 - 1280x720, 1600x3000 timing at 15 fps, 72 MHz pixel rate
 - one MIPI CSI-2 lane, 720 Mbit/s (360 MHz link)
-- chip ID 0xda4d at 0x3107/0x3108, with the vendor's 0x3004=0x64
-  interface enable before identification
+- chip ID 0xda4d at 0x3107/0x3108 after the vendor reset/powerdown
+  sequence releases powerdown
 - exposure over 0x3e00..0x3e02 (1/16 line units, <<4)
 - analogue gain over 0x3e09 coarse / 0x3e07 fine with the vendor
   191-entry table; each entry carries its log2-Q16 gain value for the
@@ -49,7 +49,7 @@ Select VIDEO_SC1A4T and build sc1a4t.o.
  obj-$(CONFIG_VIDEO_IMX327) += imx327.o
 --- /dev/null
 +++ b/drivers/media/i2c/sc1a4t.c
-@@ -0,0 +1,1072 @@
+@@ -0,0 +1,1079 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * SmartSens SC1A4T CMOS Image Sensor Driver
@@ -829,10 +829,23 @@ Select VIDEO_SC1A4T and build sc1a4t.o.
 +	if (ret)
 +		goto err_regulators;
 +
-+	/* The sensor needs MCLK while reset is released. */
-+	gpiod_set_value_cansleep(sc1a4t->powerdown_gpio, 0);
++	/*
++	 * Vendor power-up sequence: assert powerdown, pulse reset, then
++	 * release powerdown so the sensor ACKs on I2C.  The driver is built
++	 * in and probes before the 32-bit OST clocksource is registered; the
++	 * early 16-bit TCU clocksource cannot wake msleep during boot, so use
++	 * short busy delays here.
++	 */
++	gpiod_set_value_cansleep(sc1a4t->powerdown_gpio, 1);
++	mdelay(10);
 +	gpiod_set_value_cansleep(sc1a4t->reset_gpio, 0);
-+	msleep(20);
++	mdelay(10);
++	gpiod_set_value_cansleep(sc1a4t->reset_gpio, 1);
++	mdelay(10);
++	gpiod_set_value_cansleep(sc1a4t->reset_gpio, 0);
++	mdelay(10);
++	gpiod_set_value_cansleep(sc1a4t->powerdown_gpio, 0);
++	mdelay(10);
 +
 +	return 0;
 +
@@ -859,12 +872,6 @@ Select VIDEO_SC1A4T and build sc1a4t.o.
 +{
 +	u64 id_h, id_l;
 +	int ret;
-+
-+	/* Vendor probe enables the sensor interface before reading the ID. */
-+	ret = cci_write(sc1a4t->regmap, CCI_REG8(0x3004), 0x64, NULL);
-+	if (ret)
-+		return ret;
-+	msleep(5);
 +
 +	ret = cci_read(sc1a4t->regmap, SC1A4T_REG_CHIP_ID_H, &id_h, NULL);
 +	if (ret)

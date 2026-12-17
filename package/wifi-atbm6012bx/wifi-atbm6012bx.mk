@@ -31,6 +31,10 @@ define WIFI_ATBM6012BX_COPY_CONFIG
 		$(@D)/.config
 	$(SED) 's/^# CONFIG_ATBM_FUNC_P2P_ENABLE is not set/CONFIG_ATBM_FUNC_P2P_ENABLE=y/' \
 		$(@D)/.config
+	# request_firmware() searches under /lib/firmware and prepends it to the
+	# name, so the name must be a basename, not an absolute path.
+	$(SED) 's#^CONFIG_ATBM_FW_NAME=.*#CONFIG_ATBM_FW_NAME="$(ATBM6012BX_MODULE_NAME)_fw.bin"#' \
+		$(@D)/.config
 endef
 
 define WIFI_ATBM6012BX_COPY_CONFIG_BLE

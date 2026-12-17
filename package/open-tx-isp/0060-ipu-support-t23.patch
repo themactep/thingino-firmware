@@ -1,0 +1,105 @@
+From: Paul Philippov <paul@themactep.com>
+Subject: [PATCH] ipu: support the T23 IPU with no ahb1 gate
+
+T23 has the same IPU v13 block at 0x13080000 (INTC 6) but only an
+ipu clock gate, no ahb1 gate. Make ahb1 optional and bind the
+ingenic,t23-ipu compatible.
+
+---
+--- a/driver/ipu/t31_ipu.c
++++ b/driver/ipu/t31_ipu.c
+@@ -41,8 +41,8 @@
+ /*
+  * open-tx-isp: T31 IPU (OSD blend) driver, ported from the vendor 3.10
+  * jz_ipu_v13 driver (incl. the thingino wedge mitigation) so that
+- * /dev/ipu also exists on mainline-based kernels. The module is T31 only;
+- * the ahb1 gate the vendor code guards with CONFIG_SOC_T31 is always used.
++ * /dev/ipu also exists on mainline-based kernels. T31 uses an extra ahb1
++ * gate; T23 has only the ipu gate, so the ahb1 clock is optional.
+  */
+ #define IPU_T31_AHB1 1
+ 
+@@ -897,10 +897,12 @@
+ 		ipu->clk_always_on = 1;
+ 	}
+ #ifdef IPU_T31_AHB1
+-	ret = ipu_clk_on(ipu->ahb1_gate);
+-	if (ret) {
+-		dev_err(ipu->dev, "ipu ahb1 clk enable failed %d\n", ret);
+-		goto err_cmd;
++	if (ipu->ahb1_gate) {
++		ret = ipu_clk_on(ipu->ahb1_gate);
++		if (ret) {
++			dev_err(ipu->dev, "ipu ahb1 clk enable failed %d\n", ret);
++			goto err_cmd;
++		}
+ 	}
+ #endif
+ 	__stop_ipu();
+@@ -1015,7 +1017,8 @@
+     IPU_DEBUG("ipu: exit ipu_start %d\n", current->pid);
+ 
+ #ifdef IPU_T31_AHB1
+-	ipu_clk_off(ipu->ahb1_gate);
++	if (ipu->ahb1_gate)
++		ipu_clk_off(ipu->ahb1_gate);
+ #endif
+ 
+     return 0;
+@@ -1023,7 +1026,8 @@
+ err_ipu_wait_for_done:
+ err_ipu_program:
+ #ifdef IPU_T31_AHB1
+-	ipu_clk_off(ipu->ahb1_gate);
++	if (ipu->ahb1_gate)
++		ipu_clk_off(ipu->ahb1_gate);
+ #endif
+ err_cmd:
+ 	return ret;
+@@ -1261,10 +1265,14 @@
+ #ifdef IPU_T31_AHB1
+ 	ipu->ahb1_gate = clk_get(ipu->dev, "ahb1");
+ 	if (IS_ERR(ipu->ahb1_gate)) {
+-		dev_err(&pdev->dev, "ipu ahb1 clk get failed!\n");
+-		ret = PTR_ERR(ipu->ahb1_gate);
+-		clk_put(ipu->clk);
+-		goto err_get_clk;
++		if (PTR_ERR(ipu->ahb1_gate) == -ENOENT) {
++			ipu->ahb1_gate = NULL;
++		} else {
++			dev_err(&pdev->dev, "ipu ahb1 clk get failed!\n");
++			ret = PTR_ERR(ipu->ahb1_gate);
++			clk_put(ipu->clk);
++			goto err_get_clk;
++		}
+ 	}
+ #endif
+ 
+@@ -1283,7 +1291,8 @@
+ 
+ err_set_drvdata:
+ #ifdef IPU_T31_AHB1
+-	clk_put(ipu->ahb1_gate);
++	if (ipu->ahb1_gate)
++		clk_put(ipu->ahb1_gate);
+ #endif
+ 	clk_put(ipu->clk);
+ err_get_clk:
+@@ -1329,7 +1338,8 @@
+ 	if (ipu->clk_always_on)
+ 		ipu_clk_off(ipu->clk);
+ #ifdef IPU_T31_AHB1
+-	clk_put(ipu->ahb1_gate);
++	if (ipu->ahb1_gate)
++		clk_put(ipu->ahb1_gate);
+ #endif
+ 	clk_put(ipu->clk);
+ 	if (ipu->pbuf.vaddr_alloc) {
+@@ -1355,6 +1365,7 @@
+ 
+ static const struct of_device_id jz_ipu_of_match[] = {
+ 	{ .compatible = "ingenic,t31-ipu" },
++	{ .compatible = "ingenic,t23-ipu" },
+ 	{ }
+ };
+ MODULE_DEVICE_TABLE(of, jz_ipu_of_match);

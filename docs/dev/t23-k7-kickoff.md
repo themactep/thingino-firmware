@@ -141,6 +141,33 @@ Roadmap: `docs/dev/t23-k7-isp-roadmap.md`.
   appear; no hardware sensor is present in QEMU, so chip-ID/MIPI/AE
   validation moves to M6 on the real board.
 
+## ISP milestone update 3 (2026-12-15)
+
+- M4 IQ selection works automatically: `open-tx-isp` installs
+  `sensor-iq/t23/sc1a4t.bin` as `/usr/share/sensor/sc1a4t-t23.bin`.
+- Added the Jooan A2R SC1A4T reset (PA16) and powerdown (PA18) GPIOs to
+  the camera DTSI with `GPIO_ACTIVE_LOW`, matching the vendor T23 sensor
+  defaults. The mainline power sequence asserts powerdown, pulses reset,
+  then releases powerdown before reading the chip ID.
+- Rebuilt image with the 1-lane check fix. In QEMU the SC1A4T probe now
+  passes the lane check and blocks in the I2C ID read (QEMU's T23 I2C
+  controller has no sensor to NAK); this is expected without hardware.
+
+## ISP milestone update 4 (2026-12-17)
+
+- Hardware validation on Jooan A2R T23N + SC1A4T + ATBM6012BX passes:
+  SC1A4T chip ID 0xda4d, 1280x720@15 ISP streaming and AE active.
+- T23 V4L2 bridge is wired into `IMP_ISP_AddSensor`; sinfo exposes the
+  sensor name without an `i2c_driver`, reports the real I2C address and
+  adapter, and the bridge takes the media-bus code from the sensor format.
+- ATBM6012BX firmware name is now a basename (`atbm6012bx_fw.bin`), so
+  `wlan0` associates and obtains DHCP on kernel 7.3.9.
+- T23 VPU/Helix support: `thingino-soc-vpu` builds the Helix backend with
+  `VPU_HELIX_ID` and the T23 88-byte `channel_node` ioctl ABI; open
+  `t31_ipu` provides `/dev/ipu` with the ahb1 gate optional.
+- Verified on hardware: JPEG snapshot HTTP 200 1280x720 and H.264 RTSP
+  1280x720 decode.
+
 ## Reference material
 
 - Ciao worktree (3.10.14): `/home/paul/thingino/firmware/feature-k7-ciao`

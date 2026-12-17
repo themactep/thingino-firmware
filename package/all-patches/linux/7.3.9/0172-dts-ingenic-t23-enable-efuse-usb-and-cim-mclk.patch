@@ -1,0 +1,56 @@
+From: Paul Philippov <paul@themactep.com>
+Subject: [PATCH] MIPS: dts: ingenic: thingino-t23: enable eFuse, USB OC and CIM MCLK
+
+The T23 generic leaf left the eFuse node disabled, so the T23 CGU driver
+gated the eFuse clock as unused during boot.  The userspace SoC probe
+then read zero from the eFuse type1 register and reported an unknown SoC
+signature (0x00230000 instead of 0x00231111).
+
+Also mirror the T31 leaf for the other board-level bits the T23 needs:
+
+- enable efuse (clock is now claimed before unused-clock cleanup) and
+  dtrng;
+- enable the OTG PHY/controller with disable-over-current, matching
+  T31; the T23 A2R USB WiFi otherwise floods the console with
+  "Overcurrent change detected" every 50 ms and never enumerates;
+- add a t23_cim_mclk_pins group for sensor MCLK on PA15 (function 1),
+  claimed by the SC1A4T sensor fragment before probe.  Without the
+  pinmux the sensor gets no MCLK and NACKs the 0x3004 write (-EIO).
+---
+--- a/arch/mips/boot/dts/ingenic/thingino-t23.dts
++++ b/arch/mips/boot/dts/ingenic/thingino-t23.dts
+@@ -32,6 +32,23 @@
+ 	clock-frequency = <24000000>;
+ };
+ 
++&dtrng {
++	status = "okay";
++};
++
++&efuse {
++	status = "okay";
++};
++
++&otg_phy {
++	status = "okay";
++};
++
++&otg {
++	status = "okay";
++	disable-over-current;
++};
++
+ &uart1 {
+ 	status = "okay";
+ 
+@@ -93,4 +110,10 @@
+ 		function = "i2c1";
+ 		groups = "i2c1-data-b";
+ 	};
++
++	/* Sensor MCLK on PA15 (function 1); sensor fragments claim it. */
++	t23_cim_mclk_pins: cim-mclk {
++		function = "cim";
++		groups = "cim-mclk";
++	};
+ };

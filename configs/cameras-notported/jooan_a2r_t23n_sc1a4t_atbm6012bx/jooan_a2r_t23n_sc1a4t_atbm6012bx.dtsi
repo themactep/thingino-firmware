@@ -40,3 +40,9 @@
 		};
 	};
 };
+
+/* SC1A4T reset and powerdown; matches the vendor T23 sensor defaults. */
+&sensor {
+	reset-gpios = <&gpa 16 GPIO_ACTIVE_LOW>;
+	powerdown-gpios = <&gpa 18 GPIO_ACTIVE_LOW>;
+};
