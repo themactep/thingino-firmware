@@ -16,7 +16,7 @@ THINGINO_MOTORS_VERSION = c257c2d18cfc053f82d9b03948151490ab6d59d7
 THINGINO_MOTORS_LEGACY = y
 else ifeq ($(KERNEL_VERSION_7),y)
 THINGINO_MOTORS_SITE = https://github.com/thingino/thingino-motors.git
-THINGINO_MOTORS_SITE_BRANCH = main
+THINGINO_MOTORS_SITE_BRANCH = v2
 THINGINO_MOTORS_VERSION = aa28843efb9a81a5717fd6faab2d683ad3f02099
 else
 THINGINO_MOTORS_SITE = https://github.com/thingino/thingino-motors.git
