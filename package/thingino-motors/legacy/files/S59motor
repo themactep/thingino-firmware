@@ -211,6 +211,34 @@ start() {
 			fi
 		fi
 
+		# spi-tmi8152's drive mode, a number in motors.drive_mode: only
+		# on an image with that driver (its package installs
+		# /etc/modules.d/tmi8152_spi_dev), whose motor.ko has the
+		# parameter. The SDK's and gc6153's motor.ko have none, and a 3.10
+		# kernel refuses a module given an option it does not know.
+		# Absent, empty, null, or false: pass nothing, and the module
+		# keeps its own default, 2. Only a plain decimal of up to 9
+		# digits is passed, as json-motors-config.cgi's is_count() takes
+		# a count: a value past the int fails the load, and the kernel
+		# reads a leading 0 as octal. Anything else is reported and
+		# skipped.
+		if [ -e /etc/modules.d/tmi8152_spi_dev ]; then
+			drive_mode=$(jct $MOTORS_CONFIG get motors.drive_mode 2>/dev/null)
+			case "$drive_mode" in
+				"" | null | false) ;;
+				*[!0-9]* | 0?*)
+					echo "Ignoring motors.drive_mode (not a plain decimal number): $drive_mode" >&2
+					;;
+				*)
+					if [ ${#drive_mode} -le 9 ]; then
+						modprobe_args="$modprobe_args drive_mode=$drive_mode"
+					else
+						echo "Ignoring motors.drive_mode (more than 9 digits): $drive_mode" >&2
+					fi
+					;;
+			esac
+		fi
+
 		echo "Load motor module with parameters: $modprobe_args"
 
 		if ! modprobe motor $modprobe_args; then
