@@ -14,7 +14,7 @@
 #   user/<camera>/<ip>/overlay/* -> same paths on the camera
 #   user/*/opt/*                 -> /opt on the camera
 #   user/*/thingino.user.json    -> jct import into /etc/thingino.json
-#   user/*/prudynt.json          -> jct import into /etc/prudynt.user.json
+#   user/*/prudynt.user.json     -> jct import into /etc/prudynt.user.json
 #
 # Build-time-only inputs (local.fragment, local.mk, local.uenv.txt) are
 # skipped: they are baked into the firmware image at compile time.
@@ -249,7 +249,7 @@ import_json() {
 
 restart_prudynt() {
 	if rshn "pidof prudynt >/dev/null 2>&1 && /etc/init.d/S31prudynt restart >/dev/null 2>&1"; then
-		log "  prudynt restarted (prudynt.json changed)"
+		log "  prudynt restarted (prudynt.user.json changed)"
 	fi
 }
 
@@ -273,7 +273,7 @@ apply_camera() {
 		return 0
 	}
 
-	# Convert a legacy thingino.json layer file once, before reading it.
+	# Convert legacy user config files once, before reading them.
 	"$ROOT_DIR/scripts/migrate-user-config.sh" "${layers[@]}" ||
 		warn "user config migration failed"
 
@@ -303,8 +303,10 @@ apply_camera() {
 		if [ -s "$cfg_json" ]; then
 			import_json /etc/thingino.json "$cfg_json" || status=1
 		fi
-		if [ -s "$layer/prudynt.json" ]; then
-			import_json /etc/prudynt.user.json "$layer/prudynt.json" || status=1
+		prudynt_json="$layer/prudynt.user.json"
+		[ -f "$prudynt_json" ] || prudynt_json="$layer/prudynt.json"
+		if [ -s "$prudynt_json" ]; then
+			import_json /etc/prudynt.user.json "$prudynt_json" || status=1
 			changed_prudynt=1
 		fi
 	done

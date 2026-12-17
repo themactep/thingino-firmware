@@ -229,6 +229,25 @@ Example:
 }
 ```
 
+### `prudynt.user.json`
+
+Paths:
+
+```text
+user/common/prudynt.user.json
+user/<camera>/prudynt.user.json
+user/<camera>/<ip>/prudynt.user.json
+```
+
+Purpose:
+
+- Adds or overrides entries in the prudynt streamer configuration
+- Applied on top of the package and camera defaults when building the image
+
+A pre-split layer file named `prudynt.json` is renamed to
+`prudynt.user.json` the first time the build or `user-push` sees it. If both
+names exist, the build keeps `prudynt.user.json` and warns.
+
 ### `overlay/`
 
 Paths:
@@ -338,21 +357,22 @@ The user-scoped JSON import hooks wired into the build are:
 user/common/thingino.user.json
 user/<camera>/thingino.user.json
 user/<camera>/<ip>/thingino.user.json
+user/common/prudynt.user.json
+user/<camera>/prudynt.user.json
+user/<camera>/<ip>/prudynt.user.json
 ```
 
 Other JSON files are handled differently:
 
 - `/etc/thingino.json` supports user-layered import through `thingino.user.json`
-- `/etc/prudynt.json` camera defaults are controlled through camera-scoped
-  `prudynt.json`, not through `THINGINO_USER_DIR`
-- Other JSON configs such as `/etc/prudynt.json` or `/etc/timelapse.json` do not
-  have a generic user-side merge hook in the current build system
+- `/etc/prudynt.json` supports user-layered import through `prudynt.user.json`
+- Other JSON configs such as `/etc/timelapse.json` do not have a generic
+  user-side merge hook in the current build system
 
 If you need to seed one of those files from your user tree, provide the full file
 through `user/common/overlay/`, for example:
 
 ```text
-user/common/overlay/etc/prudynt.json
 user/common/overlay/etc/timelapse.json
 ```
 
@@ -370,6 +390,9 @@ override variables.
 
 Use `thingino.user.json` when you need to add or override keys in the user
 layer of `/etc/thingino.json`.
+
+Use `prudynt.user.json` when you need to add or override keys in the
+prudynt streamer configuration.
 
 Use `user/common/overlay/` when you need to place complete files into the writable
 config partition.
@@ -392,6 +415,7 @@ user/
 │   ├── local.fragment
 │   ├── local.mk
 │   ├── thingino.user.json
+│   ├── prudynt.user.json
 │   ├── local.uenv.txt
 │   ├── opt/
 │   │   └── bin/
@@ -406,11 +430,13 @@ user/
   ├── local.fragment
   ├── local.mk
   ├── thingino.user.json
+  ├── prudynt.user.json
   ├── local.uenv.txt
   └── 192.168.88.31/
     ├── local.fragment
     ├── local.mk
     ├── thingino.user.json
+    ├── prudynt.user.json
     ├── local.uenv.txt
     └── overlay/
       └── etc/
