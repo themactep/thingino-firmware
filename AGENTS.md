@@ -269,6 +269,25 @@ Always supply `Signed-off-by:` matching the git config when creating patches.
 - Use modern effective tools: ripgrep instead of just grep.
 - **Never flash or upload** anything to the camera unless you were explicitly
   ordered to do so by the user.
+- **Never touch the wrong device.** Before ANY device-mutating action (flash,
+  OTA, reboot, file upload/edit, serial command, SD write, module reload),
+  positively identify the target by its own identity (MAC, serial number,
+  IMAGE_ID, model) and confirm it is the single unit explicitly designated for
+  the current task. IP address, mDNS hostname, and output-directory tags are
+  NOT identity: multiple identical cameras can share a hostname and coexist on
+  the network.
+  - Verify immediately before the action over the same transport and check
+    what the command will actually target (`ip neigh`,
+    `/sys/class/net/wlan0/address`, `/etc/os-release`,
+    `/proc/device-tree/model`, U-Boot/serial MAC). If two devices match or the
+    identity is uncertain, STOP and ask the user.
+  - For `make ota`/flash scripts, pass target overrides as make arguments (or
+    invoke the flash script directly after verifying its target); never rely
+    on environment variables that the Makefile may override, and never infer
+    the target from `IP=` or the output-directory suffix.
+  - Never reflash, reboot, modify, or otherwise touch any other device, even
+    an identical model, unless the user explicitly designates that exact unit
+    for that action.
 - **Never invent or type git hashes manually.** Always obtain the exact
   full commit hash from the source of truth (the actual git repository the
   hash belongs to — run `git rev-parse` or `git log` in that repo). After
