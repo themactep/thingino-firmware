@@ -1,49 +1,52 @@
 #!/usr/bin/env python3
-"""Point the web UI at the bundled reduced vendor assets instead of CDNs.
+"""Rewrite every CDN asset reference to the flat local /a/ bundle.
 
-The main UI pulls Bootstrap, Bootstrap Icons and a Google font from CDNs. In AP
-mode the camera has no uplink, so those requests fail and the UI renders
-unstyled / non-functional. This rewrites the core tags to the local reduced set
-installed at /a/vendor (bootstrap css + used-plugins js; see
-scripts/optimize-offline-vendor.sh), so the full UI works offline.
+The camera ships the reduced offline vendor set (Bootstrap CSS + used-plugin
+JS, icon subset, Montserrat, Chart.js; see scripts/optimize-offline-vendor.sh)
+and must work with no uplink. This rewrites the CDN tags in every HTML page to
+the local files so the UI never loads an asset from the network.
 
 The patterns match the whole tag regardless of attribute order, so they also
-match after apply_cdn_fallback.py has appended onerror= handlers (the fallback
-runs at install time, this runs later at rootfs time); the rewritten tag drops
-those attributes.
-
-Not bundled: the Montserrat webfont (link dropped, system font used) and Chart.js
-(sensor-data page only; tag left on the CDN, and tool-sensor-data.js degrades
-gracefully without it). The icon subset is bundled and covers every glyph used
-by the webui, streamer and plugin pages.
+match after any integrity/crossorigin/onerror attributes were added at install
+time; the rewritten tag drops those attributes.
 """
 import pathlib
 import re
 import sys
 
 REPLACEMENTS = [
-    # Google Fonts preconnect hints and stylesheet: drop entirely (system font)
+    # Google Fonts preconnect (remove)
     (re.compile(r'\s*<link\b[^>]*href="https://fonts\.googleapis\.com"[^>]*>', re.IGNORECASE), ''),
     (re.compile(r'\s*<link\b[^>]*href="https://fonts\.gstatic\.com"[^>]*>', re.IGNORECASE), ''),
-    (re.compile(r'\s*<link\b[^>]*href="https://fonts\.googleapis\.com/css2[^"]*"[^>]*>', re.IGNORECASE), ''),
+
+    # Google Fonts stylesheet -> local Montserrat
+    (re.compile(
+        r'\s*<link\b[^>]*href="https://fonts\.googleapis\.com/css2[^"]*"[^>]*>', re.IGNORECASE
+    ), '\n<link rel="stylesheet" href="/a/montserrat.css">'),
 
     # Bootstrap CSS CDN -> local
     (re.compile(
         r'<link\b[^>]*href="https://cdn\.jsdelivr\.net/npm/bootstrap@[^"]*?/dist/css/bootstrap(?:\.min)?\.css"[^>]*>',
         re.IGNORECASE,
-    ), '<link rel="stylesheet" href="/a/vendor/bootstrap.min.css">'),
+    ), '<link rel="stylesheet" href="/a/bootstrap.min.css">'),
 
     # Bootstrap Icons CDN -> local subset
     (re.compile(
         r'\s*<link\b[^>]*href="https://cdn\.jsdelivr\.net/npm/bootstrap-icons@[^"]*?/font/bootstrap-icons(?:\.min)?\.css"[^>]*>',
         re.IGNORECASE,
-    ), '\n<link rel="stylesheet" href="/a/vendor/bootstrap-icons.min.css">'),
+    ), '\n<link rel="stylesheet" href="/a/bootstrap-icons.min.css">'),
 
     # Bootstrap JS bundle CDN -> local
     (re.compile(
         r'<script\b[^>]*src="https://cdn\.jsdelivr\.net/npm/bootstrap@[^"]*?/dist/js/bootstrap(?:\.bundle)?(?:\.min)?\.js"[^>]*></script>',
         re.IGNORECASE,
-    ), '<script src="/a/vendor/bootstrap.bundle.min.js"></script>'),
+    ), '<script src="/a/bootstrap.bundle.min.js"></script>'),
+
+    # Chart.js UMD CDN -> local
+    (re.compile(
+        r'<script\b[^>]*src="https://cdn\.jsdelivr\.net/npm/chart\.js@[^"]*?/dist/chart\.umd(?:\.min)?\.js"[^>]*></script>',
+        re.IGNORECASE,
+    ), '<script src="/a/chart.umd.min.js"></script>'),
 ]
 
 
@@ -76,7 +79,7 @@ def main() -> int:
     for path in sorted(root.rglob('*.html')):
         if rewrite_file(path):
             count += 1
-    print(f"thingino-webui: offline assets - {count} HTML file(s) rewritten to local /a/vendor")
+    print(f"thingino-webui: local assets - {count} HTML file(s) rewritten to local /a")
     return 0
 
 

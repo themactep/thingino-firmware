@@ -18,8 +18,8 @@ replaces at build time with `$(SED)`:
 - `preview.html` contains `<!-- THINGINO_MOTORS_PREVIEW_SCRIPT -->`
 
 `thingino-motors.mk` uses `$(SED)` to inject nav items and `<script>` tags,
-then re-runs `apply_asset_tag.py` and `apply_cdn_fallback.py` so the injected
-markup gets cache-busting tags and CDN fallbacks.
+then re-runs `apply_asset_tag.py` so the injected markup gets cache-busting
+tags.
 
 The runtime existence check (`motors: true/false` in `runtime-config.js`) is
 done by `S48webui-config`, which probes `jct /etc/thingino.json get motors`.
@@ -33,8 +33,8 @@ done by `S48webui-config`, which probes `jct /etc/thingino.json get motors`.
 - Adding a new injection point (e.g. a plugin that adds a Tools menu entry
   instead of a Settings entry) requires editing `navigation.js` to add a new
   marker, then updating every plugin's `.mk`.
-- Plugin authors must know to re-apply asset tags and CDN fallbacks or the
-  injected markup won't have cache-busting.  This is easy to forget.
+- Plugin authors must know to re-apply asset tags or the injected markup
+  won't have cache-busting.  This is easy to forget.
 
 ### Pattern B — Conditional install in core webui (doorbell)
 
@@ -113,7 +113,7 @@ The goal is to replace both patterns with a single convention that:
 │    /var/www/a/plugins.js   (merged plugin config)  │
 │    Injects <script> tags into preview*.html        │
 │    Injects <link> tags into all HTML pages         │
-│    Re-applies asset tags & CDN fallbacks           │
+│    Re-applies asset tags                           │
 └──────────────────┬───────────────────────────────┘
                    │
                    ▼
@@ -266,8 +266,8 @@ named `<plugin-name>.webui.json` and installed to
 
   // ── Pages ────────────────────────────────────────────────────────
   // HTML pages this plugin installs.  Used by the assembly script to
-  // re-apply asset tags and CDN fallbacks specifically to these pages,
-  // and to detect conflicts.
+  // re-apply asset tags specifically to these pages, and to detect
+  // conflicts.
   "pages": [
     "/config-motors.html"
   ]
@@ -344,8 +344,6 @@ registered by `thingino-webui.mk`).  It does the following in order:
    HTML page under `/var/www/`.
 7. **Re-apply asset tags** — runs `apply_asset_tag.py` with a tag that
    covers plugin files too.
-8. **Re-apply CDN fallbacks** — runs `apply_cdn_fallback.py` so plugin
-   pages get onerror fallbacks for CDN resources.
 
 ### 4.2 Dependency ordering
 
@@ -420,7 +418,7 @@ Files to modify:
 | `package/thingino-webui/files/www/preview.html` | Remove `<!-- THINGINO_MOTORS_PREVIEW_SCRIPT -->` marker. Remove inline motor overlay HTML (moved to manifest). |
 | `package/thingino-webui/files/www/preview-raptor.html` | Same as preview.html. |
 | `package/thingino-webui/files/S48webui-config` | Remove per-plugin probing for motors/doorbell. Feature flags come from the merged manifest; S48webui-config just reads the assembled config. |
-| `package/thingino-motors/thingino-motors.mk` | Remove `$(SED)` injection, remove manual re-apply of asset tags/CDN fallbacks. Add `$(INSTALL)` of `motors.webui.json`. Keep `DEPENDENCIES += thingino-webui`. |
+| `package/thingino-motors/thingino-motors.mk` | Remove `$(SED)` injection, remove manual re-apply of asset tags. Add `$(INSTALL)` of `motors.webui.json`. Keep `DEPENDENCIES += thingino-webui`. |
 
 ### Phase 2 — Migrate doorbell to manifest system (1 PR)
 

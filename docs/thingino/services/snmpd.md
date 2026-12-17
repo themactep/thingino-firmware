@@ -347,13 +347,12 @@ thingino-pkg install /tmp/thingino-snmpd-*.tgz
 The bundle includes the binary, init script, default configuration, and
 WebUI plugin files.
 
-## Paranoid mode (offline assets)
+## Offline assets
 
-When `BR2_PACKAGE_THINGINO_WEBUI_PARANOID=y` is set, the SNMP configuration
-page works fully offline — Bootstrap CSS/JS and Bootstrap Icons are served
-from local `/a/vendor/` files instead of jsDelivr CDN. The conversion
-happens automatically at build time; no changes are needed in the SNMP
-package.
+The Web UI ships its vendor assets locally, so the SNMP configuration page
+works fully offline — Bootstrap CSS/JS and Bootstrap Icons are served from
+`/a/` files instead of the jsDelivr CDN. The conversion happens
+automatically at build time; no changes are needed in the SNMP package.
 
 ## Troubleshooting
 

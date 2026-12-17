@@ -160,36 +160,7 @@
 <script src="/a/control-bar.js"></script>
 <script src="/a/navigation.js"></script>
 <script src="/a/footer.js"></script>
-<script>
-// Chart.js: paranoid mode forces the bundled copy. Otherwise the bundled copy
-// is used when it is really installed (the reduced offline vendor set leaves it
-// out) and the CDN is used when it is not. Chosen synchronously so the tag is
-// written before the parser moves on; a late document.write from an error
-// handler would replace the page.
-function hasLocalChart(){
-  try{
-    var x=new XMLHttpRequest();
-    x.open("HEAD","/a/vendor/chart.umd.min.js",false);
-    x.send(null);
-    var ct=x.getResponseHeader("Content-Type")||"";
-    // Missing assets fall through to a 200 HTML page, so status alone lies.
-    return x.status===200 && /javascript|ecmascript/i.test(ct);
-  }catch(_){}
-  return false;
-}
-// Paranoid mode (user setting) forces the bundled copy.
-if(!window.__paranoidChecked){
-  window.__paranoidChecked=true;
-  var xhr=new XMLHttpRequest();
-  xhr.open("GET","/x/json-config-webui.cgi",false);xhr.setRequestHeader("Accept","application/json");
-  try{xhr.send();var cfg=JSON.parse(xhr.responseText);if(cfg.paranoid===true)window.__paranoid=true}
-  catch(_){}
-}
-var chartUrl=window.__paranoid||hasLocalChart()
-  ?"/a/vendor/chart.umd.min.js"
-  :"https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js";
-document.write('<script src="'+chartUrl+'"><\/script>');
-</script>
+<script src="/a/chart.umd.min.js"></script>
 <script src="/a/tool-sensor-data.js"></script>
 </body>
 </html>

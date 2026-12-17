@@ -19,24 +19,6 @@ define THINGINO_WEBUI_APPLY_ASSET_TAG
 	fi
 endef
 
-# HTML pages reference CDN assets by default.
-# When BR2_PACKAGE_THINGINO_WEBUI_PARANOID=y, apply_paranoid_mode.py
-# rewrites CDN <link>/<script> tags to local /a/vendor/ paths and
-# vendor files are installed. The CDN fallback step below is a no-op
-# when no CDN tags remain (paranoid mode) and adds onerror= fallbacks
-# when they do (normal mode).
-define THINGINO_WEBUI_APPLY_CDN_FALLBACK
-	@root="$(TARGET_DIR)/var/www"; \
-	script="$(THINGINO_WEBUI_PKGDIR)/scripts/apply_cdn_fallback.py"; \
-	vendor_src="$(THINGINO_WEBUI_PKGDIR)/files/www/a/vendor"; \
-	if [ -f "$$script" ] && [ -d "$$vendor_src" ] && \
-		[ -n "$$(find "$$vendor_src" -maxdepth 2 -type f ! -name '*.md' ! -name '.gitkeep' 2>/dev/null | head -1)" ]; then \
-		python3 "$$script" "$$root"; \
-	else \
-		printf 'thingino-webui: CDN fallback skipped (no vendor files in %s)\n' "$$vendor_src"; \
-	fi
-endef
-
 define THINGINO_WEBUI_INSTALL_TARGET_CMDS
 	if grep -q "^BR2_PACKAGE_NGINX=y" $(BR2_CONFIG); then \
 		$(INSTALL) -D -m 0644 $(THINGINO_WEBUI_PKGDIR)/files/nginx.conf \
@@ -349,42 +331,31 @@ define THINGINO_WEBUI_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(THINGINO_WEBUI_PKGDIR)/files/www/x/wifi-scan.cgi \
 		$(TARGET_DIR)/var/www/x/wifi-scan.cgi
 
-	# Bundle local vendor assets. Default installs the reduced offline set so
-	# the full UI works in AP mode / without an uplink; paranoid mode installs
-	# the full set (Bootstrap + icons + Montserrat + Chart.js). The CDN -> local
-	# rewriting happens in the rootfs pre-hook so plugin and streamer pages
-	# installed later are processed too.
+	# Bundle the reduced local vendor assets flat under /a/. Every page
+	# references these files instead of a CDN; the full vendor set stays a
+	# development-only reference. The CDN -> local rewriting happens in the
+	# rootfs pre-hook so plugin and streamer pages installed later are
+	# processed too.
 	@rm -rf "$(TARGET_DIR)/var/www/a/vendor"; \
-	if grep -q "^BR2_PACKAGE_THINGINO_WEBUI_PARANOID=y" $(BR2_CONFIG); then \
-		cp -r "$(THINGINO_WEBUI_PKGDIR)/files/www/a/vendor" "$(TARGET_DIR)/var/www/a/"; \
-		printf 'thingino-webui: paranoid mode - full vendor files staged\n'; \
-	else \
-		cp -r "$(THINGINO_WEBUI_PKGDIR)/files/www/a/vendor-lite" "$(TARGET_DIR)/var/www/a/vendor"; \
-		printf 'thingino-webui: reduced offline vendor files staged\n'; \
-	fi
+	cp -r "$(THINGINO_WEBUI_PKGDIR)/files/www/a/vendor-lite/." "$(TARGET_DIR)/var/www/a/"; \
+	printf 'thingino-webui: local vendor files staged in /a/\n'
 
 	$(call THINGINO_WEBUI_APPLY_ASSET_TAG)
-	$(call THINGINO_WEBUI_APPLY_CDN_FALLBACK)
 endef
 
 # CDN → local rewriting — runs as a rootfs pre-hook (not a per-package finalize
 # hook) so it runs AFTER the finalize hooks of streamer packages (timps, raptor)
 # that install their own HTML overlays.  Plugin assembly (ASSEMBLE_PLUGINS) has
-# also already run by this point.  Paranoid mode rewrites to the full local set,
-# the default to the reduced offline set.
-define THINGINO_WEBUI_OFFLINE_REWRITE
-	if grep -q "^BR2_PACKAGE_THINGINO_WEBUI_PARANOID=y" $(BR2_CONFIG); then \
-		python3 "$(THINGINO_WEBUI_PKGDIR)/scripts/apply_paranoid_mode.py" "$(TARGET_DIR)/var/www" || true; \
-	else \
-		python3 "$(THINGINO_WEBUI_PKGDIR)/scripts/apply_offline_assets.py" "$(TARGET_DIR)/var/www" || true; \
-	fi
+# also already run by this point.
+define THINGINO_WEBUI_LOCAL_ASSETS
+	python3 "$(THINGINO_WEBUI_PKGDIR)/scripts/apply_local_assets.py" "$(TARGET_DIR)/var/www" || true
 endef
-ROOTFS_PRE_CMD_HOOKS += THINGINO_WEBUI_OFFLINE_REWRITE
+ROOTFS_PRE_CMD_HOOKS += THINGINO_WEBUI_LOCAL_ASSETS
 
 # Final asset tag — the install-time tag above covers only this package's
 # pages and hashes only its own files/www/a mtimes. Streamer packages (raptor,
-# prudynt-t, timps) install their pages and /a/ scripts later, and the
-# paranoid rewrite adds /a/vendor references, so re-tag every page here with
+# prudynt-t, timps) install their pages and /a/ scripts later, and the local
+# asset rewrite adds local /a/ asset references, so re-tag every page here with
 # a hash of the final /var/www/a. uhttpd caches /a/ (-M/-F, 0008), so a page
 # must reference a new URL whenever an asset changes. A precompressed .gz
 # copy, when one is added, has to be made after this hook.
@@ -397,7 +368,7 @@ endif
 
 # Plugin assembly finalize hook — runs after every package is installed,
 # discovers *.webui.json manifests, merges nav/scripts/styles, and re-applies
-# asset tags and CDN fallbacks.
+# asset tags.
 #
 # Failures are fatal on purpose: every error assemble_plugins.py raises is a
 # manifest conflict (duplicate plugin name, two plugins claiming the same page,
@@ -410,11 +381,13 @@ THINGINO_WEBUI_TARGET_FINALIZE_HOOKS += THINGINO_WEBUI_ASSEMBLE_PLUGINS
 
 # The webui ships Prettier-formatted JS (readable, not minified): ~750K across
 # the rootfs. Minify the installed copies in place, after plugin assembly so
-# plugin scripts are covered too. vendor/ is left alone (third-party dists).
-# Skipped with a warning if terser is missing, so hosts without node still build.
+# plugin scripts are covered too. The flat third-party bundles in /a/ are left
+# alone. Skipped with a warning if terser is missing, so hosts without node
+# still build.
 define THINGINO_WEBUI_MINIFY_JS
 	@if command -v terser >/dev/null 2>&1; then \
-		find "$(TARGET_DIR)/var/www" -type f -name '*.js' -not -path '*/vendor/*' | \
+		find "$(TARGET_DIR)/var/www" -type f -name '*.js' -not -path '*/vendor/*' \
+			-not -name 'bootstrap.bundle.min.js' -not -name 'chart.umd.min.js' | \
 		while IFS= read -r f; do \
 			if terser "$$f" -c -m -o "$$f.min" 2>/dev/null; then \
 				mv "$$f.min" "$$f"; \
