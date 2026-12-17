@@ -4,7 +4,7 @@
 #
 ################################################################################
 
-THINGINO_USTREAM_SSL_VERSION = 9dc8f4ebf3d736dbcb50d474b73f11de696e32fa
+THINGINO_USTREAM_SSL_VERSION = 56be6cb483d6dc241a46a01b477e45af062123dd
 THINGINO_USTREAM_SSL_SITE = https://git.openwrt.org/project/ustream-ssl.git
 THINGINO_USTREAM_SSL_SITE_METHOD = git
 THINGINO_USTREAM_SSL_SITE_BRANCH = master
