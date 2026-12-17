@@ -312,6 +312,9 @@ ifneq ($(wildcard $(BR2_EXTERNAL)/local.mk),)
 CONFIG_INPUT_FILES += $(BR2_EXTERNAL)/local.mk
 endif
 CONFIG_INPUT_FILES += $(THINGINO_USER_MK_FILES)
+# The kernel pin (branch, hash, tarball URL) is written into .config, so a
+# change to the vendor kernel map has to regenerate it too.
+CONFIG_INPUT_FILES += $(wildcard $(BR2_EXTERNAL)/kernels/$(SOC_VENDOR).mk)
 
 # Function to check if configuration needs regeneration
 define config_needs_regen
@@ -374,9 +377,9 @@ else
 		$(SED_CONFIG_VARS) "$$fragment_path" >>$(OUTPUT_DIR)/.config; \
 		echo >>$(OUTPUT_DIR)/.config; \
 	done
-	# add kernel-specific headers based on SOC requirements
-	# @if [ "$(SOC_FAMILY)" = "t23" ] || [ "$(SOC_FAMILY)" = "t40" ] || [ "$(SOC_FAMILY)" = "t41" ] || [ "$(SOC_FAMILY)" = "a1" ]; then
-	@if [ "$(KERNEL_VERSION_4)" = "y" ]; then \
+	# One toolchain per SoC arch for every kernel: XBurst1 carries 3.10
+	# headers, XBurst2 4.4 (headers older than the running kernel are safe).
+	@if [ "$(SOC_ARCH)" = "xburst2" ]; then \
 		echo "** add kernel headers: 4.4 (SOC: $(SOC_FAMILY))"; \
 		echo "BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_4_4=y" >>$(OUTPUT_DIR)/.config; \
 		echo "BR2_TOOLCHAIN_EXTERNAL_HEADERS_4_4=y" >>$(OUTPUT_DIR)/.config; \
@@ -447,9 +450,17 @@ endif
 		echo 'BR2_TARGET_UBOOT_FORMAT_CUSTOM_NAME="$(UBOOT_BIN_NAME)"' >>$(OUTPUT_DIR)/.config; \
 	fi
 	@echo >>$(OUTPUT_DIR)/.config
-	# Kernel config override: 3.10.14 and 4.4.94 use the official kernel.org
-	# tarball + patches; all other versions use the thingino-linux git repo.
-	@if [ "$(KERNEL_VERSION)" != "3.10.14" ] && [ "$(KERNEL_VERSION)" != "4.4.94" ]; then \
+	# Kernel config override: only 3.10.14 uses official kernel.org tarball + patches.
+	# 4.4.94 uses the custom git repo from thingino-linux. 7.4 is a branch of a
+	# full mainline fork, which Buildroot's git download would fetch whole (every
+	# ref), so it takes the pinned commit's archive instead.
+	@if [ "$(KERNEL_VERSION)" = "7.4" ]; then \
+		echo "** kernel override: $(KERNEL_VERSION) uses $(KERNEL_TARBALL_URL)"; \
+		sed -i -e 's/^BR2_LINUX_KERNEL_CUSTOM_GIT=y/# BR2_LINUX_KERNEL_CUSTOM_GIT is not set/' \
+			-e '/^BR2_LINUX_KERNEL_CUSTOM_REPO_/d' $(OUTPUT_DIR)/.config; \
+		echo "BR2_LINUX_KERNEL_CUSTOM_TARBALL=y" >> $(OUTPUT_DIR)/.config; \
+		echo 'BR2_LINUX_KERNEL_CUSTOM_TARBALL_LOCATION="$(KERNEL_TARBALL_URL)"' >> $(OUTPUT_DIR)/.config; \
+	elif [ "$(KERNEL_VERSION)" != "3.10.14" ]; then \
 		echo "** kernel override: $(KERNEL_VERSION) uses custom git repo"; \
 		$(SED) 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION=y/# BR2_LINUX_KERNEL_CUSTOM_VERSION is not set/' $(OUTPUT_DIR)/.config; \
 		$(SED) '/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE=/d' $(OUTPUT_DIR)/.config; \
