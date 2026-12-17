@@ -18,8 +18,8 @@ endif
 ifneq ($(wildcard $(HOME)/.thingino/env),)
 include $(HOME)/.thingino/env
 endif
-export THINGINO_BUILDROOT_DIR THINGINO_OUTPUT_ROOT_DIR THINGINO_USER_DIR
-export THINGINO_DL_CACHE BR2_DL_DIR DL_MIRROR_DIR THINGINO_BUILD_IN_RAM
+export THINGINO_BUILDROOT_DIR THINGINO_OUTPUT_ROOT_DIR
+export THINGINO_DL_CACHE DL_MIRROR_DIR THINGINO_BUILD_IN_RAM
 
 # project directories
 BR2_EXTERNAL := $(CURDIR)
@@ -71,6 +71,7 @@ TFTP_ROOT ?=
 # can be reused from environment, just export the value:
 # export BR2_DL_DIR=/path/to/your/local/storage
 BR2_DL_DIR ?= $(BR2_EXTERNAL)/dl
+export BR2_DL_DIR
 
 # Shared source mirror (network storage). Used as Buildroot's primary
 # download site and as the write-back target for upstream downloads.
