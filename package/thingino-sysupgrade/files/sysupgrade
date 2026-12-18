@@ -894,6 +894,7 @@ fi
 
 # rootfs-only: extract rootfs + data from full image, or flash pre-trimmed / standalone squashfs
 if [ "rootfs" = "$upgrade" ]; then
+	create_config_backup
 	clone_app /bin/busybox
 	# no exec from the rootfs once it is overwritten: use the RAM busybox
 	for app in sync flashcp flash_eraseall killall sleep; do
