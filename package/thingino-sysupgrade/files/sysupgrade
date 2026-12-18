@@ -183,6 +183,35 @@ partial_upgrade_partition_size() {
 	echo $(($(awk '/"upgrade"$/{print "0x" $2}' /proc/mtd)))
 }
 
+# --- helper functions for partial upgrades ---
+# Compute byte offset of a named partition within the full firmware image
+# by walking /proc/mtd in order and accumulating partition sizes.
+# Skips virtual partitions (all, upgrade) that overlap real ones.
+get_image_offset() {
+	local target="$1" offset=0 name sz
+	while read -r _ sz _ name; do
+		name="${name#\"}"
+		name="${name%\"}"
+		[ "$name" = "all" ] && continue
+		[ "$name" = "upgrade" ] && continue
+		[ "$name" = "$target" ] && {
+			echo $offset
+			return 0
+		}
+		offset=$((offset + 0x$sz))
+	done <<PARTLIST
+$(tail -n +2 /proc/mtd)
+PARTLIST
+	die "Unknown partition: $target"
+}
+
+get_mtd_size() {
+	local sz
+	sz=$(awk "/\"$1\"$/{print \$2}" /proc/mtd)
+	[ -n "$sz" ] && echo $((0x$sz))
+}
+get_mtd_dev() { awk -F: "/\"$1\"$/{print \$1}" /proc/mtd; }
+
 cleanup() {
 	echo "Clean up temporary files."
 	rm -rf "$workdir"
@@ -786,35 +815,6 @@ extract_rootfs_data() {
 		echo "No appended data - data partition unchanged"
 	fi
 }
-
-# --- helper functions for partial upgrades ---
-# Compute byte offset of a named partition within the full firmware image
-# by walking /proc/mtd in order and accumulating partition sizes.
-# Skips virtual partitions (all, upgrade) that overlap real ones.
-get_image_offset() {
-	local target="$1" offset=0 name sz
-	while read -r _ sz _ name; do
-		name="${name#\"}"
-		name="${name%\"}"
-		[ "$name" = "all" ] && continue
-		[ "$name" = "upgrade" ] && continue
-		[ "$name" = "$target" ] && {
-			echo $offset
-			return 0
-		}
-		offset=$((offset + 0x$sz))
-	done <<PARTLIST
-$(tail -n +2 /proc/mtd)
-PARTLIST
-	die "Unknown partition: $target"
-}
-
-get_mtd_size() {
-	local sz
-	sz=$(awk "/\"$1\"$/{print \$2}" /proc/mtd)
-	[ -n "$sz" ] && echo $((0x$sz))
-}
-get_mtd_dev() { awk -F: "/\"$1\"$/{print \$1}" /proc/mtd; }
 
 # Snapshot config files to the backup MTD partition before flashing.
 # cfg-backup is installed by this package (scripts/cfg-backup.sh).
