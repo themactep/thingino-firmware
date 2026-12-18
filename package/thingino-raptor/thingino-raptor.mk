@@ -282,6 +282,8 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 			$(TARGET_DIR)/usr/sbin/record; \
 		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/play \
 			$(TARGET_DIR)/usr/sbin/play; \
+		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/playonspeaker \
+			$(TARGET_DIR)/usr/sbin/playonspeaker; \
 		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/tell \
 			$(TARGET_DIR)/usr/sbin/tell; \
 	fi

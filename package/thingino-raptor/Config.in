@@ -12,6 +12,10 @@ config BR2_PACKAGE_THINGINO_RAPTOR
 	select BR2_PACKAGE_THINGINO_SEND2
 	select BR2_PACKAGE_THINGINO_JCT
 	select BR2_PACKAGE_THINGINO_AGENT
+	# The WebUI speaker test plays the bundled chimes through playonspeaker,
+	# so the sound files must be present. rac has no G.711 decoder, hence the
+	# Opus default in thingino-sounds' format choice.
+	select BR2_PACKAGE_THINGINO_SOUNDS
 	help
 	  Raptor Streaming System (RSS) -- modular microservice streamer
 	  for Ingenic SoCs. Replaces prudynt-t with independent daemons:
