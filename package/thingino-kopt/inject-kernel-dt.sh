@@ -639,6 +639,10 @@ V4L2_SENSORS = {
         "\t\tassigned-clocks = <&cgu T41_CLK_CIM>;\n"
         "\t\tassigned-clock-parents = <&cgu T41_CLK_VPLL>;\n"
         "\t\tassigned-clock-rates = <27000000>;", 91, None, MIPI(351000000)),
+    ("t23", "sc2336p"): (0, 0x30, "smartsens,sc2336p", "clocks = <&cgu T23_CLK_CIM>;", 18, None, MIPI(198000000)),
+    ("t31", "sc2336p"): (0, 0x30, "smartsens,sc2336p", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(198000000)),
+    ("t31", "sc2336"): (0, 0x30, "smartsens,sc2336", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(202500000)),
+    ("t31", "sc4336p"): (0, 0x30, "smartsens,sc4336p", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(315000000)),
 }
 # two sensors of the same model, a frame synchronised pair (BR2_SENSOR_2_V4L2):
 # (soc, model) -> the I2C bus of the ISP's first and second sensor (the pairing
