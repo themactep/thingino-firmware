@@ -52,29 +52,33 @@ From stock U-Boot (`U-Boot 2013.07`, `mtdparts=jz_sfc:320K(boot),2112K(fit),6784
 | `cfg`     | `0xfa0000` | `0x050000` | JFFS2 configuration (`/configs`)         |
 | `oem`     | `0xff0000` | `0x010000` | Per-device factory MAC and calibration   |
 
-*Bootloader SD note:* Stock `bootcmd` executes `sdstart;sdupdate` before reading SPI NOR (`sdstart` checks FAT32 microSD for `factory_rkcam_uvc` and boots via `bootm` with RSA-2048 FIT verification against `key-secure_boot`/`key-dev`; `sdupdate` checks `recovery_rkcam.bin`). Standard Wyze `demo_wcv3.bin` / `factory_t31_ZMC6tiIDQN` files are ignored.
+*Why SD-card flashing does not work from stock firmware:* Although stock `bootcmd` calls `sdstart;sdupdate`, `sdstart` checks `efuse[0x12]` and requires a per-die `SHA256(efuse[0x60..0x6f] || "BLSA")` unlock digest at `oem+0x1a4` (`0xff01a4`, zeroed on retail units) before it will read `factory_rkcam_uvc`, and `sdupdate` enforces RSA-2048 PSS verification on `recovery_rkcam.bin`. Opening the front bezel to enter Ingenic USB Cloner mode is therefore required for initial installation.
 
 ### Flashing Firmware
 
 #### Disassembly
 
-1. Remove any microSD card before opening the housing.
+1. **Remove any microSD card first** (leaving a card inserted will damage the microSD socket during extraction).
 2. Pry off the white front lens bezel using a thin plastic spudger.
 3. Remove the 3 silicone screw plugs around the lens face and unscrew the 3 Phillips screws underneath.
-4. Gently pull the inner camera core out from the **left** side (facing the lens) to avoid stressing the ribbon cable on the right, preserving the red silicone perimeter gasket.
+4. Gently pull the inner camera core out from the **left** side (facing the lens) — **take care not to pull or stress the fragile ribbon/board-to-board connector on the right side** — and preserve the red silicone perimeter gasket.
 
-#### Method 1: Ingenic USB Cloner (No Soldering Required)
+#### Recommended Method: Ingenic USB Cloner (No Soldering or Programmer Required)
+
+You only need a pair of metal tweezers and a **data-capable** micro-USB cable (the stock Roku power cable is power-only):
 
 1. Download `thingino-roku_cs1000x_t31x_gc2053_atbm6031.bin` from Thingino releases (or build locally with `CAMERA=roku_cs1000x_t31x_gc2053_atbm6031 make`).
-2. Prepare a **data-capable** micro-USB cable (the stock Roku power cable is power-only).
-3. Open the [Thingino Cloner / Web Flasher](https://thingino.com/cloner) (`T31X`, 16 MB SPI NOR full writer profile) and load the firmware binary.
-4. Locate the 8-pin `ZB25VQ128ASIG` SPI NOR chip on `WYZEV3_T31GC2053`. Bridge **Pin 5 (`MOSI/DI`)** and **Pin 6 (`CLK`)** with tweezers while plugging the USB data cable into the host computer, hold for ~2 seconds, then release so the T31X enumerates in USB Cloner mode (`a108:c309` / `601a:4770`).
-5. Run the flash to completion, unplug USB, and power the camera normally to connect to the `THINGINO-XXXX` provisioning Wi-Fi portal.
+2. Open the [Thingino Cloner / Web Flasher](https://thingino.com/cloner), select `T31X` (16 MB SPI NOR full writer), and load `thingino-roku_cs1000x_t31x_gc2053_atbm6031.bin`.
+3. Locate the 8-pin `ZB25VQ128ASIG` SPI NOR chip on `WYZEV3_T31GC2053`. With the board oriented so `WYZEV3_T31GC2053` reads right-side up at the top, Pin 1 is the top-left leg (marked with a recessed dot), and **Pin 5 (`MOSI/DI`) and Pin 6 (`CLK`) are the bottom two legs on the right side**.
+4. Hold tweezers across **Pins 5 and 6** while plugging the micro-USB data cable into your computer, keep them bridged for **~2 seconds**, then remove the tweezers so the T31X enumerates in USB Cloner mode (`a108:c309` / `601a:4770`).
+5. Click Flash and wait until all progress bars complete, then unplug USB, reassemble the housing, and power the camera normally to join the `THINGINO-XXXX` Wi-Fi setup portal.
 
-#### Method 2: 3.3V SPI NOR Programmer
+#### Optional Alternative: 3.3V SPI NOR Programmer (For Stock Backup / Recovery)
 
-1. Keep the camera's micro-USB port **unplugged** and connect a 3.3V SPI programmer (`CH341A` modified for 3.3V, or Raspberry Pi Pico running `pico-serprog`) to the `ZB25VQ128ASIG` SOIC-8 pins (`1=CS#`, `2=MISO`, `4=GND`, `5=MOSI`, `6=CLK`, `8=3.3V`).
-2. Read two full 16 MiB dumps and verify matching SHA-256 checksums before erasing (`oem` at `0xff0000` holds the unit's factory MAC/credentials):
+Only needed if you want to archive a 16 MiB stock flash backup (including per-device `oem` at `0xff0000`) before flashing:
+
+1. Keep the camera's micro-USB port **unplugged** and connect a 3.3V SPI programmer (`CH341A` set to 3.3V, or Raspberry Pi Pico running `pico-serprog`) to the `ZB25VQ128ASIG` SOIC-8 pins (`1=CS#`, `2=MISO`, `4=GND`, `5=MOSI`, `6=CLK`, `8=3.3V`).
+2. Read two full 16 MiB dumps and verify matching SHA-256 checksums:
    ```sh
    flashrom -p serprog:dev=/dev/ttyACM0,spispeed=4M -r roku_se_stock_1.bin
    flashrom -p serprog:dev=/dev/ttyACM0,spispeed=4M -r roku_se_stock_2.bin
