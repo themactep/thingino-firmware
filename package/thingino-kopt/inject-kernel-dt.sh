@@ -656,6 +656,10 @@ V4L2_SENSORS = {
     ("t23", "sc1a4t"): (0, 0x30, "smartsens,sc1a4t", "clocks = <&cgu T23_CLK_CIM>;", 18, None, MIPI(360000000)),
     ("t23", "sc2331"): (0, 0x30, "smartsens,sc2331", "clocks = <&cgu T23_CLK_CIM>;", 18, None, MIPI(180000000)),
     ("t31", "sc2332"): (0, 0x30, "smartsens,sc2332", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(180000000)),
+    ("t41", "gc5603"): (0, 0x31, "galaxycore,gc5603", "clocks = <&cgu T41_CLK_CIM>;\n\t\t/* 27 MHz divides the 1080 MHz VPLL the boot loader leaves running */\n"
+        "\t\tassigned-clocks = <&cgu T41_CLK_CIM>;\n"
+        "\t\tassigned-clock-parents = <&cgu T41_CLK_VPLL>;\n"
+        "\t\tassigned-clock-rates = <27000000>;", 91, None, MIPI(423000000)),
 }
 # two sensors of the same model, a frame synchronised pair (BR2_SENSOR_2_V4L2):
 # (soc, model) -> the I2C bus of the ISP's first and second sensor (the pairing
