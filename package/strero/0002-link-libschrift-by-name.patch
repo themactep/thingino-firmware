@@ -1,0 +1,24 @@
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Thu, 18 Dec 2026 09:20:00 +0000
+Subject: [PATCH] link libschrift by name
+
+Thingino's libschrift package installs a static archive only
+(libschrift.a). The exact-filename link of libschrift.so never
+resolves.
+
+Signed-off-by: Cursor Agent <cursoragent@cursor.com>
+---
+ Makefile | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+--- a/Makefile
++++ b/Makefile
+@@ -246,7 +246,7 @@
+ # Include OSD module if enabled (enabled by default)
+ ifeq ($(ENABLE_OSD),1)
+     CFLAGS += -DENABLE_OSD
+-    LIBS += -l:libschrift.so
++    LIBS += -lschrift
+     include src/modules/osd/Makefile.osd
+     # Add OSD objects to build
+     EXTRA_OBJECTS += $(OSD_OBJECTS)

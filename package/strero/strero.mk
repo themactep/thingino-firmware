@@ -6,7 +6,6 @@ STRERO_VERSION = ca1e10e03b17dfa0899116f975006edfdd2f7b5c
 STRERO_GIT_SUBMODULES = YES
 
 STRERO_DEPENDENCIES = thingino-jct ingenic-lib libschrift
-STRERO_DEPENDENCIES += opus
 ifeq ($(BR2_PACKAGE_OPENIMP),y)
 STRERO_DEPENDENCIES += openimp
 endif
@@ -47,7 +46,6 @@ ifeq ($(BR2_TOOLCHAIN_USES_MUSL),y)
 endif
 
 STRERO_DEPENDENCIES += host-jq
-STRERO_DEPENDENCIES += libwebsockets
 
 # Add module-specific CFLAGS and LDFLAGS based on enabled features
 
@@ -61,10 +59,6 @@ endif
 
 ifeq ($(BR2_PACKAGE_STRERO_TLS_MBEDTLS),y)
 STRERO_DEPENDENCIES += mbedtls
-endif
-
-ifeq ($(BR2_PACKAGE_STRERO_AUDIO),y)
-STRERO_DEPENDENCIES += faac libhelix-aac
 endif
 
 ifeq ($(BR2_PACKAGE_STRERO_OSD),y)
@@ -191,6 +185,7 @@ define STRERO_BUILD_CMDS
 		$(if $(BR2_PACKAGE_STRERO_TLS_OPENSSL),RTMPS_BACKEND_OPENSSL=1,) \
 		$(if $(BR2_PACKAGE_STRERO_TLS_MBEDTLS),RTMPS_BACKEND_MBEDTLS=1,) \
 		$(if $(BR2_PACKAGE_STRERO_WEBRTC),WEBRTC_ENABLED=1,) \
+		$(if $(BR2_PACKAGE_OPENIMP),LIBIMP_LIB_DIR=$(STAGING_DIR)/usr/lib,) \
 		DEBUG_STRIP=0 \
 		-C $(@D) all commit_tag=$(shell git show -s --format=%h)
 endef
