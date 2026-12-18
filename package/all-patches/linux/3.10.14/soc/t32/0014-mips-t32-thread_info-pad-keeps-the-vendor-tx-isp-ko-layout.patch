@@ -1,0 +1,21 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] mips: t32: thread_info pad keeps the vendor tx-isp ko layout
+
+The vendor tx-isp-t32.ko inlines get_fs/set_fs/preempt_count at thread_info
+offsets 28/24 (one word more than the generic MIPS 3.10 layout). With the
+stock layout set_fs(KERNEL_DS) of the vendor ko never reached addr_limit,
+its kernel_read of the IQ bin failed and the ISP init oopsed (Lu-Fi/openimp#1314).
+A pad word after cpu moves preempt_count to 24 and addr_limit to 28.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/arch/mips/include/asm/thread_info.h
++++ b/arch/mips/include/asm/thread_info.h
+@@ -27,6 +27,7 @@
+ 	unsigned long		flags;		/* low level flags */
+ 	unsigned long		tp_value;	/* thread pointer */
+ 	__u32			cpu;		/* current CPU */
++	__u32			vendor_pad;	/* keeps the vendor tx-isp ko layout (preempt_count at 24, addr_limit at 28) */
+ 	int			preempt_count;	/* 0 => preemptable, <0 => BUG */
+ 
+ 	mm_segment_t		addr_limit;	/*

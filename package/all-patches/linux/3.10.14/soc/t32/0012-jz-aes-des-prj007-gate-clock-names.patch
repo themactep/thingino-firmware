@@ -1,0 +1,36 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] misc: jz-aes/jz-des: fall back to the PRJ007 gate clock names
+
+The drivers ask for the clocks "aes" / "des"; the PRJ007 clock table
+(arch/mips/xburst/soc-PRJ007/common/clk/clk.h CLK_NAME_AES / CLK_NAME_DES)
+names them "gate_aes" / "gate_des". clk_get() failed, the probe logged
+"clk get failed!" and returned 0 with the engine gate never enabled, so
+/dev/aes and /dev/jz-des existed but the hardware stayed clock-gated.
+Try the old name first, then the gate name (Lu-Fi/openimp#1025).
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+diff -urN a/drivers/misc/jz_aes/jz-aes.c b/drivers/misc/jz_aes/jz-aes.c
+--- a/drivers/misc/jz_aes/jz-aes.c
++++ b/drivers/misc/jz_aes/jz-aes.c
+@@ -255,6 +255,8 @@
+ 		return ret;
+ 	}
+ 	aes_ope->clk = clk_get(aes_ope->dev, "aes");
++	if (IS_ERR(aes_ope->clk))	/* PRJ007 clock table: "gate_aes" */
++		aes_ope->clk = clk_get(aes_ope->dev, "gate_aes");
+ 	if (IS_ERR(aes_ope->clk)) {
+ 		ret = dev_err(&pdev->dev, "aes clk get failed!\n");
+ 		return 0;
+diff -urN a/drivers/misc/jz_des/jz-des.c b/drivers/misc/jz_des/jz-des.c
+--- a/drivers/misc/jz_des/jz-des.c
++++ b/drivers/misc/jz_des/jz-des.c
+@@ -323,6 +323,8 @@
+ 		return ret;
+ 	}
+ 	des_ope->clk = clk_get(des_ope->dev, "des");
++	if (IS_ERR(des_ope->clk))	/* PRJ007 clock table: "gate_des" */
++		des_ope->clk = clk_get(des_ope->dev, "gate_des");
+ 	if (IS_ERR(des_ope->clk)) {
+ 		ret = dev_err(&pdev->dev, "des clk get failed!\n");
+ 		return 0;

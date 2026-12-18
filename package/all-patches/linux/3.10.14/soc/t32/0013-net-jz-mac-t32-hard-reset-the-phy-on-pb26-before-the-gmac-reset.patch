@@ -1,0 +1,47 @@
+From: Lu-Fi <lutz@fiebach.de>
+Date: Tue, 1 Dec 2026 14:30:00 +0100
+Subject: [PATCH] net: jz_mac: T32 PRJ007 hard-resets the PHY on PB26 before the GMAC reset
+
+After a warm reboot the PRJ007 module's YT8512 kept its PLL/RMII state
+from the previous session and gave no 50 MHz REF_CLK: the GMAC DMA soft
+reset timed out ("synopGMAC_reset failed", DmaBusMode stuck at
+0x00020101) and eth0 was missing (openimp #1071). A low pulse on PB26
+brings the link back at once (100/full, DMA reset completes). The vendor
+SDK 4.4 kernel does this on the same boards (mac0 ingenic,rst-gpio =
+<&gpb 26 GPIO_ACTIVE_LOW>, ingenic,rst-ms = <10>, 80 ms settle); the
+3.10 SDK Goat board.h names the same pin (GMAC_PHY_PORT_GPIO GPIO_PB(26)),
+but CONFIG_JZGPIO_PHY_RESET is disabled tree-wide by thingino-kopt, so
+pulse it here for PRJ007 only.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/drivers/net/ethernet/ingenic/jz_mac_v13.c
++++ b/drivers/net/ethernet/ingenic/jz_mac_v13.c
+@@ -2290,6 +2290,27 @@
+ 	}
+ #endif
+ 
++#if defined(CONFIG_SOC_PRJ007) && !defined(CONFIG_JZGPIO_PHY_RESET)
++	/*
++	 * T32 PRJ007: hard-reset the RMII PHY (PB26, active low) before the
++	 * GMAC DMA soft reset, like the vendor SDK 4.4 kernel on the same
++	 * boards (mac0 ingenic,rst-gpio = <&gpb 26 GPIO_ACTIVE_LOW>,
++	 * ingenic,rst-ms = <10>, then 80 ms before the first PHY access).
++	 * The PHY keeps its PLL/RMII state over a warm reboot; without the
++	 * pulse it can come up without the 50 MHz REF_CLK and the DMA reset
++	 * times out (openimp #1071).
++	 */
++	if (gpio_request(GPIO_PB(26), "jzmac-phy-rst") == 0) {
++		gpio_direction_output(GPIO_PB(26), 0);
++		msleep(10);
++		gpio_direction_output(GPIO_PB(26), 1);
++		mdelay(80);
++		gpio_free(GPIO_PB(26));
++	} else {
++		printk("jz_mac: PHY reset gpio PB26 busy\n");
++	}
++#endif
++
+ #if defined(CONFIG_JZ_MAC_RGMII) || defined(CONFIG_JZ_MAC_GMII)
+ 	/* CIM0_MCLK/GMAC_GTXC/EPD_PWC/PB9 */
+ 	jzgpio_set_func(GPIO_PORT_B, GPIO_FUNC_0, 0x00000200);
