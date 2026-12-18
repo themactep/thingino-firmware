@@ -14,6 +14,13 @@ json_escape() {
 		-e "s/\n/\\n/g"
 }
 
+# The download name comes from the request, so make it safe inside a
+# Content-Disposition quoted-string: drop CR/LF (they would end the header)
+# and escape backslash and double quote.
+cd_filename() {
+	printf '%s' "$1" | tr -d '\r\n' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
 send_json() {
 	status="${2:-200 OK}"
 	printf 'Status: %s\n' "$status"
@@ -82,7 +89,7 @@ handle_range_response() {
 		printf 'Content-Type: video/mp4\r\n'
 		printf 'Accept-Ranges: bytes\r\n'
 		printf 'Content-Length: %s\r\n' "$length"
-		printf 'Content-Disposition: inline; filename=%s\r\n' "$(basename "$file")"
+		printf 'Content-Disposition: inline; filename="%s"\r\n' "$(cd_filename "$(basename "$file")")"
 		printf 'Cache-Control: no-store\r\n'
 		printf 'Pragma: no-cache\r\n'
 		printf '\r\n'
@@ -109,7 +116,7 @@ handle_range_response() {
 	printf 'Content-Length: %s\r\n' "$blocksize"
 	printf 'Content-Type: video/mp4\r\n'
 	printf 'Accept-Ranges: bytes\r\n'
-	printf 'Content-Disposition: inline; filename=%s\r\n' "$(basename "$file")"
+	printf 'Content-Disposition: inline; filename="%s"\r\n' "$(cd_filename "$(basename "$file")")"
 	printf 'Cache-Control: no-store\r\n'
 	printf 'Pragma: no-cache\r\n'
 	printf '\r\n'
@@ -137,7 +144,7 @@ handle_download() {
 	printf 'Server: %s\r\n' "$server"
 	printf 'Content-Type: application/octet-stream\r\n'
 	printf 'Content-Length: %s\r\n' "$length"
-	printf 'Content-Disposition: attachment; filename=%s\r\n' "$(basename "$file")"
+	printf 'Content-Disposition: attachment; filename="%s"\r\n' "$(cd_filename "$(basename "$file")")"
 	printf 'Cache-Control: no-store\r\n'
 	printf 'Pragma: no-cache\r\n'
 	printf '\r\n'
