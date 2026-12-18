@@ -826,6 +826,8 @@ endif
 # modules and 0.7 MB of rootfs) at their off state.
 # sensors that share a kernel driver with a sibling chip: model = driver
 V4L2_DRIVER_sc3338 = sc3336
+V4L2_DRIVER_imx307 = imx290
+V4L2_DRIVER_imx327 = imx290
 
 ifeq ($(BR2_SENSOR_1_V4L2),y)
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_V4L2_SENSOR
