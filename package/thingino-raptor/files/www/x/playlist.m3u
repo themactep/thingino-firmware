@@ -15,13 +15,16 @@ require_auth
 
 CONF=/etc/raptor.conf
 
-if ! command -v jct >/dev/null 2>&1 || [ ! -f "$CONF" ]; then
+if ! command -v raptorctl >/dev/null 2>&1 || [ ! -f "$CONF" ]; then
 	printf 'Status: 503 Service Unavailable\r\n\r\n'
 	exit 0
 fi
 
+# raptor.conf is INI; read through raptorctl like the other raptor CGIs do
+# (json-timelapse.cgi, json-webtorrent.cgi). Keys here are always
+# <section>.<key> with exactly one dot.
 get() {
-	jct "$CONF" get "$1" 2>/dev/null
+	raptorctl config get "${1%%.*}" "${1#*.}" 2>/dev/null | tr -d '\r\n"'
 }
 
 # Percent-encode a string for the rtsp://user:pass@host/ userinfo part.
