@@ -7,7 +7,7 @@
 OPENIMP_SITE_METHOD = git
 OPENIMP_SITE = https://github.com/Lu-Fi/openimp
 # Lu-Fi open-stack fork: aperto follows the newest Lu-Fi state, so this is the
-# Lu-Fi/openimp next at 2026-12-08 (latest next, not a release tag).
+# Lu-Fi/openimp next at 2026-12-10 (latest next, not a release tag).
 #
 # Building from a local checkout instead of the pinned commit: put
 #   OPENIMP_OVERRIDE_SRCDIR = /path/to/openimp
@@ -15,7 +15,7 @@ OPENIMP_SITE = https://github.com/Lu-Fi/openimp
 # THINGINO_USER_DIR) and
 # run `make rebuild-openimp`. Buildroot then rsyncs that tree, skips the
 # download/hash check, and the .hash entry below is not used.
-OPENIMP_VERSION = 3002b43430b9b41dbae06d088b906ccd53252ade
+OPENIMP_VERSION = e1ce6c787fdfa813cef758b4ffd0c067b47849f1
 
 # Upstream describes OpenIMP as MIT but does not currently ship a top-level
 # license file for legal-info to collect.
@@ -94,6 +94,13 @@ define OPENIMP_INSTALL_STAGING_CMDS
 		$(@D)/include/openimp/*.h
 endef
 
+# T32/T33: libimp only (build-t32.sh / build-t33.sh build no tuning daemon).
+ifneq ($(filter t32 t33,$(SOC_FAMILY)),)
+define OPENIMP_INSTALL_TARGET_CMDS
+	$(INSTALL) -D -m 0755 $(OPENIMP_OUTPUT_DIR)/libimp.so \
+		$(TARGET_DIR)/usr/lib/libimp.so
+endef
+else
 define OPENIMP_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(OPENIMP_OUTPUT_DIR)/libimp.so \
 		$(TARGET_DIR)/usr/lib/libimp.so
@@ -104,6 +111,7 @@ define OPENIMP_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0644 $(OPENIMP_PKGDIR)/files/openimp-tuning.conf \
 		$(TARGET_DIR)/etc/openimp-tuning.conf
 endef
+endif
 
 define OPENIMP_FINALIZE_TARGET
 	$(INSTALL) -D -m 0755 $(OPENIMP_BUILT_LIB) \
