@@ -660,6 +660,11 @@ V4L2_SENSORS = {
         "\t\tassigned-clocks = <&cgu T41_CLK_CIM>;\n"
         "\t\tassigned-clock-parents = <&cgu T41_CLK_VPLL>;\n"
         "\t\tassigned-clock-rates = <27000000>;", 91, None, MIPI(423000000)),
+    ("t40", "imx307"): (1, 0x1a, "sony,imx307lqr",
+        "clocks = <&cgu T40_CLK_CIM1>;\n\t\t/* 37.125 MHz is an integer divide of the 891 MHz EPLL */\n"
+        "\t\tassigned-clocks = <&cgu T40_CLK_EPLL>, <&cgu T40_CLK_CIM1>;\n"
+        "\t\tassigned-clock-parents = <0>, <&cgu T40_CLK_EPLL>;\n"
+        "\t\tassigned-clock-rates = <891000000>, <37125000>;", 91, None, MIPI(445500000)),
 }
 # two sensors of the same model, a frame synchronised pair (BR2_SENSOR_2_V4L2):
 # (soc, model) -> the I2C bus of the ISP's first and second sensor (the pairing
