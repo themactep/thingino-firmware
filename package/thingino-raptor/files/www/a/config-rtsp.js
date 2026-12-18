@@ -109,6 +109,10 @@
       );
       return;
     }
+    if (/[:"\\]/.test(payload.username)) {
+      showAlert("warning", "Username: no colon, double quote or backslash.");
+      return;
+    }
     if (!CREDENTIAL.test(payload.password)) {
       showAlert(
         "warning",

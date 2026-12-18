@@ -96,6 +96,9 @@ handle_post() {
 
 	valid_credential "$username" ||
 		json_error "Username: 1 to $MAX_LEN printable characters, no spaces"
+	case "$username" in
+		*[:\"\\]*) json_error "Username: no colon, double quote or backslash" ;;
+	esac
 	valid_credential "$password" ||
 		json_error "Password: 1 to $MAX_LEN printable characters, no spaces"
 
