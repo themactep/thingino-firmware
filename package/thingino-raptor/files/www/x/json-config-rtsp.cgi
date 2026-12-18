@@ -16,7 +16,18 @@ cleanup() {
 trap cleanup EXIT
 
 json_escape() {
-	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+	printf '%s' "$1" | awk '
+		BEGIN { for (i = 1; i < 32; i++) esc[sprintf("%c", i)] = sprintf("\\u%04x", i) }
+		{
+			if (NR > 1) printf "\\n"
+			n = length($0)
+			for (i = 1; i <= n; i++) {
+				c = substr($0, i, 1)
+				if (c == "\\" || c == "\"") printf "\\%s", c
+				else if (c in esc) printf "%s", esc[c]
+				else printf "%s", c
+			}
+		}'
 }
 
 send_json() {
