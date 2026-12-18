@@ -665,6 +665,10 @@ V4L2_SENSORS = {
         "\t\tassigned-clocks = <&cgu T40_CLK_EPLL>, <&cgu T40_CLK_CIM1>;\n"
         "\t\tassigned-clock-parents = <0>, <&cgu T40_CLK_EPLL>;\n"
         "\t\tassigned-clock-rates = <891000000>, <37125000>;", 91, None, MIPI(445500000)),
+    ("t31", "gc1084"): (0, 0x37, "galaxycore,gc1084", "clocks = <&cgu T31_CLK_CIM>;\n\t\t/* 27 MHz is an integer divide of the 1080 MHz VPLL only */\n"
+        "\t\tassigned-clocks = <&cgu T31_CLK_VPLL>, <&cgu T31_CLK_CIM>;\n"
+        "\t\tassigned-clock-parents = <0>, <&cgu T31_CLK_VPLL>;\n"
+        "\t\tassigned-clock-rates = <1080000000>, <27000000>;", 18, None, MIPI(198000000)),
 }
 # two sensors of the same model, a frame synchronised pair (BR2_SENSOR_2_V4L2):
 # (soc, model) -> the I2C bus of the ISP's first and second sensor (the pairing
