@@ -57,11 +57,15 @@ fi
 ts=""
 old_ifs="$IFS"
 IFS='&'
+# No pathname expansion: a "*" in the query string would otherwise be globbed
+# against the CGI's working directory before the digit check below.
+set -f
 for pair in $QUERY_STRING; do
 	if [ "${pair%%=*}" = "ts" ]; then
 		ts="${pair#*=}"
 	fi
 done
+set +f
 IFS="$old_ifs"
 
 if [ "$ap_mode" != true ] && ntpd -n -q -N; then
@@ -73,6 +77,7 @@ case "$ts" in
 		json_error "Synchronization failed: NTP is unreachable and no valid browser time was provided"
 		;;
 esac
+# The page sends milliseconds; the epoch limits below are seconds.
 ts=$(((ts + 999) / 1000))
 
 # No RTC: the clock boots at the build date, so only reject garbage.
