@@ -828,6 +828,9 @@ endif
 V4L2_DRIVER_sc3338 = sc3336
 V4L2_DRIVER_imx307 = imx290
 V4L2_DRIVER_imx327 = imx290
+# the unit of those drivers' gain control, in 0.01 dB (the shim reads Q10 otherwise)
+V4L2_GAIN_DB_imx307 = 30
+V4L2_GAIN_DB_imx327 = 30
 
 ifeq ($(BR2_SENSOR_1_V4L2),y)
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_V4L2_SENSOR
