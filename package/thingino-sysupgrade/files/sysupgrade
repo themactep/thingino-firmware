@@ -264,24 +264,31 @@ handle_payload() {
 		profile="${profile%-3.10}"
 		profile="${profile%-4.4}"
 
-		gh_url="$GITHUB_URL/themactep/thingino-firmware/releases"
-		if [ -n "$release_date" ]; then
-			gh_url="$gh_url/download/$RELEASE_PREFIX-$release_date"
-			echo "Requested release from $release_date"
-		elif [ "$RELEASE_PREFIX" = firmware ]; then
-			gh_url="$gh_url/latest/download"
+		if [ "$url" != "$GITHUB_URL" ]; then
+			# a URL given with -r or -k: that image, not the release
+			echo "Image: $url"
+			gh_url="${url%/*}"
+			bin_url="$url"
 		else
-			release_tag=$(latest_release_tag "$RELEASE_PREFIX" "$profile")
-			if [ -n "$release_tag" ]; then
-				gh_url="$gh_url/download/$release_tag"
-				echo "Latest release of current channel: $release_tag"
-			else
+			gh_url="$GITHUB_URL/themactep/thingino-firmware/releases"
+			if [ -n "$release_date" ]; then
+				gh_url="$gh_url/download/$RELEASE_PREFIX-$release_date"
+				echo "Requested release from $release_date"
+			elif [ "$RELEASE_PREFIX" = firmware ]; then
 				gh_url="$gh_url/latest/download"
-				echo "No $RELEASE_PREFIX release with firmware assets, falling back to /latest"
+			else
+				release_tag=$(latest_release_tag "$RELEASE_PREFIX" "$profile")
+				if [ -n "$release_tag" ]; then
+					gh_url="$gh_url/download/$release_tag"
+					echo "Latest release of current channel: $release_tag"
+				else
+					gh_url="$gh_url/latest/download"
+					echo "No $RELEASE_PREFIX release with firmware assets, falling back to /latest"
+				fi
 			fi
-		fi
 
-		bin_url="$gh_url/thingino-$profile.bin"
+			bin_url="$gh_url/thingino-$profile.bin"
+		fi
 
 		# Compute byte range to download (0 = full file)
 		if [ "rootfs" = "$upgrade" ]; then
