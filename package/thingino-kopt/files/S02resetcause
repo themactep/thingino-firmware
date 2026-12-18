@@ -1,0 +1,137 @@
+#!/bin/sh
+# Reset diagnostics (BR2_THINGINO_DIAG_RESETCAUSE): log why the last boot happened.
+#  /proc/diag_lastpanic (kernel JZ_DIAG_LASTPANIC): record of the previous kernel death/restart,
+#  kept in RTC RTCSAR (survives the WDT reset, measured on T31L) + optional CP0 copy (unproven, cp0_ok=1
+#  when its checksum matches; then also ra/sp/full text).
+#  Summary line in syslog (tag resetcause):
+#   PANIC reason=oops epc=0x... <func+off/size> [ra=0x... <func+off/size> sp=0x...] up=<bucket>
+#   PANIC reason=hung_task|lockup|panic comm="..." [msg="..."] up=<bucket>
+#   RESTART reason=reboot|restart comm="..." up=<bucket>   (clean kernel restart, no panic)
+#   NORECORD rsr=0x...   (no kernel restart before the reset: WDT bite / power loss / hard hang)
+#   POWERON rsr=0x1 ...  (power-on reset: the RTC lost power, its word is garbage and is not decoded, #1168)
+#     T41: + "alive uptime=... wdt_ping_age_s=... wdt_starved=1|-1" (last alive word in RTCSAR; -1 = unknown, the word landed less than a timeout before the bite, #1076) and errorepc1 (CPU1 pc at the reset)
+#  T41 (kernel 4.4.94, #952): record from the RTC RAM (src=rtcram, with ra/sp/badvaddr and
+#  /proc/diag_lastlog = kernel log tail at the oops/panic, logged as "log ..." lines).
+#   SLED class=... (reset-PC record, T23: ErrorEPC 0xa0xxxxxx; loc = code address)
+#   SLED class=other reason=panic caller=0x...-0x... text_off=0x... (T21/T20, #1083: 32-byte bucket of the
+#     panic() call site; map text_off with the System.map of the image that crashed, tools/sled_decode.py)
+#  rsr = CPM RSR 0x10000008: bit0 power-on, bit1 WDT, bit3 hibernate (T21 PM; same CPM on T23/T31).
+# The same lines are logged again after 120 s (remote syslog is reachable then, module symbols loaded).
+P=/proc/diag_lastpanic
+D=/tmp/diag-lastreset
+
+rsr_txt() {
+	r=$(($1))
+	t=""
+	[ $((r & 1)) -ne 0 ] && t="$t poweron"
+	[ $((r & 2)) -ne 0 ] && t="$t wdt"
+	[ $((r & 8)) -ne 0 ] && t="$t hibernate"
+	echo "${t# }"
+}
+
+summary() {
+	f=$1
+	raw=$(grep '^raw ' "$f")
+	rsr=$(echo "$raw" | sed -n 's/.* rsr=\(0x[0-9a-f]*\).*/\1/p')
+	rec=$(grep '^record ' "$f")
+	# "record none (rtc not writable: ...)" (T21/T20 PC420/Wyze, #1083) is no record either;
+	# before this the summary decoded it as "PANIC reason=  up="
+	case "$rec" in "record none"*) norec=1 ;; "") norec=1 ;; *) norec=0 ;; esac
+	# Power-on reset without a WDT bit (rsr=0x1): the board lost power, the RTC domain too
+	# (no backup supply on our cameras), so RTCSAR / RTC RAM / ErrorEPC hold power-on garbage.
+	# #1168: .21 power-on boots read rtcsar 0x?bd25e8? (decoded as oops_in_irq / lockup /
+	# reboot) and errorepc 0xcb?8eb1?; never decode that as a record.
+	r=$((${rsr:-0}))
+	if [ $((r & 1)) -ne 0 ] && [ $((r & 2)) -eq 0 ] && [ $norec -eq 0 ]; then
+		echo "POWERON rsr=$rsr ($(rsr_txt $r)) record lost (RTC unpowered; $(echo "$raw" | sed -n 's/.*\(rtcsar=0x[0-9a-f]*\).*/\1/p') is the power-on value, not a record): the previous boot ended in a power loss or a hang that needed a power cycle"
+		return
+	fi
+	if [ $norec -eq 1 ]; then
+		# T41 RTC RAM heartbeat (#952): last alive time + watchdog starvation
+		stuck=""
+		[ "$rec" != "${rec#record none (rtc not writable}" ] && stuck=" rtc=not-writable (see the SLED line)"
+		echo "NORECORD rsr=$rsr ($(rsr_txt "${rsr:-0}"))$stuck $(grep '^errorepc ' "$f") $(grep -E '^(alive|hb last|errorepc1) ' "$f" | tr '\n' ' ')"
+		return
+	fi
+	reason=$(echo "$rec" | sed -n 's/.* reason=\([a-z_]*\).*/\1/p')
+	up=$(echo "$rec" | sed -n 's/.* uptime=\([^ ]*\).*/\1/p')
+	ok=$(echo "$rec" | sed -n 's/.*\(reached_restart=[01]\).*\(cp0_ok=[01]\).*/\1 \2/p')
+	case "$reason" in
+		reboot | restart) kind=RESTART ;;
+		selftest) kind=SELFTEST ;;
+		*) kind=PANIC ;;
+	esac
+	if grep -q '^epc=' "$f"; then
+		regs=$(grep '^epc=' "$f")
+		esym=$(sed -n 's/^epc \(.*\)/\1/p' "$f")
+		rsym=$(sed -n 's/^ra \(.*\)/\1/p' "$f")
+		# shellcheck disable=SC2086
+		set -- $regs
+		if [ -n "$2" ]; then
+			echo "$kind reason=$reason $1 <$esym> $2 <$rsym> $3 up=$up rsr=$rsr $ok"
+		else
+			echo "$kind reason=$reason $1 <$esym> up=$up rsr=$rsr $ok"
+		fi
+	else
+		echo "$kind reason=$reason $(grep -E '^(msg|comm)=' "$f") up=$up rsr=$rsr $ok"
+	fi
+}
+
+report() {
+	tag=$1
+	if [ -r $P ]; then
+		f=$D/lastpanic
+		[ -n "$tag" ] && f=$D/lastpanic-late
+		cat $P >$f 2>/dev/null
+		while IFS= read -r l; do logger -t resetcause "$tag$l"; done <$f
+		# T41 (#952): kernel log tail of the previous boot's oops/panic (RTC RAM)
+		if [ -s /proc/diag_lastlog ] || [ -n "$(head -c1 /proc/diag_lastlog 2>/dev/null)" ]; then
+			cat /proc/diag_lastlog >$D/lastlog 2>/dev/null
+			tail -n 20 $D/lastlog | while IFS= read -r l; do logger -t resetcause "${tag}log $l"; done
+		fi
+		logger -p user.crit -t resetcause "$tag$(summary $f)"
+		# reset-PC channel (JZ_DIAG_EPC_SLED, T23): one line, e.g.
+		# SLED class=kernel_oops loc=0x80123458 <func+0x../0x..> | SLED class=other reason=reboot ...
+		if grep -q '^sled class=' $f; then
+			logger -p user.crit -t resetcause "${tag}SLED $(sed -n 's/^sled class=/class=/p' $f | head -1) <$(sed -n 's/^sled loc //p' $f)>"
+		fi
+	else
+		RSR=$(devmem 0x10000008 32 2>/dev/null)
+		logger -t resetcause "${tag}no $P (kernel without JZ_DIAG_LASTPANIC) rsr=$RSR ($(rsr_txt "${RSR:-0}"))"
+	fi
+}
+
+case "$1" in
+	start)
+		mkdir -p $D
+		logger -t resetcause "boot up=$(cut -d' ' -f1 /proc/uptime)"
+		report ""
+		# keep the record over the next reboot (only when there is one; rare flash write)
+		# (also a sled-only death record: T21/T20 with a non-writable RTC, #1083; not planned reboots)
+		if [ -w /opt ] && grep -q -E '^record reason|^sled class=(kernel|module|other reason=(panic|hung|lockup|oops))' $D/lastpanic 2>/dev/null && ! summary $D/lastpanic | grep -q '^POWERON'; then
+			ts=$(date +%Y%m%d%H%M%S 2>/dev/null)
+			mkdir -p /opt/diag-lastreset && cp "$D/lastpanic" "/opt/diag-lastreset/lastpanic-$ts" 2>/dev/null
+			[ -s "$D/lastlog" ] && cp "$D/lastlog" "/opt/diag-lastreset/lastlog-$ts" 2>/dev/null
+			# shellcheck disable=SC2012
+			ls -1t /opt/diag-lastreset/lastpanic-* 2>/dev/null | tail -n +6 | xargs -r rm -f
+			# shellcheck disable=SC2012
+			ls -1t /opt/diag-lastreset/lastlog-* 2>/dev/null | tail -n +6 | xargs -r rm -f
+		fi
+		# diag1 compatibility: pstore files, if a ramoops kernel left any
+		if [ -d /sys/fs/pstore ] && ls /sys/fs/pstore/* >/dev/null 2>&1; then
+			for f in /sys/fs/pstore/*; do
+				cp "$f" $D/ 2>/dev/null && logger -t resetcause "pstore $(basename "$f") $(wc -c <"$f") bytes"
+			done
+		fi
+		(
+			sleep 120
+			report "late "
+		) </dev/null >/dev/null 2>&1 &
+		;;
+	stop | restart | reload) ;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac
+exit 0

@@ -1,0 +1,84 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] diag-lastpanic: keep class "other" sleds inside a small Linux RAM (Lu-Fi/openimp#1145)
+
+On the OKAM QC3 T23DL (mem=25M, Linux RAM ends at 0x1900000) the class
+"other" sleds of the T23/T31 layout (SL_OTHER 0x1800000 + ((reason << 16
+| uptime << 14 | comm2) << 2)) lie above the RAM for every reason >=
+lockup (reboot "re" -> 0x194e594), so diag_lastpanic_sled() fell back to
+the stock restart and a planned reboot, a kernel restart or a lockup
+without a location left no cause (the RTC is not usable on that board).
+
+When the Linux RAM ends below SL_END, class "other" now uses a compact
+layout: no uptime bucket, 16-byte steps, 4-bit reason << 12 and two 6-bit
+comm chars (upper case), window 0x1800000..0x188fff0. 16-byte steps
+because ErrorEPC on the QC3 reads back A + 8 (with 4-byte steps a planned
+reboot "re" decoded as "rg", sysrq "sh" as "sj"). The layout is chosen from max_low_pfn (mem=), so
+the boot after the reset decodes with the same layout. Boards with more
+RAM keep the old layout and the uptime bucket.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+diff -urN a/arch/mips/xburst/common/diag_lastpanic.c b/arch/mips/xburst/common/diag_lastpanic.c
+--- a/arch/mips/xburst/common/diag_lastpanic.c	2026-12-02 21:00:26.398865906 +0100
++++ b/arch/mips/xburst/common/diag_lastpanic.c	2026-12-02 21:21:48.026359292 +0100
+@@ -422,6 +422,33 @@
+ #define SL_UP		1
+ #endif
+ 
++/*
++ * #1145 (OKAM QC3, mem=25M): with Linux RAM ending below SL_END the
++ * class "other" sleds of the T23/T31 layout (reason << 16, up to
++ * 0x1bffffc) land above the RAM for reason >= lockup, and
++ * diag_lastpanic_sled() falls back to the stock restart: reboot,
++ * restart and lockup left no cause. On such boards "other" drops the
++ * uptime bucket and uses 16-byte steps: 4-bit reason << 12 and two 6-bit
++ * comm chars (upper case, 0x20..0x5f), window 0x1800000..0x188fff0,
++ * inside a 25 MB Linux RAM. 16-byte steps because ErrorEPC on the QC3
++ * T23DL read back A + 8 (planned reboot "re" seen as "rg", sysrq "sh"
++ * as "sj" with 4-byte steps, 2026-12-02). The decision depends
++ * only on mem= (max_low_pfn), so the boot after the reset decodes with
++ * the same layout as long as mem= is unchanged.
++ */
++static int sl_compact(void)
++{
++	return SL_UP && PFN_PHYS(max_low_pfn) < SL_END;
++}
++
++/* compact layout: 6-bit comm char, upper case, 0x20..0x5f ('?' otherwise) */
++static inline u32 sl_c6(u32 c)
++{
++	if (c >= 'a' && c <= 'z')
++		c -= 0x20;
++	return (c < 0x20 || c > 0x5f ? '?' : c) - 0x20;
++}
++
+ static u32 sled_phys(void)
+ {
+ 	u32 a = rec.loc, q, up, c0, c1;
+@@ -433,6 +460,8 @@
+ 	up = rec.up_s < 600 ? 0 : rec.up_s < 3600 ? 1 : rec.up_s < 86400 ? 2 : 3;
+ 	c0 = rec.cm[0] & 0x7f;
+ 	c1 = rec.cm[1] & 0x7f;
++	if (sl_compact())
++		return SL_OTHER + ((((rec.reason & 0xf) << 12) | (sl_c6(c0) << 6) | sl_c6(c1)) << 4);
+ 	q = ((rec.reason & SL_RMASK) << SL_RSHIFT) | (SL_UP ? up << 14 : 0) | (c0 << 7) | c1;
+ 	return SL_OTHER + (q << SL_OSHIFT);
+ }
+@@ -499,6 +528,18 @@
+ 		seq_printf(m, "sled class=%s loc=0x%08x\nsled loc %pS\n", sled_class(p), a, (void *)a);
+ 		return;
+ 	}
++	if (sl_compact()) {
++		q = (p - SL_OTHER) >> 4;
++		r = (q >> 12) & 0xf;
++		c[0] = ((q >> 6) & 0x3f) + 0x20;
++		c[1] = (q & 0x3f) + 0x20;
++		c[2] = 0;
++		if (c[0] == '"') c[0] = '.';
++		if (c[1] == '"') c[1] = '.';
++		seq_printf(m, "sled class=other reason=%s uptime=? comm2=\"%s\" (compact)\n",
++			   reason_name[r] ? reason_name[r] : "?", c);
++		return;
++	}
+ 	q = (p - SL_OTHER) >> SL_OSHIFT;
+ 	r = (q >> SL_RSHIFT) & SL_RMASK;
+ 	if (SL_RMASK == 0x7 && r == 0)

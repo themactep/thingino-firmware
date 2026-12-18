@@ -1,0 +1,151 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] diag-lastpanic: record the caller of panic() in the T21/T20 sled (Lu-Fi/openimp#1083)
+
+The PC420 T21 reset of 2026-12-05 decoded as sled class=other
+reason=panic comm2="th": a direct panic() without a preceding oops, but
+no code address, so the panic() call site stays unknown (the RTC is not
+writable on that board, the sled is the only reset-surviving channel).
+
+panic() now hands __builtin_return_address(0) to diag_lastpanic_caller()
+(first thing after local_irq_disable()); the call site is ra - 8 (jal +
+delay slot). On the T21/T20 layout (16-byte steps, Q < 2^18) Q bit 17 was
+unused: for reason panic with a caller inside kernel text the sled is now
+SL_OTHER + ((1 << 17 | (caller - _text) >> 5) << 4), i.e. the 32-byte
+bucket of the jal (kernel text is 0x36e928 bytes on the T21, 112k
+buckets < 2^17). The comm is not stored in that case. Panics from modules,
+and panics that follow an oops/hung-task/lockup record, keep the old
+reason/comm encoding (Q bit 17 = 0), which is unchanged and decodes as
+before. /proc/diag_lastpanic prints
+  sled class=other reason=panic caller=0x8xxxxxxx-0x8xxxxxxx text_off=0x...
+  sled loc <start>..<end>
+(raw addresses: no KALLSYMS, map text_off with the System.map of the
+image that crashed). The T23/T31 and compact (#1145) layouts are
+unchanged (no free bit there).
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+diff -urN a/arch/mips/xburst/common/diag_lastpanic.c b/arch/mips/xburst/common/diag_lastpanic.c
+--- a/arch/mips/xburst/common/diag_lastpanic.c	2026-12-05 13:17:31.221605326 +0100
++++ b/arch/mips/xburst/common/diag_lastpanic.c	2026-12-05 13:17:50.670624776 +0100
+@@ -39,6 +39,12 @@
+  *                        Q[19:16] reason, [15:14] uptime <10m <1h <24h >=24h,
+  *                        [13:7] [6:0] first two chars of comm (hung: the
+  *                        blocked task, else current)
++ *   T21/T20 (16-byte steps, Q = (phys - 0x1800000) >> 4, Q < 2^18):
++ *     Q[17] = 0: Q[16:14] reason (selftest stored as 0), [13:7] [6:0] comm
++ *     Q[17] = 1: reason panic, Q[16:0] = (caller - _text) >> 5: the call
++ *                site of panic() in kernel text, 32-byte resolution, no comm
++ *                (Lu-Fi/openimp#1083; panics from modules or when an oops/
++ *                hung task/lockup record came first keep Q[17] = 0)
+  * Everything stays below 0x1c00000, where the low ramoops window starts,
+  * and below U-Boot's malloc arena (U-Boot memsets 32 MB under its
+  * relocation address on every boot).
+@@ -62,6 +68,7 @@
+ #include <asm/ptrace.h>
+ #include <asm/irq_regs.h>
+ #include <asm/io.h>
++#include <asm/sections.h>
+ 
+ #define DREG(a)		(*(volatile u32 *)(0xa0000000 | (a)))
+ #define D_RSR		0x10000008
+@@ -96,10 +103,23 @@
+ 	u32 loc;			/* reset-PC channel: code address or 0 */
+ 	u32 lkind;			/* 0 oops epc, 1 interrupted context (lockup) */
+ 	char cm[2];			/* reset-PC channel: comm chars */
++	u32 caller;			/* reason panic: call site of panic() or 0 */
+ };
+ static struct diag_rec rec;
+ static int rtc_present;			/* RTCCR.WRDY seen at boot (T31 yes, T23 no) */
+ static char hung_comm[TASK_COMM_LEN];
++static u32 panic_caller;		/* call site of the first panic() */
++
++/*
++ * kernel/panic.c, first thing in panic() (IRQs off): ra of panic().
++ * MIPS jal + delay slot: ra = call site + 8; panic() is noreturn, so ra
++ * itself may already be the first instruction of the next function.
++ */
++void diag_lastpanic_caller(unsigned long ra)
++{
++	if (!panic_caller && ra)
++		panic_caller = (u32)ra - 8;
++}
+ 
+ static struct {
+ 	int done;
+@@ -299,6 +319,7 @@
+ 	rec.elo0 = (strlen(p->comm) > 4 ? pack3(p->comm + 4) : 0) | ELO_MARK;
+ 	rec.elo1 = (task_pid_nr(p) & 0x7fffff) | ELO_MARK;
+ 	rec.loc = 0;
++	rec.caller = 0;
+ 	set_cm(p->comm);
+ 	rec.valid = 1;
+ }
+@@ -354,6 +375,8 @@
+ 		rec.epc = pack4(msg);
+ 		rec.elo0 = (strlen(msg) > 4 ? pack3(msg + 4) : 0) | ELO_MARK;
+ 		rec.elo1 = pack3(current->comm) | ELO_MARK;
++		if (r == R_PANIC)
++			rec.caller = panic_caller;
+ 		if (r == R_HUNG && hung_comm[0]) {
+ 			make_word(pack3(hung_comm));
+ 			set_cm(hung_comm);
+@@ -415,11 +438,13 @@
+ #define SL_RMASK	0x7
+ #define SL_RSHIFT	14
+ #define SL_UP		0
++#define SL_CALLER	(1u << 17)	/* Q flag: panic caller (#1083) */
+ #else
+ #define SL_OSHIFT	2
+ #define SL_RMASK	0xf
+ #define SL_RSHIFT	16
+ #define SL_UP		1
++#define SL_CALLER	0
+ #endif
+ 
+ /*
+@@ -457,6 +482,11 @@
+ 		return (rec.lkind ? SL_KLOCK : SL_KOOPS) + (a & 0x3ffffc);
+ 	if (rec.valid && a >= 0xc0000000 && a < 0xc0800000)
+ 		return (rec.lkind ? SL_MLOCK : SL_MOOPS) + (a & 0x7ffffc);
++	if (SL_CALLER && rec.valid && rec.reason == R_PANIC && rec.caller >= (u32)_text) {
++		q = (rec.caller - (u32)_text) >> 5;
++		if (q < SL_CALLER)
++			return SL_OTHER + ((SL_CALLER | q) << SL_OSHIFT);
++	}
+ 	up = rec.up_s < 600 ? 0 : rec.up_s < 3600 ? 1 : rec.up_s < 86400 ? 2 : 3;
+ 	c0 = rec.cm[0] & 0x7f;
+ 	c1 = rec.cm[1] & 0x7f;
+@@ -541,6 +571,14 @@
+ 		return;
+ 	}
+ 	q = (p - SL_OTHER) >> SL_OSHIFT;
++	if (SL_CALLER && (q & SL_CALLER)) {
++		/* the 32-byte bucket of the jal; map text_off with the System.map
++		 * of the image that crashed (no KALLSYMS in our kernels) */
++		a = (u32)_text + ((q & (SL_CALLER - 1)) << 5);
++		seq_printf(m, "sled class=other reason=panic caller=0x%08x-0x%08x text_off=0x%06x uptime=? comm2=?\nsled loc %pS..%pS\n",
++			   a, a + 31, a - (u32)_text, (void *)a, (void *)(a + 31));
++		return;
++	}
+ 	r = (q >> SL_RSHIFT) & SL_RMASK;
+ 	if (SL_RMASK == 0x7 && r == 0)
+ 		r = R_SELFTEST;
+diff -urN a/kernel/panic.c b/kernel/panic.c
+--- a/kernel/panic.c	2026-12-05 13:17:31.223612381 +0100
++++ b/kernel/panic.c	2026-12-05 13:17:50.670267239 +0100
+@@ -87,6 +87,15 @@
+ 	 */
+ 	local_irq_disable();
+ 
++#ifdef CONFIG_JZ_DIAG_LASTPANIC
++	{
++		/* Lu-Fi/openimp#1083: remember who called panic() */
++		extern void diag_lastpanic_caller(unsigned long ra);
++
++		diag_lastpanic_caller((unsigned long)__builtin_return_address(0));
++	}
++#endif
++
+ 	/*
+ 	 * It's possible to come here directly from a panic-assertion and
+ 	 * not have preempt disabled. Some functions called from here want
