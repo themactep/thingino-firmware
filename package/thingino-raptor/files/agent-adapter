@@ -195,6 +195,71 @@ agent_config_set() {
 	}
 }
 
+# What the start-only writes of one setting did: "same" while each wrote the
+# value the next start would read anyway, "changed" after one that did not,
+# empty before the first. agent_set_setting clears it;
+# agent_print_setting_restart reads it.
+AGENT_CONFIG_WRITES=
+
+# agent_config_raptor_value <section> <key>: "=<value>" as raptor's own parser
+# reads the key from raptor.conf (raptor-common rss_config_load: the line
+# trimmed, a "#" a comment only after a blank, quotes and inner blanks kept,
+# sections and keys without case, the last line wins, a line over 511 bytes
+# dropped); nothing when the file has no line
+# for it. The display reads (agent_config_file_value) strip more than this.
+agent_config_raptor_value() {
+	awk -v s="$1" -v k="$2" '
+		function trim(x) {
+			sub(/^[ \t\r\v\f]+/, "", x)
+			sub(/[ \t\r\v\f]+$/, "", x)
+			return x
+		}
+		length($0) > 511 { next }
+		{
+			line = trim($0)
+			if (line == "" || line ~ /^[#;]/)
+				next
+			if (substr(line, 1, 1) == "[") {
+				if ((e = index(line, "]")) > 0)
+					sec = trim(substr(line, 2, e - 2))
+				next
+			}
+			if (!(q = index(line, "=")))
+				next
+			key = trim(substr(line, 1, q - 1))
+			val = trim(substr(line, q + 1))
+			for (i = 2; i <= length(val); i++)
+				if (substr(val, i, 1) == "#" && substr(val, i - 1, 1) ~ /[ \t]/) {
+					val = trim(substr(val, 1, i - 1))
+					break
+				}
+			if (tolower(sec) == tolower(s) && key != "" && tolower(key) == tolower(k)) {
+				found = 1
+				v = val
+			}
+		}
+		END { if (found) print "=" v }' "$AGENT_CONFIG" 2>/dev/null
+}
+
+# agent_config_stage <section> <key> <value>: agent_config_set for a key the
+# streamer reads only at its start, noting whether the write changes what that
+# start reads: raptor.conf's value as raptor parses it, else what the daemon
+# reports for the key.
+agent_config_stage() {
+	_acs_was=$(agent_config_raptor_value "$1" "$2")
+	if [ -n "$_acs_was" ]; then
+		_acs_was=${_acs_was#=}
+	else
+		_acs_was=$(agent_config_get "$1" "$2")
+	fi
+	agent_config_set "$1" "$2" "$3" || return 1
+	if [ "$_acs_was" = "$3" ]; then
+		[ -n "$AGENT_CONFIG_WRITES" ] || AGENT_CONFIG_WRITES=same
+	else
+		AGENT_CONFIG_WRITES=changed
+	fi
+}
+
 agent_config_save() {
 	command -v raptorctl >/dev/null 2>&1 || return 0
 	raptorctl config save >/dev/null 2>&1 || true
@@ -310,7 +375,42 @@ agent_cached() {
 # naming "streaming" in restart_required comes from here, or the notice flickers.
 AGENT_STREAMER_RESTART_FLAG=${AGENT_STREAMER_RESTART_FLAG:-/tmp/streamer-restart.txt}
 
+AGENT_RSS_RUN_DIR=${AGENT_RSS_RUN_DIR:-/var/run/rss}
+AGENT_RSS_DAEMONS=${AGENT_RSS_DAEMONS:-rvd rad rtd rcd rod rsd rsd-555 rhd ric rmr rmd rwd rsp rsr rwc}
+AGENT_PROC_DIR=${AGENT_PROC_DIR:-/proc}
+
+# agent_rss_running <daemon>: its pid file names a live process of that name.
+agent_rss_running() {
+	_arr_p=
+	_arr_c=
+	[ -f "$AGENT_RSS_RUN_DIR/$1.pid" ] && read -r _arr_p <"$AGENT_RSS_RUN_DIR/$1.pid"
+	[ -n "$_arr_p" ] && [ -f "$AGENT_PROC_DIR/$_arr_p/comm" ] &&
+		read -r _arr_c <"$AGENT_PROC_DIR/$_arr_p/comm"
+	[ "$_arr_c" = "$1" ]
+}
+
+# agent_streamer_restart_pending: heartbeat-lib.sh's test, which drives the
+# web UI's notice: the flag is set, and rvd is down or a running stack daemon
+# has not started since the flag.
+agent_streamer_restart_pending() {
+	[ -f "$AGENT_STREAMER_RESTART_FLAG" ] || return 1
+	agent_rss_running rvd || return 0
+	for _arp_d in $AGENT_RSS_DAEMONS; do
+		[ "$AGENT_RSS_RUN_DIR/$_arp_d.pid" -nt "$AGENT_STREAMER_RESTART_FLAG" ] && continue
+		agent_rss_running "$_arp_d" && return 0
+	done
+	return 1
+}
+
 agent_print_setting_restart() {
+	# Every write of this setting left what the next start reads as it was
+	# (agent_config_stage), and no earlier write is still waiting for that
+	# start: there is nothing to restart for. A save that repeats a staged
+	# value is still answered as staged.
+	if [ "$AGENT_CONFIG_WRITES" = same ] && ! agent_streamer_restart_pending; then
+		agent_print_setting_update "$@"
+		return
+	fi
 	touch "$AGENT_STREAMER_RESTART_FLAG"
 	printf '{"status":"accepted","applied":[],"staged":["settings.%s"],"restart_required":["streaming"],"resource":{"%s":%s}}\n' \
 		"$(agent_setting_path_label "$1")" "$2" "$(agent_json_value_or "$3" null)"
@@ -830,7 +930,7 @@ agent_set_motion_int() {
 		echo "$3 must be $5-$6" >&2
 		return 1
 	}
-	agent_config_set motion "$4" "$value" || return 1
+	agent_config_stage motion "$4" "$value" || return 1
 	agent_config_save
 	agent_print_setting_restart "$1" "$3" "$value"
 }
@@ -3265,6 +3365,7 @@ agent_get_setting() {
 agent_set_setting() {
 	path=$1
 	body_file=$2
+	AGENT_CONFIG_WRITES=
 	case "$path" in
 		image/brightness)
 			value=$(agent_setting_value "$body_file" brightness) || return 1
@@ -3528,7 +3629,7 @@ agent_set_setting() {
 		motion/cooldown-time)
 			value=$(agent_setting_value "$body_file" cooldown_time) || return 1
 			agent_validate_int "$value" || return 1
-			agent_config_set motion cooldown_sec "$value" || return 1
+			agent_config_stage motion cooldown_sec "$value" || return 1
 			agent_config_save
 			# rmd reads its cooldown at start only and has no command to change
 			# it; a stopped rmd (motion off) reads it when it starts.
@@ -3554,7 +3655,7 @@ agent_set_setting() {
 					return 1
 					;;
 			esac
-			agent_config_set motion algorithm "$value" || return 1
+			agent_config_stage motion algorithm "$value" || return 1
 			agent_config_save
 			agent_print_setting_restart "$path" algorithm "$(agent_json_string "$value")"
 			;;
@@ -3578,7 +3679,7 @@ agent_set_setting() {
 				echo "no such model file" >&2
 				return 1
 			}
-			agent_config_set motion model "$value" || return 1
+			agent_config_stage motion model "$value" || return 1
 			agent_config_save
 			agent_print_setting_restart "$path" model "$(agent_json_string "$value")"
 			;;
@@ -3720,7 +3821,7 @@ agent_set_setting() {
 		streams/[01]/audio-enabled)
 			value=$(agent_setting_value "$body_file" audio_enabled) || return 1
 			agent_validate_bool "$value" || return 1
-			agent_config_set audio enabled "$value" || return 1
+			agent_config_stage audio enabled "$value" || return 1
 			agent_config_save
 			agent_print_setting_restart "$path" audio_enabled "$value"
 			;;
@@ -3784,7 +3885,7 @@ agent_set_setting() {
 			value=$(agent_setting_value "$body_file" buffers) || return 1
 			agent_validate_int "$value" || return 1
 			# Raptor maps buffers onto encoder VBS count; takes effect after streamer restart.
-			agent_config_set "$(agent_stream_section "$stream_id")" nr_vbs "$value" || return 1
+			agent_config_stage "$(agent_stream_section "$stream_id")" nr_vbs "$value" || return 1
 			agent_config_save
 			agent_print_setting_restart "$path" buffers "$value"
 			;;
@@ -3795,7 +3896,7 @@ agent_set_setting() {
 			profile_int=$(agent_profile_to_int "$value") || return 1
 			profile_name=$(agent_profile_to_name "$profile_int")
 			# Encoder profile is persisted; applies after streamer restart.
-			agent_config_set "$(agent_stream_section "$stream_id")" profile "$profile_int" || return 1
+			agent_config_stage "$(agent_stream_section "$stream_id")" profile "$profile_int" || return 1
 			agent_config_save
 			agent_print_setting_restart "$path" profile "$(agent_json_string "$profile_name")"
 			;;
@@ -3817,7 +3918,7 @@ agent_set_setting() {
 					return 1
 					;;
 			esac
-			agent_config_set rtsp "$key" "$value" || return 1
+			agent_config_stage rtsp "$key" "$value" || return 1
 			agent_config_save
 			agent_print_setting_restart "$path" rtsp_endpoint "$(agent_json_string "$value")"
 			;;
