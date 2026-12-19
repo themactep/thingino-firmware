@@ -850,7 +850,7 @@ static int cmd_powerlog(void)
 	static const char *const tn[] = { "?", "boot", "low", "SHUTDOWN", "usb" };
 	/* boot record byte 16 (ap33): why the XR871 booted */
 	static const char *const rn[] = { "?", "power on", "reset (watchdog/pin)",
-					  "reset during boot", "reboot" };
+					  "reset during boot", "reboot", "reboot (WLAN tx stuck)" };
 	const uint8_t *r = rep.p;
 	unsigned n, k;
 
@@ -874,7 +874,7 @@ static int cmd_powerlog(void)
 			snprintf(b, sizeof(b), "%u %%, %u mV", soc, mv);
 		if (t == 1)	/* boot: wakes/sleeps are 0, bytes 16..19 = reset cause */
 			snprintf(x, sizeof(x), "cause %s%s%.0u%s boot %u",
-				 r[16] < 5 ? rn[r[16]] : "?", r[17] ? ", fault exc " : "",
+				 r[16] < sizeof(rn) / sizeof(rn[0]) ? rn[r[16]] : "?", r[17] ? ", fault exc " : "",
 				 r[17], r[17] ? "," : "", r[18] | r[19] << 8);
 		else
 			snprintf(x, sizeof(x), "wakes %lu sleeps %lu",
