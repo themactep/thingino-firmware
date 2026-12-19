@@ -1,0 +1,52 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] t20: convert the ISP gain code to the mainline Q10 gain
+
+alloc_again gives the ISP the sensor's gain register code, and the ISP
+passes that code back in TX_ISP_PRIVATE_IOCTL_SENSOR_AGAIN; the vendor
+sensor writes it to register 0x00 as is. The bridge handed the code to
+the mainline V4L2_CID_ANALOGUE_GAIN, which is linear Q10 (1024 = 1.0x,
+1024..31744 for the JXF23), so every code (0x00..0x4f) was clamped to
+1024 and the sensor never left 1x analogue gain.
+
+Convert the code to Q10 (octave in bits 6:4, sixteenths in bits 3:0),
+which maps 0x00..0x4f exactly onto the driver's gain steps.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+ driver/t20/tx_isp_t20_v4l2_sensor.c | 16 +++++++++++++++-
+ 1 file changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/driver/t20/tx_isp_t20_v4l2_sensor.c b/driver/t20/tx_isp_t20_v4l2_sensor.c
+index dbb658f..04fb9ab 100644
+--- a/driver/t20/tx_isp_t20_v4l2_sensor.c
++++ b/driver/t20/tx_isp_t20_v4l2_sensor.c
+@@ -161,6 +161,19 @@ static unsigned int tx_alloc_again(unsigned int isp_gain, unsigned char shift,
+ 	return isp_gain;
+ }
+ 
++/*
++ * alloc_again hands the ISP the sensor's gain register code, and the ISP
++ * passes that code back in TX_ISP_PRIVATE_IOCTL_SENSOR_AGAIN (the vendor
++ * sensor writes it to register 0x00 as is). The mainline control is linear
++ * Q10 (1024 = 1.0x), so convert: the SOI code is an octave in bits 6:4 and
++ * sixteenths of it in bits 3:0.
++ */
++static s32 tx_again_code_to_q10(u32 code)
++{
++	code &= 0x7f;
++	return ((16 + (code & 15)) << (code >> 4)) * (1024 / 16);
++}
++
+ static unsigned int tx_alloc_dgain(unsigned int isp_gain, unsigned char shift,
+ 				   unsigned int *sensor_dgain)
+ {
+@@ -264,7 +277,8 @@ static long tx_ioctl(struct v4l2_subdev *sd, unsigned int cmd, void *arg)
+ 	case TX_ISP_PRIVATE_IOCTL_SENSOR_AGAIN:
+ 		if (!ctx->gain)
+ 			return -ENODEV;
+-		return v4l2_ctrl_s_ctrl(ctx->gain, ctl->value);
++		return v4l2_ctrl_s_ctrl(ctx->gain,
++					tx_again_code_to_q10(ctl->value));
+ 	case TX_ISP_PRIVATE_IOCTL_SENSOR_DGAIN:
+ 	case TX_ISP_PRIVATE_IOCTL_SENSOR_BLACK_LEVEL:
+ 		return 0;

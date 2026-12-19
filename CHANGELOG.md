@@ -4,6 +4,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- open-tx-isp / kernel 7.x, T20: the V4L2 sensor bridge passed the ISP's
+  gain register code to the mainline linear Q10 gain control, which clamped
+  every request to 1x analogue gain; it now converts the code to Q10
+  (t20-7.x/0004).
+
 - wyze cam4: describe the red/blue status LEDs in the device tree so the
   stock `led` tool finds them, and drive the white flood enable (GPIO 47)
   with `gpio.white` (48) from `light`.
