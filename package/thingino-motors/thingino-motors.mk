@@ -14,6 +14,9 @@ THINGINO_MOTORS_SITE = https://github.com/Lu-Fi/thingino-motors.git
 THINGINO_MOTORS_SITE_BRANCH = thingino-motors-websocket
 THINGINO_MOTORS_VERSION = c257c2d18cfc053f82d9b03948151490ab6d59d7
 THINGINO_MOTORS_LEGACY = y
+# The fork reads the picture's flips from prudynt.json only; main has
+# this as thingino/thingino-motors#6.
+THINGINO_MOTORS_FORK_PATCHES = 0003-*.patch
 else ifeq ($(KERNEL_VERSION_7),y)
 THINGINO_MOTORS_SITE = https://github.com/thingino/thingino-motors.git
 THINGINO_MOTORS_SITE_BRANCH = v2
@@ -26,9 +29,9 @@ THINGINO_MOTORS_LEGACY = y
 endif
 THINGINO_MOTORS_FILES = $(THINGINO_MOTORS_PKGDIR)/$(if $(THINGINO_MOTORS_LEGACY),legacy/)files
 ifneq ($(THINGINO_MOTORS_LEGACY),)
-# The re-anchoring patch belongs to the old daemon only.
+# The patches in legacy/ belong to the old daemon only.
 define THINGINO_MOTORS_APPLY_LEGACY_PATCH
-	$(APPLY_PATCHES) $(@D) $(THINGINO_MOTORS_PKGDIR)/legacy 0001-*.patch
+	$(APPLY_PATCHES) $(@D) $(THINGINO_MOTORS_PKGDIR)/legacy 0001-*.patch $(THINGINO_MOTORS_FORK_PATCHES)
 endef
 THINGINO_MOTORS_PRE_PATCH_HOOKS += THINGINO_MOTORS_APPLY_LEGACY_PATCH
 endif
