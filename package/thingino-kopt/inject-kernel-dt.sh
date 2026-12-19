@@ -680,6 +680,14 @@ V4L2_SENSORS = {
     ("t31", "jxq03"): (0, 0x40, "soi,jxq03", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(360000000)),
     ("t31", "jxk04"): (0, 0x40, "soi,jxk04", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(400000000)),
     ("t31", "jxf37"): (0, 0x40, "soi,jxf37", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(324000000)),
+    ("t23", "gc2083"): (0, 0x37, "galaxycore,gc2083", "clocks = <&cgu T23_CLK_CIM>;\n\t\t/* 27 MHz is an integer divide of the 1080 MHz VPLL only */\n"
+        "\t\tassigned-clocks = <&cgu T23_CLK_VPLL>, <&cgu T23_CLK_CIM>;\n"
+        "\t\tassigned-clock-parents = <0>, <&cgu T23_CLK_VPLL>;\n"
+        "\t\tassigned-clock-rates = <1080000000>, <27000000>;", 18, None, MIPI(247500000)),
+    ("t23", "gc1084"): (0, 0x37, "galaxycore,gc1084", "clocks = <&cgu T23_CLK_CIM>;\n\t\t/* 27 MHz is an integer divide of the 1080 MHz VPLL only */\n"
+        "\t\tassigned-clocks = <&cgu T23_CLK_VPLL>, <&cgu T23_CLK_CIM>;\n"
+        "\t\tassigned-clock-parents = <0>, <&cgu T23_CLK_VPLL>;\n"
+        "\t\tassigned-clock-rates = <1080000000>, <27000000>;", 18, None, MIPI(198000000)),
 }
 # two sensors of the same model, a frame synchronised pair (BR2_SENSOR_2_V4L2):
 # (soc, model) -> the I2C bus of the ISP's first and second sensor (the pairing
