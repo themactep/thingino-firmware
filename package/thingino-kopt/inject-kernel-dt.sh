@@ -692,6 +692,11 @@ V4L2_SENSORS = {
         "\t\tassigned-clocks = <&cgu T41_CLK_CIM>;\n"
         "\t\tassigned-clock-parents = <&cgu T41_CLK_VPLL>;\n"
         "\t\tassigned-clock-rates = <27000000>;", None, (4, 1), MIPI(250000000)),
+    ("t20", "jxf22"): (0, 0x40, "soi,jxf22", CIM24 % ("T20", "T20"), 18, None, DVP),
+    ("t20", "jxh62"): (0, 0x30, "soi,jxh62", CIM24 % ("T20", "T20"), 18, None, DVP),
+    ("t21", "jxh62"): (0, 0x30, "soi,jxh62", CIM24 % ("T21", "T21"), 18, None, DVP),
+    ("t10", "jxh62"): (0, 0x30, "soi,jxh62", CIM24 % ("T20", "T20"), 18, None, DVP),
+    ("t10", "jxh42"): (0, 0x30, "soi,jxh42", CIM24 % ("T20", "T20"), 18, None, DVP),
 }
 # two sensors of the same model, a frame synchronised pair (BR2_SENSOR_2_V4L2):
 # (soc, model) -> the I2C bus of the ISP's first and second sensor (the pairing
