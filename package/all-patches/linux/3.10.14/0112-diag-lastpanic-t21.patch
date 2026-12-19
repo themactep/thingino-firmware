@@ -1,0 +1,174 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] diag-lastpanic: T21 restart hooks (Lu-Fi/openimp#1083)
+
+The T21 restart path (soc-t21 jz_wdt_restart: wdt_start_count(4) +
+mdelay(200)) is the same as on the T23/T31, so the reset-surviving
+record (RTC RTCSAR, patch 0107) and the reset-PC sled (patch 0108) can
+be used there too. Without them every kernel-initiated restart on the
+T21 (panic, oops with panic_on_oops, hung task panic, reboot(2)) shows
+only "CPU0 RESET ERROR PC:<__delay>" after the reset, which is what the
+two silent resets of #1083 left behind.
+
+T21-specific findings on the PC420 (.27, 2026-12-01):
+- RTCCR.WRDY is set at boot, but after the WENR unlock it never comes
+  back and RTCSR does not count, so RTCSAR cannot be written: the boot
+  clear fails and a stale word was decoded as a record on every boot.
+  A failed boot-time clear now marks the RTC channel stuck (record none,
+  no further RTC writes).
+- ErrorEPC after the WDT reset is not exactly the sled address A: five
+  planned restarts read back A, A + 4, A + 8 (and A + 8 or A + 12), so
+  a 4-byte step decoded the wrong comm ("sh" as "si", "zq" as "zr" or
+  "zp"). On the T21 class "other" sleds use 16-byte steps (3-bit reason,
+  selftest stored as 0, two comm chars, no uptime bucket).
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+diff -urN a/arch/mips/xburst/common/diag_lastpanic.c b/arch/mips/xburst/common/diag_lastpanic.c
+--- a/arch/mips/xburst/common/diag_lastpanic.c	2026-12-01 10:24:48.400710089 +0100
++++ b/arch/mips/xburst/common/diag_lastpanic.c	2026-12-01 10:42:48.105225034 +0100
+@@ -108,6 +108,7 @@
+ 	u32 rtcsar_late, rtccr_late;			/* core_initcall time */
+ 	int clr_rc;
+ 	u32 clr_rb;
++	int rtc_stuck;	/* boot-time clear failed: RTCSAR is not writable, its word is stale */
+ } boot;
+ 
+ /* status of the last RTC write attempt (shown in /proc, no console needed) */
+@@ -396,6 +397,28 @@
+ #define SL_OTHER	0x1800000
+ #define SL_END		0x1c00000	/* low ramoops window starts here */
+ #define SL_INSN_B	0x1000ffff	/* b . (beq $0,$0,-1) */
++/*
++ * T21 (#1083, PC420 .27 2026-12-01): ErrorEPC after the WDT reset is not
++ * the sled address A itself but one of A, A + 4, A + 8 (and probably
++ * A + 12): five planned restarts read back A + 4 (4-byte steps), A + 8,
++ * A + 8, A, A + 8 or A + 12 (comm "zq" seen as "zq", "zr", "zp"). So on
++ * the T21 class "other" uses 16-byte steps (every reading inside the
++ * step decodes to A) and drops the uptime bucket to fit the window:
++ * 3-bit reason (selftest 8 stored as 0) and two 7-bit comm chars.
++ * Oops/lockup locations keep 4-byte steps and may read up to three
++ * instructions late on the T21.
++ */
++#ifdef CONFIG_SOC_T21
++#define SL_OSHIFT	4
++#define SL_RMASK	0x7
++#define SL_RSHIFT	14
++#define SL_UP		0
++#else
++#define SL_OSHIFT	2
++#define SL_RMASK	0xf
++#define SL_RSHIFT	16
++#define SL_UP		1
++#endif
+ 
+ static u32 sled_phys(void)
+ {
+@@ -408,8 +431,8 @@
+ 	up = rec.up_s < 600 ? 0 : rec.up_s < 3600 ? 1 : rec.up_s < 86400 ? 2 : 3;
+ 	c0 = rec.cm[0] & 0x7f;
+ 	c1 = rec.cm[1] & 0x7f;
+-	q = ((rec.reason & 0xf) << 16) | (up << 14) | (c0 << 7) | c1;
+-	return SL_OTHER + (q << 2);
++	q = ((rec.reason & SL_RMASK) << SL_RSHIFT) | (SL_UP ? up << 14 : 0) | (c0 << 7) | c1;
++	return SL_OTHER + (q << SL_OSHIFT);
+ }
+ 
+ /* never returns: the CPU spins at kseg1 | phys until the armed WDT resets it */
+@@ -459,7 +482,7 @@
+ static void sled_show(struct seq_file *m, u32 errorepc)
+ {
+ 	static const char *const upq[4] = { "<10m", "10m-1h", "1h-24h", ">=24h" };
+-	u32 p = errorepc & 0x1fffffff, a, q;
++	u32 p = errorepc & 0x1fffffff, a, q, r;
+ 	char c[3];
+ 
+ 	if ((errorepc & 0xe0000000) != 0xa0000000 || p >= SL_END || (p & 3)) {
+@@ -474,15 +497,18 @@
+ 		seq_printf(m, "sled class=%s loc=0x%08x\nsled loc %pS\n", sled_class(p), a, (void *)a);
+ 		return;
+ 	}
+-	q = (p - SL_OTHER) >> 2;
++	q = (p - SL_OTHER) >> SL_OSHIFT;
++	r = (q >> SL_RSHIFT) & SL_RMASK;
++	if (SL_RMASK == 0x7 && r == 0)
++		r = R_SELFTEST;
+ 	c[0] = (q >> 7) & 0x7f;
+ 	c[1] = q & 0x7f;
+ 	c[2] = 0;
+ 	if (c[0] && (c[0] < 0x20 || c[0] == '"' || c[0] == 0x7f)) c[0] = '.';
+ 	if (c[1] && (c[1] < 0x20 || c[1] == '"' || c[1] == 0x7f)) c[1] = '.';
+ 	seq_printf(m, "sled class=other reason=%s uptime=%s comm2=\"%s\"\n",
+-		   reason_name[(q >> 16) & 0xf] ? reason_name[(q >> 16) & 0xf] : "?",
+-		   upq[(q >> 14) & 3], c);
++		   reason_name[r] ? reason_name[r] : "?",
++		   SL_UP ? upq[(q >> 14) & 3] : "?", c);
+ }
+ #endif
+ 
+@@ -554,6 +580,10 @@
+ #ifdef CONFIG_JZ_DIAG_EPC_SLED
+ 	sled_show(m, boot.errorepc);
+ #endif
++	if (boot.rtc_stuck) {
++		seq_printf(m, "record none (rtc not writable: rtcsar 0x%08x is stale)\n", w);
++		return 0;
++	}
+ 	if (!valid) {
+ 		seq_printf(m, "record none\n");
+ 		return 0;
+@@ -657,6 +687,13 @@
+ 	if (rtc_present && boot.rtcsar_late) {
+ 		boot.clr_rc = rtc_write(D_RTCSAR, 0);
+ 		boot.clr_rb = DREG(D_RTCSAR);
++		/* T21 PC420 (#1083): RTCCR.WRDY is set at boot, but after the
++		 * WENR unlock it never returns (RTCSR does not count), so no
++		 * write lands and the old word would be decoded on every boot */
++		if (boot.clr_rc) {
++			boot.rtc_stuck = 1;
++			rtc_present = 0;
++		}
+ 	}
+ 	register_die_notifier(&diag_die_nb);
+ 	atomic_notifier_chain_register(&panic_notifier_list, &diag_panic_nb);
+diff -urN a/arch/mips/xburst/Kconfig b/arch/mips/xburst/Kconfig
+--- a/arch/mips/xburst/Kconfig	2026-12-01 08:16:19.833529993 +0100
++++ b/arch/mips/xburst/Kconfig	2026-12-01 08:16:19.849509370 +0100
+@@ -137,7 +137,7 @@
+ 	default n
+ 
+ config JZ_DIAG_LASTPANIC
+-	depends on MACH_XBURST && (SOC_T23 || SOC_T31)
++	depends on MACH_XBURST && (SOC_T21 || SOC_T23 || SOC_T31)
+ 	bool "keep the last panic/oops/restart location over the WDT reset (diagnostics)"
+ 	default n
+ 	help
+diff -urN a/arch/mips/xburst/soc-t21/common/reset.c b/arch/mips/xburst/soc-t21/common/reset.c
+--- a/arch/mips/xburst/soc-t21/common/reset.c	2026-12-01 08:16:19.832185812 +0100
++++ b/arch/mips/xburst/soc-t21/common/reset.c	2026-12-01 08:16:19.849443724 +0100
+@@ -123,6 +123,13 @@
+ 		printk("We should NOT come here.%08x\n",inl(RTC_IOBASE + RTC_HCR));
+ }
+ 
++#ifdef CONFIG_JZ_DIAG_LASTPANIC
++extern void diag_lastpanic_commit(void);
++#endif
++#ifdef CONFIG_JZ_DIAG_EPC_SLED
++extern void diag_lastpanic_sled(void);
++#endif
++
+ void jz_wdt_restart(char *command)
+ {
+ 	printk("Restarting after 4 ms\n");
+@@ -144,7 +151,13 @@
+ #endif
+ 	}
+ 
++#ifdef CONFIG_JZ_DIAG_LASTPANIC
++	diag_lastpanic_commit();
++#endif
+ 	wdt_start_count(4);
++#ifdef CONFIG_JZ_DIAG_EPC_SLED
++	diag_lastpanic_sled();	/* returns only without a safe target */
++#endif
+ 	mdelay(200);
+ 	while(1)
+ 		printk("check wdt.\n");

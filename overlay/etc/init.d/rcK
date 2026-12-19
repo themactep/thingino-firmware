@@ -5,6 +5,11 @@
 
 log -c 196 -e "\n\nGoing to reboot!\n"
 
+# Reset diagnostics (JZ_DIAG_LASTPANIC kernels): record the clean reboot now.
+# On T41 the RTC stops counting once the streamer is stopped, so the kernel's
+# own restart-time write cannot land (Lu-Fi/openimp#1038).
+[ -w /proc/diag_lastpanic ] && echo reboot >/proc/diag_lastpanic 2>/dev/null
+
 # Run init scripts in the desired order: F, K, S with reversed numerical order within each group.
 # Skip K99watchdog — handled after sync so the hardware watchdog stays armed as a fallback.
 for letter in F K S; do

@@ -1,0 +1,73 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] diag-lastpanic: T20 restart hooks (Lu-Fi/openimp#1142)
+
+The T20 restart path (soc-t20 jz_wdt_restart: wdt_start_count(4) +
+mdelay(200)) is identical to the T21 one that patch 0112 hooked. The
+unplanned T20 reset of #1142 (Wyze v2, 2026-12-02) left only
+"CPU0 RESET ERROR PC:<__delay+4>", like the T21 resets of #1083, so
+the T20 gets the same reset-surviving record (RTC RTCSAR, patch 0107)
+and reset-PC sled (patch 0108). The ErrorEPC read-back of the sled is
+not measured on the T20 yet; it uses the T21 layout (16-byte steps for
+class "other"), which also decodes an exact read-back. The stuck-RTC
+guard of 0112 is generic and covers a T20 RTC that does not accept
+writes.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+diff -urN a/arch/mips/xburst/common/diag_lastpanic.c b/arch/mips/xburst/common/diag_lastpanic.c
+--- a/arch/mips/xburst/common/diag_lastpanic.c	2026-12-02 19:20:13.379237086 +0100
++++ b/arch/mips/xburst/common/diag_lastpanic.c	2026-12-02 19:20:26.039358343 +0100
+@@ -407,8 +407,10 @@
+  * 3-bit reason (selftest 8 stored as 0) and two 7-bit comm chars.
+  * Oops/lockup locations keep 4-byte steps and may read up to three
+  * instructions late on the T21.
++ * T20 (#1142): same restart path and reset as the T21, not yet measured
++ * there, so it uses the T21 layout (16-byte steps also decode an exact A).
+  */
+-#ifdef CONFIG_SOC_T21
++#if defined(CONFIG_SOC_T21) || defined(CONFIG_SOC_T20)
+ #define SL_OSHIFT	4
+ #define SL_RMASK	0x7
+ #define SL_RSHIFT	14
+diff -urN a/arch/mips/xburst/Kconfig b/arch/mips/xburst/Kconfig
+--- a/arch/mips/xburst/Kconfig	2026-12-02 19:20:13.385237146 +0100
++++ b/arch/mips/xburst/Kconfig	2026-12-02 19:20:26.024358203 +0100
+@@ -137,7 +137,7 @@
+ 	default n
+ 
+ config JZ_DIAG_LASTPANIC
+-	depends on MACH_XBURST && (SOC_T21 || SOC_T23 || SOC_T31)
++	depends on MACH_XBURST && (SOC_T20 || SOC_T21 || SOC_T23 || SOC_T31)
+ 	bool "keep the last panic/oops/restart location over the WDT reset (diagnostics)"
+ 	default n
+ 	help
+diff -urN a/arch/mips/xburst/soc-t20/common/reset.c b/arch/mips/xburst/soc-t20/common/reset.c
+--- a/arch/mips/xburst/soc-t20/common/reset.c	2026-12-02 19:20:13.391237206 +0100
++++ b/arch/mips/xburst/soc-t20/common/reset.c	2026-12-02 19:20:26.039358343 +0100
+@@ -123,6 +123,13 @@
+ 		printk("We should NOT come here.%08x\n",inl(RTC_IOBASE + RTC_HCR));
+ }
+ 
++#ifdef CONFIG_JZ_DIAG_LASTPANIC
++extern void diag_lastpanic_commit(void);
++#endif
++#ifdef CONFIG_JZ_DIAG_EPC_SLED
++extern void diag_lastpanic_sled(void);
++#endif
++
+ void jz_wdt_restart(char *command)
+ {
+ 	printk("Restarting after 4 ms\n");
+@@ -144,7 +151,13 @@
+ #endif
+ 	}
+ 
++#ifdef CONFIG_JZ_DIAG_LASTPANIC
++	diag_lastpanic_commit();
++#endif
+ 	wdt_start_count(4);
++#ifdef CONFIG_JZ_DIAG_EPC_SLED
++	diag_lastpanic_sled();	/* returns only without a safe target */
++#endif
+ 	mdelay(200);
+ 	while(1)
+ 		printk("check wdt.\n");

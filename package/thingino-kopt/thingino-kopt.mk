@@ -1,6 +1,19 @@
 # This is a configuration-only package that doesn't download source
 THINGINO_KOPT_SOURCE =
 
+################ CMDLINE (vendor boot loader) ####
+KOPT_CMDLINE = $(call qstrip,$(BR2_PACKAGE_THINGINO_KOPT_CMDLINE))
+# Passed by reference: the command line contains commas (mtdparts), which
+# would split the $(call) arguments if written out literally.
+KOPT_CMDLINE_QUOTED = "$(KOPT_CMDLINE)"
+ifneq ($(KOPT_CMDLINE),)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_CMDLINE
+	$(call KCONFIG_ENABLE_OPT,CONFIG_CMDLINE_BOOL)
+	$(call KCONFIG_SET_OPT,CONFIG_CMDLINE,$(KOPT_CMDLINE_QUOTED))
+	$(call KCONFIG_ENABLE_OPT,CONFIG_CMDLINE_OVERRIDE)
+endef
+endif
+
 ################ JZ_MAC #########################
 ifeq ($(BR2_PACKAGE_THINGINO_KOPT_JZ_MAC_V12),y)
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_JZ_MAC_V12
@@ -17,6 +30,15 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_JZ_MAC_V13
 	$(call KCONFIG_ENABLE_OPT,CONFIG_JZ_MAC_V13)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_JZ_MAC_MODE)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_JZ_MAC_RMII)
+endef
+endif
+
+# T32 (PRJ007): no GPIO PHY hard reset. The SDK defconfig pulses PB26 (Goat
+# board.h); the vendor kernel's jz_mii_bus_probe (PRJ007 module, 0x8027f1a4)
+# and the thingino U-Boot do not touch a reset line (openimp #849).
+ifeq ($(SOC_FAMILY),t32)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_JZ_PHY_RESET
+	$(call KCONFIG_DISABLE_OPT,CONFIG_JZGPIO_PHY_RESET)
 endef
 endif
 
@@ -684,6 +706,18 @@ endef
 endif
 
 ifeq ($(BR2_THINGINO_AUDIO),y)
+ifneq ($(filter t32 t33,$(SOC_FAMILY)),)
+# T32 (PRJ007) / T33 (PRJ008): the ingenic-sdk has no audio tree for them; the
+# audio driver is the kernel's own jzsound oss3 (sound/oss3, PRJ00x host + inner
+# codec), built as audio.ko like the vendor stack ships it (insmod audio.ko
+# spk_gpio=-1 fragment_time=4), openimp #99 / #674. Kernel patch soc/t33/0008
+# brings the PRJ008 sources to the vendor module's release (H20250929a).
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_AUDIO
+	$(call KCONFIG_ENABLE_OPT,CONFIG_SOUND)
+	$(call KCONFIG_SET_OPT,CONFIG_SOUND_OSS3,m)
+	$(call KCONFIG_SET_OPT,CONFIG_COMPILE_JZSOUND_OSS3_INTO_KO,m)
+endef
+else
 # SOUND is the sound-core parent the audio path expects. SOUND_OSS3 (the
 # jzsound oss3 driver) is PRJ007/PRJ008-only and does not compile for t31,
 # and it defaults to y under SOUND, so force it off.
@@ -691,6 +725,7 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_AUDIO
 	$(call KCONFIG_ENABLE_OPT,CONFIG_SOUND)
 	$(call KCONFIG_DISABLE_OPT,CONFIG_SOUND_OSS3)
 endef
+endif
 endif
 
 ################### IPV6 ##############################
@@ -778,9 +813,43 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_WIREGUARD_UDP_TUNNEL
 endef
 endif
 
-################ LOW MEMORY (32 MB boards) ########
-# 32 MB low-memory tuning (Lu-Fi/openimp#785, #800). Called last in the
-# fixups list, so its log buffer size wins over earlier settings.
+################ DIAGNOSTICS (BR2_THINGINO_DIAG_*) ########
+# Reset cause: every kernel death ends in a restart, S02resetcause logs why.
+ifeq ($(BR2_THINGINO_DIAG_RESETCAUSE),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_DIAG_RESETCAUSE
+	$(call KCONFIG_ENABLE_OPT,CONFIG_DEBUG_KERNEL)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_PANIC_ON_OOPS)
+	$(call KCONFIG_SET_OPT,CONFIG_PANIC_ON_OOPS_VALUE,1)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_DETECT_HUNG_TASK)
+	$(call KCONFIG_SET_OPT,CONFIG_DEFAULT_HUNG_TASK_TIMEOUT,120)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_BOOTPARAM_HUNG_TASK_PANIC)
+	$(call KCONFIG_SET_OPT,CONFIG_BOOTPARAM_HUNG_TASK_PANIC_VALUE,1)
+	$(call KCONFIG_SET_OPT,CONFIG_LOG_BUF_SHIFT,17)
+endef
+
+define THINGINO_KOPT_INSTALL_TARGET_CMDS_DIAG_RESETCAUSE
+	$(INSTALL) -D -m 0755 $(THINGINO_KOPT_PKGDIR)/files/S02resetcause $(TARGET_DIR)/etc/init.d/S02resetcause
+endef
+endif
+
+# Last panic record in RTC RTCSAR (T23/T31, kernel patch 0107).
+ifeq ($(BR2_THINGINO_DIAG_LASTPANIC),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_DIAG_LASTPANIC
+	$(call KCONFIG_ENABLE_OPT,CONFIG_JZ_DIAG_LASTPANIC)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_KALLSYMS)
+	$(if $(BR2_THINGINO_DIAG_RESET_SLED),,$(call KCONFIG_DISABLE_OPT,CONFIG_JZ_DIAG_EPC_SLED))
+endef
+endif
+
+# Reset-PC sled (T23, kernel patch 0108).
+ifeq ($(BR2_THINGINO_DIAG_RESET_SLED),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_DIAG_RESET_SLED
+	$(call KCONFIG_ENABLE_OPT,CONFIG_JZ_DIAG_EPC_SLED)
+endef
+endif
+
+# 32 MB low-memory tuning (#785). Called after the diagnostics fixups, so the
+# 64 KiB log buffer wins over DIAG_RESETCAUSE's 128 KiB.
 ifeq ($(BR2_THINGINO_LOWMEM),y)
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_LOWMEM
 	$(call KCONFIG_SET_OPT,CONFIG_LOG_BUF_SHIFT,16)
@@ -820,6 +889,62 @@ define THINGINO_KOPT_LOWMEM_CGI_OOM
 	fi
 endef
 TARGET_FINALIZE_HOOKS += THINGINO_KOPT_LOWMEM_CGI_OOM
+
+# The agent listener is a resident daemon like uhttpd, but S95agent puts it
+# at oom_score_adj 800: with no WebUI request running it was the only
+# low-memory-killer candidate and was killed for good (no respawn) during a
+# short page-cache dip on the 32 MB QC3 (Lu-Fi/openimp#1143: cache 3564 kB
+# vs limit 3584 kB at a day/night switch, 188 kB freed). Keep the agent
+# daemons (agentd, listener, tls-proxy) at 0 like uhttpd; the per-request
+# work (agentctl and its helpers, WebUI CGIs via auth.sh) still raises
+# itself to 800, so the killer drops a request, never the agent.
+define THINGINO_KOPT_LOWMEM_AGENT_OOM
+	if [ -f $(TARGET_DIR)/etc/init.d/S95agent ] && \
+	   ! grep -q 'lowmem_agent_oom' $(TARGET_DIR)/etc/init.d/S95agent; then \
+		sed -i '/^echo 800 >\/proc\/self\/oom_score_adj/a # lowmem_agent_oom (BR2_THINGINO_LOWMEM, Lu-Fi/openimp#1143)\n[ -f /etc/lowmem ] \&\& echo 0 >/proc/self/oom_score_adj 2>/dev/null' \
+			$(TARGET_DIR)/etc/init.d/S95agent; \
+		grep -q 'lowmem_agent_oom' $(TARGET_DIR)/etc/init.d/S95agent || \
+			echo "WARNING: lowmem_agent_oom not applied to S95agent (Lu-Fi/openimp#1143)"; \
+	fi
+	if [ -f $(TARGET_DIR)/usr/sbin/agentctl ] && \
+	   ! grep -q 'lowmem_agent_oom' $(TARGET_DIR)/usr/sbin/agentctl; then \
+		sed -i '1a # lowmem_agent_oom (BR2_THINGINO_LOWMEM, Lu-Fi/openimp#1143)\n[ -f /etc/lowmem ] \&\& echo 800 > /proc/self/oom_score_adj 2>/dev/null' \
+			$(TARGET_DIR)/usr/sbin/agentctl; \
+	fi
+endef
+TARGET_FINALIZE_HOOKS += THINGINO_KOPT_LOWMEM_AGENT_OOM
+endif
+
+# pstore/ramoops; the RAM carve-out is done by thingino-uboot (ramoops-env.sh).
+ifeq ($(BR2_THINGINO_DIAG_RAMOOPS),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_DIAG_RAMOOPS
+	$(call KCONFIG_ENABLE_OPT,CONFIG_PSTORE)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_PSTORE_CONSOLE)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_PSTORE_RAM)
+endef
+
+define THINGINO_KOPT_INSTALL_TARGET_CMDS_DIAG_RAMOOPS
+	$(INSTALL) -D -m 0755 $(THINGINO_KOPT_PKGDIR)/files/S01pstore $(TARGET_DIR)/etc/init.d/S01pstore
+endef
+endif
+
+ifeq ($(BR2_THINGINO_DIAG_SAMPLER),y)
+define THINGINO_KOPT_INSTALL_TARGET_CMDS_DIAG_SAMPLER
+	$(INSTALL) -D -m 0755 $(THINGINO_KOPT_PKGDIR)/files/S41diag-sampler $(TARGET_DIR)/etc/init.d/S41diag-sampler
+endef
+endif
+
+# Heavy kernel debug checks (DEBUG_STACKOVERFLOW also enables the do_IRQ
+# preempt_count/stack-end check of kernel patch 0109).
+ifeq ($(BR2_THINGINO_DIAG_KDEBUG),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_DIAG_KDEBUG
+	$(call KCONFIG_ENABLE_OPT,CONFIG_DEBUG_KERNEL)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_DEBUG_PREEMPT)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_DEBUG_ATOMIC_SLEEP)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_DEBUG_STACKOVERFLOW)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_DEBUG_STACK_USAGE)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_SLUB_DEBUG)
+endef
 endif
 
 ####################################################
@@ -827,6 +952,7 @@ endif
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_JZ_MAC_V12)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_JZ_MAC_V13)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_JZ_PHY_RESET)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_JZ_MAC_INTERNAL_PHY)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_MAC_4_4)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_MMC)
@@ -877,12 +1003,21 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_AUDIO_DMIC)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_AUDIO)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_WIREGUARD_UDP_TUNNEL)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_DIAG_RESETCAUSE)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_DIAG_LASTPANIC)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_DIAG_RESET_SLED)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_DIAG_RAMOOPS)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_DIAG_KDEBUG)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_LOWMEM)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_CMDLINE)
 endef
 
 define THINGINO_KOPT_INSTALL_TARGET_CMDS
 	$(THINGINO_KOPT_INSTALL_TARGET_CMDS_IPV6)
 	$(THINGINO_KOPT_INSTALL_TARGET_CMDS_NETFILTER)
+	$(THINGINO_KOPT_INSTALL_TARGET_CMDS_DIAG_RESETCAUSE)
+	$(THINGINO_KOPT_INSTALL_TARGET_CMDS_DIAG_RAMOOPS)
+	$(THINGINO_KOPT_INSTALL_TARGET_CMDS_DIAG_SAMPLER)
 	$(THINGINO_KOPT_INSTALL_TARGET_CMDS_LOWMEM)
 endef
 

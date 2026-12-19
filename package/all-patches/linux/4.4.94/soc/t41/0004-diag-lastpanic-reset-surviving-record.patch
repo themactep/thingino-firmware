@@ -1,0 +1,927 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] diag: reset-surviving last panic record (T41, 4.4.94)
+
+Port of the 3.10 JZ_DIAG_LASTPANIC (T23/T31) to the T41 xburst2 tree,
+Lu-Fi/openimp#952. Diagnostics only (CONFIG_JZ_DIAG_LASTPANIC, default n).
+
+The record lives in RTC RTCSAR (survives the WDT reset). Measured on the
+Cinnado D1 T41NQ: WEN is one-shot, a write without it leaves WRDY low for
+seconds, and the first unlock after a reset takes tens of seconds, so the
+old in-path unlock never completed at oops/panic/restart time. Every
+write now runs the vendor sequence (rtc-ingenic.c ingenic_rtc_writel():
+WRDY, unlock, WRDY, WEN, WRDY, write, WRDY) and never writes while WRDY is
+low. #1038: the RTC clock stops while the streamer is stopped (RTCSR does
+not count), so a clean reboot is recorded by rcK ("reboot" to
+/proc/diag_lastpanic) before it stops services. While there is no death
+record a delayed work writes every 10 s an "alive" word with the seconds since the last watchdog ping (hook in
+ingenic_wdt_ping), so a watchdog bite shows watchdog starvation. CPU1's
+ErrorEPC (its pc at the reset) is shown too.
+
+An RTC RAM channel (record, heartbeat, kmsg_dump log tail) is included but
+off by default (diag_rtcram=1): a warm reboot with the RTC RAM switched on
+hung the board once.
+
+/proc/diag_lastpanic shows the decoded record; S02resetcause logs it.
+gate_rtc is kept enabled (no RTC driver on these images claims it).
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/arch/mips/xburst2/common/Makefile
++++ b/arch/mips/xburst2/common/Makefile
+@@ -8,3 +8,4 @@
+ obj-y += mxuv3.o
+ obj-y += jz_notifier.o
+ obj-$(CONFIG_XBURST2_CPU_TEST) += cpu_ddr_test/
++obj-$(CONFIG_JZ_DIAG_LASTPANIC) += diag_lastpanic.o
+--- a/arch/mips/xburst2/Kconfig
++++ b/arch/mips/xburst2/Kconfig
+@@ -90,6 +90,17 @@
+ 	bool "FPGA_TEST"
+ 	default n
+ 
++config JZ_DIAG_LASTPANIC
++	depends on MACH_XBURST2
++	bool "Diagnostics: last panic record in RTC RAM/RTCSAR (reset-surviving)"
++	default n
++	help
++	  Keep the reason, uptime bucket and epc (or task) of the last oops,
++	  panic, hung task or restart, or the watchdog-ping age of the last
++	  alive word, in RTC RTCSAR and show it as /proc/diag_lastpanic
++	  after the next boot (optional RTC RAM record: diag_rtcram=1).
++	  Diagnostics only.
++
+ endmenu
+ 
+ endif
+--- a/arch/mips/xburst2/soc-t41/reset.c
++++ b/arch/mips/xburst2/soc-t41/reset.c
+@@ -144,10 +144,17 @@
+ 		printk("%s:We should NOT come here.%08x\n",__func__, inl(RTC_IOBASE + RTC_HCR));
+ }
+ 
++#ifdef CONFIG_JZ_DIAG_LASTPANIC
++extern void diag_lastpanic_commit(void);
++#endif
++
+ void jz_wdt_restart(char *command)
+ {
+ 	printk("Restarting after 500 ms\n");
+ 	local_irq_disable();
++#ifdef CONFIG_JZ_DIAG_LASTPANIC
++	diag_lastpanic_commit();
++#endif
+ 	if ((command != NULL) && !strcmp(command, "recovery")) {
+ 		while(cpm_inl(CPM_CPSPR) != RECOVERY_SIGNATURE) {
+ 			printk("set RECOVERY_SIGNATURE\n");
+--- /dev/null
++++ b/arch/mips/xburst2/common/diag_lastpanic.c
+@@ -0,0 +1,830 @@
++/*
++ * Reset-surviving record of the last kernel death (diagnostics only,
++ * CONFIG_JZ_DIAG_LASTPANIC, T41 kernel 4.4.94, Lu-Fi/openimp#952).
++ *
++ * DRAM does not survive the WDT reset; RTC RTCSAR (0x10003008) does. Every
++ * RTC register write needs the WENR unlock, and on T41 (measured on the
++ * Cinnado D1 T41NQ) WEN is one-shot, and the RTC clock stops while the
++ * streamer is stopped (no RTC write completes then; a clean reboot is
++ * therefore recorded by rcK via "reboot" before it stops services). Every
++ * write runs the vendor sequence (unlock, WRDY gates, read-back). While
++ * no death record exists a delayed work writes every 10 s an "alive" word
++ * (uptime bucket, seconds since the last
++ * watchdog ping, watchdog timeout), so a watchdog bite without a panic
++ * still shows that the watchdog was starved. CPU1's ErrorEPC (not touched
++ * by the boot ROM/SPL) is shown as its pc at the reset.
++ *
++ * RTCSAR, one 32-bit word, 0 = no record:
++ *   [31:28] reason (1..9; 9 = alive)
++ *   [27]    jz_wdt_restart() was reached (clean restart after the record)
++ *   [26:24] uptime bucket: <1m <10m <1h <6h <24h <3d <7d >=7d
++ *   [23:0]  oops: [23] kseg2 (module) flag, [22:0] epc word offset;
++ *           panic/reboot/restart: first 3 chars of current->comm;
++ *           alive: [23:12] s since the last watchdog ping, [11:0] timeout
++ *
++ * Optional (kernel parameter diag_rtcram=1, off by default: one warm reboot
++ * with the RTC RAM switched on hung the board): a larger record, heartbeat
++ * and log tail in the upper 2 KB of the RTC RAM (0x10004800).
++ *
++ * /proc/diag_lastpanic: read = decoded record of the previous boot;
++ * write "oops", "panic", "selftest", "reboot" (rcK: record the clean reboot
++ * while the RTC still runs, see diag_write()). /proc/diag_lastlog: RTC RAM
++ * log tail.
++ */
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/notifier.h>
++#include <linux/kdebug.h>
++#include <linux/reboot.h>
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/sched.h>
++#include <linux/jiffies.h>
++#include <linux/hardirq.h>
++#include <linux/string.h>
++#include <linux/uaccess.h>
++#include <linux/irqflags.h>
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/err.h>
++#include <linux/workqueue.h>
++#include <linux/kmsg_dump.h>
++#include <linux/hrtimer.h>
++#include <linux/smp.h>
++#include <linux/export.h>
++#include <linux/moduleparam.h>
++#include <asm/addrspace.h>
++#include <asm/mipsregs.h>
++#include <asm/ptrace.h>
++#include <asm/irq_regs.h>
++
++#define DREG(a)		(*(volatile u32 *)CKSEG1ADDR(a))
++#define D_RSR		0x10000008
++#define D_RTCCR		0x10003000
++#define D_RTCSAR	0x10003008
++#define D_WENR		0x1000303c
++#define D_WKUP		0x10003048
++#define D_RRAM		0x10004800	/* upper 2 KB of the RTC RAM */
++
++#define RTCCR_WRDY	(1 << 7)
++#define WENR_WEN	(1u << 31)
++#define W_RESTART	(1u << 27)
++#define WKUP_RAM_MASK	(0xfu << 20)
++#define WKUP_RAM_ON	(0x3u << 20)
++
++/* RTC RAM header, word index */
++enum {
++	RR_MAGIC, RR_REASON, RR_FLAGS, RR_UPMS, RR_EPC, RR_RA, RR_SP,
++	RR_BADVA, RR_CAUSE, RR_CPU, RR_COMM,		/* 4 words */
++	RR_HBUP = 14, RR_HB = 16,			/* 2 x 8 words */
++	RR_WDTPING = 32, RR_WDTTMO, RR_MSG,		/* 16 words */
++	RR_LOGLEN = 50, RR_WORDS = 64,
++};
++#define RR_HB_WORDS	8	/* up_ms, epc, ra, user, comm[4] */
++#define RR_LOG_OFF	0x100
++#define RR_LOG_MAX	(0x800 - RR_LOG_OFF)
++#define RR_MAGIC_V	0x31414944	/* "DIA1" */
++#define RRF_RESTART	1
++#define RRF_LOG		2
++#define RR(i)		DREG(D_RRAM + 4 * (i))
++
++enum {
++	R_NONE = 0, R_OOPS, R_PANIC, R_HUNG, R_LOCKUP, R_REBOOT, R_RESTART,
++	R_OOPS_IRQ, R_SELFTEST, R_ALIVE,
++};
++static const char *const reason_name[16] = {
++	"none", "oops", "panic", "hung_task", "lockup", "reboot", "restart",
++	"oops_in_irq", "selftest", "alive",
++};
++static const char *const up_name[8] = {
++	"<1m", "1m-10m", "10m-1h", "1h-6h", "6h-24h", "1d-3d", "3d-7d", ">=7d",
++};
++
++static struct {
++	int valid;
++	u32 reason, up_s, word;
++} rec;
++
++static struct {
++	u32 errorepc, errorepc1, rtcsar, rtccr, rsr, wkup;
++	int clr_rc, ram_rc, ram_ok, ram_prev;
++	u32 clr_rb;
++} boot;
++
++/* previous boot's RTC RAM record */
++static u32 prev[RR_WORDS];
++static char prev_log[RR_LOG_MAX + 1];
++static u32 prev_loglen;
++
++static struct {
++	u32 armed, writes, alive;
++} arm;
++
++/* status of the last RTCSAR write attempt (shown in /proc) */
++static struct {
++	u32 stage, rtccr0, wenr, rb, reg, val, t_ms;
++	int rc;
++	u32 ok, fail, n;
++} lw;
++
++static u32 up_bucket(u32 s)
++{
++	static const u32 lim[7] = { 60, 600, 3600, 21600, 86400, 259200, 604800 };
++	u32 i;
++
++	for (i = 0; i < 7; i++)
++		if (s < lim[i])
++			return i;
++	return 7;
++}
++
++static u32 enc_epc23(u32 a)	/* [23] kseg2, [22:0] word offset (32 MB) */
++{
++	u32 v = (a & 0x01fffffc) >> 2;
++
++	if ((a & 0xe0000000) == 0xc0000000)
++		v |= 1 << 23;
++	return v;
++}
++
++static u32 dec_epc23(u32 v)
++{
++	return ((v & (1 << 23)) ? 0xc0000000 : 0x80000000) | ((v & 0x7fffff) << 2);
++}
++
++static u32 pack3(const char *s)
++{
++	u32 v = 0;
++	int i;
++
++	for (i = 0; i < 3; i++) {
++		v <<= 8;
++		if (*s)
++			v |= (u8)*s++;
++	}
++	return v;
++}
++
++static u32 up_ms(void)
++{
++	return jiffies_to_msecs(jiffies - INITIAL_JIFFIES);
++}
++
++static u32 uptime_s(void)
++{
++	return up_ms() / 1000;
++}
++
++static u32 rd2(u32 a)	/* RTC-domain read: repeat until stable (vendor rtc-ingenic.c) */
++{
++	u32 v;
++	int n = 1000;
++
++	do {
++		v = DREG(a);
++	} while (DREG(a) != v && n--);
++	return v;
++}
++
++static int wait_bit(u32 reg, u32 bit, int ms)
++{
++	int i;
++
++	for (i = 0; i < ms * 100; i++) {
++		if (rd2(reg) & bit)
++			return 1;
++		udelay(10);
++	}
++	return 0;
++}
++
++/*
++ * RTC register write, the vendor sequence (drivers/rtc/rtc-ingenic.c
++ * ingenic_rtc_writel(), soc-t41/reset.c rtc_write_reg()): WRDY, WENR
++ * unlock, WRDY, WEN, WRDY, write, WRDY - with a time budget, and never a
++ * WENR or data write while WRDY is low (#1038). Measured on the T41 .34:
++ * with this sequence the unlock and the write take 0-4 ms and the value
++ * is read back at once, also with WEN unlocked 10 s before the write.
++ * The RTC clock itself stops while the streamer is stopped (RTCSR does not
++ * count; early boot and the first rcK step): then WRDY stays low and no
++ * write can complete, so nothing is written (the #952 variant pre-armed
++ * WEN and wrote after WRDY timeouts; 2162 of 6217 alive writes failed in
++ * 19 h). One attempt per call; the death paths only try it for a while
++ * (the lock holder may be a CPU stopped by panic).
++ */
++static DEFINE_SPINLOCK(rtc_lock);
++
++static int rtc_wrdy(int *left, int *us)
++{
++	while (!(rd2(D_RTCCR) & RTCCR_WRDY)) {
++		if ((*left)-- <= 0)
++			return 0;
++		udelay(10);
++		*us += 10;
++	}
++	return 1;
++}
++
++static int rtc_write(u32 reg, u32 val, int budget_ms)
++{
++	unsigned long fl;
++	int us = 0, left = budget_ms * 100, locked = 0, i;
++
++	for (i = 0; i < 30000; i++) {	/* <= 300 ms */
++		if (spin_trylock_irqsave(&rtc_lock, fl)) {
++			locked = 1;
++			break;
++		}
++		udelay(10);
++	}
++	if (!locked)
++		local_irq_save(fl);
++	if (reg == D_RTCSAR && (val >> 28) == R_ALIVE && rec.valid) {
++		/* a death record came in meanwhile: never overwrite it */
++		if (locked)
++			spin_unlock_irqrestore(&rtc_lock, fl);
++		else
++			local_irq_restore(fl);
++		return -1;
++	}
++	lw.n++;
++	lw.reg = reg;
++	lw.val = val;
++	lw.rtccr0 = rd2(D_RTCCR);
++	lw.rc = -1;
++	lw.stage = 1;
++	if (!rtc_wrdy(&left, &us))
++		goto out;
++	DREG(D_WENR) = 0xa55a;
++	lw.stage = 2;
++	if (!rtc_wrdy(&left, &us))
++		goto out;
++	while (!(rd2(D_WENR) & WENR_WEN)) {
++		if (left-- <= 0)
++			goto out;
++		udelay(10);
++		us += 10;
++	}
++	lw.stage = 3;
++	if (!rtc_wrdy(&left, &us))
++		goto out;
++	lw.wenr = rd2(D_WENR);
++	DREG(reg) = val;
++	lw.stage = 4;
++	rtc_wrdy(&left, &us);
++	while ((lw.rb = rd2(reg)) != val && left-- > 0)
++		udelay(10), us += 10;
++	if (lw.rb == val) {
++		lw.stage = 0;
++		lw.rc = 0;
++	}
++out:
++	if (lw.rc < 0)
++		lw.fail++;
++	else
++		lw.ok++;
++	lw.t_ms = us / 1000;
++	if (locked)
++		spin_unlock_irqrestore(&rtc_lock, fl);
++	else
++		local_irq_restore(fl);
++	return lw.rc;
++}
++
++/* ---- RTC RAM channel ---- */
++
++static void rr_put_str(int idx, const char *s, int nwords)
++{
++	int i, j;
++
++	for (i = 0; i < nwords; i++) {
++		u32 w = 0;
++
++		for (j = 0; j < 4; j++) {
++			u8 c = *s;
++
++			if (c)
++				s++;
++			w |= (u32)c << (8 * j);
++		}
++		RR(idx + i) = w;
++	}
++}
++
++static void get_str(char *d, const u32 *w, int nwords)
++{
++	int i, j;
++
++	for (i = 0; i < nwords; i++)
++		for (j = 0; j < 4; j++) {
++			u8 c = w[i] >> (8 * j);
++
++			*d++ = (c >= 0x20 && c < 0x7f && c != '"') ? c : (c ? '.' : 0);
++			if (!c)
++				return;
++		}
++	*d = 0;
++}
++
++static void rr_event(u32 reason, struct pt_regs *regs, const char *msg)
++{
++	u32 old;
++
++	if (!boot.ram_ok)
++		return;
++	old = RR(RR_REASON);
++	/* the first death record wins (oops before its panic), reboot is weakest */
++	if (old && old != R_REBOOT && old != R_RESTART && reason != R_SELFTEST) {
++		if (msg && !RR(RR_MSG))
++			rr_put_str(RR_MSG, msg, 16);
++		return;
++	}
++	RR(RR_REASON) = reason;
++	RR(RR_UPMS) = up_ms();
++	RR(RR_CPU) = raw_smp_processor_id();
++	rr_put_str(RR_COMM, current->comm, 4);
++	if (regs) {
++		RR(RR_EPC) = regs->cp0_epc;
++		RR(RR_RA) = regs->regs[31];
++		RR(RR_SP) = regs->regs[29];
++		RR(RR_BADVA) = regs->cp0_badvaddr;
++		RR(RR_CAUSE) = regs->cp0_cause;
++	}
++	if (msg)
++		rr_put_str(RR_MSG, msg, 16);
++}
++
++static char dump_buf[RR_LOG_MAX];
++
++static void diag_kmsg_dump(struct kmsg_dumper *d, enum kmsg_dump_reason why)
++{
++	size_t len = 0;
++	u32 i, w;
++
++	if (!boot.ram_ok || (RR(RR_FLAGS) & RRF_LOG))
++		return;	/* keep the oops text, not the panic tail after it */
++	if (!kmsg_dump_get_buffer(d, false, dump_buf, sizeof(dump_buf), &len))
++		return;
++	for (i = 0; i < len; i += 4) {
++		w = 0;
++		memcpy(&w, dump_buf + i, min_t(size_t, 4, len - i));
++		DREG(D_RRAM + RR_LOG_OFF + i) = w;
++	}
++	RR(RR_LOGLEN) = len;
++	RR(RR_FLAGS) |= RRF_LOG;
++}
++
++static struct kmsg_dumper diag_dumper = {
++	.dump = diag_kmsg_dump,
++	.max_reason = KMSG_DUMP_OOPS,
++};
++
++/* 1 Hz heartbeat per CPU: uptime and the pc it interrupted */
++static DEFINE_PER_CPU(struct hrtimer, hb_timer);
++
++static enum hrtimer_restart hb_fn(struct hrtimer *t)
++{
++	struct pt_regs *regs = get_irq_regs();
++	int cpu = smp_processor_id();
++	u32 b = RR_HB + RR_HB_WORDS * (cpu & 1), now = up_ms();
++
++	RR(b) = now;
++	RR(b + 1) = regs ? regs->cp0_epc : 0;
++	RR(b + 2) = regs ? regs->regs[31] : 0;
++	RR(b + 3) = regs ? user_mode(regs) : 2;
++	rr_put_str(b + 4, current->comm, 4);
++	RR(RR_HBUP) = now;
++	hrtimer_forward_now(t, ktime_set(1, 0));
++	return HRTIMER_RESTART;
++}
++
++static void hb_start(void *unused)
++{
++	struct hrtimer *t = this_cpu_ptr(&hb_timer);
++
++	hrtimer_init(t, CLOCK_MONOTONIC, HRTIMER_MODE_REL_PINNED);
++	t->function = hb_fn;
++	hrtimer_start(t, ktime_set(1, 0), HRTIMER_MODE_REL_PINNED);
++}
++
++/* called from ingenic_wdt_ping() */
++static u32 wdt_ping_ms, wdt_tmo_s;
++
++void diag_lastpanic_wdt_ping(unsigned int timeout_s)
++{
++	wdt_ping_ms = up_ms();
++	wdt_tmo_s = timeout_s;
++	if (!boot.ram_ok)
++		return;
++	RR(RR_WDTPING) = up_ms();
++	RR(RR_WDTTMO) = timeout_s;
++}
++EXPORT_SYMBOL(diag_lastpanic_wdt_ping);
++
++/* ---- RTCSAR channel and notifiers ---- */
++
++static void make_word(u32 payload24)
++{
++	rec.word = ((rec.reason & 0xf) << 28) | (up_bucket(rec.up_s) << 24) |
++		   (payload24 & 0xffffff) | (rec.word & W_RESTART);
++}
++
++static void fill_comm(u32 reason)
++{
++	rec.reason = reason;
++	rec.up_s = uptime_s();
++	make_word(pack3(current->comm));
++	rec.valid = 1;
++}
++
++/* called from jz_wdt_restart() right before the WDT is armed */
++void diag_lastpanic_commit(void)
++{
++	local_irq_disable();
++	if (!rec.valid) {
++		fill_comm(R_RESTART);
++		rr_event(R_RESTART, NULL, NULL);
++	}
++	if (boot.ram_ok)
++		RR(RR_FLAGS) |= RRF_RESTART;
++	rec.word |= W_RESTART;
++	rtc_write(D_RTCSAR, rec.word, 1000);
++}
++
++static int diag_die(struct notifier_block *nb, unsigned long val, void *data)
++{
++	struct die_args *args = data;
++	struct pt_regs *regs = args ? args->regs : NULL;
++
++	if (val != DIE_OOPS || !regs || (rec.valid && rec.reason != R_REBOOT))
++		return NOTIFY_DONE;
++	rec.reason = in_interrupt() ? R_OOPS_IRQ : R_OOPS;
++	rec.up_s = uptime_s();
++	rec.word = 0;
++	make_word(enc_epc23(regs->cp0_epc));
++	rec.valid = 1;
++	rr_event(rec.reason, regs, args->str);
++	rtc_write(D_RTCSAR, rec.word, 1500);
++	return NOTIFY_DONE;
++}
++
++static int diag_panic(struct notifier_block *nb, unsigned long ev, void *buf)
++{
++	const char *msg = buf ? buf : "";
++
++	if (!rec.valid || rec.reason == R_REBOOT || rec.reason == R_RESTART) {
++		u32 r = R_PANIC;
++
++		if (strstr(msg, "hung_task"))
++			r = R_HUNG;
++		else if (strstr(msg, "lockup") || strstr(msg, "LOCKUP"))
++			r = R_LOCKUP;
++		rec.word = 0;
++		fill_comm(r);
++	} else if (rd2(D_RTCSAR) == rec.word) {
++		rr_event(rec.reason, NULL, msg);
++		return NOTIFY_DONE;	/* the oops record is already stored */
++	}
++	rr_event(rec.reason, NULL, msg);
++	rtc_write(D_RTCSAR, rec.word, 1500);
++	return NOTIFY_DONE;
++}
++
++static int diag_reboot(struct notifier_block *nb, unsigned long ev, void *cmd)
++{
++	if (!rec.valid) {
++		fill_comm(R_REBOOT);
++		rr_event(R_REBOOT, NULL, NULL);
++		rtc_write(D_RTCSAR, rec.word, 1000);
++	}
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block diag_die_nb = { .notifier_call = diag_die, .priority = INT_MAX };
++static struct notifier_block diag_panic_nb = { .notifier_call = diag_panic, .priority = INT_MAX };
++static struct notifier_block diag_reboot_nb = { .notifier_call = diag_reboot, .priority = INT_MAX };
++
++/* ---- /proc ---- */
++
++static void get_chars(char *s, u32 w, int n)
++{
++	char *s0 = s;
++	int i, any = 0;
++
++	for (i = 0; i < n; i++) {
++		u8 c = (w >> (8 * (n - 1 - i))) & 0xff;
++
++		if (!c)
++			break;
++		if (c >= 0x20 && c < 0x7f && c != '"')
++			any = 1;
++		*s++ = (c >= 0x20 && c < 0x7f && c != '"') ? c : '.';
++	}
++	*s = '\0';
++	if (!any)
++		strcpy(s0, "-");
++}
++
++static int is_oops(u32 reason)
++{
++	return reason == R_OOPS || reason == R_OOPS_IRQ || reason == R_SELFTEST;
++}
++
++static void show_rram(struct seq_file *m)
++{
++	u32 reason = prev[RR_REASON] & 0xf, hbup = prev[RR_HBUP];
++	u32 ping = prev[RR_WDTPING], tmo = prev[RR_WDTTMO];
++	char s[72];
++	int c;
++
++	if (reason >= R_OOPS && reason <= R_SELFTEST)
++		seq_printf(m, "record reason=%s reached_restart=%d uptime=%s cp0_ok=0 src=rtcram up_ms=%u cpu=%u\n",
++			   reason_name[reason], !!(prev[RR_FLAGS] & RRF_RESTART),
++			   up_name[up_bucket(prev[RR_UPMS] / 1000)], prev[RR_UPMS],
++			   prev[RR_CPU]);
++	if (is_oops(reason)) {
++		seq_printf(m, "epc=0x%08x ra=0x%08x sp=0x%08x\n",
++			   prev[RR_EPC], prev[RR_RA], prev[RR_SP]);
++		seq_printf(m, "epc %pS\nra %pS\n", (void *)prev[RR_EPC],
++			   (void *)prev[RR_RA]);
++		seq_printf(m, "badvaddr=0x%08x cause=0x%08x\n",
++			   prev[RR_BADVA], prev[RR_CAUSE]);
++	}
++	if (reason >= R_OOPS && reason <= R_SELFTEST) {
++		get_str(s, &prev[RR_COMM], 4);
++		seq_printf(m, "comm=\"%s\"\n", s[0] ? s : "-");
++		get_str(s, &prev[RR_MSG], 16);
++		if (s[0])
++			seq_printf(m, "msg=\"%s\"\n", s);
++	}
++	for (c = 0; c < 2; c++) {
++		const u32 *h = &prev[RR_HB + RR_HB_WORDS * c];
++
++		get_str(s, h + 4, 4);
++		seq_printf(m, "hb cpu%d up_ms=%u epc=0x%08x ra=0x%08x user=%u comm=\"%s\"\n",
++			   c, h[0], h[1], h[2], h[3], s[0] ? s : "-");
++	}
++	seq_printf(m, "hb last_up_ms=%u wdt_ping_up_ms=%u wdt_timeout=%u wdt_starved=%d log=%u\n",
++		   hbup, ping, tmo,
++		   tmo && ping && hbup >= ping + tmo * 1000 - 2000, prev_loglen);
++}
++
++static void show_rtcsar(struct seq_file *m, u32 w)
++{
++	u32 reason = w >> 28;
++
++	seq_printf(m, "record reason=%s reached_restart=%d uptime=%s cp0_ok=0 src=rtcsar\n",
++		   reason_name[reason], !!(w & W_RESTART), up_name[(w >> 24) & 7]);
++	if (is_oops(reason)) {
++		u32 epc = dec_epc23(w & 0xffffff);
++
++		seq_printf(m, "epc=0x%08x\nepc %pS\n", epc, (void *)epc);
++	} else {
++		char c[8];
++
++		get_chars(c, w & 0xffffff, 3);
++		seq_printf(m, "comm=\"%s\"\n", c);
++	}
++}
++
++static int diag_show(struct seq_file *m, void *v)
++{
++	u32 w = boot.rtcsar, reason = w >> 28;
++
++	seq_printf(m, "raw rtcsar=0x%08x rtccr=0x%08x rsr=0x%08x errorepc=0x%08x wkup=0x%08x\n",
++		   boot.rtcsar, boot.rtccr, boot.rsr, boot.errorepc, boot.wkup);
++	seq_printf(m, "rtcram ok=%d enable_rc=%d prev=%d now_wkup=0x%08x\n",
++		   boot.ram_ok, boot.ram_rc, boot.ram_prev, rd2(D_WKUP));
++	seq_printf(m, "lastwrite n=%u ok=%u fail=%u stage=%u rc=%d ms=%u reg=0x%08x val=0x%08x rb=0x%08x cr0=0x%08x wenr=0x%08x now_sar=0x%08x clear_rc=%d clear_rb=0x%08x\n",
++		   lw.n, lw.ok, lw.fail, lw.stage, lw.rc, lw.t_ms, lw.reg,
++		   lw.val, lw.rb, lw.rtccr0, lw.wenr, rd2(D_RTCSAR),
++		   boot.clr_rc, boot.clr_rb);
++	seq_printf(m, "errorepc %pS\n", (void *)boot.errorepc);
++	/* CPU1 is not touched by the boot ROM/SPL: its ErrorEPC is its pc at the reset */
++	seq_printf(m, "errorepc1 0x%08x %pS\n", boot.errorepc1, (void *)boot.errorepc1);
++	seq_printf(m, "arm armed=%u writes=%u alive=%u\n", arm.armed, arm.writes, arm.alive);
++	/* the RTC RAM record is authoritative when it was there at boot */
++	if (boot.ram_prev) {
++		u32 r = prev[RR_REASON] & 0xf;
++
++		if (r < R_OOPS || r > R_SELFTEST)
++			seq_printf(m, "record none\n");
++		show_rram(m);	/* after a bite: heartbeat = where it was */
++	} else if (reason >= R_OOPS && reason <= R_SELFTEST) {
++		show_rtcsar(m, w);
++	} else {
++		seq_printf(m, "record none\n");
++		if (reason == R_ALIVE) {
++			u32 age = (w >> 12) & 0xfff, tmo = w & 0xfff;
++
++			/* no death record: the last alive word before the reset.
++			 * wdt_starved 1: that word was already about a timeout
++			 * old. -1 (unknown): it was younger, so it cannot tell;
++			 * later alive writes may have failed (T41 without RTC
++			 * crystal: most do, #1076). Never 0: a reset after an
++			 * alive word was no clean restart. */
++			seq_printf(m, "alive uptime=%s wdt_ping_age_s=%u wdt_timeout_s=%u wdt_starved=%d\n",
++				   up_name[(w >> 24) & 7], age, tmo,
++				   tmo && age != 0xfff && age + 10 >= tmo ? 1 : -1);
++		}
++	}
++	return 0;
++}
++
++static int diag_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, diag_show, NULL);
++}
++
++static int *volatile diag_null;
++
++static ssize_t diag_write(struct file *file, const char __user *ubuf,
++			  size_t count, loff_t *ppos)
++{
++	char b[16] = { 0 };
++
++	if (copy_from_user(b, ubuf, min(count, sizeof(b) - 1)))
++		return -EFAULT;
++	if (!strncmp(b, "oops", 4)) {
++		pr_emerg("diag_lastpanic: test oops (NULL dereference) requested\n");
++		*diag_null = 0xd1a9;
++	} else if (!strncmp(b, "panic", 5)) {
++		panic("diag_lastpanic test panic");
++	} else if (!strncmp(b, "reboot", 6)) {
++		/*
++		 * #1038: measured on the T41 .34, the RTC (RTCSR) stops counting
++		 * while the streamer is stopped (early boot, and rcK stops it
++		 * first), so RTC writes cannot complete in the reboot notifier
++		 * or jz_wdt_restart() of a clean reboot. rcK writes "reboot"
++		 * here before it stops any service; the record then stays.
++		 */
++		if (!rec.valid) {
++			rec.word = 0;
++			fill_comm(R_REBOOT);
++			rr_event(R_REBOOT, NULL, NULL);
++		}
++		if (rtc_write(D_RTCSAR, rec.word, 1000))
++			return -EIO;
++	} else if (!strncmp(b, "selftest", 8)) {
++		struct pt_regs r = { };
++
++		r.cp0_epc = 0x8012345c;
++		r.regs[31] = 0x80123460;
++		rec.reason = R_SELFTEST;
++		rec.up_s = uptime_s();
++		rec.word = 0;
++		make_word(enc_epc23(0x8012345c));
++		rec.valid = 1;
++		rr_event(R_SELFTEST, &r, "selftest");
++		rtc_write(D_RTCSAR, rec.word, 1000);
++		pr_info("diag_lastpanic: selftest word 0x%08x, rtcsar readback 0x%08x rc=%d, rtcram=%d; now reboot -f\n",
++			rec.word, rd2(D_RTCSAR), lw.rc, boot.ram_ok);
++	} else {
++		return -EINVAL;
++	}
++	return count;
++}
++
++static const struct file_operations diag_fops = {
++	.open = diag_open,
++	.read = seq_read,
++	.write = diag_write,
++	.llseek = seq_lseek,
++	.release = single_release,
++};
++
++static int log_show(struct seq_file *m, void *v)
++{
++	seq_write(m, prev_log, prev_loglen);
++	return 0;
++}
++
++static int log_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, log_show, NULL);
++}
++
++static const struct file_operations log_fops = {
++	.open = log_open,
++	.read = seq_read,
++	.llseek = seq_lseek,
++	.release = single_release,
++};
++
++/* ---- boot ---- */
++
++static struct clk *rtc_clk;
++
++/*
++ * RTC RAM channel: off by default. Booting with WKUPPINCR left at the RAM-on
++ * value (0x00330064) after a warm reset hung the T41 board once (#952,
++ * 2026-11-29; the boot ROM/SPL may take it for a fastboot resume). Only for
++ * experiments: kernel parameter diag_rtcram=1.
++ */
++static int rram_allow;
++core_param(diag_rtcram, rram_allow, int, 0444);
++
++static void rram_init(void)
++{
++	u32 i, len;
++
++	if (!rram_allow)
++		return;
++	if ((boot.wkup & WKUP_RAM_MASK) != WKUP_RAM_ON)
++		boot.ram_rc = rtc_write(D_WKUP, (boot.wkup & ~WKUP_RAM_MASK) | WKUP_RAM_ON, 200);
++	boot.ram_ok = (rd2(D_WKUP) & WKUP_RAM_MASK) == WKUP_RAM_ON;
++	if (!boot.ram_ok)
++		return;
++	for (i = 0; i < RR_WORDS; i++)
++		prev[i] = RR(i);
++	boot.ram_prev = prev[RR_MAGIC] == RR_MAGIC_V;
++	if (boot.ram_prev && (prev[RR_FLAGS] & RRF_LOG)) {
++		len = min_t(u32, prev[RR_LOGLEN], RR_LOG_MAX);
++		for (i = 0; i < len; i += 4) {
++			u32 w = DREG(D_RRAM + RR_LOG_OFF + i);
++
++			memcpy(prev_log + i, &w, min_t(u32, 4, len - i));
++		}
++		prev_loglen = len;
++	}
++	for (i = 1; i < RR_WORDS; i++)
++		RR(i) = 0;
++	RR(RR_MAGIC) = RR_MAGIC_V;
++	if (RR(RR_MAGIC) != RR_MAGIC_V)
++		boot.ram_ok = 0;	/* RAM does not hold a word */
++}
++
++/*
++ * Alive word (process context, delayed work): while there is no death
++ * record, every 10 s RTCSAR gets an "alive" word (uptime bucket, seconds
++ * since the last watchdog ping, watchdog timeout). After a watchdog bite
++ * without a panic it tells how long the watchdog had not been fed. Stops
++ * once a death/restart record was written. (#952 pre-armed WEN here;
++ * #1038: every write now unlocks itself like the vendor.)
++ */
++static void diag_arm_fn(struct work_struct *w);
++static DECLARE_DELAYED_WORK(diag_arm_work, diag_arm_fn);
++
++static u32 alive_word(void)
++{
++	u32 age = wdt_ping_ms ? (up_ms() - wdt_ping_ms) / 1000 : 0xfff;
++
++	return (R_ALIVE << 28) | (up_bucket(uptime_s()) << 24) |
++	       (min_t(u32, age, 0xfff) << 12) | min_t(u32, wdt_tmo_s, 0xfff);
++}
++
++static void diag_arm_fn(struct work_struct *w)
++{
++	if (rec.valid)
++		return;	/* a death/restart record owns RTCSAR now */
++	arm.writes++;
++	arm.armed = !rtc_write(D_RTCSAR, alive_word(), 100);
++	if (arm.armed) {
++		arm.alive++;
++		if (!boot.clr_rb && boot.rtcsar)
++			boot.clr_rb = 1;	/* previous record replaced */
++	}
++	schedule_delayed_work(&diag_arm_work, 10 * HZ);
++}
++
++static void read_epc1(void *p)
++{
++	*(u32 *)p = read_c0_errorepc();
++}
++
++static int __init diag_lastpanic_init(void)
++{
++	/*
++	 * Keep the RTC register clock on: no RTC driver claims gate_rtc on the
++	 * T41 4.4 images (RTC_CLASS off), so clk_disable_unused() gates it
++	 * (CPM_CLKGR bit 29) and RTC reads return 0 / writes never complete.
++	 */
++	rtc_clk = clk_get(NULL, "gate_rtc");
++	if (!IS_ERR(rtc_clk))
++		clk_prepare_enable(rtc_clk);
++	wait_bit(D_RTCCR, RTCCR_WRDY, 20);
++	boot.errorepc = read_c0_errorepc();
++	if (num_online_cpus() > 1)
++		smp_call_function_single(1, read_epc1, &boot.errorepc1, 1);
++	boot.rtccr = rd2(D_RTCCR);
++	boot.rtcsar = rd2(D_RTCSAR);
++	boot.rsr = DREG(D_RSR);
++	boot.wkup = rd2(D_WKUP);
++	rram_init();
++	/* unlock off the boot path; the first alive word replaces the record */
++	schedule_delayed_work(&diag_arm_work, 2 * HZ);
++	register_die_notifier(&diag_die_nb);
++	atomic_notifier_chain_register(&panic_notifier_list, &diag_panic_nb);
++	register_reboot_notifier(&diag_reboot_nb);
++	if (boot.ram_ok) {
++		kmsg_dump_register(&diag_dumper);
++		on_each_cpu(hb_start, NULL, 1);
++	}
++	proc_create("diag_lastpanic", 0600, NULL, &diag_fops);
++	proc_create("diag_lastlog", 0400, NULL, &log_fops);
++	pr_info("diag_lastpanic: prev rtcsar=0x%08x rtccr=0x%08x rsr=0x%08x errorepc1=0x%08x wkup=0x%08x rtcram allow=%d ok=%d rc=%d prev=%d\n",
++		boot.rtcsar, boot.rtccr, boot.rsr, boot.errorepc1, boot.wkup,
++		rram_allow, boot.ram_ok, boot.ram_rc, boot.ram_prev);
++	return 0;
++}
++core_initcall(diag_lastpanic_init);
+--- a/drivers/watchdog/ingenic_wdt.c
++++ b/drivers/watchdog/ingenic_wdt.c
+@@ -64,9 +64,16 @@
+ 	struct notifier_block restart_handler;
+ };
+ 
++#ifdef CONFIG_JZ_DIAG_LASTPANIC
++extern void diag_lastpanic_wdt_ping(unsigned int timeout_s);
++#endif
++
+ static int ingenic_wdt_ping(struct watchdog_device *wdt_dev)
+ {
+ 	ingenic_watchdog_set_count(0);
++#ifdef CONFIG_JZ_DIAG_LASTPANIC
++	diag_lastpanic_wdt_ping(wdt_dev->timeout);
++#endif
+ 	return 0;
+ }
+ 
