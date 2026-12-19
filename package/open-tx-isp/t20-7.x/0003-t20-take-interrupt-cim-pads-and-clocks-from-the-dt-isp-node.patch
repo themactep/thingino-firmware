@@ -1,0 +1,224 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] t20: take interrupt, CIM pads and clocks from the DT ISP node
+
+A 7.x device tree that describes the ISP ("ingenic,t20-isp") carries its
+interrupt, the CIM pads (MCLK, PCLK, sync and data) and the clocks under the
+DT names; its INTC is "ingenic,t20-intc". The driver registers its own
+platform devices, so it took none of that: no ISP interrupt (no devices at
+all), no MCLK on the pads (the sensor could not be read) and no vendor-named
+clocks (a NULL call in the pipeline clock path).
+
+Take the interrupt from the ISP node (falling back to the INTC lookup, which
+now also knows "ingenic,t20-intc"), select the node's default pins, and
+publish its clocks under the vendor names when the kernel has no clocks by
+those names. A sensor driver that probed before the pads were muxed is
+probed again when the ISP looks for it.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/driver/t20/tx_isp_t20_devices.c
++++ b/driver/t20/tx_isp_t20_devices.c
+@@ -4,6 +4,10 @@
+ #include <linux/dma-mapping.h>
+ #include <linux/irqdomain.h>
+ #include <linux/of.h>
++#include <linux/of_platform.h>
++#include <linux/pinctrl/consumer.h>
++#include <linux/clk.h>
++#include <linux/clkdev.h>
+ #include <mach/tx_isp.h>
+ 
+ #define T20_CSI_IOBASE		0x10040000
+@@ -70,13 +74,45 @@
+  * on a GPIO line and the VIC never delivers a frame interrupt.  Map the
+  * hwirq through the INTC domain instead.
+  */
++static const struct of_device_id tx_isp_t20_intc_ids[] = {
++	{ .compatible = "ingenic,t20-intc" },
++	{ .compatible = "ingenic,t31-intc" },
++	{ }
++};
++
++/*
++ * A device tree that describes the ISP ("ingenic,t20-isp") also carries its
++ * interrupt and the CIM pads (MCLK, PCLK, sync, data) the sensor needs.
++ */
++static struct platform_device *tx_isp_t20_of_isp(void)
++{
++	struct device_node *np;
++	struct platform_device *pdev;
++
++	np = of_find_compatible_node(NULL, NULL, "ingenic,t20-isp");
++	if (!np)
++		return NULL;
++	pdev = of_find_device_by_node(np);
++	of_node_put(np);
++	return pdev;
++}
++
+ unsigned int tx_isp_t20_irq(void)
+ {
+ 	struct device_node *np;
+ 	struct irq_domain *domain;
++	struct platform_device *isp;
+ 	unsigned int virq = 0;
++	int irq;
+ 
+-	np = of_find_compatible_node(NULL, NULL, "ingenic,t31-intc");
++	isp = tx_isp_t20_of_isp();
++	if (isp) {
++		irq = platform_get_irq(isp, 0);
++		put_device(&isp->dev);
++		if (irq > 0)
++			return irq;
++	}
++	np = of_find_matching_node(NULL, tx_isp_t20_intc_ids);
+ 	if (!np)
+ 		return 0;
+ 	domain = irq_find_matching_fwnode(of_fwnode_handle(np),
+@@ -87,6 +123,81 @@
+ 	return virq;
+ }
+ 
++static struct pinctrl *tx_isp_t20_pins;
++
++/*
++ * The SDK code looks its clocks up by the vendor names. A device tree ISP
++ * node names them for the vendor module's DT probe instead; publish those
++ * under the vendor names unless the kernel already has them.
++ */
++static const struct {
++	const char *dt;
++	const char *vendor;
++} tx_isp_t20_clk_names[] = {
++	{ "cgu_isp", "cgu_isp" },
++	{ "isp", "isp" },
++	{ "csi", "mipi_csi" },
++	{ "cgu_cim", "cgu_cim" },
++};
++
++static struct clk_lookup *tx_isp_t20_clk_lookups[ARRAY_SIZE(tx_isp_t20_clk_names)];
++static struct clk *tx_isp_t20_clks[ARRAY_SIZE(tx_isp_t20_clk_names)];
++
++static void tx_isp_t20_publish_clocks(void)
++{
++	struct platform_device *isp = tx_isp_t20_of_isp();
++	unsigned int i;
++
++	if (!isp)
++		return;
++	for (i = 0; i < ARRAY_SIZE(tx_isp_t20_clk_names); i++) {
++		struct clk *clk = clk_get(NULL, tx_isp_t20_clk_names[i].vendor);
++
++		if (!IS_ERR(clk)) {
++			clk_put(clk);
++			continue;
++		}
++		clk = clk_get(&isp->dev, tx_isp_t20_clk_names[i].dt);
++		if (IS_ERR(clk))
++			continue;
++		tx_isp_t20_clk_lookups[i] = clkdev_create(clk, tx_isp_t20_clk_names[i].vendor, NULL);
++		if (tx_isp_t20_clk_lookups[i])
++			tx_isp_t20_clks[i] = clk;
++		else
++			clk_put(clk);
++	}
++	put_device(&isp->dev);
++}
++
++static void tx_isp_t20_drop_clocks(void)
++{
++	unsigned int i;
++
++	for (i = 0; i < ARRAY_SIZE(tx_isp_t20_clk_lookups); i++) {
++		if (!tx_isp_t20_clk_lookups[i])
++			continue;
++		clkdev_drop(tx_isp_t20_clk_lookups[i]);
++		clk_put(tx_isp_t20_clks[i]);
++		tx_isp_t20_clk_lookups[i] = NULL;
++		tx_isp_t20_clks[i] = NULL;
++	}
++}
++
++/* the CIM pads of the device-tree ISP node; nothing to do without one */
++static void tx_isp_t20_select_pins(void)
++{
++	struct platform_device *isp = tx_isp_t20_of_isp();
++
++	if (!isp)
++		return;
++	tx_isp_t20_pins = pinctrl_get_select_default(&isp->dev);
++	if (IS_ERR(tx_isp_t20_pins)) {
++		pr_warn("T20ISP: CIM pins not selected: %ld\n", PTR_ERR(tx_isp_t20_pins));
++		tx_isp_t20_pins = NULL;
++	}
++	put_device(&isp->dev);
++}
++
+ static struct platform_device *tx_isp_csi_dev;
+ static struct platform_device *tx_isp_vic_dev;
+ static struct platform_device *tx_isp_core_dev;
+@@ -100,8 +211,12 @@
+ 
+ int __init tx_isp_t20_devices_register(void)
+ {
+-	if (!tx_isp_t20_irq())
++	if (!tx_isp_t20_irq()) {
++		pr_err("T20ISP: no ISP interrupt in the device tree\n");
+ 		return -ENODEV;
++	}
++	tx_isp_t20_select_pins();
++	tx_isp_t20_publish_clocks();
+ 	tx_isp_csi_dev = platform_device_register_resndata(NULL, TX_ISP_CSI_NAME, -1,
+ 		tx_isp_csi_res, ARRAY_SIZE(tx_isp_csi_res),
+ 		&tx_isp_csi_pdata, sizeof(tx_isp_csi_pdata));
+@@ -138,4 +253,7 @@
+ 	platform_device_unregister(tx_isp_core_dev);
+ 	platform_device_unregister(tx_isp_vic_dev);
+ 	platform_device_unregister(tx_isp_csi_dev);
++	tx_isp_t20_drop_clocks();
++	if (tx_isp_t20_pins)
++		pinctrl_put(tx_isp_t20_pins);
+ }
+--- a/driver/t20/tx_isp_t20_v4l2_sensor.c
++++ b/driver/t20/tx_isp_t20_v4l2_sensor.c
+@@ -298,6 +298,7 @@
+ 	const char *name;
+ 	struct i2c_client *client;
+ 	struct v4l2_subdev *vsd;
++	struct i2c_client *unbound;
+ };
+ 
+ static int tx_lookup_client(struct device *dev, void *data)
+@@ -312,8 +313,11 @@
+ 	if (!client->name || strcmp(client->name, lookup->name))
+ 		return 0;
+ 	vsd = i2c_get_clientdata(client);
+-	if (!vsd)
++	if (!vsd) {
++		if (!dev->driver)
++			lookup->unbound = client;
+ 		return 0;
++	}
+ 	lookup->client = client;
+ 	lookup->vsd = vsd;
+ 	return 1;
+@@ -325,7 +329,18 @@
+ 	lookup->name = name;
+ 	lookup->client = NULL;
+ 	lookup->vsd = NULL;
++	lookup->unbound = NULL;
+ 	device_for_each_child(&adapter->dev, lookup, tx_lookup_client);
++	/*
++	 * A sensor driver that probed before the ISP muxed the CIM pads and
++	 * published the clocks could not read the chip: probe it again now.
++	 */
++	if (!lookup->vsd && lookup->unbound &&
++	    device_attach(&lookup->unbound->dev) > 0) {
++		lookup->vsd = i2c_get_clientdata(lookup->unbound);
++		if (lookup->vsd)
++			lookup->client = lookup->unbound;
++	}
+ 	return lookup->vsd != NULL;
+ }
+ 

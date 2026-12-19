@@ -29,7 +29,38 @@ OPEN_TX_ISP_MODULE_MAKE_OPTS = \
 	INSTALL_MOD_DIR=ingenic \
 	DIR=.
 
-ifeq ($(KERNEL_VERSION_7),y)
+ifeq ($(KERNEL_VERSION_7)-$(SOC_FAMILY),y-t20)
+# Mainline 7.x on the T20: the driver takes its sensor from the mainline V4L2
+# driver bound in the device tree (t20-7.x/0001), so no sensor module is
+# built here; the kernel gets that driver and the device tree that describes
+# the sensor. The driver compiles the SDK's 3.10 T20 sources: they are copied
+# from the ingenic-sdk build and adapted to 7.x (t20-7.x/sdk/).
+define OPEN_TX_ISP_APPLY_T20_7X_PATCHES
+	$(APPLY_PATCHES) $(@D) $(OPEN_TX_ISP_PKGDIR)/t20-7.x 0*.patch
+endef
+OPEN_TX_ISP_POST_PATCH_HOOKS += OPEN_TX_ISP_APPLY_T20_7X_PATCHES
+OPEN_TX_ISP_T20_SDK_DIR = $(firstword $(wildcard $(BUILD_DIR)/ingenic-sdk-*))
+define OPEN_TX_ISP_T20_7X_SDK_TREE
+	rm -rf $(@D)/external/ingenic-sdk
+	mkdir -p $(@D)/external/ingenic-sdk/3.10.14/isp
+	cp -a $(OPEN_TX_ISP_T20_SDK_DIR)/include $(@D)/external/ingenic-sdk/
+	cp -a $(OPEN_TX_ISP_T20_SDK_DIR)/3.10.14/isp/t20 \
+		$(@D)/external/ingenic-sdk/3.10.14/isp/
+	$(APPLY_PATCHES) $(@D) $(OPEN_TX_ISP_PKGDIR)/t20-7.x/sdk 0*.patch
+endef
+OPEN_TX_ISP_PRE_BUILD_HOOKS += OPEN_TX_ISP_T20_7X_SDK_TREE
+# the sensor is built into the kernel: no sensor module to load
+define OPEN_TX_ISP_T20_7X_NO_SENSOR_MODULE
+	rm -f $(TARGET_DIR)/etc/modules.d/30-sensor
+endef
+TARGET_FINALIZE_HOOKS += OPEN_TX_ISP_T20_7X_NO_SENSOR_MODULE
+OPEN_TX_ISP_SENSOR_1_CONFIG = CONFIG_VIDEO_$(call UPPERCASE,$(SENSOR_1_MODEL))
+define OPEN_TX_ISP_LINUX_CONFIG_FIXUPS
+	$(call KCONFIG_ENABLE_OPT,CONFIG_VIDEO_CAMERA_SENSOR)
+	$(call KCONFIG_ENABLE_OPT,$(OPEN_TX_ISP_SENSOR_1_CONFIG))
+	$(call KCONFIG_SET_OPT,CONFIG_BUILTIN_DTB_NAME,"ingenic/thingino-t20-$(SENSOR_1_MODEL)")
+endef
+else ifeq ($(KERNEL_VERSION_7),y)
 # Mainline 7.x: the SDK's 7.x sensor modules are built for its firmware
 # adapter, so the sensor is built here, against this driver, from the SDK's
 # vendor source (the driver's own sensor-src copies carry workarounds for
@@ -107,6 +138,7 @@ endif
 # Both SDK layouts are handled: per-kernel 3.10.14/ trees and the merged
 # common/ tree. Other families are self-contained.
 ifneq ($(filter t10 t20,$(SOC_FAMILY)),)
+ifneq ($(KERNEL_VERSION_7)-$(SOC_FAMILY),y-t20)
 OPEN_TX_ISP_SDK_DIR = $(firstword $(wildcard $(BUILD_DIR)/ingenic-sdk-*))
 define OPEN_TX_ISP_SDK_COMPAT_TREE
 	mkdir -p $(@D)/external/ingenic-sdk/3.10.14/isp \
@@ -126,6 +158,7 @@ define OPEN_TX_ISP_SDK_COMPAT_TREE
 	ln -sfn $$sinc $(@D)/external/ingenic-sdk/3.10.14/sensor-src/include
 endef
 OPEN_TX_ISP_PRE_BUILD_HOOKS += OPEN_TX_ISP_SDK_COMPAT_TREE
+endif
 endif
 
 $(eval $(kernel-module))

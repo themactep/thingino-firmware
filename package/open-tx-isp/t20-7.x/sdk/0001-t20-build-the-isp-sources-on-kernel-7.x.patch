@@ -1,0 +1,180 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] ingenic-sdk: t20: build the ISP sources on kernel 7.x
+
+The SDK part of the T20 7.x bring-up: drops the 3.10-only includes and
+adapts the CSI, VIC, debug and chardev sources the T20 driver compiles to
+the 7.x APIs.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+diff --git a/external/ingenic-sdk/3.10.14/isp/t20/apical-isp/log.h b/external/ingenic-sdk/3.10.14/isp/t20/apical-isp/log.h
+index d93b50b..570d705 100644
+--- a/external/ingenic-sdk/3.10.14/isp/t20/apical-isp/log.h
++++ b/external/ingenic-sdk/3.10.14/isp/t20/apical-isp/log.h
+@@ -20,7 +20,6 @@ extern const char * const log_level[LOG_MAX];
+ 
+ #define FILE (strrchr(__FILE__, '/') ? strrchr(__FILE__, '/') + 1 : __FILE__)
+ 
+-int printk(const char *fmt,...);
+ 
+ #define LOG(level,fmt,...) if((level)<=FW_LOG_LEVEL) printk("%s: %s(%d) %s: " fmt "\n",FILE,__func__,__LINE__,log_level[level],##__VA_ARGS__)
+ 
+diff --git a/external/ingenic-sdk/3.10.14/isp/t20/apical-isp/system_chardev.c b/external/ingenic-sdk/3.10.14/isp/t20/apical-isp/system_chardev.c
+index 1d5442c..492f4c6 100644
+--- a/external/ingenic-sdk/3.10.14/isp/t20/apical-isp/system_chardev.c
++++ b/external/ingenic-sdk/3.10.14/isp/t20/apical-isp/system_chardev.c
+@@ -205,6 +205,6 @@ done:
+ 
+ int system_chardev_destroy(void)
+ {
+-	int rc = misc_deregister(&isp_miscdevice);
+-	return rc;
++	misc_deregister(&isp_miscdevice);
++	return 0;
+ }
+diff --git a/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-csi.c b/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-csi.c
+index 2d7935c..660101a 100644
+--- a/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-csi.c
++++ b/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-csi.c
+@@ -44,11 +44,18 @@ static int isp_csi_init_clk(struct tx_isp_csi_driver *csd)
+ 				goto failed_to_get_clk;
+ 			}
+ 		}
++		/* Keep the CSI gate open: see isp_core_init_clk(). */
++		ret = clk_prepare_enable(clks[i]);
++		if(ret){
++			v4l2_err(v4l2_dev, "Failed to enable %s clock\n", info[i].name);
++			goto failed_to_get_clk;
++		}
+ 	}
+ 	csd->clks = clks;
+ 	return ISP_SUCCESS;
+ failed_to_get_clk:
+ 	while(--i >= 0){
++		clk_disable_unprepare(clks[i]);
+ 		clk_put(clks[i]);
+ 	}
+ 	kfree(clks);
+@@ -79,8 +86,10 @@ static int isp_csi_release_clk(struct tx_isp_csi_driver *csd)
+ 
+ 	if(clks == NULL)
+ 		return 0;
+-	for (i = 0; i < csd->clk_num; i++)
++	for (i = 0; i < csd->clk_num; i++) {
++		clk_disable_unprepare(clks[i]);
+ 		clk_put(clks[i]);
++	}
+ 
+ 	kfree(clks);
+ 	return 0;
+@@ -444,8 +453,6 @@ static const struct v4l2_subdev_internal_ops csi_internal_ops = {
+ 
+ static const struct v4l2_subdev_core_ops csi_core_ops = {
+ //	.g_chip_ident = csi_g_chip_ident,
+-	.g_ctrl = csi_g_ctrl,
+-	.s_ctrl = csi_s_ctrl,
+ //	.queryctrl = csi_queryctrl,
+ //	.reset = csi_reset,
+ 	.init = csi_init,
+@@ -526,7 +533,7 @@ int register_tx_isp_csi_device(struct platform_device *pdev, struct v4l2_device
+ 
+ 	me->ops = &csi_media_ops;
+ //	me->parent = v4l2_dev->mdev;
+-	ret = media_entity_init(me, TX_ISP_PADS_NUM, pads, 0);
++	ret = media_entity_pads_init(me, TX_ISP_PADS_NUM, pads);
+ 	if (ret < 0){
+ 		v4l2_err(v4l2_dev, "Failed to init media entity!\n");
+ 		ret = -ISP_ERROR;
+diff --git a/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-debug.c b/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-debug.c
+index 72e1084..3b9fa3f 100644
+--- a/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-debug.c
++++ b/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-debug.c
+@@ -33,14 +33,9 @@ int isp_debug_init(void)
+ 		ret = -ENOMEM;
+ 		goto fail;
+ 	}
+-	isp_debug_print = debugfs_create_u32("isp_print", S_IWUSR | S_IRUSR, isp_debug_dir, &isp_print_level);
+-	if (!isp_debug_print) {
+-		ret = -ENOMEM;
+-		goto fail_u8;
+-	}
++	debugfs_create_u32("isp_print", S_IWUSR | S_IRUSR, isp_debug_dir, &isp_print_level);
++	isp_debug_print = NULL;
+ 	return ret;
+-fail_u8:
+-	debugfs_remove(isp_debug_dir);
+ fail:
+ 	return ret;
+ }
+diff --git a/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-frame-channel.h b/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-frame-channel.h
+index 699ef5e..043516f 100644
+--- a/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-frame-channel.h
++++ b/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-frame-channel.h
+@@ -49,6 +49,8 @@ struct frame_channel_buffer {
+ struct frame_channel_video_buffer{
+ 	struct vb2_buffer vb;
+ 	struct frame_channel_buffer buf;
++	struct v4l2_buffer v4l2_buf;
++	u32 sequence;
+ 	struct list_head entry;
+ };
+ 
+diff --git a/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-vic.c b/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-vic.c
+index 26e6266..acc07f4 100644
+--- a/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-vic.c
++++ b/external/ingenic-sdk/3.10.14/isp/t20/tx-isp-vic.c
+@@ -432,18 +432,18 @@ static int isp_vic_frd_show(struct seq_file *m, void *v)
+ {
+ 	int len = 0;
+ 	struct tx_isp_vic_driver *vd = (struct tx_isp_vic_driver*)(m->private);
+-	len += seq_printf(m ," %d\n", vd->vic_frd_c);
++	seq_printf(m ," %d\n", vd->vic_frd_c);
+ 	return len;
+ }
+ static int dump_isp_vic_frd_open(struct inode *inode, struct file *file)
+ {
+ 	return single_open_size(file, isp_vic_frd_show, PDE_DATA(inode),8192);
+ }
+-static const struct file_operations isp_vic_frd_fops ={
+-	.read = seq_read,
+-	.open = dump_isp_vic_frd_open,
+-	.llseek = seq_lseek,
+-	.release = single_release,
++static const struct proc_ops isp_vic_frd_ops ={
++	.proc_read = seq_read,
++	.proc_open = dump_isp_vic_frd_open,
++	.proc_lseek = seq_lseek,
++	.proc_release = single_release,
+ };
+ 
+ int register_tx_isp_vic_device(struct platform_device *pdev, struct v4l2_device *v4l2_dev)
+@@ -503,7 +503,7 @@ int register_tx_isp_vic_device(struct platform_device *pdev, struct v4l2_device
+ 
+ 	me->ops = &vic_media_ops;
+ //	me->parent = v4l2_dev->mdev;
+-	ret = media_entity_init(me, TX_ISP_PADS_NUM, pads, 0);
++	ret = media_entity_pads_init(me, TX_ISP_PADS_NUM, pads);
+ 	if (ret < 0){
+ 		v4l2_err(v4l2_dev, "Failed to init media entity!\n");
+ 		ret = -ISP_ERROR;
+@@ -531,7 +531,7 @@ int register_tx_isp_vic_device(struct platform_device *pdev, struct v4l2_device
+ 	} else {
+ 		vsd->proc_vic = proc;
+ 	}
+-	proc_create_data("isp_vic_frd", S_IRUGO, proc, &isp_vic_frd_fops, (void *)vsd);
++	proc_create_data("isp_vic_frd", S_IRUGO, proc, &isp_vic_frd_ops, (void *)vsd);
+ 
+ 	return ISP_SUCCESS;
+ register_failed:
+diff --git a/external/ingenic-sdk/include/sensor-common.h b/external/ingenic-sdk/include/sensor-common.h
+index 4b7a8ed..24d39ec 100644
+--- a/external/ingenic-sdk/include/sensor-common.h
++++ b/external/ingenic-sdk/include/sensor-common.h
+@@ -4,7 +4,6 @@
+ #if defined(CONFIG_SOC_T10) || defined(CONFIG_SOC_T20)
+ #include <linux/videodev2.h>
+ #include <media/v4l2-device.h>
+-#include <media/v4l2-chip-ident.h>
+ #include <media/v4l2-mediabus.h>
+ #include <linux/i2c.h>
+ #include <soc/gpio.h>
