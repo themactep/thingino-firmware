@@ -14,7 +14,10 @@ echo -c 240 -e "- Mount point: $mount_point"
 
 # mdev can run this handler for one device concurrently (a hotplug event plus
 # mdev -s), and two runs would fsck, umount and mount the same card at once.
-# Hold a per-device lock for the whole action.
+# Hold a per-device lock for the whole action. Every command that may leave a
+# process behind (the card's scripts, thingino-diag, play) runs with fd 9
+# closed: a background job holding it keeps the lock taken, and the remove
+# and add of a card swapped in the meantime give up waiting for it.
 if command -v flock >/dev/null 2>&1; then
 	exec 9>"/tmp/automount-$MDEV.lock"
 	# BusyBox flock has no -w, so retry -n for up to 10 seconds.
@@ -105,6 +108,11 @@ do_mount() {
 	[ -f "$run" ] && do_run_always
 }
 
+# The device number (major:minor) of the topmost mount on the mount point.
+mounted_devno() {
+	awk -v mp="$mount_point" '$5 == mp { d = $3 } END { print d }' /proc/self/mountinfo
+}
+
 do_umount() {
 	if grep -qs "^$device_node " /proc/mounts; then
 		if umount -l "$mount_point"; then
@@ -121,7 +129,7 @@ do_umount() {
 }
 
 do_run_always() {
-	if sh $run; then
+	if sh $run 9>&-; then
 		echo -c 240 -e "- Executed $run script"
 	else
 		echo -c 142 -e "Failed to execute $run script" >&2
@@ -130,10 +138,10 @@ do_run_always() {
 
 do_run_diag() {
 	rm -f $mount_point/.diag
-	thingino-diag -l $mount_point
+	thingino-diag -l $mount_point 9>&-
 	sync
 	do_umount
-	play -l 3 /usr/share/sounds/chime_1.opus
+	play -l 3 /usr/share/sounds/chime_1.opus 9>&-
 }
 
 do_run_once() {
@@ -142,7 +150,7 @@ do_run_once() {
 		return 1
 	fi
 
-	if sh "$run_once"; then
+	if sh "$run_once" 9>&-; then
 		touch "$run_once_flag"
 		echo -c 240 -e "- Executed $run_once script"
 	else
@@ -152,11 +160,28 @@ do_run_once() {
 
 case "$ACTION" in
 	add | "")
-		do_umount
-		do_mount
+		# The same card can be added twice: at boot the kernel's hotplug
+		# helper and mdev -s both run it. Leave a card that is already
+		# mounted here alone, and its scripts with it.
+		devno=$(cat "/sys/class/block/$MDEV/dev" 2>/dev/null)
+		if [ -n "$devno" ] && [ "$(mounted_devno)" = "$devno" ]; then
+			echo -c 240 -e "- $device_node ($devno) is already mounted on $mount_point"
+		else
+			do_umount
+			do_mount
+		fi
 		;;
 	remove)
-		do_umount
+		# A remove can run after the add of the card that replaced this
+		# one: the two wait for the lock and either may take it first.
+		# Unmount only the device this event removes.
+		if [ -n "$MAJOR" ] && [ -n "$MINOR" ] &&
+			mp_devno=$(mounted_devno) && [ -n "$mp_devno" ] &&
+			[ "$mp_devno" != "$MAJOR:$MINOR" ]; then
+			echo -c 240 -e "- $mount_point holds $mp_devno, not the removed $MAJOR:$MINOR"
+		else
+			do_umount
+		fi
 		;;
 esac
 
