@@ -6,12 +6,13 @@
 
 OPENIMP_SITE_METHOD = git
 OPENIMP_SITE = https://github.com/Lu-Fi/openimp
-# Release candidate v2026.11.07-rc3 (b1d17615) for the vendor kernels; on 7.x
-# the next commit that pairs with the open-tx-isp pin.
+# Vendor kernels: the commit ciao ships, 1246 past the v2026.11.07-rc3 tag
+# (T30 late chn0 start fix #1215). On 7.x, the next commit that pairs with the
+# open-tx-isp pin.
 ifeq ($(KERNEL_VERSION_7),y)
 OPENIMP_VERSION = b14b292c1986091ded6953a3b6a125c709d58655
 else
-OPENIMP_VERSION = v2026.11.07-rc3
+OPENIMP_VERSION = 97f0e48c75e804ea3fde975f32494cff44a4f9dd
 endif
 
 # Upstream describes OpenIMP as MIT but does not currently ship a top-level
