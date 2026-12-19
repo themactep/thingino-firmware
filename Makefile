@@ -393,10 +393,17 @@ ALIGN_BLOCK := 65536
 # mkfs.jffs2 must pack nodes in the erase block size the kernel's NOR driver
 # reports, or every node crossing the boundary is discarded at mount
 # ("Perhaps the file system was created with the wrong erase size?").
-# Ingenic SFC NOR reports 32 KiB by default; only kernels whose config
-# explicitly selects CONFIG_ERASE_SIZE_64K use 64 KiB.
+# The 3.10 jz_sfc driver (T10/T20/T21/T23/T30/T31) takes the erase size from
+# the chip table in spi_bus.c, 64 KiB for every chip. The other Ingenic SFC
+# NOR drivers erase 32 KiB blocks: SFC v2 (T32/T33 on 3.10, T40/T41/A1 on 4.4)
+# unless the kernel config selects CONFIG_ERASE_SIZE_64K, and the 4.4
+# T23/T31/C100 driver by its chip table.
 KERNEL_CONFIG_FILE := $(BR2_EXTERNAL)/board/ingenic/$(SOC_ARCH)/kernel/$(KERNEL_VERSION)/$(SOC_FAMILY).generic.config
+ifneq ($(and $(filter 3.10.14,$(KERNEL_VERSION)),$(filter t10 t20 t21 t23 t30 t31,$(SOC_FAMILY))),)
+JFFS2_ERASE_BLOCK := 65536
+else
 JFFS2_ERASE_BLOCK := $(shell if grep -q '^CONFIG_ERASE_SIZE_64K=y' "$(KERNEL_CONFIG_FILE)" 2>/dev/null; then echo 65536; else echo 32768; fi)
+endif
 export JFFS2_ERASE_BLOCK
 
 # JFFS2 needs at least 5 erase blocks (4 for garbage collection, 1 for data)
