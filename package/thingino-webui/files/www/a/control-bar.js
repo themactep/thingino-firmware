@@ -116,7 +116,7 @@
     });
   }
 
-  function createRecorderGroup() {
+  function createRecorderGroup(recordPage) {
     const group = document.createElement("div");
     group.className = "btn-group";
     group.setAttribute("role", "group");
@@ -162,9 +162,9 @@
     const recordItem = document.createElement("li");
     const recordLink = document.createElement("a");
     recordLink.className = "dropdown-item";
-    recordLink.href = "/tool-record.html";
+    recordLink.href = recordPage;
     recordLink.title = "Recording configuration";
-    if (isCurrentPath("/tool-record.html")) {
+    if (isCurrentPath(recordPage)) {
       recordLink.classList.add("active");
       recordLink.setAttribute("aria-current", "page");
     }
@@ -752,12 +752,14 @@
     audioBtn.classList.add("flex-fill");
     bar.appendChild(audioBtn);
 
-    // The recording configuration page (tool-record.html) is owned by the
-    // prudynt plugin and is prudynt.json-backed.  Raptor records natively
-    // via rmr and has no such page — hide the button there.
+    // Raptor's recording page comes with rmr, whose plugin sets the
+    // recorder flag; a raptor build without rmr has no button.
     const isRaptor = uiConfig.device && uiConfig.device.raptor === true;
-    if (!isRaptor) {
-      const recorderBtn = createRecorderGroup();
+    const hasRecorder = uiConfig.device && uiConfig.device.recorder === true;
+    if (!isRaptor || hasRecorder) {
+      const recorderBtn = createRecorderGroup(
+        isRaptor ? "/tool-recording.html" : "/tool-record.html",
+      );
       recorderBtn.classList.add("flex-fill");
       bar.appendChild(recorderBtn);
     }

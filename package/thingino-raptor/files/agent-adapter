@@ -135,8 +135,8 @@ agent_config_bool() {
 agent_config_file_value() {
 	awk -v s="[$1]" -v k="$2" '
 		{ line = $0; sub(/#.*/, "", line); gsub(/[ \t\r"]/, "", line) }
-		substr(line, 1, 1) == "[" { in_s = (line == s); next }
-		in_s && index(line, k "=") == 1 { v = substr(line, length(k) + 2) }
+		substr(line, 1, 1) == "[" { in_s = (tolower(line) == tolower(s)); next }
+		in_s && index(tolower(line), tolower(k) "=") == 1 { v = substr(line, length(k) + 2) }
 		END { print v }' "$AGENT_CONFIG" 2>/dev/null
 }
 
@@ -3976,11 +3976,15 @@ agent_ensure_rmr() {
 	else
 		return 1
 	fi
+	# The daemon itself answers on its control socket (rmr forks to it).
 	i=0
 	while [ "$i" -lt 20 ]; do
-		pidof rmr >/dev/null 2>&1 && return 0
+		pidof rmr >/dev/null 2>&1 && agent_ctl rmr status >/dev/null 2>&1 && break
 		sleep 0.1 2>/dev/null || usleep 100000 2>/dev/null || sleep 1
 		i=$((i + 1))
+	done
+	for _p in $(pidof rmr 2>/dev/null); do
+		echo -500 >"/proc/$_p/oom_score_adj" 2>/dev/null
 	done
 	pidof rmr >/dev/null 2>&1
 }
@@ -4006,20 +4010,45 @@ agent_stop_rmr() {
 	agent_wait_rmr_gone 10
 }
 
-# motion and both: "enable" also starts a clip, so restart rmr to arm it from the config
+# rmr re-reads its config by re-executing itself; done when a new pid answers.
+agent_restart_rmr() {
+	_old=$(pidof rmr) || {
+		agent_ensure_rmr
+		return
+	}
+	agent_ctl rmr restart >/dev/null 2>&1 || return 1
+	i=0
+	while [ "$i" -lt 50 ]; do
+		sleep 0.2 2>/dev/null || usleep 200000 2>/dev/null || sleep 1
+		i=$((i + 1))
+		_p=$(pidof rmr) || continue
+		case " $_p " in
+			*" $_old "*) continue ;;
+		esac
+		agent_ctl rmr status >/dev/null 2>&1 || continue
+		for _p in $_p; do
+			echo -500 >"/proc/$_p/oom_score_adj" 2>/dev/null
+		done
+		return 0
+	done
+	return 1
+}
+
+# motion and both, exactly as rmr reads them: "enable" also starts a clip,
+# so restart rmr to arm it from the config. Any other word is continuous.
 agent_rmr_arm() {
 	pidof rmr >/dev/null 2>&1 || {
 		agent_ensure_rmr
 		return
 	}
 	[ "$1" = true ] && return 0
-	case "$(agent_config_file_value recording mode | tr 'A-Z' 'a-z')" in
-		"" | continuous)
-			agent_ctl rmr enable >/dev/null 2>&1
-			;;
-		*)
+	case "$(agent_config_file_value recording mode)" in
+		motion | both)
 			agent_stop_rmr || return 1
 			agent_ensure_rmr
+			;;
+		*)
+			agent_ctl rmr enable >/dev/null 2>&1
 			;;
 	esac
 }
@@ -4058,17 +4087,71 @@ agent_record() {
 			return 0
 			;;
 		continuous)
+			case "$channel" in
+				'' | *[!0-9]*)
+					echo "integer value required" >&2
+					return 1
+					;;
+			esac
+			# rmr reads the stream only when it starts.
+			_rec_old=
+			if pidof rmr >/dev/null 2>&1; then
+				_rec_old=$(raptorctl config get recording stream 2>/dev/null | tr -d '\r\n"')
+				case "$_rec_old" in '' | *[!0-9]*) _rec_old=0 ;; esac
+			fi
 			agent_config_set recording stream "$channel" || return 1
 			agent_config_set recording enabled true || return 1
 			agent_config_save
-			agent_ensure_rmr || {
-				echo "failed to start rmr recording daemon" >&2
-				return 1
-			}
-			agent_ctl rmr enable >/dev/null 2>&1 || {
-				echo "failed to enable continuous recording" >&2
-				return 1
-			}
+			# One on its way out (no status) goes first.
+			if [ -n "$_rec_old" ] && ! agent_ctl rmr status >/dev/null 2>&1; then
+				agent_stop_rmr || {
+					echo "failed to stop rmr" >&2
+					return 1
+				}
+			fi
+			# A new rmr arms itself from the config. "enable" starts a clip
+			# in motion and both; rmr treats any other mode word as
+			# continuous. both, armed but not recording (the card
+			# filled): "resume" restarts the continuous writer and
+			# does not start a clip. [recording] streams overrides stream.
+			if ! pidof rmr >/dev/null 2>&1; then
+				agent_ensure_rmr || {
+					echo "failed to start rmr recording daemon" >&2
+					return 1
+				}
+			elif [ "$_rec_old" != "$channel" ] && [ -z "$(agent_config_file_value recording streams)" ]; then
+				agent_restart_rmr || {
+					echo "failed to restart rmr" >&2
+					return 1
+				}
+			else
+				case "$(agent_config_file_value recording mode)" in
+					motion | both)
+						if agent_rmr_disarmed; then
+							agent_restart_rmr || {
+								echo "failed to restart rmr" >&2
+								return 1
+							}
+						elif [ "$(agent_config_file_value recording mode)" = both ]; then
+							_rec_st=$(agent_ctl rmr status 2>/dev/null | tr -d ' \r\n')
+							case "$_rec_st" in
+								*'"recording":false'*)
+									agent_ctl rmr resume >/dev/null 2>&1 || {
+										echo "failed to resume recording" >&2
+										return 1
+									}
+									;;
+							esac
+						fi
+						;;
+					*)
+						agent_ctl rmr enable >/dev/null 2>&1 || {
+							echo "failed to enable continuous recording" >&2
+							return 1
+						}
+						;;
+				esac
+			fi
 			printf '{"status":"accepted","action":"continuous","stream_id":%s}\n' \
 				"$(agent_json_value_or "$channel" 0)"
 			return 0
