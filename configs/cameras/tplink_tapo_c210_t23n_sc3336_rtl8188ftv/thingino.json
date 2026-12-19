@@ -23,6 +23,7 @@
     }
   },
   "motors": {
+    "drive_mode": 7,
     "gpio_invert": false,
     "gpio_pan": "",
     "gpio_power": 38,
