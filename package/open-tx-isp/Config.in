@@ -25,7 +25,8 @@ config BR2_PACKAGE_OPEN_TX_ISP
 
 	  The active upstream targets are the vendor Linux 3.10.14 trees
 	  for T10/T20/T21/T23/T30/T31/T32/T33 and Linux 4.4.94 trees for T40/T41.
-	  T32 (PRJ007, 3.10.14 T32-2.1.0 tree) and T33 (PRJ008) are QEMU-tested only so far, no camera has run it.
+	  T32 (PRJ007, 3.10.14 T32-2.1.0 tree) and T33 (PRJ008) run on the
+	  vendor 3.10.14 trees and are tested on bench modules.
 	  The recovered drivers are experimental and image quality is not
 	  yet OEM-equivalent on every sensor.
 

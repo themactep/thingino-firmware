@@ -46,8 +46,8 @@ endif
 ifeq ($(SOC_FAMILY),t41)
 OPENIMP_T41_HEADERS = $(THINGINO_RAPTOR_HAL_DIR)/ingenic-headers/T41/1.2.0/zh
 endif
-# T32/T33 (in development, no aperto camera profile yet): build-t32.sh and
-# build-t33.sh need the vendor 2.x headers from raptor-hal.
+# T32/T33: build-t32.sh and build-t33.sh need the vendor 2.x headers from
+# raptor-hal.
 ifneq ($(filter t32 t33,$(SOC_FAMILY)),)
 OPENIMP_DEPENDENCIES += thingino-raptor-hal
 endif
