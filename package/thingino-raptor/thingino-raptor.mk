@@ -5,7 +5,7 @@ THINGINO_RAPTOR_SITE_METHOD = git
 THINGINO_RAPTOR_LICENSE = GPL-3.0
 THINGINO_RAPTOR_LICENSE_FILES = COPYING
 
-THINGINO_RAPTOR_DEPENDENCIES += ingenic-lib compy libschrift
+THINGINO_RAPTOR_DEPENDENCIES += compy libschrift
 THINGINO_RAPTOR_DEPENDENCIES += thingino-raptor-hal thingino-raptor-ipc thingino-raptor-common
 THINGINO_RAPTOR_DEPENDENCIES += thingino-webui thingino-agent
 ifeq ($(BR2_PACKAGE_OPENIMP),y)
@@ -21,6 +21,12 @@ ifeq ($(BR2_PACKAGE_LIBAUDIOPROCESS_NEO),y)
 THINGINO_RAPTOR_DEPENDENCIES += libaudioprocess-neo
 endif
 
+# The vendor libraries the daemons link, one block per vendor as in
+# thingino-raptor-hal. The SigmaStar backend dlopens the MI libraries and links
+# none, so that vendor adds no block.
+ifeq ($(BR2_SOC_VENDOR_INGENIC),y)
+THINGINO_RAPTOR_DEPENDENCIES += ingenic-lib
+
 ifeq ($(BR2_TOOLCHAIN_USES_MUSL),y)
 THINGINO_RAPTOR_DEPENDENCIES += ingenic-musl
 endif
@@ -29,6 +35,7 @@ endif
 ifeq ($(BR2_TOOLCHAIN_USES_UCLIBC),y)
 ifeq ($(filter t40 t41,$(SOC_FAMILY)),)
 THINGINO_RAPTOR_DEPENDENCIES += ingenic-uclibc
+endif
 endif
 endif
 
@@ -62,6 +69,10 @@ endif
 
 ifeq ($(BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT),y)
 THINGINO_RAPTOR_MAKE_OPTS += IVS_DETECT=1
+# the IPU engine is inside raptor-hal: no JZDL library is linked
+ifeq ($(BR2_PACKAGE_THINGINO_RAPTOR_IVS_IPU),y)
+THINGINO_RAPTOR_MAKE_OPTS += IPUD=1
+endif
 ifeq ($(BR2_PACKAGE_INGENIC_LIB_PERSONDET),y)
 THINGINO_RAPTOR_MAKE_OPTS += PERSONDET=1
 endif
@@ -402,5 +413,14 @@ define THINGINO_RAPTOR_INSTALL_SEND2COMMON
 endef
 THINGINO_RAPTOR_TARGET_FINALIZE_HOOKS += THINGINO_RAPTOR_INSTALL_SEND2COMMON
 
+
+# The agent's Detection page offers the model detector where this file is
+ifeq ($(BR2_PACKAGE_THINGINO_RAPTOR_IVS_IPU),y)
+define THINGINO_RAPTOR_INSTALL_IPU_MARK
+	$(INSTALL) -d $(TARGET_DIR)/usr/share/raptor
+	touch $(TARGET_DIR)/usr/share/raptor/ipu-engine
+endef
+THINGINO_RAPTOR_POST_INSTALL_TARGET_HOOKS += THINGINO_RAPTOR_INSTALL_IPU_MARK
+endif
 
 $(eval $(generic-package))

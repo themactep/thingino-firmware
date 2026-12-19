@@ -183,16 +183,28 @@ config BR2_PACKAGE_THINGINO_RAPTOR_TLS
 menuconfig BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT
 	bool "IVS detection"
 	default n
-	select BR2_THINGINO_LIBSTDCPP
+	select BR2_THINGINO_LIBSTDCPP if !BR2_SOC_VENDOR_SIGMASTAR
 	help
 	  Enable IVS (Intelligent Video Surveillance) detection in RVD.
 	  Select which detection backends to install below.
 
 if BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT
 
+# no prompt: it is the only backend a SigmaStar build has
+config BR2_PACKAGE_THINGINO_RAPTOR_IVS_IPU
+	bool
+	depends on BR2_SOC_VENDOR_SIGMASTAR
+	default y
+	help
+	  YOLOv5 detection on the Infinity6C IPU inside RVD: raptor-hal
+	  takes frames from a spare scaler port at the model's size. The
+	  model is a compiled SGS YOLOv5 named by [motion] model; none
+	  is shipped.
+
 config BR2_PACKAGE_THINGINO_RAPTOR_IVS_JZDL
 	bool "JZDL inference engine"
 	default y
+	depends on !BR2_SOC_VENDOR_SIGMASTAR
 	select BR2_PACKAGE_INGENIC_LIB_JZDL
 	help
 	  Ingenic JZDL neural network inference engine (libjzdl.m.so).
@@ -210,6 +222,7 @@ config BR2_PACKAGE_THINGINO_RAPTOR_IVS_YOLOV5
 config BR2_PACKAGE_THINGINO_RAPTOR_IVS_PERSONDET
 	bool "PersonDet algorithm (libpersonDet_inf.so + MXU libs)"
 	default n
+	depends on !BR2_SOC_VENDOR_SIGMASTAR
 	select BR2_PACKAGE_INGENIC_LIB_PERSONDET
 	select BR2_THINGINO_LIBSTDCPP
 	help

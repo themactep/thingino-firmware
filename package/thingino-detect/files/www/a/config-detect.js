@@ -344,7 +344,9 @@
         "det-labels-note",
         a === "persondet"
           ? "The person detector has one class: person."
-          : "From a file beside the model (its name ending in .txt, one class a line), else the public models' names.",
+          : el("model").value.endsWith(".img")
+            ? "From the .labels file beside the model: one line, comma separated."
+            : "From a file beside the model (its name ending in .txt, one class a line), else the public models' names.",
       );
       setText(
         "det-events-note",

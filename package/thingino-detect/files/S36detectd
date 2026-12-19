@@ -40,6 +40,20 @@ labels() {
 		echo person
 		return
 	fi
+	# the SigmaStar IPU engine: the class names beside the model, <model>.labels
+	_m=$(raptor_get motion model)
+	# rvd takes a file name alone from the models folder, or from a card's
+	if [ -n "$_m" ]; then
+		case "$_m" in */*) ;; *) _m=/usr/share/models/$_m ;; esac
+		[ -f "$_m" ] || for _c in /mnt/*/models/"${_m##*/}"; do
+			[ -f "$_c" ] && _m=$_c && break
+		done
+	fi
+	if [ -r "${_m%.*}.labels" ]; then
+		tr -d '\r\n' <"${_m%.*}.labels" | sed 's/[[:space:]]*,[[:space:]]*/,/g; s/^[[:space:]]*//; s/[[:space:]]*$//'
+		echo
+		return
+	fi
 	agentctl get-setting motion/labels 2>/dev/null |
 		sed -n 's/.*"labels": *\[\(.*\)\].*/\1/p' | sed 's/", *"/,/g; s/^"//; s/"$//'
 }

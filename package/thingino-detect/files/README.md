@@ -4,16 +4,15 @@ The common part of on-camera object detection, whichever detector a camera
 has: one event front end (a status file, a socket, MQTT, ONVIF events, Home
 Assistant entities, Frigate events) and the Detection page of the web UI.
 
-Two detectors use it:
+The detector is `detectd` (this package), on raptor's IVS detection in `rvd`,
+for Ingenic and SigmaStar. Its settings are the `detect` block of
+`/etc/thingino.json`, its init script `S36detectd` and the page's back end
+`/x/json-detectd.cgi`.
 
-| Detector | Platform | Settings block | Init script | Page back end |
-|---|---|---|---|---|
-| `ipud` (package `thingino-ipud`) | SigmaStar, the IPU | `ipud` in `/etc/thingino.json` | `S35ipud` | `/x/json-ipud.cgi` |
-| `detectd` (this package) | Ingenic, raptor's IVS detection in `rvd` | `detect` in `/etc/thingino.json` | `S36detectd` | `/x/json-detectd.cgi` |
-
-Nothing selects this package on its own. `thingino-ipud` selects it on
-SigmaStar. On Ingenic it is selected by hand, with
-`BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT`; `detectd` is built only then.
+Select the package together with `BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT`;
+`detectd` is built only then. On SigmaStar `rvd` runs the IPU engine, and the
+class names are those beside the model (`<model>.labels`, one comma-separated
+line).
 
 ## Files
 
@@ -27,18 +26,16 @@ SigmaStar. On Ingenic it is selected by hand, with
 | `/var/www/x/json-detectd.cgi` | `www/x/json-detectd.cgi` | raptor's IVS detection and the web UI |
 | `/var/www/config-detect.html`, `/var/www/a/config-detect.js`, `/var/www/a/detect-overlay.js`, `/var/www/a/plugins/detect.webui.json` | `www/`, `detect.webui.json` | the web UI |
 
-`detfront.c` and `detfront.h` are not installed: `thingino-ipud` compiles them
-into `ipud` from this package's build folder.
+`detfront.c` and `detfront.h` are not installed: they are built into `detectd`.
 
 ## Settings
 
-The `detect` block (`detectd`) and the `ipud` block (`ipud`) take the same
-event keys. The `detect` defaults are in `46-detect.json`; a key that is
+The `detect` defaults are in `46-detect.json`; a key that is
 missing or empty takes its default.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `report` | `person,car` | the classes to report, comma-separated; a name the model lacks is skipped with a warning, and when none matches every class is reported. Empty takes the default, as for every key (`detectd -k ''`, which `S36detectd` never passes, reports every class) |
+| `report` | `person,car` | the classes to report, comma-separated; `car` also takes the class `vehicle` of a model that names all vehicles so; a name the model lacks is skipped with a warning, and when none matches every class is reported. Empty takes the default, as for every key (`detectd -k ''`, which `S36detectd` never passes, reports every class) |
 | `hold_ms` | `3000` | how long a class stays present after its last detection |
 | `mqtt` | `false` | publish to the broker of `/etc/send2.json` (`mqtt.host`, `port`, `username`, `password`, `client_id`) |
 | `mqtt_topic` | empty | the MQTT base topic; empty is `thingino/<hostname>/ipud` |
@@ -81,8 +78,7 @@ options.
 
 ## detect-events
 
-Sourced by `S35ipud` and `S36detectd`, which define `get KEY` for their own
-block.
+Sourced by `S36detectd`, which defines `get KEY` for its block.
 
 - `detect_events NAME REPORT LABELS` turns each output on or off from the
   block. It sets `DE_DIR` (the ONVIF event folder), `DE_TOPIC` (the MQTT base
@@ -145,10 +141,9 @@ raptor daemon goes down and with `start` once they are back.
 
 The Detection page (Settings, Detection) shows the detector's status and
 settings, the model, the preview boxes and the event outputs. The web UI's
-feature flags say which detector the camera has: `ipud` (from
-`thingino-ipud`'s manifest) or `detect` (from `thingino-raptor`'s
-`raptor-detect.webui.json`, installed with raptor's IVS detection and
-this package). With neither, the page says "This camera has no on-camera
+feature flags say whether the camera has one: `detect` (from
+`thingino-raptor`'s `raptor-detect.webui.json`, installed with raptor's IVS
+detection and this package). With neither, the page says "This camera has no on-camera
 detection."
 
 `json-detectd.cgi`, signed in:
