@@ -677,6 +677,7 @@ V4L2_SENSORS = {
     ("t31", "sc500ai"): (0, 0x30, "smartsens,sc500ai", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(396000000)),
     ("t31", "sc301iot"): (0, 0x30, "smartsens,sc301iot", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(270000000)),
     ("t31", "jxq03p"): (0, 0x40, "soi,jxq03p", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(400000000)),
+    ("t31", "jxq03"): (0, 0x40, "soi,jxq03", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(360000000)),
 }
 # two sensors of the same model, a frame synchronised pair (BR2_SENSOR_2_V4L2):
 # (soc, model) -> the I2C bus of the ISP's first and second sensor (the pairing
