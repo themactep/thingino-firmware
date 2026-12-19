@@ -325,7 +325,7 @@ define GENERATE_MODULE_LOADER
 	fi
 
 	if [ "$(BR2_SENSOR_1_V4L2)" = "y" ]; then \
-		printf '%s\nsensor_v4l2_%s%s%s\n' "$(or $(V4L2_DRIVER_$(SENSOR_1_MODEL)),$(SENSOR_1_MODEL))" "$(SOC_FAMILY)" "$(if $(filter shvflip=%,$(SENSOR_1_PARAMS)), $(filter shvflip=%,$(SENSOR_1_PARAMS)))" "$(if $(V4L2_DRIVER_$(SENSOR_1_MODEL)), sensor=$(SENSOR_1_MODEL))$(if $(V4L2_GAIN_DB_$(SENSOR_1_MODEL)), gain_db=$(V4L2_GAIN_DB_$(SENSOR_1_MODEL)))" > $(TARGET_DIR)/etc/modules.d/30-sensor; \
+		printf '%s\nsensor_v4l2_%s%s%s\n' "$(or $(V4L2_DRIVER_$(SENSOR_1_MODEL)),$(SENSOR_1_MODEL))" "$(SOC_FAMILY)" "$(if $(filter shvflip=%,$(SENSOR_1_PARAMS)), $(filter shvflip=%,$(SENSOR_1_PARAMS)))" "$(if $(V4L2_DRIVER_$(SENSOR_1_MODEL)), sensor=$(SENSOR_1_MODEL))$(if $(V4L2_GAIN_DB_$(SENSOR_1_MODEL)), gain_db=$(V4L2_GAIN_DB_$(SENSOR_1_MODEL)))$(if $(V4L2_SHIM_$(SENSOR_1_MODEL)), $(V4L2_SHIM_$(SENSOR_1_MODEL)))" > $(TARGET_DIR)/etc/modules.d/30-sensor; \
 	elif [ -n "$(SENSOR_1_MODEL)" ] && [ "$(SENSOR_1_MODEL)" != "none" ]; then \
 		if [ -n "$(SENSOR_2_MODEL)" ] && [ "$(SENSOR_2_MODEL)" != "none" ]; then \
 			echo "sensor_$(SENSOR_1_MODEL)_$(SOC_FAMILY) $(SENSOR_1_PARAMS)" > $(TARGET_DIR)/etc/modules.d/30-sensor_1; \
