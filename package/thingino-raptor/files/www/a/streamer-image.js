@@ -10,8 +10,8 @@
  * The two noise-reduction fields belong to this module alone: it shows them,
  * fills them and saves them through the agent settings endpoints
  * (image/noise-reduction, image/temporal-nr), which map to the sinter/temper
- * tuning controls. Those controls exist only on T20-T31; elsewhere the agent
- * reports null and the fields stay hidden.
+ * tuning controls. Where the agent reports null the fields stay hidden, as
+ * do Backlight, WDR, Highlights and Defog, which preview.js saves.
  */
 (function () {
   "use strict";
@@ -41,6 +41,14 @@
     "image_wb_rgain",
   ];
 
+  // tone and haze field id -> agent config key; preview.js saves them
+  var KNOB_FIELDS = {
+    backlight: "backlight_comp",
+    wide_dynamic_range: "drc_strength",
+    tone: "highlight_depress",
+    defog: "defog_strength",
+  };
+
   var WB_FIELDS = ["image_core_wb_mode", "image_wb_bgain", "image_wb_rgain"];
 
   // field id -> rvd's name in /capabilities/image "ranges"
@@ -48,6 +56,10 @@
     noise_reduction: "sinter",
     temporal_noise_reduction: "temper",
     image_ae_compensation: "ae_comp",
+    backlight: "backlight_comp",
+    wide_dynamic_range: "drc_strength",
+    tone: "highlight_depress",
+    defog: "defog_strength",
   };
 
   function el(id) {
@@ -97,9 +109,11 @@
     if (!Number.isFinite(min) || !Number.isFinite(max)) return;
     node.dataset.min = min;
     node.dataset.max = max;
-    if (Number.isFinite(Number(range.neutral)))
-      node.dataset.defaultValue = range.neutral;
     var s = slider(id);
+    if (Number.isFinite(Number(range.neutral))) {
+      node.dataset.defaultValue = range.neutral;
+      if (s) s.dataset.defaultValue = range.neutral;
+    }
     if (s) {
       s.min = min;
       s.max = max;
@@ -203,6 +217,15 @@
       populate(id, value);
       enable(id);
     });
+    Object.keys(KNOB_FIELDS).forEach(function (id) {
+      var value = image[KNOB_FIELDS[id]];
+      if (value === null || value === undefined) {
+        hide(id);
+        return;
+      }
+      populate(id, value);
+      enable(id);
+    });
     if (!wb) {
       WB_FIELDS.forEach(function (id) {
         notApplied(id, "Not supported on this camera.");
@@ -233,6 +256,8 @@
         resetNr(id);
       });
     });
+    // The tone and haze fields stay hidden until the agent reports a value.
+    Object.keys(KNOB_FIELDS).forEach(hide);
     load();
   }
 

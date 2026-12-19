@@ -916,10 +916,6 @@ const imageRangeKeyMap = {
   contrast: "contrast",
   sharpness: "sharpness",
   saturation: "saturation",
-  backlight: "backlight_comp",
-  wide_dynamic_range: "drc_strength",
-  tone: "highlight_depress",
-  defog: "defog_strength",
 };
 
 const previewSliderIds = [
@@ -1141,6 +1137,9 @@ async function fetchImagingStateFromAgent() {
     saturation: image.saturation,
   };
   imagingFields.forEach((field) => {
+    // Backlight, WDR, Highlights and Defog are streamer-image.js's, which reads
+    // their values and ranges from the agent itself.
+    if (!(field in mapped)) return;
     const value = mapped[field];
     const range = ranges ? ranges[imageRangeKeyMap[field]] : null;
     if (value === undefined || value === null || (ranges && !range)) {
