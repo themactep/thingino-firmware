@@ -57,7 +57,7 @@ verify_password() {
 
 	# Generate hash with mkpasswd
 	# Note: must use -m sha512 (no dash) for correct encryption
-	local test_hash=$(mkpasswd -m sha512 "$password" "$salt" 2>/dev/null)
+	local test_hash=$(mkpasswd -m sha512 -- "$password" "$salt" 2>/dev/null)
 
 	# Compare hashes
 	[ "$test_hash" = "$stored_hash" ] && return 0
