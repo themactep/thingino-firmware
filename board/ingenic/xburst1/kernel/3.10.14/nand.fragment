@@ -1,0 +1,22 @@
+# SPI-NAND + UBI/UBIFS for the XBurst1 3.10.14 kernel. The path is shared by
+# every xburst1 SoC, but the SFC symbols are the T31's: T10/T20/T21/T23/T30
+# have NOR on MTD_JZ_SFC_NORFLASH and T32 has INGENIC_SFC_V2, so they need
+# their own lines.
+#
+# Merged on top of <soc>.generic.config ONLY for NAND builds, via
+# configs/fragments/flash-nand.fragment.
+
+# Switch SFC controller from NOR to NAND mode
+# CONFIG_MTD_JZ_SFC_NOR is not set
+CONFIG_MTD_JZ_SFC_NAND=y
+
+# UBI + ubiblock + fastmap
+CONFIG_MTD_UBI=y
+CONFIG_MTD_UBI_BLOCK=y
+CONFIG_MTD_UBI_FASTMAP=y
+
+# UBIFS support
+CONFIG_UBIFS_FS=y
+CONFIG_UBIFS_FS_ADVANCED_COMPR=y
+CONFIG_UBIFS_FS_LZO=y
+CONFIG_UBIFS_FS_ZLIB=y
