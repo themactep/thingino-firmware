@@ -12,7 +12,7 @@ Doorbells
 | Profile | Chime |
 |---|---|
 | `wyze_vdb1_t31x_sc4236_rtl8189ftv`, `wyze_vdb1_t30x_sc4236_rtl8189ftv` (and the `_k7` ones in `cameras-exp`) | Wyze plug-in wireless chime over the on-board CC1310 radio: [doorbell-chime.md](doorbell-chime.md) |
-| `wyze_vdb2_t31x_sc301iot_atbm6031` | None yet. The stock firmware rings the house's wired chime. |
+| `wyze_vdb2_t31x_sc301iot_atbm6031` | The house's wired chime, wired to the doorbell's terminals: [wyze-vdb2-wired-chime.md](../wyze-vdb2-wired-chime.md) |
 
 The Video Doorbell v2 has no wireless chime support to carry over. We
 reverse engineered its stock firmware (iCamera and the rest of the
@@ -89,6 +89,7 @@ first hook (by name) that failed, or 0.
 
 | Hook | Package | Does |
 |---|---|---|
+| `press.d/50-wired-chime` | wyze-accessory (`BR2_PACKAGE_WYZE_ACCESSORY_WIRED_CHIME`) | Rings the VDB2's wired chime (`wired_chime_ctl ring button`) |
 | `event.d/50-wireless-chime` | wyze-accessory (`BR2_PACKAGE_WYZE_ACCESSORY_DOORBELL_CTRL`) | Rings the v1 wireless chimes for `chime.events.<event>` |
 
 Testing

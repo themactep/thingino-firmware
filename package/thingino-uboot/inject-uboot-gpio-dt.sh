@@ -64,6 +64,12 @@
 #                 codec node as ingenic,spk-gpio), so the hog does not fight
 #                 it for ownership - it only defines the level until then.
 #
+#   gpio.wired_chime_power, gpio.wired_chime_switch - wired doorbell chime outputs (Wyze
+#                 Video Doorbell v2): the backup power path switches and the
+#                 chime switch, all active-high and held LOW, the idle level
+#                 wired_chime_ctl drives them back to. A bare pin or a
+#                 space-separated list of pins.
+#
 # A pin that inject-uboot-mmc-dt.sh turns into a DT binding (gpio.mmc_cd ->
 # cd-gpios, single-pin gpio.mmc_power (object or bare int) -> vmmc regulator, gpio.button_reset
 # -> gpio-keys) is never hogged: a hog claims the gpio at DM init and the
@@ -254,6 +260,15 @@ else:
 if isinstance(sp_pin, int) and not isinstance(sp_pin, bool) and sp_pin >= 0:
     out.append(("spk_mute", sp_pin, 1 if sp_al else 0))
 
+# ---- gpio.wired_chime_power / gpio.wired_chime_switch: wired chime outputs off -------
+for key in ("wired_chime_power", "wired_chime_switch"):
+    v = root.get("gpio", {}).get(key)
+    if isinstance(v, int) and not isinstance(v, bool):
+        toks = [str(v)]
+    else:
+        toks = v.split() if isinstance(v, str) else []
+    out += [("chime_off", int(t), 0) for t in toks if t.isdigit()]
+
 # Pins inject-uboot-mmc-dt.sh turns into DT bindings - the binding's gpio
 # request must win, so these are never hogged (level 's' = skip note).
 g = root.get("gpio", {})
@@ -294,7 +309,7 @@ emitted=""
 {
 	printf '\n/* thingino GPIO presets: hold board pins at their runtime level through\n'
 	printf ' * the boot window (motors / gpio.wlan / gpio.mmc_power / gpio.ircut /\n'
-	printf ' * gpio.speaker). */\n'
+	printf ' * gpio.speaker / gpio.chime_*). */\n'
 	for TOK in $vals; do
 		NAME=${TOK%%:*}
 		REST=${TOK#*:}

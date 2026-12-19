@@ -42,3 +42,15 @@ config BR2_PACKAGE_WYZE_ACCESSORY_DOORBELL_CTRL
 	  Only the Video Doorbell v1 has this radio chime. The stock Video
 	  Doorbell v2 firmware has no code for it; the v2 rings the house's
 	  wired chime instead.
+
+config BR2_PACKAGE_WYZE_ACCESSORY_WIRED_CHIME
+	bool "Wyze Video Doorbell v2 wired chime"
+	depends on BR2_PACKAGE_WYZE_ACCESSORY
+	select BR2_PACKAGE_THINGINO_DOORBELL
+	help
+	  wired_chime_ctl and an init script for ringing the house's wired
+	  chime from the doorbell button on the Wyze Video Doorbell v2,
+	  with a Wired Chime settings page. The pins come from
+	  gpio.wired_chime_power, gpio.wired_chime_switch and
+	  gpio.wired_chime_power_ok in the camera profile. Off until
+	  enabled under Settings > Wired Chime.

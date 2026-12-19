@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>thingino · Wired Chime</title>
+  <script src="/a/theme-init.js"></script>
+  <link rel="icon" type="image/svg+xml" href="/a/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css"
+    integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/a/main.css">
+</head>
+
+<body id="page-config-wired-chime">
+<nav data-app-nav></nav>
+
+<main class="pb-4">
+  <div class="container" style="min-height:80vh">
+    <div data-app-controls></div>
+
+    <section>
+      <div class="card mb-3">
+        <div class="card-header">
+          <h2 class="card-title">Wired Chime</h2>
+          <small>The house chime wired to the doorbell's two terminals.</small>
+          <button type="button" class="btn btn-outline-secondary" id="reload-btn" title="Reload values from camera">
+            <i class="bi bi-arrow-clockwise"></i> Reload
+          </button>
+        </div>
+        <div class="card-body">
+          <div class="alert alert-info" id="chime-disabled" hidden>
+            <i class="bi bi-info-circle-fill me-2"></i>
+            The doorbell button does not ring the wired chime yet. Use <strong>Test ring</strong> to check the
+            wiring, then turn on <strong>Ring the wired chime</strong> below and save.
+          </div>
+          <div class="alert alert-warning" id="chime-unconfigured" hidden>
+            <i class="bi bi-exclamation-triangle-fill me-2"></i>
+            This camera profile has no <code>gpio.wired_chime_switch</code>, so there is no chime output to drive.
+          </div>
+
+          <div class="row g-4">
+            <div class="col-lg-6">
+              <h4>Status</h4>
+              <dl class="row mb-3">
+                <dt class="col-5">Backup power</dt>
+                <dd class="col-7" id="chime-power-ok">-</dd>
+                <dt class="col-5">Outputs</dt>
+                <dd class="col-7 font-monospace" id="chime-levels">-</dd>
+                <dt class="col-5">Last ring</dt>
+                <dd class="col-7" id="chime-last">-</dd>
+                <dt class="col-5">Rings since boot</dt>
+                <dd class="col-7" id="chime-count">-</dd>
+              </dl>
+              <div class="input-group mb-2">
+                <button type="button" class="btn btn-primary" id="chime-test">
+                  <i class="bi bi-bell-fill me-1"></i> Test ring
+                </button>
+                <input class="form-control" id="chime-test-ms" type="number" min="0" max="10000" step="10"
+                  placeholder="hold ms (default from settings)" aria-label="Hold time in milliseconds">
+              </div>
+              <button type="button" class="btn btn-outline-danger btn-sm" id="chime-safe">
+                <i class="bi bi-power me-1"></i> All outputs off
+              </button>
+              <p class="mt-2">
+                <small class="text-body-secondary">
+                  A test ring works even while the button is disabled. The backup power check still applies
+                  unless it is turned off below.
+                </small>
+              </p>
+            </div>
+
+            <div class="col-lg-6">
+              <h4>Settings</h4>
+              <form id="chime-form" autocomplete="off">
+                <p class="form-switch">
+                  <input type="checkbox" id="chime-enabled" class="form-check-input" role="switch">
+                  <label for="chime-enabled" class="form-check-label">Ring the wired chime</label>
+                </p>
+                <div class="mb-3">
+                  <label class="form-label" for="chime-type">Chime type</label>
+                  <select class="form-select" id="chime-type">
+                    <option value="mechanical">Mechanical (ding-dong)</option>
+                    <option value="digital">Digital (plays a tune)</option>
+                  </select>
+                </div>
+                <div class="row g-2 mb-3">
+                  <div class="col-6">
+                    <label class="form-label" for="chime-pulse-ms">Mechanical pulse, ms</label>
+                    <input class="form-control" id="chime-pulse-ms" type="number" min="0" max="2000" step="10">
+                  </div>
+                  <div class="col-6">
+                    <label class="form-label" for="chime-digital-ms">Digital hold, ms</label>
+                    <input class="form-control" id="chime-digital-ms" type="number" min="0" max="10000" step="100">
+                  </div>
+                </div>
+                <p class="form-switch">
+                  <input type="checkbox" id="chime-require-ok" class="form-check-input" role="switch">
+                  <label for="chime-require-ok" class="form-check-label">Skip the ring when backup power is low</label>
+                </p>
+                <details class="mb-3">
+                  <summary>Timing</summary>
+                  <div class="row g-2 mt-1">
+                    <div class="col-6">
+                      <label class="form-label" for="chime-delay-ms">Delay after press, ms</label>
+                      <input class="form-control" id="chime-delay-ms" type="number" min="0" max="5000" step="10">
+                    </div>
+                    <div class="col-6">
+                      <label class="form-label" for="chime-cooldown-ms">Cooldown, ms</label>
+                      <input class="form-control" id="chime-cooldown-ms" type="number" min="0" max="60000" step="100">
+                    </div>
+                    <div class="col-6">
+                      <label class="form-label" for="chime-step-ms">Power switch step, ms</label>
+                      <input class="form-control" id="chime-step-ms" type="number" min="0" max="500" step="5">
+                    </div>
+                    <div class="col-6">
+                      <label class="form-label" for="chime-recover-ms">Recovery, ms</label>
+                      <input class="form-control" id="chime-recover-ms" type="number" min="0" max="5000" step="50">
+                    </div>
+                  </div>
+                  <small class="text-body-secondary">
+                    Defaults match the stock firmware: 30 ms between power switch steps and 1000 ms before
+                    returning to line power.
+                  </small>
+                </details>
+                <button type="submit" class="btn btn-primary">Save</button>
+              </form>
+            </div>
+          </div>
+
+          <details class="mt-4">
+            <summary>Log</summary>
+            <pre class="bg-body-tertiary p-2 small mt-2" id="chime-log">-</pre>
+          </details>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer data-app-footer></footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"
+  integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
+<script src="/a/main.js"></script>
+<script src="/a/runtime-config.js"></script>
+<script src="/a/control-bar.js"></script>
+<script src="/a/navigation.js"></script>
+<script src="/a/footer.js"></script>
+<script src="/a/config-wired-chime.js"></script>
+</body>
+</html>
