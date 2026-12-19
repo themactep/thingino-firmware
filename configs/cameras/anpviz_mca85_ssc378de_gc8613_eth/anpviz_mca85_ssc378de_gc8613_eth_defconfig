@@ -5,8 +5,9 @@ BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THINGINO_PATH)/configs/ca
 BR2_PACKAGE_DROPBEAR=y
 BR2_PACKAGE_SIGMASTAR_UBOOT=y
 BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES="baseline main high"
-BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES="2000000 3000000 4000000 6000000 8000000 10000000"
-BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS="3840x2160 2560x1440 1920x1080"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES="1000000 2000000 3000000 4000000 6000000 8000000 10000000 12000000"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_NOJPEG_RESOLUTIONS="3840x2160"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS="3840x2160 2560x1440 2304x1296 1920x1080 1280x720"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_BITRATES="256000 512000 768000 1000000 1500000 2000000 3000000"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_RESOLUTIONS="1280x720 960x540 640x360"
 BR2_PACKAGE_THINGINO_SYSUPGRADE_OEM_UBOOT=y
@@ -44,8 +45,15 @@ FLASH_SIZE_MB=16
 # Kernel: the fragment forces the command line for the OEM U-Boot and this
 # board's flash layout (a 70 MB MMA carve) and its device tree.
 #
-# Streams: a 2560x1440 main with JPEG and a 1280x720 substream; 4K with JPEG
-# does not fit this module's video memory.
+# Streams: a 2560x1440 main with JPEG and a 1280x720 substream, in a 70 MB
+# heap. The page offers 3840x2160 down to 1280x720 for the main, and 1280x720,
+# 960x540 and 640x360 for the substream. Each pairing not measured has no
+# larger main and no larger substream than one that was. A 4K
+# main runs only without its own JPEG (22 MB free with a 720p substream,
+# snapshots from the substream); with the JPEG it starves at any substream
+# size, hence the NOJPEG list. The vendor's newer firmware gives video 48 MB
+# and runs 4K with no standing JPEG; this set keeps a JPEG per stream and
+# peaks higher at start, so the 70 MB split stays.
 #
 # IR-cut: GPIO 80 (day) and 81 (night), pulsed for 250 ms. The IR and white LED
 # banks are on PWM 1 and PWM 9 (thingino.json).
