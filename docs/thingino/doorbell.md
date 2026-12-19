@@ -89,6 +89,7 @@ first hook (by name) that failed, or 0.
 
 | Hook | Package | Does |
 |---|---|---|
+| `press.d/20-homekit` | thingino-rhkd | Rings the HomeKit video doorbell (`rhkd-setup ring`; rhkd 0.11.0 and later) |
 | `event.d/50-wireless-chime` | wyze-accessory (`BR2_PACKAGE_WYZE_ACCESSORY_DOORBELL_CTRL`) | Rings the v1 wireless chimes for `chime.events.<event>` |
 
 Testing
