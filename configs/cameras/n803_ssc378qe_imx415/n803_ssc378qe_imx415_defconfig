@@ -1,0 +1,72 @@
+# NAME: Anpviz/UVision N803-HS5X (SSC378QE, IMX415)
+# FRAG: soc-infinity6c core-sigmastar
+BR2_ETHERNET=y
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THINGINO_PATH)/configs/cameras/n803_ssc378qe_imx415/n803_ssc378qe_imx415.kernel.config"
+BR2_PACKAGE_DROPBEAR=y
+BR2_PACKAGE_SIGMASTAR_SDK_SDCARD=y
+BR2_PACKAGE_THINGINO_LENSD=y
+BR2_PACKAGE_THINGINO_LENSD_HEAD="hs5x"
+BR2_PACKAGE_THINGINO_LENSD_MODE_PELCO=y
+BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES="baseline main high"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES="2000000 3000000 4000000 6000000 8000000 10000000"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS="3840x2160 2560x1440 1920x1080"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_BITRATES="256000 512000 768000 1000000 1500000 2000000 3000000"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_RESOLUTIONS="1280x720 960x540 640x360"
+BR2_PACKAGE_THINGINO_SYSTEM_AUTOMOUNT=y
+BR2_PACKAGE_THINGINO_SYSUPGRADE_OEM_UBOOT=y
+BR2_PACKAGE_ZLIB=y
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_THINGINO_PATH)/board/sigmastar/post-image.sh"
+BR2_SENSOR_1_IQ_FILE="configs/cameras/n803_ssc378qe_imx415/imx415.bin"
+BR2_SENSOR_1_NAME="imx415"
+BR2_SIGMASTAR_SENSOR_SOURCE=y
+BR2_SIGMASTAR_SOC_MODEL="ssc378qe"
+BR2_THINGINO_DEV_IPCAM=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_PREFIX="arm-thingino-linux-uclibcgnueabihf"
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_UCLIBC=y
+BR2_TOOLCHAIN_EXTERNAL_CXX=y
+BR2_TOOLCHAIN_EXTERNAL_DOWNLOAD=y
+BR2_TOOLCHAIN_EXTERNAL_GCC_16=y
+BR2_TOOLCHAIN_EXTERNAL_HAS_SSP=y
+BR2_TOOLCHAIN_EXTERNAL_HAS_THREADS_DEBUG=y
+BR2_TOOLCHAIN_EXTERNAL_HEADERS_4_9=y
+# BR2_TOOLCHAIN_EXTERNAL_INET_RPC is not set
+BR2_TOOLCHAIN_EXTERNAL_LOCALE=y
+BR2_TOOLCHAIN_EXTERNAL_URL="https://github.com/themactep/thingino-firmware/releases/download/toolchain-x86_64/thingino-toolchain-x86_64_infinity6e_uclibc_gcc16-linux-arm.tar.gz"
+BR2_TOOLCHAIN_EXTERNAL_WCHAR=y
+FLASH_SIZE_MB=16
+
+# Board: the N803 module (SSC378QE, 256 MB DDR) in the Anpviz/UVision N803-HS5X
+# 8MP PTZ dome; device tree infinity6c-ssc378qe-n803. 16 MB SPI NOR. The OEM
+# U-Boot is kept; only the kernel and rootfs partitions are written.
+#
+# Sensor: Sony IMX415, MIPI 4-lane, built from the SDK's sensor source. Run
+# linear at 3840x2160; the OEM's DOL HDR mode is not used.
+#
+# Toolchain: core-sigmastar picks the external uClibc toolchain by type; the
+# lines above point it at the ARM build the toolchain producer publishes. The
+# MI libraries need libc.so.0, so uClibc.
+#
+# Kernel: the fragment forces this board's command line and flash layout under
+# the OEM U-Boot, the 166 MB MMA carve included, and builds the microSD slot as
+# modules (BR2_PACKAGE_SIGMASTAR_SDK_SDCARD loads them at boot).
+#
+# ISP tuning: two files. The SDK's generic iqfile, which CUS3A reads, comes
+# from sigmastar-sdk. The per-sensor tuning raptor loads on the first frame is
+# BR2_SENSOR_1_IQ_FILE, imx415.bin beside this file: the OEM firmware's own
+# IMX415 tuning (/config/iqfile/imx415_day.bin, 111620 bytes), its linear day
+# tuning. Without it the ISP runs on the SDK's generic tuning, with visibly
+# wrong colour.
+#
+# IR-cut: a two-pin H-bridge coil on GPIO 80 (day) and 81 (night), pulsed for
+# 250 ms (raptor.config). The IR and white LED banks are on PWM 1 and PWM 9
+# (thingino.json), which sigmastar-light drives.
+#
+# Streams: the lists above are the choices the stream pages offer, at the
+# sensor's 16:9 aspect.
+#
+# PTZ: the head is a Pelco-D board (an STM32, 5x zoom) on the lens UART,
+# driven by lensd in pelco mode; heads/hs5x.conf is its calibration.
+#
+# MAC: overlay/etc/init.d/S04oemmac gives each unit a MAC of its own; the OEM
+# U-Boot programs one factory address shared by the whole family.
