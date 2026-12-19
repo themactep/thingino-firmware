@@ -16,8 +16,16 @@
  * With the stock XR871 firmware the ready line is never raised for this
  * protocol; xr871net then just backs off and does nothing harmful.
  *
- * usage: xr871net [-b] [-v] [-U] [-d /dev/spidev0.0] [-g 77] [-i wlan0]
- *                 [-s hz]
+ * usage: xr871net [-b] [-v] [-U] [-P] [-L] [-d /dev/spidev0.0] [-g 77]
+ *                 [-i wlan0] [-s hz]
+ *   -P  poll the ready line (sysfs read every 200 us) instead of waiting
+ *       for its rising edge
+ *   -L  never use short transfers
+ *
+ * Short transfers: with an XR871 that reports SPIF_CAP_SHORT (ap50+), idle
+ * polls and small frames use SPIF_SHORT_SIZE transfers (lower ping); a
+ * frame from the XR871 that did not fit is clocked in full next time.
+ * xr871net runs SCHED_FIFO 10 (steadier ping under CPU load).
  *   -U  bring the interface up and start udhcpc (tests without the
  *       Thingino network scripts; normally ifup owns wlan0 via
  *       /etc/network/interfaces.d/wlan0)
@@ -32,6 +40,7 @@
 #include <net/if_arp.h>
 #include <linux/spi/spidev.h>
 #include <poll.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -56,7 +65,8 @@ static const char *spi_dev = "/dev/spidev0.0";
 static const char *ifname = "wlan0";
 static int ready_gpio = 77;
 static uint32_t speed = 10000000;
-static int verbose, up_dhcp;
+static int verbose, up_dhcp, force_poll, no_short;
+static int xr_short;		/* XR871 takes short transfers (SPIF_CAP_SHORT) */
 static volatile sig_atomic_t stop;
 
 static unsigned long n_tx, n_rx, n_bad, n_xfer, n_notready;
@@ -105,6 +115,7 @@ static int write_file(const char *path, const char *s)
 }
 
 static int gpio_fd = -1;
+static int gpio_edge;	/* the value fd signals the rising edge (POLLPRI) */
 
 static int ready_open(void)
 {
@@ -118,6 +129,8 @@ static int ready_open(void)
 		write_file("/sys/class/gpio/export", n);
 	snprintf(p, sizeof(p), "/sys/class/gpio/gpio%d/direction", ready_gpio);
 	write_file(p, "in");
+	snprintf(p, sizeof(p), "/sys/class/gpio/gpio%d/edge", ready_gpio);
+	gpio_edge = !force_poll && write_file(p, "rising") == 0;
 	snprintf(p, sizeof(p), "/sys/class/gpio/gpio%d/value", ready_gpio);
 	gpio_fd = open(p, O_RDONLY | O_CLOEXEC);
 	return gpio_fd >= 0 ? 0 : -1;
@@ -134,14 +147,28 @@ static int ready(void)
 	return c == '1';
 }
 
+/*
+ * Wait for the ready line. With an edge, read the value first (this also
+ * clears a pending event) and sleep in poll() until the next rising edge:
+ * an edge after that read wakes poll() at once, so none is missed.
+ */
 static int wait_ready(void)
 {
 	long end = now_ms() + READY_TIMEOUT_MS;
 
 	while (!ready()) {
-		if (now_ms() > end)
+		long left = end - now_ms();
+
+		if (left < 0)
 			return -1;
-		usleep(200);
+		if (gpio_edge) {
+			struct pollfd pf = { gpio_fd, POLLPRI | POLLERR, 0 };
+
+			if (poll(&pf, 1, left + 1) < 0 && errno != EINTR)
+				gpio_edge = 0;
+		} else {
+			usleep(200);
+		}
 	}
 	return 0;
 }
@@ -179,14 +206,14 @@ static int spi_open(void)
 	return fd;
 }
 
-static int xfer(int fd, const uint8_t *tx, uint8_t *rx)
+static int xfer(int fd, const uint8_t *tx, uint8_t *rx, int len)
 {
 	struct spi_ioc_transfer t;
 
 	memset(&t, 0, sizeof(t));
 	t.tx_buf = (unsigned long)tx;
 	t.rx_buf = (unsigned long)rx;
-	t.len = SPIF_SIZE;
+	t.len = len;
 	t.speed_hz = speed;
 	t.bits_per_word = 8;
 	return ioctl(fd, SPI_IOC_MESSAGE(1), &t) < 0 ? -1 : 0;
@@ -250,12 +277,18 @@ static void write_status(int rssi)
 	rename("/run/xr871net.status.tmp", "/run/xr871net.status");
 }
 
-static void handle_info(const uint8_t *p)
+static void handle_info(const uint8_t *p, int len)
 {
 	static const uint8_t zero[6];
 	static int last_rssi = 1000;
 	static long last_write;
 	int rssi = (int8_t)p[7], changed = 0;
+	int sh = len > SPIF_INFO_CAPS && (p[SPIF_INFO_CAPS] & SPIF_CAP_SHORT);
+
+	if (sh != xr_short)
+		logk("XR871 %s short transfers%s", sh ? "takes" : "has no",
+		     sh && no_short ? " (off: -L)" : "");
+	xr_short = sh;
 
 	if (memcmp(p, zero, 6) && (!have_mac || memcmp(p, cur_mac, 6))) {
 		set_mac(p);
@@ -318,11 +351,11 @@ static int already_running(const char *name)
 int main(int argc, char **argv)
 {
 	static uint8_t tx[SPIF_SIZE], rx[SPIF_SIZE], pkt[SPIF_MAX_PAYLOAD];
-	int bg = 0, c, tap, spi, more = 0;
+	int bg = 0, c, tap, spi, more = 0, xlen = SPIF_SIZE, want_full = 1;
 	uint16_t seq = 0;
 	long last_stat = 0, start_ms;
 
-	while ((c = getopt(argc, argv, "bvUd:g:i:s:")) != -1) {
+	while ((c = getopt(argc, argv, "bvUPLd:g:i:s:")) != -1) {
 		switch (c) {
 		case 'b': bg = 1; break;
 		case 'v': verbose = 1; break;
@@ -331,8 +364,10 @@ int main(int argc, char **argv)
 		case 'g': ready_gpio = atoi(optarg); break;
 		case 'i': ifname = optarg; break;
 		case 's': speed = strtoul(optarg, NULL, 0); break;
+		case 'P': force_poll = 1; break;
+		case 'L': no_short = 1; break;
 		default:
-			fprintf(stderr, "usage: xr871net [-b] [-v] [-U] [-d dev] [-g gpio] [-i if] [-s hz]\n");
+			fprintf(stderr, "usage: xr871net [-b] [-v] [-U] [-P] [-L] [-d dev] [-g gpio] [-i if] [-s hz]\n");
 			return 1;
 		}
 	}
@@ -363,8 +398,15 @@ int main(int argc, char **argv)
 	}
 	if (ready_open() < 0)
 		logk("ready gpio %d unavailable, transferring blind", ready_gpio);
-	logk("started: %s <-> %s, %u Hz, ready gpio %d", ifname, spi_dev, speed, ready_gpio);
+	logk("started: %s <-> %s, %u Hz, ready gpio %d (%s)", ifname, spi_dev, speed, ready_gpio,
+	     gpio_edge ? "edge" : "poll");
 
+	{
+		struct sched_param sp = { .sched_priority = 10 };
+
+		if (sched_setscheduler(0, SCHED_FIFO, &sp) < 0)
+			logk("SCHED_FIFO not set: %s", strerror(errno));
+	}
 	start_ms = now_ms();
 	while (!stop) {
 		struct pollfd pf = { tap, POLLIN, 0 };
@@ -392,6 +434,11 @@ int main(int argc, char **argv)
 		else
 			spif_build(tx, SPIF_IDLE, 0, seq++, NULL, 0);
 
+		/* short transfer when the XR871 takes it, our frame fits and
+		 * it signalled no data (spi_frame.h) */
+		xlen = xr_short && !no_short && !want_full && SPIF_HDR + len <= SPIF_SHORT_SIZE ?
+		       SPIF_SHORT_SIZE : SPIF_SIZE;
+
 		if (wait_ready() < 0) {
 			if (n_notready == 0 || n_notready == 100)
 				logk("XR871 not ready (gpio %d low), count %lu", ready_gpio, n_notready + 1);
@@ -399,7 +446,7 @@ int main(int argc, char **argv)
 			more = 0;
 			continue;	/* frame from the TAP is dropped, TCP retries */
 		}
-		if (xfer(spi, tx, rx) < 0) {
+		if (xfer(spi, tx, rx, xlen) < 0) {
 			logk("spi transfer failed: %s", strerror(errno));
 			usleep(100000);
 			continue;
@@ -411,8 +458,13 @@ int main(int argc, char **argv)
 			last_traffic = now_ms();
 		}
 
-		r = spif_parse(rx, SPIF_SIZE, &type, &flags);
-		if (r < 0) {
+		r = spif_parse(rx, xlen, &type, &flags);
+		want_full = 0;
+		if (r < 0 && xlen < SPIF_SIZE &&
+		    (rx[0] | rx[1] << 8 | rx[2] << 16 | (uint32_t)rx[3] << 24) == SPIF_MAGIC &&
+		    SPIF_HDR + (rx[6] | rx[7] << 8) > xlen) {
+			want_full = 1;	/* the XR871's frame did not fit: it sends it again */
+		} else if (r < 0) {
 			if (n_bad == 0)
 				logk("first invalid frame from XR871: %02x %02x %02x %02x",
 				     rx[0], rx[1], rx[2], rx[3]);
@@ -420,12 +472,13 @@ int main(int argc, char **argv)
 			more = 0;
 		} else {
 			more = flags & SPIF_F_MORE;
+			want_full = more || type != SPIF_IDLE;
 			if (type == SPIF_ETH && r > 0) {
 				if (write(tap, rx + SPIF_HDR, r) == r)
 					n_rx++;
 				last_traffic = now_ms();
 			} else if (type == SPIF_IDLE && r >= SPIF_INFO_LEN) {
-				handle_info(rx + SPIF_HDR);
+				handle_info(rx + SPIF_HDR, r);
 			}
 		}
 
