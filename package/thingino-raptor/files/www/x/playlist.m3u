@@ -30,7 +30,11 @@ get() {
 # Percent-encode a string for the rtsp://user:pass@host/ userinfo part.
 urlenc() {
 	local out="" b c
-	for b in $(printf '%s' "$1" | hexdump -e '1/1 "%02x\n"'); do
+	# -v: busybox hexdump suppresses duplicate lines with "*" by default, and
+	# the unquoted $(...) would word-split AND glob-expand that "*". Any
+	# input with two identical adjacent bytes (e.g. "pass", "00") corrupted
+	# the encoding. Same trap exists in the GNU tool; -v disables folding.
+	for b in $(printf '%s' "$1" | hexdump -v -e '1/1 "%02x\n"'); do
 		c=$(printf '%b' "\\x$b" 2>/dev/null)
 		case "$c" in
 			[A-Za-z0-9._~-]) out="$out$c" ;;
@@ -46,12 +50,12 @@ if [ "$(get rtsp.enabled)" = "false" ]; then
 fi
 
 port=$(get rtsp.port)
-[ -n "$port" ] || port=554
 scheme="rtsp"
 if [ "$(get rtsp.tls)" = "true" ]; then
 	scheme="rtsps"
-	[ -n "$port" ] || port=322
+	[ -n "$port" ] || port=322 # rsd's default when tls=true and rtsp.port absent (rsd_main.c)
 fi
+[ -n "$port" ] || port=554
 
 user=$(get rtsp.username)
 pass=$(get rtsp.password)
