@@ -609,6 +609,7 @@ if re.search(r"^BR2_THINGINO_PWM_ENABLE=y$", cfg, re.M) and g:
 # (soc, sensor) -> i2c bus, address, compatible, clock lines, default reset
 # pin, power-down pin, endpoint properties; the values of the boards' device
 # trees in the kernel (thingino-<soc>-<sensor>.dts)
+MIPI1 = lambda f: "data-lanes = <1>;\n\t\t\t\tlink-frequencies = /bits/ 64 <%d>;" % f
 MIPI = lambda f: "data-lanes = <1 2>;\n\t\t\t\tlink-frequencies = /bits/ 64 <%d>;" % f
 DVP = ("bus-type = <5>;\n\t\t\t\tbus-width = <10>;\n\t\t\t\thsync-active = <1>;\n"
        "\t\t\t\tvsync-active = <1>;\n\t\t\t\tpclk-sample = <1>;")
@@ -655,7 +656,7 @@ V4L2_SENSORS = {
     ("t31", "os02g10"): (0, 0x3c, "ovti,os02g10", CIM24 % ("T31", "T31"), 18, None, MIPI(720000000)),
     ("t23", "os02g10"): (0, 0x3c, "ovti,os02g10", CIM24 % ("T23", "T23"), 18, None, MIPI(720000000)),
     ("t23", "sc3332"): (0, 0x30, "smartsens,sc3332", "clocks = <&cgu T23_CLK_CIM>;", 18, None, MIPI(255000000)),
-    ("t23", "sc1a4t"): (0, 0x30, "smartsens,sc1a4t", "clocks = <&cgu T23_CLK_CIM>;", 18, None, MIPI(360000000)),
+    ("t23", "sc1a4t"): (0, 0x30, "smartsens,sc1a4t", "clocks = <&cgu T23_CLK_CIM>;", 16, (18, 1), MIPI1(360000000)),
     ("t23", "sc2331"): (0, 0x30, "smartsens,sc2331", "clocks = <&cgu T23_CLK_CIM>;", 18, None, MIPI(180000000)),
     ("t31", "sc2332"): (0, 0x30, "smartsens,sc2332", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(180000000)),
     ("t41", "gc5603"): (0, 0x31, "galaxycore,gc5603", "clocks = <&cgu T41_CLK_CIM>;\n\t\t/* 27 MHz divides the 1080 MHz VPLL the boot loader leaves running */\n"
@@ -671,7 +672,7 @@ V4L2_SENSORS = {
     ("t31", "gc1084"): (0, 0x37, "galaxycore,gc1084", "clocks = <&cgu T31_CLK_CIM>;\n\t\t/* 27 MHz is an integer divide of the 1080 MHz VPLL only */\n"
         "\t\tassigned-clocks = <&cgu T31_CLK_VPLL>, <&cgu T31_CLK_CIM>;\n"
         "\t\tassigned-clock-parents = <0>, <&cgu T31_CLK_VPLL>;\n"
-        "\t\tassigned-clock-rates = <1080000000>, <27000000>;", 18, None, MIPI(198000000)),
+        "\t\tassigned-clock-rates = <1080000000>, <27000000>;", 18, None, MIPI1(198000000)),
     ("t31", "sc4336"): (0, 0x30, "smartsens,sc4336", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(315000000)),
     ("t31", "sc401ai"): (0, 0x30, "smartsens,sc401ai", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(315000000)),
     ("t31", "sc3335"): (0, 0x30, "smartsens,sc3335", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(255000000)),
@@ -689,7 +690,7 @@ V4L2_SENSORS = {
     ("t23", "gc1084"): (0, 0x37, "galaxycore,gc1084", "clocks = <&cgu T23_CLK_CIM>;\n\t\t/* 27 MHz is an integer divide of the 1080 MHz VPLL only */\n"
         "\t\tassigned-clocks = <&cgu T23_CLK_VPLL>, <&cgu T23_CLK_CIM>;\n"
         "\t\tassigned-clock-parents = <0>, <&cgu T23_CLK_VPLL>;\n"
-        "\t\tassigned-clock-rates = <1080000000>, <27000000>;", 18, None, MIPI(198000000)),
+        "\t\tassigned-clock-rates = <1080000000>, <27000000>;", 18, None, MIPI1(198000000)),
     ("t41", "gc3003a"): (0, 0x37, "galaxycore,gc3003a", "clocks = <&cgu T41_CLK_CIM>;\n\t\t/* 27 MHz divides the 1080 MHz VPLL the boot loader leaves running */\n"
         "\t\tassigned-clocks = <&cgu T41_CLK_CIM>;\n"
         "\t\tassigned-clock-parents = <&cgu T41_CLK_VPLL>;\n"
@@ -705,6 +706,7 @@ V4L2_SENSORS = {
     ("t30", "sc1235"): (0, 0x30, "smartsens,sc1235", CIM24 % ("T30", "T30"), 18, None, DVP12),
     ("t30", "sc2235"): (0, 0x30, "smartsens,sc2235", CIM24 % ("T30", "T30"), 18, None, DVP),
     ("t21", "os02b10"): (0, 0x3c, "ovti,os02b10", CIM24 % ("T21", "T21"), 18, None, DVP),
+    ("t23", "jxh63p"): (0, 0x40, "soi,jxh63p", CIM24 % ("T23", "T23"), 18, None, MIPI1(108000000)),
 }
 # two sensors of the same model, a frame synchronised pair (BR2_SENSOR_2_V4L2):
 # (soc, model) -> the I2C bus of the ISP's first and second sensor (the pairing
