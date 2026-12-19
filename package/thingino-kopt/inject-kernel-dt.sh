@@ -688,6 +688,10 @@ V4L2_SENSORS = {
         "\t\tassigned-clocks = <&cgu T23_CLK_VPLL>, <&cgu T23_CLK_CIM>;\n"
         "\t\tassigned-clock-parents = <0>, <&cgu T23_CLK_VPLL>;\n"
         "\t\tassigned-clock-rates = <1080000000>, <27000000>;", 18, None, MIPI(198000000)),
+    ("t41", "gc3003a"): (0, 0x37, "galaxycore,gc3003a", "clocks = <&cgu T41_CLK_CIM>;\n\t\t/* 27 MHz divides the 1080 MHz VPLL the boot loader leaves running */\n"
+        "\t\tassigned-clocks = <&cgu T41_CLK_CIM>;\n"
+        "\t\tassigned-clock-parents = <&cgu T41_CLK_VPLL>;\n"
+        "\t\tassigned-clock-rates = <27000000>;", None, (4, 1), MIPI(250000000)),
 }
 # two sensors of the same model, a frame synchronised pair (BR2_SENSOR_2_V4L2):
 # (soc, model) -> the I2C bus of the ISP's first and second sensor (the pairing
@@ -729,6 +733,9 @@ def v4l2_sensor_node(n):
         bus, addr = pair[0][n - 1], pair[1]
         reset = reset if pair[3] == n - 1 else None
         slot = n - 1
+    pwdn_flag = 0
+    if isinstance(pwdn, tuple):
+        pwdn, pwdn_flag = pwdn
     for key in ("reset_gpio", "pwdn_gpio"):
         m = re.search(r"\b%s=(\d+)" % key, params)
         if m and key == "reset_gpio":
@@ -736,7 +743,7 @@ def v4l2_sensor_node(n):
         elif m:
             pwdn = int(m.group(1))
     gpios = ""
-    for prop, pin, flag in (("reset-gpios", reset, 1), ("powerdown-gpios", pwdn, 0)):
+    for prop, pin, flag in (("reset-gpios", reset, 1), ("powerdown-gpios", pwdn, pwdn_flag)):
         if pin is None:
             continue
         if bank(pin) is None:
