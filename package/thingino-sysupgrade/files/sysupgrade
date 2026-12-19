@@ -815,12 +815,10 @@ rootfs_image_check() {
 rootfs_image_split() {
 	local src="$1" base="$2"
 	dd if="$src" of="$workdir/rootfs.bin" bs=1 skip="$base" count=$sqfs_aligned 2>/dev/null &&
-		[ "$(stat -c%s "$workdir/rootfs.bin")" = "$rootfs_len" ] ||
-		die "Cannot extract the rootfs to $workdir (out of space?)"
+		[ "$(stat -c%s "$workdir/rootfs.bin")" = "$rootfs_len" ] || return 1
 	if [ "$data_size" -gt 0 ]; then
 		dd if="$src" of="$workdir/data.bin" bs=1 skip=$((base + sqfs_aligned)) 2>/dev/null &&
-			[ "$(stat -c%s "$workdir/data.bin")" = "$data_size" ] ||
-			die "Cannot extract the data partition to $workdir (out of space?)"
+			[ "$(stat -c%s "$workdir/data.bin")" = "$data_size" ] || return 1
 	else
 		echo "No appended data - data partition unchanged"
 	fi
@@ -934,6 +932,17 @@ if [ "rootfs" = "$upgrade" ]; then
 	for app in sync flashcp flash_eraseall killall sleep; do
 		eval "$app() { \"\$workdir/busybox\" $app \"\$@\"; }"
 	done
+	wd_pid=
+	flash_failed() {
+		if [ -z "$wd_pid" ] || ! kill -0 "$wd_pid" 2>/dev/null; then
+			die "$1"
+		fi
+		kill -STOP "$wd_pid"
+		echo_c 160 "$1"
+		echo "Resetting through the hardware watchdog"
+		while :; do :; done
+	}
+	trap '' HUP INT PIPE QUIT ABRT TERM TSTP
 	if [ -c /dev/watchdog ]; then
 		if pidof watchdog >/dev/null 2>&1; then
 			killall watchdog 2>/dev/null
@@ -944,29 +953,32 @@ if [ "rootfs" = "$upgrade" ]; then
 				sleep 1
 			done
 		fi
-		ln -sf "$workdir/busybox" "$workdir/watchdog"
-		watchdog -T 30 -t 10 -F /dev/watchdog &
+		"$workdir/busybox" setsid "$workdir/busybox" watchdog -T 30 -t 10 -F /dev/watchdog &
+		wd_pid=$!
 		echo "Hardware watchdog taken over (30s timeout)"
 	fi
-	stop_services
-	rootfs_image_split "$fw_file" "$rbase"
+	(
+		trap - HUP INT PIPE QUIT ABRT TERM
+		stop_services
+	) || flash_failed "Interrupted while stopping services"
+	rootfs_image_split "$fw_file" "$rbase" || flash_failed "Cannot extract the image to $workdir (out of space?)"
 
 	echo_c 112 "\nFlashing rootfs to /dev/$rdev"
 	sync
-	flash_partition "/dev/$rdev" "$workdir/rootfs.bin" || die "rootfs flash failed"
+	flash_partition "/dev/$rdev" "$workdir/rootfs.bin" || flash_failed "rootfs flash failed"
 
 	if [ -f "$workdir/data.bin" ]; then
 		echo_c 112 "\nFlashing data to /dev/$ddev"
 		sync
-		flash_partition "/dev/$ddev" "$workdir/data.bin" || die "data flash failed"
+		flash_partition "/dev/$ddev" "$workdir/data.bin" || flash_failed "data flash failed"
 	else
 		echo "No data partition in image - data unchanged"
 	fi
 
 	echo_c 46 "\nRootfs upgrade complete. Rebooting..."
 	sync
-	killall watchdog 2>/dev/null && sleep 1
-	$workdir/busybox reboot -f
+	[ -n "$wd_pid" ] && kill -STOP "$wd_pid"
+	"$workdir/busybox" reboot -f || flash_failed "Reboot failed"
 	exit 0
 fi
 
