@@ -647,12 +647,43 @@ agent_image_ranges_json() {
 	[ "$_caps" = "{}" ] || printf '%s' "$_caps"
 }
 
+# The white-balance gain range by SoC, where it is not 0..1024.
+agent_wb_gain_range() {
+	[ -n "$AGENT_SOC_FAMILY" ] || AGENT_SOC_FAMILY=$(soc -f 2>/dev/null)
+	case "$AGENT_SOC_FAMILY" in
+		infinity6c) printf '{"min":1,"max":8191,"neutral":1024}' ;;
+	esac
+}
+
+# agent_wb_gain_check <key> <value>: refuses a value outside agent_wb_gain_range.
+agent_wb_gain_check() {
+	_wbg_range=$(agent_wb_gain_range)
+	[ -n "$_wbg_range" ] || return 0
+	case "$2" in
+		'' | *[!0-9]* | 0?*)
+			echo "$1: a whole number required" >&2
+			return 1
+			;;
+	esac
+	_wbg_min=$(agent_json_number_field min "$_wbg_range")
+	_wbg_max=$(agent_json_number_field max "$_wbg_range")
+	[ "$2" -ge "$_wbg_min" ] 2>/dev/null && [ "$2" -le "$_wbg_max" ] 2>/dev/null && return 0
+	echo "$1: $_wbg_min to $_wbg_max" >&2
+	return 1
+}
+
 agent_image_capabilities() {
 	ranges=$(agent_image_ranges_json)
 	printf '{"brightness":true,"contrast":true,"saturation":true,"sharpness":true,"anti_flicker":true,"hflip":true,"vflip":true'
 	[ -n "$ranges" ] && printf ',"ranges":%s' "$ranges"
-	case "$(agent_wb_json)" in
+	wb=$(agent_wb_json)
+	case "$wb" in
+		'') ;;
 		*'"not supported"'*) printf ',"wb":false' ;;
+		*)
+			wb_gain=$(agent_wb_gain_range)
+			[ -n "$wb_gain" ] && printf ',"wb_gain":%s' "$wb_gain"
+			;;
 	esac
 	printf '}'
 }
@@ -3458,6 +3489,7 @@ agent_set_setting() {
 		image/wb-rgain)
 			value=$(agent_setting_value "$body_file" wb_rgain) || return 1
 			agent_validate_int "$value" || return 1
+			agent_wb_gain_check wb_rgain "$value" || return 1
 			wb_rgain=$value
 			mode=$(agent_wb_mode_raw)
 			[ -n "$mode" ] || mode=manual
@@ -3476,6 +3508,7 @@ agent_set_setting() {
 		image/wb-bgain)
 			value=$(agent_setting_value "$body_file" wb_bgain) || return 1
 			agent_validate_int "$value" || return 1
+			agent_wb_gain_check wb_bgain "$value" || return 1
 			wb_bgain=$value
 			mode=$(agent_wb_mode_raw)
 			[ -n "$mode" ] || mode=manual
