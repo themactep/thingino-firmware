@@ -32,10 +32,12 @@ config BR2_PACKAGE_OPEN_TX_ISP
 	  the proprietary module while retaining the SDK sensor, audio,
 	  and AVPU modules.
 
-	  On the mainline 7.x kernel (T31 only) the SDK builds neither
+	  On the mainline 7.x kernel (T20 and T31) the SDK builds neither
 	  its ISP firmware module nor its sensor module: this package
-	  builds the driver natively and the SDK's vendor sensor source
-	  against it. The SDK's rmem, AVPU, IPU and audio modules stay.
+	  builds the driver natively. On the T31 it also builds the SDK's
+	  vendor sensor source against it; on the T20 the driver drives
+	  the sensor's mainline V4L2 driver (BR2_SENSOR_1_V4L2). The SDK's
+	  rmem, AVPU, IPU and audio modules stay.
 
 	  https://github.com/opensensor/open-tx-isp
 
