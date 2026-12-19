@@ -56,6 +56,9 @@ FLASH_SIZE_MB=16
 # own filter from lensd's day/night byte. The IR and white LED banks are on
 # PWM 4 and PWM 0 (thingino.json).
 #
+# Streams: ring copy mode (refmode false): this HAL has no zero-copy path, and
+# rvd only warns and turns true off.
+#
 # HAL: SUB_SOURCE="port", the substream on a scaler port of its own; on this
 # board the encoder's main->sub cascade hung the encoder after 10 to 60
 # minutes.
