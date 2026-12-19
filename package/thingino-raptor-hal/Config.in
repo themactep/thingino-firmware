@@ -1,6 +1,7 @@
 config BR2_PACKAGE_THINGINO_RAPTOR_HAL
 	bool
 	select BR2_PACKAGE_THINGINO_RAPTOR_HAL_INGENIC if BR2_SOC_VENDOR_INGENIC
+	select BR2_PACKAGE_THINGINO_RAPTOR_HAL_SIGMASTAR if BR2_SOC_VENDOR_SIGMASTAR
 
 # One backend symbol per vendor. A new vendor costs one select above and one
 # block here, not a guard on every library line.
@@ -18,3 +19,10 @@ config BR2_PACKAGE_THINGINO_RAPTOR_HAL_INGENIC
 	select BR2_PACKAGE_INGENIC_SYSTEM_LIBS_NEO_LIBALOG
 	select BR2_PACKAGE_LIBAUDIOPROCESS_NEO
 	select BR2_PACKAGE_INGENIC_LIB_AUDIOPROCESS if !BR2_PACKAGE_LIBAUDIOPROCESS_NEO
+
+# The backend dlopens the MI libraries, so nothing links them and nothing else
+# would put them in the image: without this the daemons build, start, and fail
+# at the first HAL call.
+config BR2_PACKAGE_THINGINO_RAPTOR_HAL_SIGMASTAR
+	bool
+	select BR2_PACKAGE_SIGMASTAR_LIB
