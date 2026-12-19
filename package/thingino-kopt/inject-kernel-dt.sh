@@ -612,6 +612,8 @@ if re.search(r"^BR2_THINGINO_PWM_ENABLE=y$", cfg, re.M) and g:
 MIPI = lambda f: "data-lanes = <1 2>;\n\t\t\t\tlink-frequencies = /bits/ 64 <%d>;" % f
 DVP = ("bus-type = <5>;\n\t\t\t\tbus-width = <10>;\n\t\t\t\thsync-active = <1>;\n"
        "\t\t\t\tvsync-active = <1>;\n\t\t\t\tpclk-sample = <1>;")
+DVP12 = ("bus-type = <5>;\n\t\t\t\tbus-width = <12>;\n\t\t\t\thsync-active = <1>;\n"
+       "\t\t\t\tvsync-active = <1>;\n\t\t\t\tpclk-sample = <1>;")
 CIM24 = "clocks = <&cgu %s_CLK_CIM>;\n\t\tassigned-clocks = <&cgu %s_CLK_CIM>;\n\t\tassigned-clock-rates = <24000000>;"
 V4L2_SENSORS = {
     ("t31", "gc2053"): (0, 0x37, "galaxycore,gc2053", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI(312000000)),
@@ -697,6 +699,11 @@ V4L2_SENSORS = {
     ("t21", "jxh62"): (0, 0x30, "soi,jxh62", CIM24 % ("T21", "T21"), 18, None, DVP),
     ("t10", "jxh62"): (0, 0x30, "soi,jxh62", CIM24 % ("T20", "T20"), 18, None, DVP),
     ("t10", "jxh42"): (0, 0x30, "soi,jxh42", CIM24 % ("T20", "T20"), 18, None, DVP),
+    ("t20", "sc2235"): (0, 0x30, "smartsens,sc2235", CIM24 % ("T20", "T20"), 18, None, DVP),
+    ("t21", "sc2235"): (0, 0x30, "smartsens,sc2235", CIM24 % ("T21", "T21"), 18, None, DVP),
+    ("t21", "sc2300"): (0, 0x30, "smartsens,sc2300", CIM24 % ("T21", "T21"), 18, None, DVP),
+    ("t30", "sc1235"): (0, 0x30, "smartsens,sc1235", CIM24 % ("T30", "T30"), 18, None, DVP12),
+    ("t30", "sc2235"): (0, 0x30, "smartsens,sc2235", CIM24 % ("T30", "T30"), 18, None, DVP),
 }
 # two sensors of the same model, a frame synchronised pair (BR2_SENSOR_2_V4L2):
 # (soc, model) -> the I2C bus of the ISP's first and second sensor (the pairing
