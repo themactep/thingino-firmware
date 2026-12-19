@@ -1,0 +1,48 @@
+#!/bin/sh
+command -v jct >/dev/null 2>&1 || exit 0
+jct /etc/thingino.json get eth.mac >/dev/null 2>&1 && exit 0
+
+if [ -r /etc/default/oemmac ]; then
+	mac=$(tr -d ' \t\r\n' </etc/default/oemmac)
+	if echo "$mac" | grep -qiE '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'; then
+		jct /etc/thingino.json set eth.mac "$mac"
+		exit 0
+	fi
+	echo "S04oemmac: /etc/default/oemmac is not a MAC address; ignored" >&2
+fi
+
+# 04f900f60017: the family's shared factory ethaddr; 000023344566: SigmaStar U-Boot's placeholder
+cur=$(tr -d ':\n' </sys/class/net/eth0/address 2>/dev/null | tr 'A-F' 'a-f')
+case "$cur" in
+	04f900f60017 | 000023344566) ;;
+	*) exit 0 ;;
+esac
+
+chip_id() {
+	command -v devmem >/dev/null 2>&1 || return 1
+	r0=$(devmem 0x1F203FF0 16 2>/dev/null) || return 1
+	r1=$(devmem 0x1F203FF4 16 2>/dev/null) || return 1
+	r2=$(devmem 0x1F203FF8 16 2>/dev/null) || return 1
+	id=$(printf '%04x%04x%04x' "$r2" "$r1" "$r0") || return 1
+	case "$id" in
+		000000000000 | ffffffffffff) return 1 ;;
+	esac
+	echo "$id"
+}
+
+if id=$(chip_id) && [ ${#id} -eq 12 ]; then
+	a=$(printf '%d' "0x$(echo "$id" | cut -c1-4)")
+	b=$(printf '%d' "0x$(echo "$id" | cut -c5-8)")
+	c=$(printf '%d' "0x$(echo "$id" | cut -c9-12)")
+	# last byte odd: a wlan.mac of eth.mac + 1 never carries into the byte above
+	mac=$(printf '02:%02x:%02x:%02x:%02x:%02x' \
+		$((((a >> 8) ^ (a & 255)) & 255)) $(((b >> 8) & 255)) $((b & 255)) $(((c >> 8) & 255)) $(((c & 255) | 1)))
+	echo "S04oemmac: eth0 was on the shared factory MAC; using $mac from the chip ID"
+	jct /etc/thingino.json set eth.mac "$mac"
+	exit 0
+fi
+
+msg="eth0 is on the shared factory MAC and the chip ID could not be read; write this unit's OEM MAC to /etc/default/oemmac and reboot"
+echo "S04oemmac: WARNING: $msg" >&2
+logger -t S04oemmac -p user.warn "$msg" 2>/dev/null
+exit 0
