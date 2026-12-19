@@ -14,7 +14,7 @@ config BR2_PACKAGE_THINGINO_KOPT_ADC
 
 config BR2_PACKAGE_THINGINO_KOPT_THERMAL
 	bool "On-die temperature sensor as a thermal zone"
-	depends on BR2_PACKAGE_THINGINO_KOPT_ADC && KERNEL_VERSION_7
+	depends on BR2_PACKAGE_THINGINO_KOPT && KERNEL_VERSION_7
 	help
 	  Builds the thermal core and the generic ADC thermal sensor, so the
 	  SADC's temperature channel (T32, T33) shows up as a thermal zone in
