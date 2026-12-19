@@ -704,6 +704,7 @@ V4L2_SENSORS = {
     ("t21", "sc2300"): (0, 0x30, "smartsens,sc2300", CIM24 % ("T21", "T21"), 18, None, DVP),
     ("t30", "sc1235"): (0, 0x30, "smartsens,sc1235", CIM24 % ("T30", "T30"), 18, None, DVP12),
     ("t30", "sc2235"): (0, 0x30, "smartsens,sc2235", CIM24 % ("T30", "T30"), 18, None, DVP),
+    ("t21", "os02b10"): (0, 0x3c, "ovti,os02b10", CIM24 % ("T21", "T21"), 18, None, DVP),
 }
 # two sensors of the same model, a frame synchronised pair (BR2_SENSOR_2_V4L2):
 # (soc, model) -> the I2C bus of the ISP's first and second sensor (the pairing
