@@ -74,56 +74,6 @@ export SOC_FAMILY
 export SOC_FAMILY_CAPS
 export SOC_MODEL
 export SOC_MODEL_LESS_Z
-
-# Per-device custom device tree: a single .dts in the camera profile dir
-# replaces the SoC family's stock kernel tree. The thingino-kopt linux
-# extension copies it over the family's kernel dts name before every
-# kernel build (BR2_LINUX_KERNEL_CUSTOM_DTS_DIR is unusable here: it
-# hides behind BR2_LINUX_KERNEL_DTS_SUPPORT, which uImage kernels that
-# build their own dtb never enable).
-CAMERA_DTS_FILE = $(wildcard $(BR2_EXTERNAL)/$(CAMERA_SUBDIR)/$(CAMERA)/*.dts)
-ifeq ($(SOC_FAMILY),t40)
-CAMERA_DTS_DEST = shark
-else ifeq ($(SOC_FAMILY),t41)
-CAMERA_DTS_DEST = marmot
-else ifeq ($(SOC_FAMILY),t32)
-# Only T32's 4.4.94 tree carries arch/mips/boot/dts/ingenic/goat.dts and
-# builds it in (CONFIG_DT_GOAT). The 3.10.14 vendor kernel is board-file
-# based (soc-PRJ007/chip-PRJ007/isvp/Goat) with no dts directory at all,
-# so there is nowhere to put one. That is a normal configuration, not a
-# broken profile: the same board dir serves both kernels.
-ifeq ($(KERNEL_VERSION_4),y)
-CAMERA_DTS_DEST = goat
-else
-CAMERA_DTS_NO_TREE = the t32 3.10.14 kernel is board-file based and has no dts tree
-endif
-else ifeq ($(SOC_FAMILY),t33)
-CAMERA_DTS_DEST = goat_prj008
-else ifeq ($(SOC_FAMILY),a1)
-CAMERA_DTS_DEST = tucana
-endif
-# Novatek kernels take the DTB the vendor loader hands over; board/novatek/post-image.sh builds
-# and packs it, so the kernel tree gets no copy.
-ifeq ($(SOC_VENDOR),novatek)
-CAMERA_DTS_FILE =
-endif
-ifneq ($(CAMERA_DTS_FILE),)
-ifneq ($(words $(CAMERA_DTS_FILE)),1)
-$(error Camera profile $(CAMERA) has more than one .dts file: $(CAMERA_DTS_FILE))
-endif
-ifeq ($(CAMERA_DTS_DEST),)
-ifneq ($(CAMERA_DTS_NO_TREE),)
-# Known family, but this kernel has no dts tree. Drop the file so the
-# kopt pre-build hook never registers, and carry on.
-$(warning Camera profile $(CAMERA): ignoring $(notdir $(CAMERA_DTS_FILE)) - $(CAMERA_DTS_NO_TREE))
-CAMERA_DTS_FILE =
-else
-$(error Camera profile $(CAMERA) ships a .dts but SoC family '$(SOC_FAMILY)' has no known kernel dts name)
-endif
-endif
-endif
-export CAMERA_DTS_FILE
-export CAMERA_DTS_DEST
 export SOC_RAM_MB
 export SOC_ARCH
 export SOC_TARGET_ARCH
@@ -184,6 +134,66 @@ export KERNEL_TARBALL_URL
 export KERNEL_VERSION
 export KERNEL_VERSION_4
 export KERNEL_VERSION_7
+
+# Per-device custom device tree: a single .dts in the camera profile dir
+# replaces the SoC family's stock kernel tree. The thingino-kopt linux
+# extension copies it over the family's kernel dts name before every
+# kernel build (BR2_LINUX_KERNEL_CUSTOM_DTS_DIR is unusable here: it
+# hides behind BR2_LINUX_KERNEL_DTS_SUPPORT, which uImage kernels that
+# build their own dtb never enable).
+CAMERA_DTS_FILE = $(wildcard $(BR2_EXTERNAL)/$(CAMERA_SUBDIR)/$(CAMERA)/*.dts)
+ifeq ($(KERNEL_VERSION_7),y)
+# Mainline 7.x builds its built-in dtb from ingenic/thingino-<family>.dts,
+# for every family.
+CAMERA_DTS_DEST = thingino-$(SOC_FAMILY)
+else ifeq ($(SOC_FAMILY),t40)
+CAMERA_DTS_DEST = shark
+else ifeq ($(SOC_FAMILY),t41)
+CAMERA_DTS_DEST = marmot
+else ifeq ($(SOC_FAMILY),t32)
+# Only T32's 4.4.94 tree carries arch/mips/boot/dts/ingenic/goat.dts and
+# builds it in (CONFIG_DT_GOAT). The 3.10.14 vendor kernel is board-file
+# based (soc-PRJ007/chip-PRJ007/isvp/Goat) with no dts directory at all,
+# so there is nowhere to put one. That is a normal configuration, not a
+# broken profile: the same board dir serves both kernels.
+ifeq ($(KERNEL_VERSION_4),y)
+CAMERA_DTS_DEST = goat
+else
+CAMERA_DTS_NO_TREE = the t32 3.10.14 kernel is board-file based and has no dts tree
+endif
+else ifeq ($(SOC_FAMILY),t31)
+# Like T32's: the 3.10.14 vendor kernel is board-file based. The 4.4.94 tree
+# has no T31 dts name here, so a profile .dts there stays an error.
+ifneq ($(KERNEL_VERSION_4),y)
+CAMERA_DTS_NO_TREE = the t31 3.10.14 kernel is board-file based and has no dts tree
+endif
+else ifeq ($(SOC_FAMILY),t33)
+CAMERA_DTS_DEST = goat_prj008
+else ifeq ($(SOC_FAMILY),a1)
+CAMERA_DTS_DEST = tucana
+endif
+# Novatek kernels take the DTB the vendor loader hands over; board/novatek/post-image.sh builds
+# and packs it, so the kernel tree gets no copy.
+ifeq ($(SOC_VENDOR),novatek)
+CAMERA_DTS_FILE =
+endif
+ifneq ($(CAMERA_DTS_FILE),)
+ifneq ($(words $(CAMERA_DTS_FILE)),1)
+$(error Camera profile $(CAMERA) has more than one .dts file: $(CAMERA_DTS_FILE))
+endif
+ifeq ($(CAMERA_DTS_DEST),)
+ifneq ($(CAMERA_DTS_NO_TREE),)
+# Known family, but this kernel has no dts tree. Drop the file so the
+# kopt pre-build hook never registers, and carry on.
+$(warning Camera profile $(CAMERA): ignoring $(notdir $(CAMERA_DTS_FILE)) - $(CAMERA_DTS_NO_TREE))
+CAMERA_DTS_FILE =
+else
+$(error Camera profile $(CAMERA) ships a .dts but SoC family '$(SOC_FAMILY)' has no known kernel dts name)
+endif
+endif
+endif
+export CAMERA_DTS_FILE
+export CAMERA_DTS_DEST
 
 #
 # IMAGE SENSOR
