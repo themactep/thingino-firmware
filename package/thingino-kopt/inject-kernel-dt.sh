@@ -708,6 +708,7 @@ V4L2_SENSORS = {
     ("t21", "os02b10"): (0, 0x3c, "ovti,os02b10", CIM24 % ("T21", "T21"), 18, None, DVP),
     ("t23", "jxh63p"): (0, 0x40, "soi,jxh63p", CIM24 % ("T23", "T23"), 18, None, MIPI1(108000000)),
     ("t21", "jxf37"): (0, 0x40, "soi,jxf37", CIM24 % ("T21", "T21"), 18, None, DVP),
+    ("t31", "jxh62"): (0, 0x30, "soi,jxh62", "clocks = <&cgu T31_CLK_CIM>;", 18, None, MIPI1(400000000)),
 }
 # two sensors of the same model, a frame synchronised pair (BR2_SENSOR_2_V4L2):
 # (soc, model) -> the I2C bus of the ISP's first and second sensor (the pairing
