@@ -1002,6 +1002,13 @@ window.updateStreamerRestartNotice = updateStreamerRestartNotice;
 function updateHeartbeatUi(json) {
   if (!json) return;
 
+  // Full heartbeats only: the buttons also come here with a single key.
+  if (typeof json.time_now !== "undefined") {
+    document.dispatchEvent(
+      new CustomEvent("thingino:heartbeat", { detail: json }),
+    );
+  }
+
   if (typeof json.network_restart_pending !== "undefined") {
     updateNetworkRestartNotice(json.network_restart_pending === true);
   }
