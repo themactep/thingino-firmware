@@ -10,7 +10,7 @@ OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
 # is on the next branch only; the T20 7.x port is newer than the T31 7.x pin
 # and its patches below.
 ifeq ($(KERNEL_VERSION_7)-$(SOC_FAMILY),y-t20)
-OPEN_TX_ISP_VERSION = 68416f7cca4265296c0d6d611a0ad1e16e434e31
+OPEN_TX_ISP_VERSION = ce97d08d46ecef8186fa533dd8bf09efee4d6d06
 else ifeq ($(KERNEL_VERSION_7),y)
 OPEN_TX_ISP_VERSION = 18601ae44c0a06dbc2e04005d2d1ad3bdcd41ba2
 else
