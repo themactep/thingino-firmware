@@ -333,8 +333,7 @@ agent_ctl() {
 	esac
 }
 
-# Sinter/temper strength exist only on T20-T31; the HAL reports them as not
-# supported on later SoCs.
+# Sinter/temper on T20-T31; elsewhere from get-isp "caps" (agent_image_knob).
 agent_has_nr() {
 	[ -n "$AGENT_SOC_FAMILY" ] || AGENT_SOC_FAMILY=$(soc -f 2>/dev/null)
 	case "$AGENT_SOC_FAMILY" in
@@ -345,9 +344,27 @@ agent_has_nr() {
 
 # rvd applies 128 when raptor.conf leaves sinter/temper unset.
 agent_image_nr() {
-	agent_has_nr || return 0
-	_nr=$(agent_config_get image "$1")
-	printf '%s' "${_nr:-128}"
+	if agent_has_nr; then
+		_nr=$(agent_config_get image "$1")
+		printf '%s' "${_nr:-128}"
+		return 0
+	fi
+	agent_image_knob "$1"
+}
+
+# agent_isp_cap <knob>: get-isp lists the knob under "caps".
+agent_isp_cap() {
+	case "$(agent_isp_json)" in
+		*'"caps":{'*'"'"$1"'":{'*) return 0 ;;
+	esac
+	return 1
+}
+
+# agent_image_knob <knob>: the knob's value in the camera's own units, where
+# the HAL publishes it; nothing where it does not, so the page hides it.
+agent_image_knob() {
+	agent_isp_cap "$1" || return 0
+	agent_image_raw "$1"
 }
 
 agent_daemon_status() {
@@ -621,6 +638,54 @@ agent_isp_json() {
 		}
 	fi
 	cat "$_isp_cache" 2>/dev/null
+}
+
+agent_image_ranges_json() {
+	command -v jct >/dev/null 2>&1 || return 0
+	[ -n "$(agent_isp_json)" ] || return 0
+	_caps=$(jct "/tmp/agent-raptor-isp.$AGENT_TMP_ID" get caps 2>/dev/null | tr -d '\n\t ')
+	[ "$_caps" = "{}" ] || printf '%s' "$_caps"
+}
+
+# The white-balance gain range by SoC, where it is not 0..1024.
+agent_wb_gain_range() {
+	[ -n "$AGENT_SOC_FAMILY" ] || AGENT_SOC_FAMILY=$(soc -f 2>/dev/null)
+	case "$AGENT_SOC_FAMILY" in
+		infinity6c) printf '{"min":1,"max":8191,"neutral":1024}' ;;
+	esac
+}
+
+# agent_wb_gain_check <key> <value>: refuses a value outside agent_wb_gain_range.
+agent_wb_gain_check() {
+	_wbg_range=$(agent_wb_gain_range)
+	[ -n "$_wbg_range" ] || return 0
+	case "$2" in
+		'' | *[!0-9]* | 0?*)
+			echo "$1: a whole number required" >&2
+			return 1
+			;;
+	esac
+	_wbg_min=$(agent_json_number_field min "$_wbg_range")
+	_wbg_max=$(agent_json_number_field max "$_wbg_range")
+	[ "$2" -ge "$_wbg_min" ] 2>/dev/null && [ "$2" -le "$_wbg_max" ] 2>/dev/null && return 0
+	echo "$1: $_wbg_min to $_wbg_max" >&2
+	return 1
+}
+
+agent_image_capabilities() {
+	ranges=$(agent_image_ranges_json)
+	printf '{"brightness":true,"contrast":true,"saturation":true,"sharpness":true,"anti_flicker":true,"hflip":true,"vflip":true'
+	[ -n "$ranges" ] && printf ',"ranges":%s' "$ranges"
+	wb=$(agent_wb_json)
+	case "$wb" in
+		'') ;;
+		*'"not supported"'*) printf ',"wb":false' ;;
+		*)
+			wb_gain=$(agent_wb_gain_range)
+			[ -n "$wb_gain" ] && printf ',"wb_gain":%s' "$wb_gain"
+			;;
+	esac
+	printf '}'
 }
 
 agent_image_raw() {
@@ -2106,7 +2171,7 @@ agent_get_capabilities() {
 		all)
 			printf '{'
 			printf '"backend":{"name":"raptor"},'
-			printf '"image":{"brightness":true,"contrast":true,"saturation":true,"sharpness":true,"anti_flicker":true,"hflip":true,"vflip":true},'
+			printf '"image":%s,' "$(agent_image_capabilities)"
 			printf '"motion":%s,' "$(agent_print_motion_capabilities)"
 			printf '"daynight":{"enabled":%s,"force_mode":%s,"modes":["auto","day","night"]},' \
 				"$(agent_json_bool "$(agent_has_daynight)")" \
@@ -2125,7 +2190,8 @@ agent_get_capabilities() {
 			printf '}\n'
 			;;
 		image)
-			printf '{"brightness":true,"contrast":true,"saturation":true,"sharpness":true,"anti_flicker":true,"hflip":true,"vflip":true}\n'
+			agent_image_capabilities
+			printf '\n'
 			;;
 		motion)
 			agent_print_motion_capabilities
@@ -2365,6 +2431,18 @@ agent_print_config() {
 	printf ','
 	printf '"temporal_noise_reduction":'
 	agent_json_value_or "$(agent_image_nr temper)" null
+	printf ','
+	printf '"drc_strength":'
+	agent_json_value_or "$(agent_image_knob drc_strength)" null
+	printf ','
+	printf '"defog_strength":'
+	agent_json_value_or "$(agent_image_knob defog_strength)" null
+	printf ','
+	printf '"highlight_depress":'
+	agent_json_value_or "$(agent_image_knob highlight_depress)" null
+	printf ','
+	printf '"backlight_comp":'
+	agent_json_value_or "$(agent_image_knob backlight_comp)" null
 	printf ','
 	printf '"anti_flicker":'
 	agent_json_value_or "$(agent_config_get sensor antiflicker)" null
@@ -3047,6 +3125,10 @@ agent_get_setting() {
 		image/temporal-nr)
 			agent_print_setting_leaf temporal_noise_reduction "$(agent_json_value_or "$(agent_image_nr temper)" null)"
 			;;
+		image/drc-strength | image/defog-strength | image/highlight-depress | image/backlight-comp)
+			_kn_key=$(printf '%s' "${path#image/}" | tr '-' '_')
+			agent_print_setting_leaf "$_kn_key" "$(agent_json_value_or "$(agent_image_knob "$_kn_key")" null)"
+			;;
 		image/anti-flicker)
 			agent_print_setting_leaf anti_flicker "$(agent_json_value_or "$(agent_config_get sensor antiflicker)" null)"
 			;;
@@ -3306,6 +3388,41 @@ agent_set_setting() {
 			agent_config_save
 			agent_print_setting_update "$path" temporal_noise_reduction "$value"
 			;;
+		image/drc-strength | image/defog-strength | image/highlight-depress | image/backlight-comp)
+			_kn_path=$path
+			_kn_key=$(printf '%s' "${path#image/}" | tr '-' '_')
+			case "$_kn_key" in
+				drc_strength) _kn_cmd=set-drc ;;
+				defog_strength) _kn_cmd=set-defog-strength ;;
+				highlight_depress) _kn_cmd=set-highlight-depress ;;
+				backlight_comp) _kn_cmd=set-backlight-comp ;;
+			esac
+			_kn_value=$(agent_setting_value "$body_file" "$_kn_key") || return 1
+			if ! agent_isp_cap "$_kn_key"; then
+				echo "$_kn_key is not supported on this camera" >&2
+				return 1
+			fi
+			case "$_kn_value" in
+				'' | *[!0-9]* | 0?*)
+					echo "$_kn_key: a whole number required" >&2
+					return 1
+					;;
+			esac
+			_kn_range=$(agent_isp_json | sed -n 's/.*"'"$_kn_key"'":{"min":\(-\{0,1\}[0-9]*\),"max":\(-\{0,1\}[0-9]*\).*/\1 \2/p')
+			if [ -z "$_kn_range" ]; then
+				echo "$_kn_key: no range published" >&2
+				return 1
+			fi
+			if ! { [ "$_kn_value" -ge "${_kn_range% *}" ] 2>/dev/null &&
+				[ "$_kn_value" -le "${_kn_range#* }" ] 2>/dev/null; }; then
+				echo "$_kn_key: ${_kn_range% *} to ${_kn_range#* }" >&2
+				return 1
+			fi
+			agent_ctl rvd "$_kn_cmd" "$_kn_value" >/dev/null 2>&1 || return 1
+			agent_config_set image "$_kn_key" "$_kn_value" || return 1
+			agent_config_save
+			agent_print_setting_update "$_kn_path" "$_kn_key" "$_kn_value"
+			;;
 		image/sharpness)
 			value=$(agent_setting_value "$body_file" sharpness) || return 1
 			agent_validate_int "$value" || return 1
@@ -3372,6 +3489,7 @@ agent_set_setting() {
 		image/wb-rgain)
 			value=$(agent_setting_value "$body_file" wb_rgain) || return 1
 			agent_validate_int "$value" || return 1
+			agent_wb_gain_check wb_rgain "$value" || return 1
 			wb_rgain=$value
 			mode=$(agent_wb_mode_raw)
 			[ -n "$mode" ] || mode=manual
@@ -3390,6 +3508,7 @@ agent_set_setting() {
 		image/wb-bgain)
 			value=$(agent_setting_value "$body_file" wb_bgain) || return 1
 			agent_validate_int "$value" || return 1
+			agent_wb_gain_check wb_bgain "$value" || return 1
 			wb_bgain=$value
 			mode=$(agent_wb_mode_raw)
 			[ -n "$mode" ] || mode=manual

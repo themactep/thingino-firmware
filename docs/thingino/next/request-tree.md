@@ -243,7 +243,8 @@ Capability reads should also be narrow.
 
 Allowed:
 
-- `GET /capabilities/image`
+- `GET /capabilities/image`, with `ranges`, `wb` and `wb_gain` where the
+  streamer reports them ([api-rfc.md](api-rfc.md))
 - `GET /capabilities/daynight`
 - `GET /capabilities/streams`
 

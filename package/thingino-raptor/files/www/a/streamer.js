@@ -89,6 +89,18 @@
       if (img.anti_flicker !== undefined && img.anti_flicker !== null) {
         queue("image/anti-flicker", { anti_flicker: img.anti_flicker });
       }
+      // The tone and haze knobs, in the camera's own units; the page names
+      // backlight "backlight_compensation", the agent "backlight_comp".
+      [
+        ["drc_strength", "drc-strength", "drc_strength"],
+        ["defog_strength", "defog-strength", "defog_strength"],
+        ["highlight_depress", "highlight-depress", "highlight_depress"],
+        ["backlight_compensation", "backlight-comp", "backlight_comp"],
+      ].forEach(([key, leaf, bodyKey]) => {
+        if (img[key] !== undefined && img[key] !== null) {
+          queue("image/" + leaf, { [bodyKey]: img[key] });
+        }
+      });
     }
 
     [0, 1].forEach((id) => {
@@ -195,14 +207,9 @@
   function hideUnsupportedControls(root) {
     const doc = root || document;
     const unsupportedStream = ["max_gop"];
-    const unsupportedImage = [
-      "max_gop",
-      "backlight",
-      "wide_dynamic_range",
-      "tone",
-      "defog",
-      "noise_reduction",
-    ];
+    // Backlight, WDR, Highlights and Defog are the Raptor image module's: it
+    // shows each one the agent reports a value for.
+    const unsupportedImage = ["max_gop", "noise_reduction"];
     [0, 1].forEach((id) => {
       unsupportedStream.forEach((param) => {
         const el = doc.querySelector("#stream" + id + "_" + param);

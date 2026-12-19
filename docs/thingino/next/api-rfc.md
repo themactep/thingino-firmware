@@ -141,6 +141,42 @@ Example:
 }
 ```
 
+`GET /capabilities/image` names the image controls the streamer takes. Three
+keys qualify them, each present only where it applies:
+
+- `ranges`: per control, its range and neutral value in the camera's own
+  units, with whether it has an automatic mode, whether it is on, and whether
+  the camera's image tuning overrides it (raptor: `rvd get-isp` `caps`). A
+  client takes a control's bounds from here. A control left out of a
+  `ranges` object has no published range: it may still be settable (raptor's
+  page marks brightness, contrast, sharpness and saturation as not supported,
+  hides the tone and haze rows the agent reports no value for, and keeps its
+  own bounds for the rest). Without `ranges` a client keeps its own bounds.
+- `wb`: `false` when the streamer cannot set white balance (raptor:
+  `rvd get-wb` answers "not supported").
+- `wb_gain`: the white-balance gains' range, with `neutral` the gain of 1x,
+  where it is not 0-1024 (raptor: the Infinity6C, 1-8191 with 1024 for 1x;
+  the agent gives it by SoC, since `rvd get-isp` publishes no gain range,
+  and refuses a gain outside it). Without it a client keeps 0-1024.
+
+```json
+{
+  "brightness": true,
+  "contrast": true,
+  "ranges": {
+    "brightness": {
+      "min": 0,
+      "max": 100,
+      "neutral": 50,
+      "auto": false,
+      "enabled": true,
+      "overridden": false
+    }
+  },
+  "wb": false
+}
+```
+
 ### `GET /runtime/*`
 
 Returns runtime state for the requested subsystem only.
