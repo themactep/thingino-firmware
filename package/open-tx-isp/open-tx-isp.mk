@@ -7,8 +7,11 @@
 OPEN_TX_ISP_SITE_METHOD = git
 OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
 # Release candidate v2026.11.07-rc3.1 for the vendor kernels. The 7.x support
-# is on the next branch only.
-ifeq ($(KERNEL_VERSION_7),y)
+# is on the next branch only; the T20 7.x port is newer than the T31 7.x pin
+# and its patches below.
+ifeq ($(KERNEL_VERSION_7)-$(SOC_FAMILY),y-t20)
+OPEN_TX_ISP_VERSION = 68416f7cca4265296c0d6d611a0ad1e16e434e31
+else ifeq ($(KERNEL_VERSION_7),y)
 OPEN_TX_ISP_VERSION = 18601ae44c0a06dbc2e04005d2d1ad3bdcd41ba2
 else
 OPEN_TX_ISP_VERSION = v2026.11.07-rc3.1
@@ -29,7 +32,22 @@ OPEN_TX_ISP_MODULE_MAKE_OPTS = \
 	INSTALL_MOD_DIR=ingenic \
 	DIR=.
 
-ifeq ($(KERNEL_VERSION_7),y)
+ifeq ($(KERNEL_VERSION_7)-$(SOC_FAMILY),y-t20)
+# Mainline 7.x on the T20: the driver builds against the SDK's 7.x port of
+# the T20 headers and platform glue (7.x/isp/t20) and its V4L2 sensor shim
+# core (7.x/sensor-src), and drives the sensor's mainline V4L2 driver
+# (BR2_SENSOR_1_V4L2) itself: no sensor module is built here.
+define OPEN_TX_ISP_T20_7X_SDK_TREE
+	mkdir -p $(@D)/external/ingenic-sdk
+	ln -sfn $(INGENIC_SDK_DIR)/7.x $(@D)/external/ingenic-sdk/7.x
+endef
+OPEN_TX_ISP_PRE_BUILD_HOOKS += OPEN_TX_ISP_T20_7X_SDK_TREE
+# 30-sensor loads the sensor's V4L2 driver only: the ISP is its shim
+define OPEN_TX_ISP_T20_7X_SENSOR_MODULE
+	printf '%s\n' '$(SENSOR_1_MODEL)' > $(TARGET_DIR)/etc/modules.d/30-sensor
+endef
+TARGET_FINALIZE_HOOKS += OPEN_TX_ISP_T20_7X_SENSOR_MODULE
+else ifeq ($(KERNEL_VERSION_7),y)
 # Mainline 7.x: the SDK's 7.x sensor modules are built for its firmware
 # adapter, so the sensor is built here, against this driver, from the SDK's
 # vendor source (the driver's own sensor-src copies carry workarounds for
@@ -107,6 +125,7 @@ endif
 # Both SDK layouts are handled: per-kernel 3.10.14/ trees and the merged
 # common/ tree. Other families are self-contained.
 ifneq ($(filter t10 t20,$(SOC_FAMILY)),)
+ifneq ($(KERNEL_VERSION_7)-$(SOC_FAMILY),y-t20)
 OPEN_TX_ISP_SDK_DIR = $(firstword $(wildcard $(BUILD_DIR)/ingenic-sdk-*))
 define OPEN_TX_ISP_SDK_COMPAT_TREE
 	mkdir -p $(@D)/external/ingenic-sdk/3.10.14/isp \
@@ -126,6 +145,7 @@ define OPEN_TX_ISP_SDK_COMPAT_TREE
 	ln -sfn $$sinc $(@D)/external/ingenic-sdk/3.10.14/sensor-src/include
 endef
 OPEN_TX_ISP_PRE_BUILD_HOOKS += OPEN_TX_ISP_SDK_COMPAT_TREE
+endif
 endif
 
 $(eval $(kernel-module))
