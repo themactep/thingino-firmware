@@ -83,6 +83,15 @@ THINGINO_MOTORS_DAEMON_DEFS += -DMOTORS_WS_TLS
 endif
 endif # BR2_PACKAGE_THINGINO_MOTORS_WS
 
+# The agent's on-change hook reloads the old daemon after the picture flips
+# change: it takes its pan and tilt frame from them when it loads its config.
+ifneq ($(THINGINO_MOTORS_LEGACY),)
+define THINGINO_MOTORS_INSTALL_HOOK_CMDS
+	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_FILES)/agent-on-change \
+		$(TARGET_DIR)/usr/libexec/agent/on-change.d/50-motors
+endef
+endif
+
 define THINGINO_MOTORS_INSTALL_JSON_CMDS
 	# Stage defaults for later merge by thingino-core
 	$(INSTALL) -D -m 0644 $(THINGINO_MOTORS_PKGDIR)/files/motors.json \
@@ -175,6 +184,8 @@ define THINGINO_MOTORS_INSTALL_TARGET_CMDS
 
 	$(INSTALL) -D -m 0755 $(THINGINO_MOTORS_FILES)/ptz-ctrl \
 		$(TARGET_DIR)/usr/sbin/ptz-ctrl
+
+	$(THINGINO_MOTORS_INSTALL_HOOK_CMDS)
 
 	$(THINGINO_MOTORS_INSTALL_JSON_CMDS)
 
