@@ -26,7 +26,7 @@ it from its camera's kernel config fragment
   `infinity6c-ssc377d-ymf46d`, for `ymf46d_ssc377d_gc4653`: the shared
   include plus its own model string and lights.
 - `0005-ARM-dts-infinity6c-add-the-tapoc120-module.patch`:
-  `infinity6c-ssc377-tapoc120`, for `tapoc120_ssc377_sc438hai`. It is the one
+  `infinity6c-ssc377-tapoc120`, for `tplink_tapo_c120_ssc377_sc438hai_rtl8188ftv`. It is the one
   board that runs this tree's U-Boot (`sigmastar-uboot`) with the environment
   `post-image.sh` writes to `u-boot-env.bin`; the other boards keep their OEM
   U-Boot.
