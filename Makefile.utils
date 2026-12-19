@@ -313,7 +313,8 @@ else
 endif
 ifeq ($(KERNEL_VERSION),7.4)
 	# Mainline unpacks to ~6 MiB at 0x80100000, over the default loadaddr.
-	sed -i 's/^loadaddr=.*/loadaddr=0x82000000/' $@
+	# 32 MiB of RAM ends at 0x82000000, so those boards load lower.
+	sed -i 's/^loadaddr=.*/loadaddr=$(if $(filter 32,$(SOC_RAM_MB)),0x80a00000,0x82000000)/' $@
 endif
 	@if ! grep -q '^BR2_THINGINO_SDCARD=y' $(OUTPUT_DIR)/.config 2>/dev/null; then \
 		sed -i '/^autoupdate=/d; /^loaduenv=/d; /^mmc_power=/d; /^preboot=/d; /^gpio_mmc_power=/d; /^gpio_mmc_power_active_low=/d; s|run autoupdate;||; s|run loaduenv;||' $@; \
