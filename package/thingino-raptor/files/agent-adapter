@@ -731,12 +731,48 @@ agent_image_ranges_json() {
 	[ "$value" != "{}" ] || value=
 }
 
+# Set $value to the white-balance gain range by SoC, "min max neutral", where
+# it is not 0..1024.
+agent_wb_gain_range() {
+	value=
+	[ -n "$AGENT_SOC_FAMILY" ] || AGENT_SOC_FAMILY=$(soc -f 2>/dev/null)
+	case "$AGENT_SOC_FAMILY" in
+		infinity6c) value='1 8191 1024' ;;
+	esac
+}
+
+# agent_wb_gain_check <key> <value>: refuses a value outside agent_wb_gain_range.
+agent_wb_gain_check() {
+	local range min max
+	agent_read range agent_wb_gain_range
+	[ -n "$range" ] || return 0
+	case "$2" in
+		'' | *[!0-9]* | 0?*)
+			echo "$1: a whole number required" >&2
+			return 1
+			;;
+	esac
+	min=${range%% *}
+	max=${range#* }
+	max=${max%% *}
+	[ "$2" -ge "$min" ] 2>/dev/null && [ "$2" -le "$max" ] 2>/dev/null && return 0
+	echo "$1: $min to $max" >&2
+	return 1
+}
+
 agent_image_capabilities() {
 	printf '{"brightness":true,"contrast":true,"saturation":true,"sharpness":true,"anti_flicker":true,"hflip":true,"vflip":true'
 	agent_image_ranges_json
 	[ -n "$value" ] && printf ',"ranges":%s' "$value"
 	agent_reply wb reason
-	[ "$value" = "not supported" ] && printf ',"wb":false'
+	if [ "$value" = "not supported" ]; then
+		printf ',"wb":false'
+	else
+		# Only where get-wb answered.
+		agent_reply wb mode
+		[ -z "$value" ] || agent_wb_gain_range
+		[ -z "$value" ] || printf ',"wb_gain":{"min":%s,"max":%s,"neutral":%s}' $value
+	fi
 	printf '}'
 }
 
@@ -3314,6 +3350,7 @@ agent_set_setting() {
 		image/wb-rgain)
 			value=$(agent_setting_value "$body_file" wb_rgain) || return 1
 			agent_validate_int "$value" || return 1
+			agent_wb_gain_check wb_rgain "$value" || return 1
 			wb_rgain=$value
 			agent_read mode agent_wb_mode_raw
 			[ -n "$mode" ] || mode=manual
@@ -3332,6 +3369,7 @@ agent_set_setting() {
 		image/wb-bgain)
 			value=$(agent_setting_value "$body_file" wb_bgain) || return 1
 			agent_validate_int "$value" || return 1
+			agent_wb_gain_check wb_bgain "$value" || return 1
 			wb_bgain=$value
 			agent_read mode agent_wb_mode_raw
 			[ -n "$mode" ] || mode=manual

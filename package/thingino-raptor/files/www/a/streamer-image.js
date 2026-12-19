@@ -190,6 +190,8 @@
     var caps = (await asked) || {};
     var ranges = caps.ranges || null;
     var wb = caps.wb !== false;
+    // the agent's gain range, if any; otherwise the page's 0-1024
+    var wbGain = caps.wb_gain || null;
     var overridden = {};
     if (ranges) {
       Object.keys(RANGE_KEYS).forEach(function (id) {
@@ -197,6 +199,10 @@
         applyRange(id, range);
         if (range && range.overridden) overridden[id] = true;
       });
+    }
+    if (wbGain) {
+      applyRange("image_wb_rgain", wbGain);
+      applyRange("image_wb_bgain", wbGain);
     }
     Object.keys(FIELD_MAP).forEach(enable);
     NR_FIELDS.forEach(function (id) {
