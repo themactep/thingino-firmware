@@ -785,22 +785,23 @@ read_le32() {
 	echo $((0x$hex))
 }
 
-# Shared helper: parse squashfs superblock and split rootfs + data from a
-# file that starts with ROOTFS_MAGIC.  Sets $workdir/rootfs.bin (and
-# optionally $workdir/data.bin).  $rsz and $dsz are the target rootfs and
-# data partition sizes; all parsing and fit checks run before any write.
-extract_rootfs_data() {
-	local src="$1"
-	local sqfs_size sqfs_hi sqfs_aligned src_size data_size
-	sqfs_size=$(read_le32 "$src" 40) || die "Cannot parse squashfs size in $src"
-	sqfs_hi=$(read_le32 "$src" 44) || sqfs_hi=1
+# squashfs + data at byte <base> of <file>, for partitions of $rsz and $dsz:
+# the check reads it in place, the split copies it to $workdir
+rootfs_image_check() {
+	local src="$1" base="$2"
+	local sqfs_size sqfs_hi src_size
+	sqfs_size=$(read_le32 "$src" $((base + 40))) || die "Cannot parse squashfs size in $src"
+	sqfs_hi=$(read_le32 "$src" $((base + 44))) || sqfs_hi=1
 	[ "$sqfs_hi" -eq 0 ] || die "Implausible squashfs size in $src"
 	[ "$sqfs_size" -gt 0 ] || die "Invalid squashfs size in $src"
 	sqfs_aligned=$(((sqfs_size + 65535) / 65536 * 65536))
 	echo "Image rootfs: $sqfs_size bytes -> $sqfs_aligned aligned"
 	[ "$sqfs_aligned" -gt "$rsz" ] &&
 		die "Image rootfs ($sqfs_aligned) larger than partition ($rsz). Use -f."
-	src_size=$(stat -c%s "$src")
+	src_size=$(($(stat -c%s "$src") - base))
+	[ "$src_size" -lt "$sqfs_size" ] && die "Image rootfs truncated ($src_size of $sqfs_size bytes)"
+	rootfs_len=$sqfs_aligned
+	[ "$src_size" -lt "$rootfs_len" ] && rootfs_len=$src_size
 	data_size=0
 	if [ "$sqfs_aligned" -lt "$src_size" ]; then
 		data_size=$((src_size - sqfs_aligned))
@@ -808,9 +809,18 @@ extract_rootfs_data() {
 		[ "$data_size" -gt "$dsz" ] &&
 			die "Appended data ($data_size) larger than partition ($dsz). Use -f."
 	fi
-	dd if="$src" of="$workdir/rootfs.bin" bs=1 count=$sqfs_aligned 2>/dev/null
+	return 0
+}
+
+rootfs_image_split() {
+	local src="$1" base="$2"
+	dd if="$src" of="$workdir/rootfs.bin" bs=1 skip="$base" count=$sqfs_aligned 2>/dev/null &&
+		[ "$(stat -c%s "$workdir/rootfs.bin")" = "$rootfs_len" ] ||
+		die "Cannot extract the rootfs to $workdir (out of space?)"
 	if [ "$data_size" -gt 0 ]; then
-		dd if="$src" of="$workdir/data.bin" bs=1 skip=$sqfs_aligned 2>/dev/null
+		dd if="$src" of="$workdir/data.bin" bs=1 skip=$((base + sqfs_aligned)) 2>/dev/null &&
+			[ "$(stat -c%s "$workdir/data.bin")" = "$data_size" ] ||
+			die "Cannot extract the data partition to $workdir (out of space?)"
 	else
 		echo "No appended data - data partition unchanged"
 	fi
@@ -894,8 +904,32 @@ fi
 
 # rootfs-only: extract rootfs + data from full image, or flash pre-trimmed / standalone squashfs
 if [ "rootfs" = "$upgrade" ]; then
-	create_config_backup
+	echo_c 112 "\nUpgrading rootfs + data"
+	rdev=$(get_mtd_dev rootfs)
+	[ -z "$rdev" ] && die "Rootfs partition not found in /proc/mtd"
+	rsz=$(get_mtd_size rootfs)
+	ddev=$(get_mtd_dev data)
+	[ -z "$ddev" ] && die "Data partition not found in /proc/mtd"
+	dsz=$(get_mtd_size data)
+
+	if [ "$U_BOOT_MAGIC" = "$img_magic" ]; then
+		rbase=$(get_image_offset rootfs)
+		[ "$ROOTFS_MAGIC" != "$(xxd -s "$rbase" -l 4 -p "$fw_file")" ] &&
+			die "No squashfs found at rootfs offset"
+	elif [ "$ROOTFS_MAGIC" = "$img_magic" ]; then
+		# Pre-trimmed rootfs+data or standalone squashfs
+		rbase=0
+	else
+		die "Unknown image magic $img_magic (expected full image or squashfs)"
+	fi
+	rootfs_image_check "$fw_file" "$rbase"
 	clone_app /bin/busybox
+	tmp_size=$(df -k "$workdir" | awk 'NR==2 {print $2}')
+	tmp_free=$(df -k "$workdir" | awk 'NR==2 {print $4}')
+	[ "${tmp_size:-0}" -gt 0 ] && [ $((${tmp_free:-0} * 1024)) -lt $((sqfs_aligned + data_size)) ] &&
+		die "Not enough space in $workdir for the rootfs and data ($((sqfs_aligned + data_size)) bytes)"
+
+	create_config_backup
 	# no exec from the rootfs once it is overwritten: use the RAM busybox
 	for app in sync flashcp flash_eraseall killall sleep; do
 		eval "$app() { \"\$workdir/busybox\" $app \"\$@\"; }"
@@ -915,30 +949,7 @@ if [ "rootfs" = "$upgrade" ]; then
 		echo "Hardware watchdog taken over (30s timeout)"
 	fi
 	stop_services
-	echo_c 112 "\nUpgrading rootfs + data"
-	rdev=$(get_mtd_dev rootfs)
-	[ -z "$rdev" ] && die "Rootfs partition not found in /proc/mtd"
-	rsz=$(get_mtd_size rootfs)
-	ddev=$(get_mtd_dev data)
-	[ -z "$ddev" ] && die "Data partition not found in /proc/mtd"
-	dsz=$(get_mtd_size data)
-
-	if [ "$U_BOOT_MAGIC" = "$img_magic" ]; then
-		# Full image: extract rootfs + data using /proc/mtd partition offsets
-		roff=$(get_image_offset rootfs)
-		image_size=$(stat -c%s "$fw_file")
-		dd if="$fw_file" of="$workdir/rest.bin" bs=1 skip=$roff \
-			count=$((image_size - roff)) 2>/dev/null
-		[ "$ROOTFS_MAGIC" != "$(xxd -l 4 -p "$workdir/rest.bin")" ] &&
-			die "No squashfs found at rootfs offset"
-		extract_rootfs_data "$workdir/rest.bin"
-		rm -f "$workdir/rest.bin"
-	elif [ "$ROOTFS_MAGIC" = "$img_magic" ]; then
-		# Pre-trimmed rootfs+data or standalone squashfs
-		extract_rootfs_data "$fw_file"
-	else
-		die "Unknown image magic $img_magic (expected full image or squashfs)"
-	fi
+	rootfs_image_split "$fw_file" "$rbase"
 
 	echo_c 112 "\nFlashing rootfs to /dev/$rdev"
 	sync
