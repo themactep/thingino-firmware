@@ -106,7 +106,16 @@
   // the other's old value, a size the encoder may refuse (2560x1440 to
   // 3840x2160 asked for 3840x1440 first). The two boxes stay in the page,
   // hidden, as preview.js's place for the camera's values.
-  function sizeSelect(id, resolutions) {
+  function sizeSelect(id, resolutions, nojpeg) {
+    // Sizes the board holds only without this stream's JPEG: choosing one turns
+    // the JPEG off (snapshots and MJPEG then come from the other stream), and
+    // choosing any other turns it back on.
+    const noJpeg = (nojpeg || []).map((r) => String(r).toLowerCase());
+    const label = (value) =>
+      sizeLabel(value) +
+      (noJpeg.includes(String(value).toLowerCase())
+        ? ", snapshots from the other stream"
+        : "");
     const sizes = unique(
       (resolutions || [])
         .map((r) => String(r).match(/^(\d+)[xX](\d+)$/))
@@ -124,7 +133,7 @@
     select.disabled = true;
     const placeholder = addOption(select, "", () => "- Select -");
     placeholder.disabled = true;
-    sizes.forEach((size) => addOption(select, size, sizeLabel));
+    sizes.forEach((size) => addOption(select, size, label));
 
     const inputValue = Object.getOwnPropertyDescriptor(
       HTMLInputElement.prototype,
@@ -136,7 +145,7 @@
       if (!w || !h) return;
       const size = w + "x" + h;
       if (!Array.from(select.options).some((o) => o.value === size)) {
-        addOption(select, size, sizeLabel);
+        addOption(select, size, label);
       }
       selectValue.set.call(select, size);
       select.disabled = width.disabled || height.disabled;
@@ -179,6 +188,11 @@
       const payload = {
         ["stream" + id]: { width: Number(m[1]), height: Number(m[2]) },
       };
+      if (noJpeg.length) {
+        payload["stream" + id].jpeg = !noJpeg.includes(
+          select.value.toLowerCase(),
+        );
+      }
       if (restart !== undefined) payload.action = { restart_thread: restart };
       send(payload);
     });
@@ -207,7 +221,7 @@
   [0, 1].forEach((id) => {
     const c = choices["stream" + id];
     if (!c) return;
-    sizeSelect(id, c.resolutions);
+    sizeSelect(id, c.resolutions, c.nojpeg);
     toSelect("stream" + id + "_bitrate", c.bitrates, bitrateLabel);
     toSelect("stream" + id + "_profile", c.profiles);
   });

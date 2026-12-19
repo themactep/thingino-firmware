@@ -169,8 +169,8 @@ define THINGINO_RAPTOR_INSTALL_STREAM_CHOICES
 	{ \
 		echo '// Written at build from BR2_PACKAGE_THINGINO_RAPTOR_UI_*.'; \
 		echo 'window.thinginoStreamChoices = {'; \
-		echo '  stream0: {resolutions: $(call THINGINO_RAPTOR_UI_JSON,STREAM0_RESOLUTIONS), bitrates: $(call THINGINO_RAPTOR_UI_JSON,STREAM0_BITRATES), profiles: $(call THINGINO_RAPTOR_UI_JSON,PROFILES)},'; \
-		echo '  stream1: {resolutions: $(call THINGINO_RAPTOR_UI_JSON,STREAM1_RESOLUTIONS), bitrates: $(call THINGINO_RAPTOR_UI_JSON,STREAM1_BITRATES), profiles: $(call THINGINO_RAPTOR_UI_JSON,PROFILES)}'; \
+		echo '  stream0: {resolutions: $(call THINGINO_RAPTOR_UI_JSON,STREAM0_RESOLUTIONS), bitrates: $(call THINGINO_RAPTOR_UI_JSON,STREAM0_BITRATES), profiles: $(call THINGINO_RAPTOR_UI_JSON,PROFILES), nojpeg: $(call THINGINO_RAPTOR_UI_JSON,STREAM0_NOJPEG_RESOLUTIONS)},'; \
+		echo '  stream1: {resolutions: $(call THINGINO_RAPTOR_UI_JSON,STREAM1_RESOLUTIONS), bitrates: $(call THINGINO_RAPTOR_UI_JSON,STREAM1_BITRATES), profiles: $(call THINGINO_RAPTOR_UI_JSON,PROFILES), nojpeg: $(call THINGINO_RAPTOR_UI_JSON,STREAM1_NOJPEG_RESOLUTIONS)}'; \
 		echo '};'; \
 	} > $(TARGET_DIR)/var/www/a/stream-choices.js
 endef

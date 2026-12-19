@@ -3780,7 +3780,18 @@ agent_set_setting() {
 					return 1
 				fi
 			done
-			if _sz_reply=$(agent_ctl rvd set-resolution "$_sz_id" "$_sz_w" "$_sz_h" 2>/dev/null); then
+			# The page sends the stream's JPEG with a size the board holds only
+			# without it (and back on with any other). rvd makes a JPEG channel
+			# only at start, so a JPEG change waits for the restart with the size.
+			_sz_jpeg=$(agent_json_config_value "$body_file" jpeg)
+			if [ -n "$_sz_jpeg" ]; then
+				agent_validate_bool "$_sz_jpeg" || return 1
+				# What the next start reads: the file's value, rvd's default true.
+				_sz_was=$(agent_config_file_bool "$_sz_sect" jpeg true)
+				[ "$_sz_was" = "$_sz_jpeg" ] && _sz_jpeg=
+			fi
+			if [ -z "$_sz_jpeg" ] &&
+				_sz_reply=$(agent_ctl rvd set-resolution "$_sz_id" "$_sz_w" "$_sz_h" 2>/dev/null); then
 				agent_config_set "$_sz_sect" width "$_sz_w" || return 1
 				agent_config_set "$_sz_sect" height "$_sz_h" || return 1
 				agent_config_save
@@ -3793,16 +3804,28 @@ agent_set_setting() {
 				# it, so the size waits for that. The same answer comes from a size
 				# the encoder never takes, which would stop the next start, so only
 				# a size of the profile's list is kept; anything else is an error.
-				case "$_sz_reply" in
-					*'init failed'*) ;;
-					*)
-						echo "set-resolution: ${_sz_reply:-raptorctl failed}" >&2
-						return 1
-						;;
-				esac
+				# A JPEG change is staged without asking rvd, for a listed size too.
+				if [ -z "$_sz_jpeg" ]; then
+					case "$_sz_reply" in
+						*'init failed'*) ;;
+						*)
+							echo "set-resolution: ${_sz_reply:-raptorctl failed}" >&2
+							return 1
+							;;
+					esac
+				fi
 				if ! agent_stream_size_listed "$_sz_id" "$_sz_w" "$_sz_h"; then
-					echo "set-resolution: ${_sz_w}x${_sz_h} cannot be applied live and is not one of the profile's sizes" >&2
+					if [ -n "$_sz_jpeg" ]; then
+						echo "set-resolution: the JPEG changes only with one of the profile's sizes, not ${_sz_w}x${_sz_h}" >&2
+					else
+						echo "set-resolution: ${_sz_w}x${_sz_h} cannot be applied live and is not one of the profile's sizes" >&2
+					fi
 					return 1
+				fi
+				# The JPEG first: a cut between the writes then leaves a larger
+				# main without its JPEG, not with it.
+				if [ -n "$_sz_jpeg" ]; then
+					agent_config_set "$_sz_sect" jpeg "$_sz_jpeg" || return 1
 				fi
 				agent_config_set "$_sz_sect" width "$_sz_w" || return 1
 				agent_config_set "$_sz_sect" height "$_sz_h" || return 1
