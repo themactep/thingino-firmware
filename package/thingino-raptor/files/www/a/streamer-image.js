@@ -196,6 +196,8 @@
     var config = got[0];
     var ranges = (got[1] && got[1].ranges) || null;
     var wb = !(got[1] && got[1].wb === false);
+    // the agent's gain range, if any; otherwise the page's 0-1024
+    var wbGain = (got[1] && got[1].wb_gain) || null;
     var image = (config && config.image) || {};
     var overridden = {};
     if (ranges) {
@@ -204,6 +206,10 @@
         applyRange(id, range);
         if (range && range.overridden) overridden[id] = true;
       });
+    }
+    if (wbGain) {
+      applyRange("image_wb_rgain", wbGain);
+      applyRange("image_wb_bgain", wbGain);
     }
     Object.keys(FIELD_MAP).forEach(function (id) {
       populate(id, image[FIELD_MAP[id]]);

@@ -141,8 +141,8 @@ Example:
 }
 ```
 
-`GET /capabilities/image` names the image controls the streamer takes. Two
-keys qualify them, each present only when the streamer reports it:
+`GET /capabilities/image` names the image controls the streamer takes. Three
+keys qualify them, each present only where it applies:
 
 - `ranges`: per control, its range and neutral value in the camera's own
   units, with whether it has an automatic mode, whether it is on, and whether
@@ -154,6 +154,10 @@ keys qualify them, each present only when the streamer reports it:
   own bounds for the rest). Without `ranges` a client keeps its own bounds.
 - `wb`: `false` when the streamer cannot set white balance (raptor:
   `rvd get-wb` answers "not supported").
+- `wb_gain`: the white-balance gains' range, with `neutral` the gain of 1x,
+  where it is not 0-1024 (raptor: the Infinity6C, 1-8191 with 1024 for 1x;
+  the agent gives it by SoC, since `rvd get-isp` publishes no gain range,
+  and refuses a gain outside it). Without it a client keeps 0-1024.
 
 ```json
 {
