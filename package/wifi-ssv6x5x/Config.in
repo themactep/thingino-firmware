@@ -61,4 +61,12 @@ config BR2_PACKAGE_WIFI_SSV6X5X_SV6358
 
 endchoice
 
+config BR2_PACKAGE_WIFI_SSV6X5X_SV6256P_40M_LDO
+	bool "Use 40 MHz crystal and internal LDO"
+	depends on BR2_PACKAGE_WIFI_SSV6X5X_SV6256P
+	help
+	  Select this for SV6256P modules clocked by a 40 MHz crystal and
+	  powered via the internal LDO regulator (volt_regulator = 1) rather
+	  than an external DCDC buck inductor (e.g. Vstarcam CS991 / O-KAM QC1).
+
 endif

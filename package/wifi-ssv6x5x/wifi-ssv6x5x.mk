@@ -39,7 +39,11 @@ ifeq ($(BR2_PACKAGE_WIFI_SSV6X5X_SV6155P),y)
 	SSV6X5X_MODULE_OPTS = stacfgpath=/usr/share/wifi/ssv6155-usb-40M.cfg
 endif
 ifeq ($(BR2_PACKAGE_WIFI_SSV6X5X_SV6256P),y)
+ifeq ($(BR2_PACKAGE_WIFI_SSV6X5X_SV6256P_40M_LDO),y)
+	SSV6X5X_MODULE_OPTS = stacfgpath=/usr/share/wifi/ssv6256p-usb-40M-ldo.cfg
+else
 	SSV6X5X_MODULE_OPTS = stacfgpath=/usr/share/wifi/ssv6x5x-wifi.cfg
+endif
 endif
 # weird ops from Ginzzu OP200
 ifeq ($(BR2_PACKAGE_WIFI_SSV6X5X_SV6006C),y)
