@@ -12,9 +12,9 @@ config BR2_PACKAGE_THINGINO_FASTBOOT
 	  overlay are mounted, so the first picture is ready seconds earlier.
 
 	  Needs a U-Boot with the Zeratul loader (gtxaspec/u-boot
-	  ingenic-t-series, T30: the t30-zrt-v3 series), selected by the camera
-	  profile. Changes the flash layout: boot 320K, kernel and rootfs
-	  with fixed sizes and a "fast" partition between rootfs and data
+	  ingenic-t-series), selected by the camera profile. Changes the
+	  flash layout: boot 320K, kernel and rootfs with fixed sizes and a
+	  "fast" partition between rootfs and data
 	  (lzop initramfs + fastcfg config snapshot in its last 64 KiB).
 	  Moving a camera to it needs one full image write.
 

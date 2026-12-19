@@ -6,12 +6,13 @@ against 10.4 s with the plain profile (Linux starts at 0.55 s).
 
 ## How it boots
 
-1. Boot ROM, TPL, SPL of gtxaspec/u-boot (T30: the `t30-zrt-v3` series of Lu-Fi/u-boot, gtxaspec/u-boot#3). The SPL
-   reads the Zeratul tag at 0x40000, loads the LZO kernel and the lzop
-   ramdisk from the "fast" partition (quad SPI, write-back cache, kernel
-   data CRC, optional lzop checksums of the ramdisk, fallback to one data
-   line and to the vendor flash clock) and jumps to Linux with a cached
-   KSEG0 (falcon mode, no U-Boot proper).
+1. Boot ROM, TPL, SPL of gtxaspec/u-boot (ingenic-t-series; the ABUS
+   board defconfig `isvp_t30n_abus_zrt320`). The SPL reads the Zeratul
+   tag at 0x40000, loads the LZO kernel and the lzop ramdisk from the
+   "fast" partition (quad SPI at 64.3 MHz, write-back cache, kernel data
+   CRC, lzop checksums of the ramdisk, a failed read is retried on one
+   data line) and jumps to Linux with a cached KSEG0 (falcon mode, no
+   U-Boot proper, which sits at 0x24000 of the boot partition).
 2. `/init` of the ramdisk is `fastinit`: it mounts the squashfs root and
    runs the fast path only when both come from the same build (BUILD_ID;
    an upgrade cut halfway boots the normal way). The fast path loads the
