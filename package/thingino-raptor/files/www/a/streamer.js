@@ -108,7 +108,20 @@
         format: "format",
         mode: "mode",
       };
+      // A size goes as one change: the agent takes the other side in the same
+      // body, and rvd is asked for the new size once, not for half of it.
+      const hasWidth = stream.width !== undefined && stream.width !== null;
+      const hasHeight = stream.height !== undefined && stream.height !== null;
+      if (hasWidth && hasHeight) {
+        queue("streams/" + id + "/width", {
+          width: stream.width,
+          height: stream.height,
+        });
+      }
       Object.keys(map).forEach((key) => {
+        if (hasWidth && hasHeight && (key === "width" || key === "height")) {
+          return;
+        }
         if (stream[key] !== undefined && stream[key] !== null) {
           const bodyKey = key === "audio_enabled" ? "audio_enabled" : key;
           queue("streams/" + id + "/" + map[key], { [bodyKey]: stream[key] });

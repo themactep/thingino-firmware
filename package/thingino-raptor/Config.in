@@ -244,14 +244,17 @@ config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS
 	string "Main stream resolutions (WIDTHxHEIGHT)"
 	help
 	  Sizes the Main stream page offers, e.g. "2560x1440 1920x1080".
-	  The Width and Height boxes become pulldowns of the widths and
-	  heights in the list. A size the camera already has is kept and
-	  shown even when it is not listed.
+	  The Width and Height boxes become one Resolution pulldown of
+	  the sizes in the list. A size the camera already has is kept
+	  and shown even when it is not listed. A listed size the
+	  streamer cannot apply while running is kept for its next
+	  start, with a restart notice; any other such size is refused.
 
 config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_RESOLUTIONS
 	string "Substream resolutions (WIDTHxHEIGHT)"
 	help
 	  Sizes the Substream page offers, e.g. "1280x720 640x360".
+	  As above, for the Substream page.
 
 config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES
 	string "Main stream bitrates (bit/s)"
