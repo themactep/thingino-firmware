@@ -8,9 +8,9 @@ BR2_PACKAGE_SIGMASTAR_UBOOT=y
 BR2_PACKAGE_THINGINO_RAPTOR_SCL_RING_DIV="1"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES="baseline main high"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES="1000000 2000000 3000000 4000000 6000000 8000000"
-BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS="2560x1440 1920x1080"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS="2560x1440 2304x1296 1920x1080 1280x720"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_BITRATES="256000 512000 768000 1000000 1500000 2000000 3000000"
-BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_RESOLUTIONS="640x360 960x540"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_RESOLUTIONS="960x540 640x360"
 BR2_PACKAGE_THINGINO_SYSTEM_AUTOMOUNT=y
 BR2_PACKAGE_THINGINO_SYSUPGRADE_OEM_UBOOT=y
 BR2_PACKAGE_THINGINO_VPN_NONE=y
@@ -52,6 +52,14 @@ FLASH_SIZE_MB=16
 # IR-cut: GPIO 80 (day) and 11 (night), pulsed for 250 ms. The IR and white LED
 # banks are on PWM 4 and PWM 0 (thingino.json). The picture is flipped both
 # ways (raptor.config): the sensor is mounted upside down.
+#
+# Streams: a 2560x1440 main with JPEG and a 960x540 substream; about 16 MB of
+# video memory stays free with the JPEG running. The page offers 2560x1440 down
+# to 1280x720 for the main and 960x540 or 640x360 for the substream: a 1280x720
+# substream cascaded from the main (this board's default) asks 0x14400 of the
+# SSC377D encoder's 0x1d000 on-chip SRAM and can wedge the encoder within hours.
+# Ring copy mode (refmode false): this HAL has no zero-copy path, and rvd only
+# warns and turns true off.
 #
 # HAL: SCL_RING_DIV="1", a scaler->encoder ring of a whole frame (4 MB more
 # MMA): at the quarter-frame default every main frame was lapped (1500
