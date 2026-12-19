@@ -1,0 +1,14 @@
+#!/bin/sh
+
+root=$(raptorctl config get recording storage_path 2>/dev/null) || root=""
+if [ -z "$root" ] && pidof rmr >/dev/null 2>&1; then
+	root=$(raptorctl rmr status 2>/dev/null | sed -n 's/.*"storage_path": *"\([^"]*\)".*/\1/p' | head -n 1)
+fi
+if [ -z "$root" ]; then
+	for d in /mnt/*/raptor; do
+		[ -d "$d" ] && root="$d" && break
+	done
+fi
+[ -n "$root" ] && [ -d "$root" ] || exit 0
+
+exec find "$root" -name '*.mp4' -type f -exec stat -c '%Y %s %n' {} + 2>/dev/null
