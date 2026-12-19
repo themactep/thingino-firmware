@@ -396,10 +396,10 @@ index c8cfbf5d5d..507095f028 100644
  	help
  	  Define Max stack size that can be used by U-Boot. The UEFI sub-system
 diff --git a/MAINTAINERS b/MAINTAINERS
-index 6edf740a9c..9fe67a9fe7 100644
+index 6edf740a9c..f97c1f5fc6 100644
 --- a/MAINTAINERS
 +++ b/MAINTAINERS
-@@ -1292,6 +1292,30 @@ F:	include/dt-bindings/mscc/
+@@ -1292,6 +1292,32 @@ F:	include/dt-bindings/mscc/
  F:	drivers/pinctrl/mscc/
  F:	drivers/net/mscc_eswitch/
  
@@ -407,6 +407,7 @@ index 6edf740a9c..9fe67a9fe7 100644
 +M:	gtxaspec <gtxent@gmail.com>
 +S:	Maintained
 +F:	arch/mips/dts/*isvp*
++F:	arch/mips/dts/t30n-abus-ppic90520*
 +F:	arch/mips/mach-xburst/
 +F:	board/ingenic/
 +F:	boot/zrt_tag.c
@@ -417,6 +418,7 @@ index 6edf740a9c..9fe67a9fe7 100644
 +F:	doc/device-tree-bindings/misc/ingenic,t23-lzma.yaml
 +F:	doc/device-tree-bindings/misc/ingenic,zeratul.yaml
 +F:	doc/device-tree-bindings/pwm/ingenic,t31-pwm.yaml
++F:	doc/device-tree-bindings/spi/ingenic,sfc.yaml
 +F:	doc/usage/cmd/zrt.rst
 +F:	drivers/adc/ingenic-sadc.c
 +F:	drivers/i2c/ingenic_i2c.c
@@ -510,7 +512,7 @@ index 453c788507..1b28188499 100644
  machine-$(CONFIG_ARCH_MTMIPS) += mtmips
  machine-$(CONFIG_ARCH_MSCC) += mscc
 diff --git a/arch/mips/dts/Makefile b/arch/mips/dts/Makefile
-index 7c4ee8b668..beb519982a 100644
+index 7c4ee8b668..ebfa5cf0f1 100644
 --- a/arch/mips/dts/Makefile
 +++ b/arch/mips/dts/Makefile
 @@ -30,6 +30,31 @@ dtb-$(CONFIG_BOARD_SFR_NB4_SER) += sfr,nb4-ser.dtb
@@ -532,9 +534,9 @@ index 7c4ee8b668..beb519982a 100644
 +dtb-$(CONFIG_TARGET_ISVP_T30) += t30n-isvp.dtb t30l-isvp.dtb \
 +	t30x-isvp.dtb t30a-isvp.dtb \
 +	t30l-isvp-dfu.dtb t30n-isvp-dfu.dtb t30x-isvp-dfu.dtb \
-+	t30a-isvp-dfu.dtb
++	t30a-isvp-dfu.dtb t30n-abus-ppic90520.dtb
 +dtb-$(CONFIG_TARGET_ISVP_T31) += t31x-isvp.dtb t31n-isvp.dtb t31l-isvp.dtb \
-+	t31x-isvp-nand.dtb \
++	t31x-isvp-nand.dtb t31x-isvp-msc1.dtb \
 +	t31a-isvp.dtb t31lc-isvp.dtb t31l-isvp-dfu.dtb t31a-isvp-dfu.dtb \
 +	t31n-isvp-dfu.dtb t31x-isvp-dfu.dtb t31lc-isvp-dfu.dtb
 +dtb-$(CONFIG_TARGET_ISVP_T32) += t32lq-isvp.dtb t32nq-isvp.dtb \
@@ -547,10 +549,10 @@ index 7c4ee8b668..beb519982a 100644
  dtb-$(CONFIG_SOC_JR2) += jr2_pcb110.dtb jr2_pcb111.dtb serval2_pcb112.dtb
 diff --git a/arch/mips/dts/a1-isvp-dfu.dtsi b/arch/mips/dts/a1-isvp-dfu.dtsi
 new file mode 100644
-index 0000000000..cdf53fda01
+index 0000000000..a26e377654
 --- /dev/null
 +++ b/arch/mips/dts/a1-isvp-dfu.dtsi
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,234 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic ISVP-A1 USB-boot DFU-loader board body, shared by every A1
@@ -682,6 +684,27 @@ index 0000000000..cdf53fda01
 +		reg-shift = <2>;
 +		clock-frequency = <24000000>;
 +		status = "disabled";
++	};
++
++	/*
++	 * TCU (timer/counter unit) container mirroring T31/T41's binding.
++	 * U-Boot only needs the watchdog child for sysreset; the WDT
++	 * self-clocks from the 32 kHz RTC so no TCU clock provider is
++	 * required. Replaces the hand-rolled a1/soc.c _machine_restart().
++	 */
++	tcu: timer@b0002000 {
++		compatible = "ingenic,a1-tcu", "ingenic,jz4760-tcu",
++			     "simple-mfd";
++		reg = <0xb0002000 0x1000>;
++		#address-cells = <1>;
++		#size-cells = <1>;
++		ranges = <0x0 0xb0002000 0x1000>;
++
++		watchdog: watchdog@0 {
++			compatible = "ingenic,a1-watchdog",
++				     "ingenic,jz4780-watchdog";
++			reg = <0x0 0x10>;
++		};
 +	};
 +
 +	sfc: spi@b3440000 {
@@ -5998,12 +6021,34 @@ index 0000000000..2a9e602139
 +&gmac {
 +	status = "okay";
 +};
+diff --git a/arch/mips/dts/t30-isvp-sfc-quad.dtsi b/arch/mips/dts/t30-isvp-sfc-quad.dtsi
+new file mode 100644
+index 0000000000..68e0d00564
+--- /dev/null
++++ b/arch/mips/dts/t30-isvp-sfc-quad.dtsi
+@@ -0,0 +1,16 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * T30 boards with all six SFC pins (PA23-PA28) wired to the NOR flash:
++ * read it with Fast Read Quad Output (0x6B, 1-1-4). The flash needs its
++ * QE bit set; when it is clear, the spi-nor code sets it when the SPL
++ * probes the flash, with a non-volatile status register write (which on
++ * some flashes also clears the block protection bits). Where quad reads
++ * fail, the Zeratul loader reads again on one line; nothing else does.
++ */
++
++&sfc {
++	flash@0 {
++		spi-rx-bus-width = <4>;
++		spi-tx-bus-width = <1>;
++	};
++};
 diff --git a/arch/mips/dts/t30-isvp-uboot-common.dtsi b/arch/mips/dts/t30-isvp-uboot-common.dtsi
 new file mode 100644
-index 0000000000..26535fcbaf
+index 0000000000..361fc66a58
 --- /dev/null
 +++ b/arch/mips/dts/t30-isvp-uboot-common.dtsi
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,175 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Shared U-Boot overlay for the Ingenic ISVP-T30 SFC-NOR leaf DTs.
@@ -6013,8 +6058,9 @@ index 0000000000..26535fcbaf
 + * first stage from NOR), so it boots a TPL chain: the mask ROM loads the
 + * headered TPL at offset 0; the TPL brings up DDR in cache-as-RAM and reads the
 + * DRAM-resident SPL from 0x8000 (= T30_TPL_SPL_NOR_OFFS); the SPL reads U-Boot
-+ * from 0x18000 (= CONFIG_SYS_SPI_U_BOOT_OFFS). The 2 KiB header CRC7+length is
-+ * finalized by the family-generic ingenic-t31-spl binman etype.
++ * from CONFIG_SYS_SPI_U_BOOT_OFFS (0x18000 on the plain builds). The 2 KiB
++ * header CRC7+length is finalized by the family-generic ingenic-t31-spl binman
++ * etype.
 + *
 + * Phase tags: the SPL/TPL devicetrees are fdtgrep-filtered out of the single
 + * dt.dtb by bootph tags (TPL keeps bootph-all + bootph-pre-sram; SPL keeps
@@ -6025,6 +6071,16 @@ index 0000000000..26535fcbaf
 + * bootph-some-ram (present in the SPL DM NOR boot and U-Boot pre-reloc, absent
 + * from the minimal TPL).
 + */
++
++/*
++ * Where U-Boot proper sits in the flash image. This file is also compiled for
++ * builds that have no such image and do not set the option.
++ */
++#if defined(CONFIG_SYS_SPI_U_BOOT_OFFS)
++#define ISVP_FLASH_U_BOOT_OFFS	CONFIG_SYS_SPI_U_BOOT_OFFS
++#else
++#define ISVP_FLASH_U_BOOT_OFFS	0x18000
++#endif
 +
 +/ {
 +	binman: binman {
@@ -6100,7 +6156,7 @@ index 0000000000..26535fcbaf
 +
 +		u-boot {
 +			type = "blob";
-+			offset = <0x18000>;
++			offset = <ISVP_FLASH_U_BOOT_OFFS>;
 +			filename = "u-boot-lzma.img";
 +		};
 +	};
@@ -6167,6 +6223,65 @@ index 0000000000..26535fcbaf
 +		bootph-some-ram;
 +	};
 +};
++#endif
+diff --git a/arch/mips/dts/t30-isvp-zrt.dtsi b/arch/mips/dts/t30-isvp-zrt.dtsi
+new file mode 100644
+index 0000000000..7858758614
+--- /dev/null
++++ b/arch/mips/dts/t30-isvp-zrt.dtsi
+@@ -0,0 +1,53 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * ISVP-T30 as a Zeratul fast-boot camera, appended to the board's device
++ * tree by the Zeratul defconfigs: the loader's room in the flash and what
++ * the fast start drives.
++ */
++
++#include <dt-bindings/gpio/gpio.h>
++
++/* The loader ends where the environment or the tag begins */
++#if CONFIG_ENV_OFFSET < CONFIG_XBURST_ZRT_TAG_OFFSET
++#define ZRT_LOADER_SIZE		CONFIG_ENV_OFFSET
++#else
++#define ZRT_LOADER_SIZE		CONFIG_XBURST_ZRT_TAG_OFFSET
++#endif
++
++&binman {
++	flash {
++		size = <ZRT_LOADER_SIZE>;
++	};
++};
++
++#ifdef CONFIG_XBURST_ZRT_FAST_START
++/ {
++	aliases {
++		i2c0 = &i2c0;
++	};
++};
++
++&zeratul {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pins_cim_dvp &pins_cim_mclk>;
++	io-channels = <&adc 0>;
++	power-gpios = <&gpc 14 GPIO_ACTIVE_HIGH>;
++	reset-gpios = <&gpa 18 GPIO_ACTIVE_LOW>;
++	status = "okay";
++	bootph-pre-ram;
++};
++
++&i2c0 {
++	status = "okay";
++	bootph-pre-ram;
++};
++
++&adc {
++	status = "okay";
++	bootph-pre-ram;
++};
++
++&pins_cim_mclk { bootph-pre-ram; };
++&pins_i2c0 { bootph-pre-ram; };
++&pins_cim_dvp { bootph-pre-ram; };
 +#endif
 diff --git a/arch/mips/dts/t30-isvp.dtsi b/arch/mips/dts/t30-isvp.dtsi
 new file mode 100644
@@ -6264,10 +6379,10 @@ index 0000000000..6a7a13e0f1
 +};
 diff --git a/arch/mips/dts/t30.dtsi b/arch/mips/dts/t30.dtsi
 new file mode 100644
-index 0000000000..1714eb186c
+index 0000000000..f06222e358
 --- /dev/null
 +++ b/arch/mips/dts/t30.dtsi
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,350 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +
 +#include <dt-bindings/clock/ingenic,t30-cgu.h>
@@ -6403,13 +6518,13 @@ index 0000000000..1714eb186c
 +	};
 +
 +	/*
-+	 * SFC SPI-NOR controller - identical IP to T31; the in-tree
-+	 * ingenic_sfc driver matches "ingenic,t31-sfc" (kept as the
-+	 * compatible since that is the only match string; the block and
-+	 * register map are the same on T30).
++	 * SFC SPI-NOR controller, first generation: the transfer mode is in
++	 * TRAN_CONF0 (there is no TRAN_CONF1), which "ingenic,t30-sfc"
++	 * selects in the ingenic_sfc driver. With the "ingenic,t31-sfc"
++	 * fallback alone, only single-line reads work.
 +	 */
 +	sfc: spi@13440000 {
-+		compatible = "ingenic,t31-sfc";
++		compatible = "ingenic,t30-sfc", "ingenic,t31-sfc";
 +		reg = <0x13440000 0x10000>;
 +		#address-cells = <1>;
 +		#size-cells = <0>;
@@ -6494,6 +6609,56 @@ index 0000000000..1714eb186c
 +			function = "mac";
 +			groups = "mac-rmii";
 +		};
++
++		pins_i2c0: i2c0 {
++			function = "i2c0";
++			groups = "i2c0-data";
++		};
++
++		pins_cim_mclk: cim-mclk {
++			function = "cim";
++			groups = "cim-mclk";
++		};
++
++		pins_cim_dvp: cim-dvp {
++			function = "cim";
++			groups = "cim-dvp";
++		};
++	};
++
++	/*
++	 * Zeratul fast start: the image sensor's clock. The T30 has no core
++	 * to run a sensor firmware, so the node has no registers. U-Boot
++	 * only; a board adds the sensor's pins and the light sensor.
++	 */
++	zeratul: fast-start {
++		compatible = "ingenic,t30-zeratul";
++		clocks = <&cgu T30_CLK_CIM>;
++		clock-names = "mclk";
++		ingenic,cpm = <&cgu>;
++		status = "disabled";
++	};
++
++	/* The vendor runs the sensor bus at the standard 100 kHz */
++	i2c0: i2c@10050000 {
++		compatible = "ingenic,t30-i2c", "ingenic,x1000-i2c";
++		reg = <0x10050000 0x1000>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++		clocks = <&cgu T30_CLK_SMB0>;
++		clock-frequency = <100000>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pins_i2c0>;
++		status = "disabled";
++	};
++
++	adc: adc@10070000 {
++		compatible = "ingenic,t30-adc";
++		reg = <0x10070000 0x30>;
++		#io-channel-cells = <1>;
++		clocks = <&cgu T30_CLK_SADC>;
++		clock-names = "adc";
++		status = "disabled";
 +	};
 +
 +	/*
@@ -6754,6 +6919,179 @@ index 0000000000..0b6cd6eed4
 +		0x1a240031 0xff060405 0x32170505	/* TIMING4..6 */
 +		0x00000e73				/* MR0 */
 +	>;
++};
+diff --git a/arch/mips/dts/t30n-abus-ppic90520-u-boot.dtsi b/arch/mips/dts/t30n-abus-ppic90520-u-boot.dtsi
+new file mode 100644
+index 0000000000..dfdf14c41a
+--- /dev/null
++++ b/arch/mips/dts/t30n-abus-ppic90520-u-boot.dtsi
+@@ -0,0 +1,64 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * ABUS PPIC90520: the flash image and the SPL's devices are those of the
++ * ISVP-T30 boards. The Zeratul loader ends where the tag or the environment
++ * begins.
++ */
++
++#include "t30-isvp-uboot-common.dtsi"
++
++#ifdef CONFIG_XBURST_ZRT
++#if CONFIG_ENV_OFFSET < CONFIG_XBURST_ZRT_TAG_OFFSET
++#define ABUS_LOADER_SIZE	CONFIG_ENV_OFFSET
++#else
++#define ABUS_LOADER_SIZE	CONFIG_XBURST_ZRT_TAG_OFFSET
++#endif
++
++&binman {
++	flash {
++		size = <ABUS_LOADER_SIZE>;
++	};
++};
++#endif
++
++/* The SPL sets the boot levels; a falcon boot never reaches U-Boot */
++&gpc {
++	ir-cut-a-hog { bootph-pre-ram; };
++	ir-cut-b-hog { bootph-pre-ram; };
++	led-hog { bootph-pre-ram; };
++};
++
++#ifdef CONFIG_XBURST_ZRT_FAST_START
++/*
++ * The IMX307 is on MIPI CSI: only its master clock is muxed, and its power
++ * and reset are left to the tag (PA18, the reset of the vendor's IMX307
++ * driver, has not been checked on this board). The light sensor is on SADC
++ * channel 0.
++ */
++/ {
++	aliases {
++		i2c0 = &i2c0;
++	};
++};
++
++&zeratul {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pins_cim_mclk>;
++	io-channels = <&adc 0>;
++	status = "okay";
++	bootph-pre-ram;
++};
++
++&i2c0 {
++	status = "okay";
++	bootph-pre-ram;
++};
++
++&adc {
++	status = "okay";
++	bootph-pre-ram;
++};
++
++&pins_cim_mclk { bootph-pre-ram; };
++&pins_i2c0 { bootph-pre-ram; };
++#endif
+diff --git a/arch/mips/dts/t30n-abus-ppic90520.dts b/arch/mips/dts/t30n-abus-ppic90520.dts
+new file mode 100644
+index 0000000000..1c7c32d9d8
+--- /dev/null
++++ b/arch/mips/dts/t30n-abus-ppic90520.dts
+@@ -0,0 +1,97 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * ABUS PPIC90520: battery camera with an Ingenic T30N (64 MB DDR2), a
++ * 16 MiB W25Q128JV SPI NOR flash wired for quad reads, an IMX307 image
++ * sensor on MIPI CSI and an XR871 Wi-Fi MCU on SSI0 (PC11, PC12, PC15,
++ * PC16, with a handshake line on PC13).
++ */
++
++/dts-v1/;
++
++#include <dt-bindings/gpio/gpio.h>
++#include "t30.dtsi"
++
++/ {
++	compatible = "abus,ppic90520", "ingenic,t30";
++	model = "ABUS PPIC90520";
++
++	aliases {
++		serial1 = &uart1;
++	};
++
++	chosen {
++		stdout-path = "serial1:115200n8";
++	};
++
++	memory@0 {
++		device_type = "memory";
++		reg = <0x0 0x04000000>;
++	};
++};
++
++&ddr {
++	/* T30N: DDR2 64 MB, CPU 864 / DDR 500 MHz, as the ISVP-T30N */
++	ingenic,sdram-params = <
++		0x04a04840 0x07c08820 0x9a073310	/* APLL900 MPLL1000 CPCCR */
++		0 0					/* ddr_cdr (MPLL/2); DDR2 */
++		13 10 0 1 0 0				/* row col bank8 cs0 cs1 dw32 */
++		0x04000000				/* 64 MB */
++		0x0a288a40 0x0000d91e			/* DDRC_CFG DDRC_CTRL */
++		0x000020fc 0x00002400 0x00f20001	/* MMAP0 MMAP1 REFCNT */
++		0x040e0806 0x02170707 0x2007051e	/* TIMING1..3 */
++		0x1a240031 0xff060405 0x32170505	/* TIMING4..6 */
++		0x00000e73				/* MR0 */
++	>;
++};
++
++&uart1 {
++	status = "okay";
++};
++
++/*
++ * The SFC's input clock is the APLL's, as the boot ROM leaves it and the
++ * camera has always run it, divided by 7: 900 MHz / 7 = 128.6 MHz, so
++ * 64.3 MHz on the flash's clock line.
++ */
++&sfc {
++	assigned-clocks = <&cgu T30_CLK_SFC>;
++	assigned-clock-parents = <&cgu T30_CLK_APLL>;
++	spi-max-frequency = <64285715>;
++	status = "okay";
++
++	flash@0 {
++		compatible = "jedec,spi-nor";
++		reg = <0>;
++		spi-max-frequency = <64285715>;
++		spi-rx-bus-width = <4>;
++		spi-tx-bus-width = <1>;
++	};
++};
++
++/*
++ * Boot levels of the IR-cut filter's H-bridge (PC8, PC9) and of the LED on
++ * PC25, as the camera's gpio_default sets them ("72O 73O 89O"). The XR871's
++ * pins, PC15 its chip select above all, are left alone.
++ */
++&gpc {
++	ir-cut-a-hog {
++		gpio-hog;
++		gpios = <8 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "ir-cut-a";
++	};
++
++	ir-cut-b-hog {
++		gpio-hog;
++		gpios = <9 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "ir-cut-b";
++	};
++
++	led-hog {
++		gpio-hog;
++		gpios = <25 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "led";
++	};
 +};
 diff --git a/arch/mips/dts/t30n-isvp-dfu-u-boot.dtsi b/arch/mips/dts/t30n-isvp-dfu-u-boot.dtsi
 new file mode 100644
@@ -7482,10 +7820,10 @@ index 0000000000..b5bf276f00
 +};
 diff --git a/arch/mips/dts/t31.dtsi b/arch/mips/dts/t31.dtsi
 new file mode 100644
-index 0000000000..3983c148c4
+index 0000000000..60b50da55b
 --- /dev/null
 +++ b/arch/mips/dts/t31.dtsi
-@@ -0,0 +1,418 @@
+@@ -0,0 +1,424 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +
 +#include <dt-bindings/clock/ingenic,t31-cgu.h>
@@ -7803,6 +8141,12 @@ index 0000000000..3983c148c4
 +		pins_mmc0: mmc0 {
 +			function = "mmc0";
 +			groups = "mmc0-1bit", "mmc0-4bit";
++		};
++
++		pins_mmc1: mmc1 {
++			function = "mmc1";
++			groups = "mmc1-pb";
++			bias-disable;
 +		};
 +
 +		pins_mac: mac {
@@ -8399,6 +8743,42 @@ index 0000000000..ee5c0a36d9
 +		reg = <0>;
 +		spi-max-frequency = <25000000>;
 +	};
++};
+diff --git a/arch/mips/dts/t31x-isvp-msc1-u-boot.dtsi b/arch/mips/dts/t31x-isvp-msc1-u-boot.dtsi
+new file mode 100644
+index 0000000000..d1463f6a0a
+--- /dev/null
++++ b/arch/mips/dts/t31x-isvp-msc1-u-boot.dtsi
+@@ -0,0 +1,2 @@
++// SPDX-License-Identifier: GPL-2.0+
++#include "t31x-isvp-u-boot.dtsi"
+diff --git a/arch/mips/dts/t31x-isvp-msc1.dts b/arch/mips/dts/t31x-isvp-msc1.dts
+new file mode 100644
+index 0000000000..c391bbf866
+--- /dev/null
++++ b/arch/mips/dts/t31x-isvp-msc1.dts
+@@ -0,0 +1,22 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * ISVP-T31X board variant with an SDIO Wi-Fi module on MSC1 (port B).
++ * Mirrors the isvp_t31_sfcnor_msc1_ddr128M config of thingino's U-Boot
++ * 2013 fork, which set MSC1 up for these boards.
++ *
++ * The 3.10 kernel muxes the MSC1 pins but never touches their bias, so
++ * whatever U-Boot leaves is what the module sees. PB10 comes out of reset
++ * pulled down, and with it the module never answers at SDIO
++ * enumeration. The pins are muxed with their pulls off here instead.
++ */
++
++#include "t31x-isvp.dts"
++
++/ {
++	model = "Ingenic ISVP-T31X (SFC NOR, MSC1 SDIO)";
++};
++
++&pinctrl {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pins_mmc1>;
 +};
 diff --git a/arch/mips/dts/t31x-isvp-nand-u-boot.dtsi b/arch/mips/dts/t31x-isvp-nand-u-boot.dtsi
 new file mode 100644
@@ -12659,10 +13039,10 @@ index 4949b17bd5..0c53761660 100644
 +}
 diff --git a/arch/mips/mach-xburst/Kconfig b/arch/mips/mach-xburst/Kconfig
 new file mode 100644
-index 0000000000..a0ef37a91e
+index 0000000000..9105f08a10
 --- /dev/null
 +++ b/arch/mips/mach-xburst/Kconfig
-@@ -0,0 +1,505 @@
+@@ -0,0 +1,528 @@
 +menu "Ingenic XBurst T-series platforms"
 +	depends on ARCH_XBURST
 +
@@ -12955,7 +13335,7 @@ index 0000000000..a0ef37a91e
 +
 +config XBURST_ZRT
 +	bool "Ingenic Zeratul fast-boot tag"
-+	depends on SOC_T31 || SOC_T23
++	depends on SOC_T31 || SOC_T23 || SOC_T30
 +	depends on (DM_SPI_FLASH || MTD_SPI_NAND) && LEGACY_IMAGE_FORMAT
 +	select LZO
 +	select ZRT_TAG
@@ -12966,6 +13346,26 @@ index 0000000000..a0ef37a91e
 +	  vendor's fast-boot scheme. Enable this to load what it names: a
 +	  legacy uImage kernel and a compressed initramfs that is unpacked by
 +	  the loader and handed over as rd_start/rd_size.
++
++config XBURST_T30_CONSOLE_UART0
++	bool "T30: TPL and early SPL output on UART0 (PB19/PB22)"
++	depends on SOC_T30
++	help
++	  Debug aid for boards whose UART1 console is not reachable: the TPL
++	  and the early SPL output go to UART0 (the DM console of the SPL
++	  and U-Boot stays on UART1). On cameras where UART0 is the link to
++	  a companion MCU, that MCU can log what it receives.
++
++config XBURST_ZRT_UNPACK_WRITEBACK
++	bool "T30: load and unpack the system with the write-back cache"
++	depends on SPL_XBURST_ZRT && SOC_T30
++	help
++	  The T30 SPL runs write-through (Config0.K0 = 1), which makes
++	  reading the tag, and reading, checking and unpacking the kernel
++	  and the ramdisk CPU bound at ~7 MB/s (an LZMA kernel takes ~4 s to
++	  unpack). With this the loader switches to write-back for that
++	  work only, then writes back and invalidates the whole L1 and L2
++	  before it returns to write-through.
 +
 +config XBURST_ZRT_TAG_OFFSET
 +	hex "Flash offset of the Zeratul tag"
@@ -12985,7 +13385,7 @@ index 0000000000..a0ef37a91e
 +
 +config XBURST_ZRT_FAST_START
 +	bool "Zeratul fast start: sensor and RISC-V firmware"
-+	depends on XBURST_ZRT && (SOC_T31 || SOC_T23)
++	depends on XBURST_ZRT && (SOC_T31 || SOC_T23 || SOC_T30)
 +	depends on CLK && DM_GPIO && DM_I2C
 +	select MISC
 +	select REGMAP
@@ -12995,6 +13395,9 @@ index 0000000000..a0ef37a91e
 +	  the tag's firmware on the SoC's RISC-V core, so that exposure and
 +	  white balance have settled by the time the kernel takes over. A tag
 +	  without firmware has the sensor programmed from here instead.
++
++	  The T30 has no RISC-V core: its fast start powers and programs the
++	  sensor and leaves the light level for the kernel's ISP driver.
 +
 +	  The device tree says what the board has: see the binding,
 +	  doc/device-tree-bindings/misc/ingenic,zeratul.yaml. The light sensor
@@ -16010,10 +16413,10 @@ index 0000000000..3ca387f8aa
 +#endif /* __T30_SFC_H__ */
 diff --git a/arch/mips/mach-xburst/include/mach/t30.h b/arch/mips/mach-xburst/include/mach/t30.h
 new file mode 100644
-index 0000000000..6810d6e804
+index 0000000000..dae001bd0e
 --- /dev/null
 +++ b/arch/mips/mach-xburst/include/mach/t30.h
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,160 @@
 +/* SPDX-License-Identifier: GPL-2.0+ */
 +/*
 + * Ingenic T30 SoC register definitions
@@ -16064,8 +16467,11 @@ index 0000000000..6810d6e804
 +#define UART_BASE	UART0_BASE
 +#define UART_STEP	0x1000
 +
-+/* Console UART index (UART1, PB23 TX / PB24 RX - same as T31/T23) */
-+#define T30_CONSOLE_UART	1
++/*
++ * Console UART index of the TPL and the early SPL output (UART1, PB23 TX /
++ * PB24 RX - same as T31/T23; UART0 with XBURST_T30_CONSOLE_UART0)
++ */
++#define T30_CONSOLE_UART	(IS_ENABLED(CONFIG_XBURST_T30_CONSOLE_UART0) ? 0 : 1)
 +
 +/* CPM (Clock, Reset, Power Controller) register offsets */
 +#define CPM_CPCCR	0x00
@@ -16139,20 +16545,20 @@ index 0000000000..6810d6e804
 +#define PLL_PLLEN	BIT(0)
 +#define PLL_PLLON	BIT(3)	/* PLL stable/lock status */
 +
-+/* GPIO port register offsets, port stride 0x100 (PA..PD) */
-+#define GPIO_PXPIN(n)	(0x00 + (n) * 0x100)
-+#define GPIO_PXINT(n)	(0x10 + (n) * 0x100)
-+#define GPIO_PXINTS(n)	(0x14 + (n) * 0x100)
-+#define GPIO_PXINTC(n)	(0x18 + (n) * 0x100)
-+#define GPIO_PXMSK(n)	(0x20 + (n) * 0x100)
-+#define GPIO_PXMSKS(n)	(0x24 + (n) * 0x100)
-+#define GPIO_PXMSKC(n)	(0x28 + (n) * 0x100)
-+#define GPIO_PXPAT1(n)	(0x30 + (n) * 0x100)
-+#define GPIO_PXPAT1S(n)	(0x34 + (n) * 0x100)
-+#define GPIO_PXPAT1C(n)	(0x38 + (n) * 0x100)
-+#define GPIO_PXPAT0(n)	(0x40 + (n) * 0x100)
-+#define GPIO_PXPAT0S(n)	(0x44 + (n) * 0x100)
-+#define GPIO_PXPAT0C(n)	(0x48 + (n) * 0x100)
++/* GPIO port register offsets, port stride 0x1000 (PA..PD) */
++#define GPIO_PXPIN(n)	(0x00 + (n) * 0x1000)
++#define GPIO_PXINT(n)	(0x10 + (n) * 0x1000)
++#define GPIO_PXINTS(n)	(0x14 + (n) * 0x1000)
++#define GPIO_PXINTC(n)	(0x18 + (n) * 0x1000)
++#define GPIO_PXMSK(n)	(0x20 + (n) * 0x1000)
++#define GPIO_PXMSKS(n)	(0x24 + (n) * 0x1000)
++#define GPIO_PXMSKC(n)	(0x28 + (n) * 0x1000)
++#define GPIO_PXPAT1(n)	(0x30 + (n) * 0x1000)
++#define GPIO_PXPAT1S(n)	(0x34 + (n) * 0x1000)
++#define GPIO_PXPAT1C(n)	(0x38 + (n) * 0x1000)
++#define GPIO_PXPAT0(n)	(0x40 + (n) * 0x1000)
++#define GPIO_PXPAT0S(n)	(0x44 + (n) * 0x1000)
++#define GPIO_PXPAT0C(n)	(0x48 + (n) * 0x1000)
 +
 +/*
 + * SPL/TPL bring-up helpers, defined across t30/{pll,serial,sfc}.c and shared by
@@ -18150,10 +18556,10 @@ index 0000000000..5fe9467b38
 +#endif /* __MACH_XBURST2_H */
 diff --git a/arch/mips/mach-xburst/include/mach/zrt.h b/arch/mips/mach-xburst/include/mach/zrt.h
 new file mode 100644
-index 0000000000..30488033c7
+index 0000000000..6b5b9ee540
 --- /dev/null
 +++ b/arch/mips/mach-xburst/include/mach/zrt.h
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,146 @@
 +/* SPDX-License-Identifier: GPL-2.0+ */
 +/*
 + * Ingenic Zeratul: loading and starting what a tag partition describes.
@@ -18181,6 +18587,17 @@ index 0000000000..30488033c7
 +int zrt_flash_read(u32 offs, size_t len, void *buf);
 +
 +/**
++ * zrt_flash_fallback() - read the boot flash in a safer way from now on
++ *
++ * After a read that failed its checks, through the SPI uclass: SPI NOR on
++ * two or four data lines is probed again on one (needs DM_DEVICE_REMOVE),
++ * then its max_hz is halved from the speed in use. Each step is taken once.
++ *
++ * Return: true when the next read is narrower or slower
++ */
++bool zrt_flash_fallback(void);
++
++/**
 + * zrt_read_tag() - read the tag from the boot flash and parse it
 + * @tag: result; its pointers point into the copy of the tag kept at
 + *	CONFIG_XBURST_ZRT_TAG_ADDR, where the kernel looks for it too
@@ -18202,6 +18619,22 @@ index 0000000000..30488033c7
 +static inline int zrt_fast_start(struct zrt_tag *tag)
 +{
 +	return -ENOSYS;
++}
++#endif
++
++/**
++ * zrt_booting_linux() - whether the SPL is about to start Linux
++ *
++ * True once the SPL framework has prepared the jump to the kernel the
++ * Zeratul loader loaded, which it does before spl_board_prepare_for_boot().
++ * False on the way to U-Boot proper.
++ */
++#if CONFIG_IS_ENABLED(XBURST_ZRT)
++bool zrt_booting_linux(void);
++#else
++static inline bool zrt_booting_linux(void)
++{
++	return false;
 +}
 +#endif
 +
@@ -18255,6 +18688,22 @@ index 0000000000..30488033c7
 + */
 +char *zrt_bootargs(const struct zrt_tag *tag, int slot, size_t packed,
 +		   size_t unpacked);
++
++/**
++ * zrt_writeback_begin() - run the cache write-back while the system loads
++ *
++ * The T30 SPL runs with a write-through cache, which makes reading, checking
++ * and unpacking the kernel and the root filesystem CPU bound.
++ * zrt_writeback_end() writes the caches back and returns to write-through.
++ * Both do nothing without CONFIG_XBURST_ZRT_UNPACK_WRITEBACK.
++ */
++#if IS_ENABLED(CONFIG_XBURST_ZRT_UNPACK_WRITEBACK)
++void zrt_writeback_begin(void);
++void zrt_writeback_end(void);
++#else
++static inline void zrt_writeback_begin(void) {}
++static inline void zrt_writeback_end(void) {}
++#endif
 +
 +#endif
 diff --git a/arch/mips/mach-xburst/l2.c b/arch/mips/mach-xburst/l2.c
@@ -19124,10 +19573,10 @@ index 0000000000..9c0c349159
 +}
 diff --git a/arch/mips/mach-xburst/spl_zrt.c b/arch/mips/mach-xburst/spl_zrt.c
 new file mode 100644
-index 0000000000..9b889a9775
+index 0000000000..20f6d6c011
 --- /dev/null
 +++ b/arch/mips/mach-xburst/spl_zrt.c
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,282 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic Zeratul: boot the tag's system straight from SPL.
@@ -19140,7 +19589,9 @@ index 0000000000..9b889a9775
 +#include <mapmem.h>
 +#include <spl.h>
 +#include <asm/io.h>
++#include <gzip.h>
 +#include <linux/lzo.h>
++#include <lzma/LzmaTools.h>
 +#include <mach/lzma.h>
 +#include <mach/zrt.h>
 +
@@ -19172,9 +19623,18 @@ index 0000000000..9b889a9775
 +	return zrt_want_uboot;
 +}
 +
++static bool zrt_linux_next;
++
++bool zrt_booting_linux(void)
++{
++	return zrt_linux_next;
++}
++
++/* Called by the SPL framework before spl_board_prepare_for_boot() */
 +void spl_board_prepare_for_linux(void)
 +{
 +	zrt_fast_start_handover();
++	zrt_linux_next = true;
 +}
 +
 +void spl_mips_linux_legacy_args(int *argc, char ***argv)
@@ -19210,6 +19670,39 @@ index 0000000000..9b889a9775
 +	return 0;
 +}
 +
++/* unpack (or copy) a uImage payload to dst; *out: room in, size out */
++static int zrt_unpack_kernel_data(struct legacy_img_hdr *hdr, void *dst,
++				  size_t len, size_t *out)
++{
++	void *src = hdr + 1;
++	int ret;
++
++	if (zrt_kernel_is_jzlzma(hdr)) {
++		ret = xburst_lzma_decompress(src, len, dst, out);
++	} else if (image_get_comp(hdr) == IH_COMP_LZO) {
++		ret = lzop_decompress(src, len, dst, out);
++	} else if (CONFIG_IS_ENABLED(LZMA) &&
++		   image_get_comp(hdr) == IH_COMP_LZMA) {
++		SizeT lz_out = *out;
++
++		ret = lzmaBuffToBuffDecompress(dst, &lz_out, src, len);
++		*out = lz_out;
++	} else if (CONFIG_IS_ENABLED(GZIP) &&
++		   image_get_comp(hdr) == IH_COMP_GZIP) {
++		unsigned long gz_len = len;
++
++		ret = gunzip(dst, *out, src, &gz_len);
++		*out = gz_len;
++	} else if (image_get_comp(hdr) == IH_COMP_NONE) {
++		memmove(dst, src, len);
++		*out = len;
++		ret = 0;
++	} else {
++		ret = -ENOSYS;
++	}
++	return ret;
++}
++
 +static int zrt_unpack_kernel(struct legacy_img_hdr *hdr,
 +			     struct spl_image_info *spl_image)
 +{
@@ -19222,19 +19715,9 @@ index 0000000000..9b889a9775
 +	if (!image_check_os(hdr, IH_OS_LINUX))
 +		return -EINVAL;
 +
-+	if (zrt_kernel_is_jzlzma(hdr)) {
-+		ret = xburst_lzma_decompress(hdr + 1, len, dst, &out);
-+	} else if (image_get_comp(hdr) == IH_COMP_LZO) {
-+		ret = lzop_decompress((void *)(hdr + 1), len, dst, &out);
-+	} else if (image_get_comp(hdr) == IH_COMP_NONE) {
-+		memmove(dst, hdr + 1, len);
-+		out = len;
-+		ret = 0;
-+	} else {
-+		ret = -ENOSYS;
-+	}
++	ret = zrt_unpack_kernel_data(hdr, dst, len, &out);
 +	if (ret)
-+		return -EIO;
++		return ret == -ENOSYS ? ret : -EIO;
 +
 +	spl_image->name = "Linux";
 +	spl_image->os = IH_OS_LINUX;
@@ -19245,26 +19728,56 @@ index 0000000000..9b889a9775
 +	return 0;
 +}
 +
++/*
++ * kernel uImage: read, check the header and the data CRC, unpack. The size
++ * in the header is checked against the tag before the read; a bad read of
++ * the load address or the entry point only shows in the header CRC.
++ */
++static int zrt_load_kernel_checked(const struct zrt_image *kernel,
++				   struct spl_image_info *spl_image)
++{
++	struct legacy_img_hdr *hdr;
++	int ret;
++
++	ret = zrt_load_kernel(kernel, &hdr);
++	if (ret)
++		return ret;
++	if (IS_ENABLED(CONFIG_SPL_LEGACY_IMAGE_CRC_CHECK) &&
++	    (!image_check_hcrc(hdr) || !image_check_dcrc(hdr)))
++		return -EBADMSG;
++
++	return zrt_unpack_kernel(hdr, spl_image);
++}
++
 +static int zrt_boot_slot(struct spl_image_info *spl_image,
 +			 const struct zrt_tag *tag, int slot)
 +{
 +	const struct zrt_image *kernel = slot ? &tag->kernel2 : &tag->kernel;
 +	const struct zrt_image *rootfs = slot ? &tag->rootfs2 : &tag->rootfs;
-+	struct legacy_img_hdr *hdr;
-+	size_t packed, unpacked;
++	size_t packed = 0, unpacked = 0;
 +	char *args;
 +	int ret;
 +
-+	if (!kernel->size || !rootfs->size)
++	if (!kernel->size)
 +		return -ENOENT;
 +
-+	ret = zrt_load_rootfs(rootfs, &packed, &unpacked);
-+	if (ret)
-+		return ret;
-+	ret = zrt_load_kernel(kernel, &hdr);
-+	if (ret)
-+		return ret;
-+	ret = zrt_unpack_kernel(hdr, spl_image);
++	/*
++	 * "rootfs=0@0": the root file system stays on flash (root= in the
++	 * command line) and there is no ramdisk to load. A second slot
++	 * needs its own ramdisk.
++	 */
++	if (rootfs->size) {
++		zrt_writeback_begin();
++		ret = zrt_load_rootfs(rootfs, &packed, &unpacked);
++		zrt_writeback_end();
++		if (ret)
++			return ret;
++	} else if (slot) {
++		return -ENOENT;
++	}
++	zrt_writeback_begin();
++	ret = zrt_load_kernel_checked(kernel, spl_image);
++	zrt_writeback_end();
 +	if (ret)
 +		return ret;
 +
@@ -19276,6 +19789,45 @@ index 0000000000..9b889a9775
 +	return zrt_split_args(args);
 +}
 +
++/*
++ * Whether an error may come from a bad flash read, which a slower or
++ * narrower read can fix: a read error or timeout, a bad checksum, or a bad
++ * magic or size (-EINVAL, what a garbled header looks like). A missing
++ * image, a compression the SPL cannot unpack, no memory and so on are not.
++ */
++static bool zrt_read_error(int err)
++{
++	switch (err) {
++	case 0:
++	case -ENOENT:
++	case -ENOSYS:
++	case -ENOMEM:
++	case -EPROTONOSUPPORT:
++	case -ECANCELED:
++		return false;
++	default:
++		return true;
++	}
++}
++
++/* After a read error: read again if there is a safer way left */
++static bool zrt_read_again(int err)
++{
++	return zrt_read_error(err) && zrt_flash_fallback();
++}
++
++/* the tag (~96 KiB) is read, checked and copied with the write-back cache too */
++static int zrt_read_tag_wb(struct zrt_tag *tag)
++{
++	int ret;
++
++	zrt_writeback_begin();
++	ret = zrt_read_tag(tag);
++	zrt_writeback_end();
++
++	return ret;
++}
++
 +static int spl_zrt_load_image(struct spl_image_info *spl_image,
 +			      struct spl_boot_device *bootdev)
 +{
@@ -19285,10 +19837,15 @@ index 0000000000..9b889a9775
 +	if (spl_start_uboot())
 +		return -ECANCELED;
 +
-+	ret = zrt_read_tag(&tag);
++	/* each fallback step (one line, then half the clock) is taken once */
++	ret = zrt_read_tag_wb(&tag);
++	while (zrt_read_again(ret))
++		ret = zrt_read_tag_wb(&tag);
 +	if (!ret) {
 +		zrt_fast_start(&tag);
 +		ret = zrt_boot_slot(spl_image, &tag, 0);
++		while (zrt_read_again(ret))
++			ret = zrt_boot_slot(spl_image, &tag, 0);
 +		if (ret)
 +			ret = zrt_boot_slot(spl_image, &tag, 1);
 +	}
@@ -22242,10 +22799,10 @@ index 0000000000..f6ee0e10f7
 +endif
 diff --git a/arch/mips/mach-xburst/t30/Makefile b/arch/mips/mach-xburst/t30/Makefile
 new file mode 100644
-index 0000000000..86a62ea74e
+index 0000000000..09106e9abd
 --- /dev/null
 +++ b/arch/mips/mach-xburst/t30/Makefile
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,18 @@
 +# SPDX-License-Identifier: GPL-2.0+
 +#
 +# T30 console + PLL + SFC; DDR is the DT-driven shared Innophy UCLASS_RAM driver
@@ -22256,13 +22813,142 @@ index 0000000000..86a62ea74e
 +# loads the DRAM-resident SPL; the SPL (board_init_f in soc.c) runs the DM scan
 +# and loads U-Boot. Shared low-level helpers are built for every phase.
 +
-+obj-$(CONFIG_XPL_BUILD)	+= pll.o serial.o sfc.o
++obj-$(CONFIG_XPL_BUILD)	+= cache.o pll.o serial.o sfc.o
 +
 +ifeq ($(CONFIG_TPL_BUILD),y)
 +obj-y	+= tpl.o
 +else
 +obj-$(CONFIG_XPL_BUILD)	+= soc.o
++obj-$(CONFIG_XBURST_ZRT_UNPACK_WRITEBACK)	+= zrt.o
 +endif
+diff --git a/arch/mips/mach-xburst/t30/cache.c b/arch/mips/mach-xburst/t30/cache.c
+new file mode 100644
+index 0000000000..2235b3d72b
+--- /dev/null
++++ b/arch/mips/mach-xburst/t30/cache.c
+@@ -0,0 +1,122 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Ingenic T30 cache maintenance for the SPL and the TPL.
++ *
++ * The generic MIPS flush_cache() walks the range line by line with hit
++ * operations on L1 D, L2 and L1 I. Before a falcon boot that range is the
++ * whole kernel image (~4 MB, ~360000 cache operations, ~125 ms on a T30N),
++ * although the caches hold 32 + 32 + 128 KiB only. From the size of the
++ * caches on, write back and invalidate them whole by index instead, with
++ * flush_dcache_all() (L1 D, then L2) and invalidate_icache_all() (L1 I),
++ * the hooks of cpu_func.h that the MIPS code otherwise does not provide.
++ *
++ * The index operations write back whatever an L2 line holds. They are
++ * only safe once t30_l2_wash() (soc.c) has replaced the stale lines the
++ * ROM leaves in the L2, which the SPL does before any large flush. The
++ * TPL never runs the wash; it only flushes the SPL it loaded (less than
++ * the size of the caches), which takes the hit operations.
++ */
++
++#include <cpu_func.h>
++#include <asm/cache.h>
++#include <asm/cacheops.h>
++#include <asm/io.h>
++#include <asm/mipsregs.h>
++#include <asm/system.h>
++
++struct t30_cache {
++	unsigned long line;
++	unsigned long size;
++};
++
++/* L1 geometry from Config1: shift of the line size, sets, associativity */
++static struct t30_cache t30_l1(u32 c1, int lshf, int sshf, int ashf)
++{
++	struct t30_cache c;
++	unsigned int l = (c1 >> lshf) & 7;
++
++	c.line = l ? 2UL << l : 0;
++	c.size = (64UL << ((c1 >> sshf) & 7)) * c.line * (((c1 >> ashf) & 7) + 1);
++	return c;
++}
++
++/* L2 geometry from Config2 (SL, SS, SA) */
++static struct t30_cache t30_l2(u32 c2)
++{
++	struct t30_cache c;
++	unsigned int l = (c2 >> 4) & 0xf;
++
++	c.line = l ? 2UL << l : 0;
++	c.size = (64UL << ((c2 >> 8) & 0xf)) * c.line * ((c2 & 0xf) + 1);
++	return c;
++}
++
++/* the cache op has to be a constant: a macro, as cache_loop() of cache.c */
++#define t30_cache_loop(start, end, line, op) do {			\
++	unsigned long __l = (line), __e = (end), __a;			\
++									\
++	if (!__l)							\
++		break;							\
++	for (__a = (start) & ~(__l - 1); __a < __e; __a += __l)		\
++		mips_cache(op, (void *)__a);				\
++} while (0)
++
++/* the geometry of L1 D, L1 I and L2 */
++static void t30_caches(struct t30_cache *d, struct t30_cache *i,
++		       struct t30_cache *s)
++{
++	u32 c1 = read_c0_config1();
++
++	*d = t30_l1(c1, MIPS_CONF1_DL_SHF, MIPS_CONF1_DS_SHF, MIPS_CONF1_DA_SHF);
++	*i = t30_l1(c1, MIPS_CONF1_IL_SHF, MIPS_CONF1_IS_SHF, MIPS_CONF1_IA_SHF);
++	*s = t30_l2(read_c0_config2());
++}
++
++/* Write back and invalidate L1 D and L2, whole, by index */
++void flush_dcache_all(void)
++{
++	struct t30_cache d, i, s;
++
++	t30_caches(&d, &i, &s);
++	t30_cache_loop(CKSEG0, CKSEG0 + d.size, d.line, INDEX_WRITEBACK_INV_D);
++	sync();
++	t30_cache_loop(CKSEG0, CKSEG0 + s.size, s.line, INDEX_WRITEBACK_INV_SD);
++	sync();
++}
++
++/* Invalidate L1 I, whole, by index; after flush_dcache_all() for new code */
++void invalidate_icache_all(void)
++{
++	struct t30_cache d, i, s;
++
++	t30_caches(&d, &i, &s);
++	t30_cache_loop(CKSEG0, CKSEG0 + i.size, i.line, INDEX_INVALIDATE_I);
++	/* ensure cache ops complete before any further memory accesses */
++	sync();
++	instruction_hazard_barrier();
++}
++
++void flush_cache(ulong start_addr, ulong size)
++{
++	struct t30_cache d, i, s;
++	unsigned long end = start_addr + size;
++
++	if (!size)
++		return;
++
++	t30_caches(&d, &i, &s);
++	if (size >= d.size + s.size) {
++		flush_dcache_all();
++		invalidate_icache_all();
++		return;
++	}
++
++	t30_cache_loop(start_addr, end, d.line, HIT_WRITEBACK_INV_D);
++	sync();
++	t30_cache_loop(start_addr, end, s.line, HIT_WRITEBACK_INV_SD);
++	sync();
++	t30_cache_loop(start_addr, end, i.line, HIT_INVALIDATE_I);
++	/* ensure cache ops complete before any further memory accesses */
++	sync();
++	instruction_hazard_barrier();
++}
 diff --git a/arch/mips/mach-xburst/t30/pll.c b/arch/mips/mach-xburst/t30/pll.c
 new file mode 100644
 index 0000000000..4404bd988b
@@ -22341,10 +23027,10 @@ index 0000000000..4404bd988b
 +}
 diff --git a/arch/mips/mach-xburst/t30/serial.c b/arch/mips/mach-xburst/t30/serial.c
 new file mode 100644
-index 0000000000..dc86046ce7
+index 0000000000..853bbba1b5
 --- /dev/null
 +++ b/arch/mips/mach-xburst/t30/serial.c
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,116 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Minimal Ingenic T30 SPL UART (UART1 console)
@@ -22383,21 +23069,26 @@ index 0000000000..dc86046ce7
 +#define SIRCR_TSIRE	BIT(0)	/* 1: TX in IrDA mode */
 +#define SIRCR_RSIRE	BIT(1)	/* 1: RX in IrDA mode */
 +
-+#define T30_UART1_CLK	24000000	/* EXTAL feeds the baud generator */
-+#define T30_UART1_BAUD	115200
++#define T30_UART_CLK	24000000	/* EXTAL feeds the baud generator */
++#define T30_UART_BAUD	115200
++
++/* UART1: PB23 TX + PB24 RX; UART0: PB19 RX + PB22 TX; both function 0 */
++#define CON_UART0	IS_ENABLED(CONFIG_XBURST_T30_CONSOLE_UART0)
++#define CON_BASE	(CON_UART0 ? UART0_BASE : UART1_BASE)
++#define CON_PINS	(CON_UART0 ? BIT(19) | BIT(22) : BIT(23) | BIT(24))
 +
 +static void u_wb(u8 v, unsigned int off)
 +{
-+	writeb(v, (void __iomem *)(UART1_BASE + off));
++	writeb(v, (void __iomem *)(CON_BASE + off));
 +}
 +
 +static u8 u_rb(unsigned int off)
 +{
-+	return readb((void __iomem *)(UART1_BASE + off));
++	return readb((void __iomem *)(CON_BASE + off));
 +}
 +
 +/*
-+ * Mux UART1 (PB23 TX, PB24 RX) to device function 0. GPIO port
++ * Mux the console UART pins to device function 0. GPIO port
 + * stride is 0x1000, so port B is at GPIO_BASE + 0x1000. Vendor
 + * gpio_set_func() FUNC_0: clear INT, MASK, PAT1, PAT0 and disable
 + * pulls; without it the pads are not routed (silent on silicon).
@@ -22407,25 +23098,24 @@ index 0000000000..dc86046ce7
 +#define G_PXMSKC	0x28
 +#define G_PXPAT1C	0x38
 +#define G_PXPAT0C	0x48
-+#define UART1_PINS	(0x3u << 23)	/* PB23 + PB24 */
 +
-+static void t30_uart1_pinmux(void)
++static void t30_con_pinmux(void)
 +{
 +	void __iomem *b = (void __iomem *)GPIO_PORTB_BASE;
 +
-+	writel(UART1_PINS, b + G_PXINTC);
-+	writel(UART1_PINS, b + G_PXMSKC);
-+	writel(UART1_PINS, b + G_PXPAT1C);
-+	writel(UART1_PINS, b + G_PXPAT0C);
-+	xburst_gpio_pull_off_field(b, UART1_PINS);
++	writel(CON_PINS, b + G_PXINTC);
++	writel(CON_PINS, b + G_PXMSKC);
++	writel(CON_PINS, b + G_PXPAT1C);
++	writel(CON_PINS, b + G_PXPAT0C);
++	xburst_gpio_pull_off_field(b, CON_PINS);
 +}
 +
 +void t30_spl_serial_init(void)
 +{
-+	unsigned int div = T30_UART1_CLK / 16 / T30_UART1_BAUD;
++	unsigned int div = T30_UART_CLK / 16 / T30_UART_BAUD;
 +	u8 lcr;
 +
-+	t30_uart1_pinmux();
++	t30_con_pinmux();
 +
 +	u_wb(0, U_IER_DLH);				/* disable interrupts */
 +	u_wb((u8)~FCR_UUE, U_FCR);			/* disable UART unit */
@@ -22659,10 +23349,10 @@ index 0000000000..d136f39594
 +}
 diff --git a/arch/mips/mach-xburst/t30/soc.c b/arch/mips/mach-xburst/t30/soc.c
 new file mode 100644
-index 0000000000..0b2dd23ce7
+index 0000000000..c314078738
 --- /dev/null
 +++ b/arch/mips/mach-xburst/t30/soc.c
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,272 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic T30 SoC SPL bring-up
@@ -22687,8 +23377,16 @@ index 0000000000..0b2dd23ce7
 + *   - before the heavy board_init_r working set, t30_l2_wash() evicts the stale
 + *     L2: drop L1 (no writeback needed - write-through left nothing dirty), then
 + *     stream ~4 MB of clean DRAM through L1+L2 so every set/way is refilled.
++ *     From then on the L2 is an ordinary cache: dirty lines in it are fine,
++ *     and the index operations of flush_dcache_all() (t30/cache.c), which
++ *     flush_cache() takes for large ranges, write it back.
++ *   - the Zeratul falcon loader (XBURST_ZRT_UNPACK_WRITEBACK) relies on that:
++ *     it reads the tag and loads and unpacks the kernel and the ramdisk
++ *     with K0 write-back, then writes back and invalidates L1 and L2 whole
++ *     and returns to write-through.
 + *   - spl_board_prepare_for_boot() flushes and hands U-Boot proper an uncached
 + *     K0; its start.S re-inits the caches (mips_cache_reset), so it runs cached.
++ *     A falcon boot hands Linux a write-back K0 (K0 = 3) after the same flush.
 + * The flow is otherwise the plain T31/T23 one: fdtdec + the DM scan, the
 + * UCLASS_RAM probe records the (already-up) DRAM size, and board_init_r() reads
 + * U-Boot proper from SPI-NOR via the DM SFC driver, LZMA-decompresses it and
@@ -22711,6 +23409,7 @@ index 0000000000..0b2dd23ce7
 +#include <asm/sections.h>
 +#include <linux/string.h>
 +#include <mach/t30.h>
++#include <mach/zrt.h>
 +
 +DECLARE_GLOBAL_DATA_PTR;
 +
@@ -22788,7 +23487,8 @@ index 0000000000..0b2dd23ce7
 +
 +/*
 + * Evict the gen-1 ROM's stale, un-init'd L2 before the heavy board_init_r
-+ * working set. XBurst1 has no L2 invalidate/disable op, but the L2 is an
++ * working set. XBurst1 has no L2 invalidate/disable op (and an index
++ * write-back would write the stale lines to DRAM), but the L2 is an
 + * ordinary set-associative cache, so evict the stale lines the ordinary way:
 + *   1. drop L1 with Index-Store-Tag (no writeback - the SPL runs write-through,
 + *      so nothing is dirty);
@@ -22836,6 +23536,14 @@ index 0000000000..0b2dd23ce7
 + * and the kernel still run cached. Entering U-Boot proper cached hangs (it
 + * inherits the SPL's live cache state over the dead L2); the uncached hand-off
 + * is the proven-good path.
++ *
++ * Linux gets a cached KSEG0 instead, as the vendor loaders give it. Linux
++ * 3.10 applies cca= only at the end of setup_arch; entered uncached, it
++ * clears its BSS and builds the memory map at ~5 MB/s, which takes ~200 ms
++ * on a T30N. On the way to Linux the SPL framework calls
++ * spl_board_prepare_for_linux() first (the Zeratul loader's, which notes it
++ * for zrt_booting_linux()), then this, then jump_to_image_linux(), which
++ * flushes the kernel image again before it jumps.
 + */
 +void spl_board_prepare_for_boot(void)
 +{
@@ -22844,7 +23552,8 @@ index 0000000000..0b2dd23ce7
 +	flush_cache(0x80000000, 0x00c00000);
 +
 +	__asm__ __volatile__("mfc0 %0, $16, 0" : "=r" (c0));
-+	c0 = (c0 & ~7u) | 2u;		/* K0 = 2 (uncached) */
++	/* K0 = 3 (cachable, write-back) for Linux, 2 (uncached) otherwise */
++	c0 = (c0 & ~7u) | (zrt_booting_linux() ? 3u : 2u);
 +	__asm__ __volatile__("mtc0 %0, $16, 0; ehb" : : "r" (c0));
 +}
 +
@@ -22871,6 +23580,12 @@ index 0000000000..0b2dd23ce7
 +	 * produces output.
 +	 */
 +	clk_ungate_uart(T30_CONSOLE_UART);
++	/*
++	 * UART0 debug console: the DM console stays on UART1, which needs
++	 * its clock too or its first putc waits forever.
++	 */
++	if (T30_CONSOLE_UART != 1)
++		clk_ungate_uart(1);
 +	t30_spl_serial_init();
 +
 +	memset(__bss_start, 0, (size_t)__bss_end - (size_t)__bss_start);
@@ -22946,6 +23661,43 @@ index 0000000000..27071b364f
 +	.spl_msc_skip	= 0x10000,	/* SD byte offset of the SPL image */
 +#endif
 +};
+diff --git a/arch/mips/mach-xburst/t30/zrt.c b/arch/mips/mach-xburst/t30/zrt.c
+new file mode 100644
+index 0000000000..76f0274dca
+--- /dev/null
++++ b/arch/mips/mach-xburst/t30/zrt.c
+@@ -0,0 +1,31 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Ingenic T30: the Zeratul loader's write-back window
++ *
++ * The SPL runs write-through so that no dirty line reaches the L2 the boot
++ * ROM leaves uninitialised (see soc.c). By the time the system loads the L2
++ * has been washed, so the loader may run write-back, as long as both levels
++ * are written back before it returns to write-through.
++ */
++
++#include <cpu_func.h>
++#include <asm/mipsregs.h>
++#include <mach/zrt.h>
++
++static u32 zrt_config0;
++
++void zrt_writeback_begin(void)
++{
++	zrt_config0 = read_c0_config();
++	write_c0_config((zrt_config0 & ~CONF_CM_CMASK) |
++			CONF_CM_CACHABLE_NONCOHERENT);
++	__asm__ __volatile__("ehb");
++}
++
++void zrt_writeback_end(void)
++{
++	flush_dcache_all();
++	invalidate_icache_all();
++	write_c0_config(zrt_config0);
++	__asm__ __volatile__("ehb");
++}
 diff --git a/arch/mips/mach-xburst/t31/Kconfig b/arch/mips/mach-xburst/t31/Kconfig
 new file mode 100644
 index 0000000000..de71cf53af
@@ -28574,10 +29326,10 @@ index 0000000000..20a9dcb42c
 +}
 diff --git a/arch/mips/mach-xburst/zrt-flash.c b/arch/mips/mach-xburst/zrt-flash.c
 new file mode 100644
-index 0000000000..7a9c9d8a3a
+index 0000000000..6d9d145e0e
 --- /dev/null
 +++ b/arch/mips/mach-xburst/zrt-flash.c
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,115 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic Zeratul: reading the boot flash, whichever kind the board has.
@@ -28591,7 +29343,9 @@ index 0000000000..7a9c9d8a3a
 +#include <dm.h>
 +#include <mtd.h>
 +#include <nand.h>
++#include <spi.h>
 +#include <spi_flash.h>
++#include <dm/device-internal.h>
 +#include <linux/kernel.h>
 +#include <linux/mtd/mtd.h>
 +#include <mach/zrt.h>
@@ -28650,12 +29404,53 @@ index 0000000000..7a9c9d8a3a
 +
 +	return spi_flash_read_dm(dev, offs, len, buf);
 +}
++
++#if CONFIG_IS_ENABLED(DM_SPI)
++bool zrt_flash_fallback(void)
++{
++	static bool slowed;
++	struct dm_spi_slave_plat *plat;
++	struct dm_spi_bus *bus;
++	struct spi_slave *slave;
++	struct udevice *dev;
++	uint speed;
++
++	if (uclass_first_device_err(UCLASS_SPI_FLASH, &dev))
++		return false;
++
++	/* probed again without them, spi-nor picks a read on one line */
++	plat = dev_get_parent_plat(dev);
++	if (CONFIG_IS_ENABLED(DM_DEVICE_REMOVE) &&
++	    plat->mode & (SPI_RX_DUAL | SPI_RX_QUAD)) {
++		plat->mode &= ~(SPI_RX_DUAL | SPI_RX_QUAD);
++		return !device_remove(dev, DM_REMOVE_NORMAL) &&
++		       !device_probe(dev);
++	}
++
++	/* the SPI uclass sets the lower speed when it next claims the bus */
++	slave = dev_get_parent_priv(dev);
++	bus = dev_get_uclass_priv(dev_get_parent(dev));
++	speed = bus->speed ? bus->speed : slave->max_hz;
++	if (slowed || speed < 2)
++		return false;
++	slowed = true;
++	slave->max_hz = speed / 2;
++
++	return true;
++}
++#else
++/* an SPL on SPI NAND reads with sfc-nand.c, not through the SPI uclass */
++bool zrt_flash_fallback(void)
++{
++	return false;
++}
++#endif
 diff --git a/arch/mips/mach-xburst/zrt-load.c b/arch/mips/mach-xburst/zrt-load.c
 new file mode 100644
-index 0000000000..48123885fa
+index 0000000000..4130c25c1d
 --- /dev/null
 +++ b/arch/mips/mach-xburst/zrt-load.c
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,178 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic Zeratul: load what a tag names from the boot flash.
@@ -28808,12 +29603,22 @@ index 0000000000..48123885fa
 +	if (!args)
 +		return NULL;
 +
-+	len = sprintf(args, "%s %s lzo_size=%u rd_start=0x%x rd_size=0x%x%s",
-+		      tag->cmdline, tag->env, (uint)packed,
-+		      CONFIG_XBURST_ZRT_RAMDISK_ADDR, (uint)unpacked,
-+		      slot ? " os2_flag=1" : "");
-+	/* The kernel's ISP driver takes silence as "the fast start ran" */
-+	if (tag->backup || tag->riscv_fw || tag->sensor_setting_fw)
++	len = sprintf(args, "%s %s", tag->cmdline, tag->env);
++	if (unpacked) {
++		/* The T30's loader leaves the packed size out */
++		if (!IS_ENABLED(CONFIG_SOC_T30))
++			len += sprintf(args + len, " lzo_size=%u", (uint)packed);
++		len += sprintf(args + len, " rd_start=0x%x rd_size=0x%x",
++			       CONFIG_XBURST_ZRT_RAMDISK_ADDR, (uint)unpacked);
++	}
++	if (slot)
++		len += sprintf(args + len, " os2_flag=1");
++	/*
++	 * The kernel's ISP driver takes silence as "the fast start ran". The
++	 * T30 has no core to report on.
++	 */
++	if (!IS_ENABLED(CONFIG_SOC_T30) &&
++	    (tag->backup || tag->riscv_fw || tag->sensor_setting_fw))
 +		len += sprintf(args + len,
 +			       " tagbk=%u riscv_fw=%d sensor_setting_fw=%d",
 +			       tag->backup, tag->riscv_fw,
@@ -28826,14 +29631,14 @@ index 0000000000..48123885fa
 +}
 diff --git a/arch/mips/mach-xburst/zrt-start.c b/arch/mips/mach-xburst/zrt-start.c
 new file mode 100644
-index 0000000000..a03413a4da
+index 0000000000..c56ea66f84
 --- /dev/null
 +++ b/arch/mips/mach-xburst/zrt-start.c
-@@ -0,0 +1,885 @@
+@@ -0,0 +1,933 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
-+ * Ingenic Zeratul fast start (T31, T23): get the image sensor and the SoC's
-+ * RISC-V core going before the kernel is loaded.
++ * Ingenic Zeratul fast start (T31, T23, T30): get the image sensor and the
++ * SoC's RISC-V core going before the kernel is loaded.
 + *
 + * The core runs a firmware from the tag that programs the sensor and lets
 + * exposure and white balance settle while Linux boots. The loader powers the
@@ -28845,6 +29650,10 @@ index 0000000000..a03413a4da
 + * The board's side of it, which pins and clocks the sensor has and where the
 + * light sensor and the LED's PWM are, comes from the device tree. The tag
 + * names GPIOs, the I2C bus and PWM channels by number.
++ *
++ * The T30 has no core and its tags no exposure table. Its loader only powers
++ * and programs the sensor and leaves the light level where the kernel's ISP
++ * driver picks it up.
 + */
 +
 +#include <adc.h>
@@ -28874,6 +29683,8 @@ index 0000000000..a03413a4da
 +
 +#define SADC_DEFAULT_VREF_MV	3300
 +#define SADC_LIGHT_CHANNEL	0
++/* The T30's light level is the mean of this many conversions */
++#define ZRT_LIGHT_SAMPLES	5
 +
 +/* T31 core */
 +#define RISCV_ENABLE		0x04
@@ -29027,6 +29838,9 @@ index 0000000000..a03413a4da
 + * @setting_max: space it has for the sensor settings, after that
 + * @setting_max_multi: the same per sensor, in a tag for two or three
 + * @packed_tail: flash size of that space where a three-sensor tag packs it
++ * @light: word the kernel's ISP driver reads the light level from, on a SoC
++ *	without the core; 0 where the core and the tag's exposure table take
++ *	it instead
 + * @t23: T23 tag layouts and core
 + */
 +struct zrt_soc {
@@ -29036,6 +29850,7 @@ index 0000000000..a03413a4da
 +	u32 setting_max;
 +	u32 setting_max_multi;
 +	u32 packed_tail;
++	ulong light;
 +	bool t23;
 +};
 +
@@ -29215,9 +30030,8 @@ index 0000000000..a03413a4da
 +}
 +
 +/* One conversion of the light sensor, in mV */
-+static u32 zrt_read_light(struct zrt_priv *zrt, const struct zrt_ae_table *ae)
++static u32 zrt_adc_mv(struct zrt_priv *zrt, u32 vref)
 +{
-+	u32 vref = ae->adc_vref == -1 ? SADC_DEFAULT_VREF_MV : ae->adc_vref;
 +	unsigned int val = 0, mask = 0x3ff;
 +
 +	if (CONFIG_IS_ENABLED(ADC) && zrt->adc) {
@@ -29228,8 +30042,15 @@ index 0000000000..a03413a4da
 +		adc_stop(zrt->adc);
 +	}
 +
++	return val * vref / (mask + 1);
++}
++
++static u32 zrt_read_light(struct zrt_priv *zrt, const struct zrt_ae_table *ae)
++{
++	u32 vref = ae->adc_vref == -1 ? SADC_DEFAULT_VREF_MV : ae->adc_vref;
++
 +	/* The vendor loader never passes 0 on */
-+	return val * vref / (mask + 1) ?: 1;
++	return zrt_adc_mv(zrt, vref) ?: 1;
 +}
 +
 +static const struct zrt_ae_t23 *zrt_ae_t23(const struct zrt_light *light)
@@ -29477,7 +30298,7 @@ index 0000000000..a03413a4da
 +	ret = zrt_flash_read(offs, sizeof(head), head);
 +	if (ret)
 +		return ret;
-+	if (!zrt->soc->packed_tail || tag->sensors < ZRT_MAX_SENSORS ||
++	if (!zrt->soc->packed_tail || tag->sensors < ZRT_SEG_MAX_SENSORS ||
 +	    head[1] != len)
 +		return zrt_flash_read(offs, len, buf + tag->area);
 +
@@ -29487,6 +30308,27 @@ index 0000000000..a03413a4da
 +
 +	return xburst_lzma_decompress(packed, zrt->soc->packed_tail,
 +				      buf + tag->area, &unpacked);
++}
++
++/*
++ * The T30's fast start: no core to start and no exposure table to choose
++ * from. The kernel's ISP driver takes the light level from a fixed word and
++ * finds the sensor programmed.
++ */
++static int zrt_fast_start_light(struct zrt_priv *zrt, struct zrt_tag *tag)
++{
++	u32 mv = 0;
++	int i;
++
++	for (i = 0; i < ZRT_LIGHT_SAMPLES; i++)
++		mv += zrt_adc_mv(zrt, SADC_DEFAULT_VREF_MV);
++	writel(mv / ZRT_LIGHT_SAMPLES, (void *)zrt->soc->light);
++
++	zrt->layout = &zrt_layout_t31;
++	zrt_sensor_power(zrt, tag);
++	tag->sensor_i2c_error = zrt_sensor_program(zrt, tag->sensor[0]) ? -1 : 0;
++
++	return tag->sensor_i2c_error;
 +}
 +
 +int zrt_fast_start(struct zrt_tag *tag)
@@ -29506,7 +30348,11 @@ index 0000000000..a03413a4da
 +
 +	if (!zrt)
 +		return -ENODEV;
-+	if (!tag->sensor[0] || !ae)
++	if (!tag->sensor[0])
++		return -ENOENT;
++	if (zrt->soc->light)
++		return zrt_fast_start_light(zrt, tag);
++	if (!ae)
 +		return -ENOENT;
 +
 +	/*
@@ -29658,8 +30504,9 @@ index 0000000000..a03413a4da
 +
 +	zrt->dev = dev;
 +	zrt->soc = (const struct zrt_soc *)dev_get_driver_data(dev);
++	/* The core's registers, where there is a core */
 +	zrt->core = dev_remap_addr(dev);
-+	if (!zrt->core)
++	if (!zrt->core && !zrt->soc->light)
 +		return -EINVAL;
 +
 +	ret = regmap_init_mem(ofnode_parse_phandle(dev_ofnode(dev),
@@ -29702,9 +30549,15 @@ index 0000000000..a03413a4da
 +	.t23 = true,
 +};
 +
++/* Where the vendor loader leaves the light level and the kernel reads it */
++static const struct zrt_soc zrt_soc_t30 = {
++	.light = 0xa3fffffc,
++};
++
 +static const struct udevice_id zrt_ids[] = {
 +	{ .compatible = "ingenic,t31-zeratul", .data = (ulong)&zrt_soc_t31 },
 +	{ .compatible = "ingenic,t23-zeratul", .data = (ulong)&zrt_soc_t23 },
++	{ .compatible = "ingenic,t30-zeratul", .data = (ulong)&zrt_soc_t30 },
 +	{ }
 +};
 +
@@ -32171,10 +33024,10 @@ index 0000000000..ccc51a098b
 +	return 0;
 +}
 diff --git a/boot/Kconfig b/boot/Kconfig
-index f251fd3acb..dc7940bec4 100644
+index f251fd3acb..592771bd4e 100644
 --- a/boot/Kconfig
 +++ b/boot/Kconfig
-@@ -4,6 +4,22 @@ source "lib/efi_loader/Kconfig"
+@@ -4,6 +4,60 @@ source "lib/efi_loader/Kconfig"
  
  menu "Boot images"
  
@@ -32194,6 +33047,44 @@ index f251fd3acb..dc7940bec4 100644
 +	  Enables the Zeratul tag parser in SPL, for boards that boot the
 +	  tag's system from there.
 +
++config ZRT_TAG_CRC
++	bool "Check the CRC segment of a Zeratul tag"
++	depends on ZRT_TAG
++	help
++	  A tag may carry a CRC-32 of its segment area in a TCRC segment,
++	  which vendor tags do not have (see doc/board/ingenic/zeratul.rst).
++	  With this the parser checks it when it is there and fails the tag
++	  with -EBADMSG on a mismatch; a tag without one is taken as before.
++	  The check covers the 64, 80 or 96 KiB of the segment area, not
++	  what follows it.
++
++config SPL_ZRT_TAG_CRC
++	bool "Check the CRC segment of a Zeratul tag in SPL"
++	depends on SPL_ZRT_TAG
++	select SPL_CRC32
++	help
++	  The same check in the SPL parser. A loader that boots the tag's
++	  system from SPL takes a mismatch for a bad read and reads the tag
++	  again in a safer way, where the flash driver has one.
++
++config ZRT_TAG_INFO
++	bool "Read Zeratul tags of the tag_info layout"
++	depends on ZRT_TAG
++	help
++	  The tags of the T32, T33 and T32 Pro open with a header under a
++	  CRC-32 that gives the offsets of the segments, and chain up to four
++	  sensors in one segment (see doc/board/ingenic/zeratul.rst). With
++	  this the parser reads them as well; without, it reads the segment
++	  layout of the earlier SoCs only.
++
++config SPL_ZRT_TAG_INFO
++	bool "Read Zeratul tags of the tag_info layout in SPL"
++	depends on SPL_ZRT_TAG
++	select SPL_CRC32
++	help
++	  The same in the SPL parser, for SoCs whose tags have this layout:
++	  the header and its CRC-32, and the sensors chained in one segment.
++
  config ANDROID_BOOT_IMAGE
  	bool "Android Boot Images"
  	default y if FASTBOOT
@@ -32211,10 +33102,10 @@ index f2cbda176a..2568e9dbb0 100644
  obj-$(CONFIG_$(PHASE_)BOOTSTD) += bootflow.o
 diff --git a/boot/zrt_tag.c b/boot/zrt_tag.c
 new file mode 100644
-index 0000000000..296b2628af
+index 0000000000..ee9255079a
 --- /dev/null
 +++ b/boot/zrt_tag.c
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,367 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic Zeratul fast-boot tag parser.
@@ -32224,6 +33115,7 @@ index 0000000000..296b2628af
 +#include <log.h>
 +#include <vsprintf.h>
 +#include <zrt_tag.h>
++#include <u-boot/crc.h>
 +#include <asm/unaligned.h>
 +#include <linux/kernel.h>
 +#include <linux/sizes.h>
@@ -32232,11 +33124,11 @@ index 0000000000..296b2628af
 +/* Segment area sizes the vendor tag generator can produce */
 +static const u32 zrt_areas[] = { 0x10000, 0x14000, 0x18000 };
 +
-+static const u32 zrt_sensor_magic[ZRT_MAX_SENSORS] = {
++static const u32 zrt_sensor_magic[ZRT_SEG_MAX_SENSORS] = {
 +	ZRT_SEG_SENSOR, ZRT_SEG_SENSOR1, ZRT_SEG_SENSOR2,
 +};
 +
-+static const u32 zrt_ae_table_magic[ZRT_MAX_SENSORS] = {
++static const u32 zrt_ae_table_magic[ZRT_SEG_MAX_SENSORS] = {
 +	ZRT_SEG_AE_TABLE, ZRT_SEG_AE_TABLE1, ZRT_SEG_AE_TABLE2,
 +};
 +
@@ -32289,6 +33181,194 @@ index 0000000000..296b2628af
 +	return 0;
 +}
 +
++/*
++ * The CRC-32 of the first TCRC segment, over the segment area with every
++ * TCRC segment left out, so that a backup copy of it may be there too.
++ * Return: 0 when it matches or there is none, else -EBADMSG
++ */
++static int zrt_check_crc(const void *buf, u32 area)
++{
++	u32 crc = 0, want = 0, offs;
++	bool found = false;
++
++	for (offs = 0; offs < area; offs += ZRT_TAG_SEGMENT) {
++		if (offs && get_unaligned_le32(buf + offs) == ZRT_SEG_CRC) {
++			if (!found)
++				want = get_unaligned_le32(buf + offs + 4);
++			found = true;
++			continue;
++		}
++		crc = crc32(crc, buf + offs, ZRT_TAG_SEGMENT);
++	}
++	if (found && crc != want) {
++		log_debug("zrt: tag CRC %08x, expected %08x\n", crc, want);
++		return -EBADMSG;
++	}
++
++	return 0;
++}
++
++/* Whether a tag_info header is there, with a good CRC */
++static bool zrt_info_valid(const void *hdr)
++{
++	u8 copy[ZRT_INFO_SIZE];
++
++	if (get_unaligned_le32(hdr) != ZRT_TAG_HEAD ||
++	    get_unaligned_le32(hdr + ZRT_INFO_VERSION) != 1)
++		return false;
++	memcpy(copy, hdr, sizeof(copy));
++	put_unaligned_le32(0, copy + ZRT_INFO_CRC);
++
++	return crc32(0, copy, sizeof(copy)) ==
++	       get_unaligned_le32(hdr + ZRT_INFO_CRC);
++}
++
++/*
++ * The record of @magic at @offs, or its backup copy 32 KiB on, which the
++ * vendor loader takes when the primary's magic is wrong
++ */
++static void *zrt_info_record(void *buf, u32 offs, u32 magic, u32 bit,
++			     struct zrt_tag *tag)
++{
++	/* room for the fields read from a record's header */
++	if (offs > ZRT_INFO_HALF - ZRT_INFO_ATAB_LENS - 16)
++		return NULL;
++	if (get_unaligned_le32(buf + offs) == magic)
++		return buf + offs;
++	if (get_unaligned_le32(buf + ZRT_INFO_HALF + offs) == magic) {
++		tag->backup |= bit;
++		return buf + ZRT_INFO_HALF + offs;
++	}
++
++	return NULL;
++}
++
++static char *zrt_info_string(void *buf, const void *hdr, u32 field, u32 magic,
++			     u32 bit, struct zrt_tag *tag)
++{
++	char *seg = zrt_info_record(buf, get_unaligned_le32(hdr + field), magic,
++				    bit, tag);
++
++	if (!seg)
++		return NULL;
++	zrt_terminate(seg + 4);
++
++	return seg + 4;
++}
++
++static void zrt_info_blob(const void *hdr, u32 field,
++			  struct zrt_tag_blob *blob)
++{
++	blob->offset = get_unaligned_le32(hdr + field);
++	blob->size = get_unaligned_le32(hdr + field + 4);
++	blob->packed = get_unaligned_le32(hdr + field + 8);
++	blob->mask = get_unaligned_le32(hdr + field + 12);
++}
++
++/*
++ * The sensors' SENS and ATAB records, chained inside their segments. A tag
++ * may come without the first sensor's records; it then boots without the
++ * fast start.
++ */
++static int zrt_info_sensors(void *buf, const void *hdr, struct zrt_tag *tag)
++{
++	u32 sens = get_unaligned_le32(hdr + ZRT_INFO_SENSOR);
++	u32 sens_end = sens + get_unaligned_le32(hdr + ZRT_INFO_SENSOR_SIZE);
++	u32 atab = get_unaligned_le32(hdr + ZRT_INFO_AE_TABLE);
++	u32 atab_end = atab + get_unaligned_le32(hdr + ZRT_INFO_AE_TABLE_SIZE);
++	void *rec;
++	u32 step;
++	int i, k;
++
++	if (!tag->sensors || tag->sensors > ZRT_MAX_SENSORS)
++		return -EINVAL;
++
++	for (i = 0; i < tag->sensors; i++) {
++		if (sens >= sens_end || atab >= atab_end)
++			return -EINVAL;
++
++		rec = zrt_info_record(buf, sens, ZRT_SEG_SENSOR,
++				      ZRT_BACKUP_SENSOR, tag);
++		if (!rec)
++			return i ? -ENOENT : 0;
++		tag->sensor[i] = rec;
++		step = get_unaligned_le32(rec + ZRT_INFO_SENS_STEP);
++		if (!step)
++			return -EINVAL;
++		sens += step;
++
++		rec = zrt_info_record(buf, atab, ZRT_SEG_AE_TABLE,
++				      ZRT_BACKUP_SENSOR, tag);
++		if (!rec)
++			return -ENOENT;
++		tag->ae_table[i] = rec;
++		step = ZRT_INFO_ATAB_TABLES;
++		for (k = 0; k < 4; k++)
++			step += 8 * get_unaligned_le32(rec + ZRT_INFO_ATAB_LENS +
++						       4 * k);
++		atab += step;
++	}
++
++	return 0;
++}
++
++/* The tag_info layout of the T32, T33 and T32 Pro */
++static int zrt_parse_info(void *buf, const void *hdr, struct zrt_tag *tag)
++{
++	char *info, *end;
++	int ret;
++
++	tag->layout = ZRT_LAYOUT_INFO;
++	tag->area = 2 * ZRT_INFO_HALF;
++	tag->sensors = get_unaligned_le32(hdr + ZRT_INFO_CAMERAS);
++	tag->mask_boot_funcs = *(const u8 *)(hdr + ZRT_INFO_MASK_BOOT);
++	zrt_info_blob(hdr, ZRT_INFO_IQ, &tag->iq);
++	zrt_info_blob(hdr, ZRT_INFO_RISCV, &tag->riscv);
++
++	tag->cmdline = zrt_info_string(buf, hdr, ZRT_INFO_CMDLINE,
++				       ZRT_SEG_CMDLINE, ZRT_BACKUP_CMDLINE,
++				       tag);
++	if (!tag->cmdline)
++		return -ENOENT;
++
++	tag->env = zrt_info_string(buf, hdr, ZRT_INFO_ENV, ZRT_SEG_ENV,
++				   ZRT_BACKUP_ENV, tag);
++	if (!tag->env)
++		return -ENOENT;
++
++	ret = zrt_info_sensors(buf, hdr, tag);
++	if (ret)
++		return ret;
++	tag->riscv_fw = -1;
++	tag->sensor_setting_fw = -1;
++
++	info = zrt_info_string(buf, hdr, ZRT_INFO_BOOTINFO, ZRT_SEG_BOOTINFO,
++			       ZRT_BACKUP_BOOTINFO, tag);
++	if (!info)
++		return -ENOENT;
++	/*
++	 * "SFC0:kernel=... rootfs=...;SFC1:..." names the images per flash:
++	 * the first section is the boot flash's
++	 */
++	end = strchr(info, ';');
++	if (end)
++		*end = '\0';
++
++	ret = zrt_extent(info, "kernel=", &tag->kernel);
++	if (ret)
++		return ret;
++	ret = zrt_extent(info, "rootfs=", &tag->rootfs);
++	if (ret)
++		return ret;
++	if (zrt_extent(info, "kernel2=", &tag->kernel2) ||
++	    zrt_extent(info, "rootfs2=", &tag->rootfs2)) {
++		memset(&tag->kernel2, 0, sizeof(tag->kernel2));
++		memset(&tag->rootfs2, 0, sizeof(tag->rootfs2));
++	}
++
++	return 0;
++}
++
 +int zrt_tag_parse(void *buf, size_t len, struct zrt_tag *tag)
 +{
 +	char *info, *seg;
@@ -32299,6 +33379,15 @@ index 0000000000..296b2628af
 +
 +	if (len < ZRT_TAG_AREA_MIN)
 +		return -EINVAL;
++
++	if (CONFIG_IS_ENABLED(ZRT_TAG_INFO)) {
++		if (zrt_info_valid(buf))
++			return zrt_parse_info(buf, buf, tag);
++		if (zrt_info_valid(buf + ZRT_INFO_HALF)) {
++			tag->backup |= ZRT_BACKUP_HEAD;
++			return zrt_parse_info(buf, buf + ZRT_INFO_HALF, tag);
++		}
++	}
 +	/* The loader survives a bad head as long as the end marker is there */
 +	if (get_unaligned_le32(buf) != ZRT_TAG_HEAD)
 +		tag->backup |= ZRT_BACKUP_HEAD;
@@ -32314,6 +33403,11 @@ index 0000000000..296b2628af
 +	if (!tag->area) {
 +		log_debug("zrt: no tag end marker\n");
 +		return -EINVAL;
++	}
++	if (CONFIG_IS_ENABLED(ZRT_TAG_CRC)) {
++		ret = zrt_check_crc(buf, tag->area);
++		if (ret)
++			return ret;
 +	}
 +
 +	tag->cmdline = zrt_segment(buf, tag->area, ZRT_SEG_CMDLINE, &backup);
@@ -32418,6 +33512,39 @@ index 4930ecb086..7a9655d2af 100644
  	help
  	  Enable booting directly to an OS from SPL.
  	  for more info read doc/develop/falcon.rst
+diff --git a/common/spl/spl_legacy.c b/common/spl/spl_legacy.c
+index b3efb3e630..261fd25278 100644
+--- a/common/spl/spl_legacy.c
++++ b/common/spl/spl_legacy.c
+@@ -9,6 +9,7 @@
+ #include <mapmem.h>
+ #include <asm/sections.h>
+ #include <spl.h>
++#include <u-boot/crc.h>
+ 
+ #include <lzma/LzmaTypes.h>
+ #include <lzma/LzmaDec.h>
+@@ -106,6 +107,20 @@ int spl_load_legacy_lzma(struct spl_image_info *spl_image,
+ 	}
+ 
+ 	load->read(load, dataptr, size, src);
++
++#ifdef CONFIG_SPL_LEGACY_IMAGE_CRC_CHECK
++	/*
++	 * The data CRC covers the compressed payload, not what it unpacks
++	 * to at the load address, where spl_load_image() would check it
++	 */
++	if (crc32_wd(0, src + overhead, spl_image->dcrc_length,
++		     CHUNKSZ_CRC32) != spl_image->dcrc) {
++		puts("SPL: Image data CRC check failed!\n");
++		return -EINVAL;
++	}
++	spl_image->dcrc_length = 0;
++#endif
++
+ 	ret = lzmaBuffToBuffDecompress(map_sysmem(spl_image->load_addr,
+ 						  spl_image->size), &lzma_len,
+ 				       src + overhead, spl_image->size);
 diff --git a/configs/isvp_a1n_msc0_defconfig b/configs/isvp_a1n_msc0_defconfig
 new file mode 100644
 index 0000000000..d6816fa544
@@ -39638,10 +40765,10 @@ index 0000000000..ac781d3ec1
 +CONFIG_SPL_LZMA_SIZE_OPTIMIZATION=y
 diff --git a/configs/isvp_t23zn_zrt_defconfig b/configs/isvp_t23zn_zrt_defconfig
 new file mode 100644
-index 0000000000..92b1b653cc
+index 0000000000..600285ff02
 --- /dev/null
 +++ b/configs/isvp_t23zn_zrt_defconfig
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,175 @@
 +CONFIG_MIPS=y
 +CONFIG_SKIP_LOWLEVEL_INIT=y
 +CONFIG_SYS_MALLOC_LEN=0x1000000
@@ -39649,6 +40776,7 @@ index 0000000000..92b1b653cc
 +CONFIG_SPL_LIBCOMMON_SUPPORT=y
 +CONFIG_SPL_LIBGENERIC_SUPPORT=y
 +CONFIG_NR_DRAM_BANKS=1
++CONFIG_SF_DEFAULT_SPEED=25000000
 +CONFIG_ENV_SIZE=0x10000
 +CONFIG_ENV_OFFSET=0x70000
 +CONFIG_ENV_SECT_SIZE=0x10000
@@ -40894,6 +42022,139 @@ index 0000000000..8e617ecc94
 +CONFIG_LZMA=y
 +CONFIG_SPL_LZMA=y
 +CONFIG_SPL_LZMA_SIZE_OPTIMIZATION=y
+diff --git a/configs/isvp_t30n_abus_zrt320_defconfig b/configs/isvp_t30n_abus_zrt320_defconfig
+new file mode 100644
+index 0000000000..3f65290f48
+--- /dev/null
++++ b/configs/isvp_t30n_abus_zrt320_defconfig
+@@ -0,0 +1,127 @@
++CONFIG_MIPS=y
++CONFIG_SKIP_LOWLEVEL_INIT=y
++CONFIG_SYS_MALLOC_LEN=0x1000000
++CONFIG_SPL_GPIO=y
++CONFIG_SPL_LIBCOMMON_SUPPORT=y
++CONFIG_SPL_LIBGENERIC_SUPPORT=y
++CONFIG_NR_DRAM_BANKS=1
++CONFIG_SF_DEFAULT_SPEED=64285715
++CONFIG_ENV_SIZE=0x10000
++CONFIG_ENV_OFFSET=0x50000
++CONFIG_ENV_SECT_SIZE=0x10000
++CONFIG_DM_GPIO=y
++CONFIG_SPL_DM_SPI=y
++CONFIG_DEFAULT_DEVICE_TREE="t30n-abus-ppic90520"
++CONFIG_SPL_SYS_MALLOC_F_LEN=0x10000
++CONFIG_SPL_SERIAL=y
++CONFIG_TPL_TEXT_BASE=0x80001000
++CONFIG_TPL_SYS_MALLOC_F_LEN=0x400
++CONFIG_TPL_LIBCOMMON_SUPPORT=y
++CONFIG_TPL_LIBGENERIC_SUPPORT=y
++CONFIG_SPL_STACK=0x83480000
++CONFIG_SPL_TEXT_BASE=0x83400000
++CONFIG_SPL_BSS_START_ADDR=0x80004000
++CONFIG_SPL_BSS_MAX_SIZE=0x2000
++CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_LOAD_ADDR=0x80600000
++# CONFIG_SPL_SHARES_INIT_SP_ADDR is not set
++CONFIG_SPL_HAVE_INIT_STACK=y
++CONFIG_SPL=y
++CONFIG_SPL_SPI_FLASH_SUPPORT=y
++CONFIG_SPL_SPI=y
++CONFIG_ARCH_XBURST=y
++CONFIG_SOC_T30=y
++CONFIG_XBURST_ZRT=y
++CONFIG_XBURST_ZRT_UNPACK_WRITEBACK=y
++CONFIG_CMD_ZRT=y
++CONFIG_SPL_XBURST_ZRT=y
++CONFIG_TARGET_ISVP_T30=y
++CONFIG_TPL_MAX_SIZE=0x6800
++CONFIG_BUILD_TARGET="u-boot-lzma.img"
++CONFIG_SYS_MIPS_TIMER_FREQ=450000000
++CONFIG_MIPS_CACHE_SETUP=y
++CONFIG_SPL_ZRT_TAG_CRC=y
++CONFIG_BOARD_INIT=y
++CONFIG_SPL_MAX_SIZE=0x1c000
++CONFIG_SPL_LEGACY_IMAGE_CRC_CHECK=y
++CONFIG_SPL_SYS_MALLOC=y
++CONFIG_SPL_HAS_CUSTOM_MALLOC_START=y
++CONFIG_SPL_CUSTOM_SYS_MALLOC_ADDR=0x83480000
++CONFIG_SPL_DM_SPI_FLASH=y
++CONFIG_SPL_OS_BOOT=y
++# CONFIG_SPL_OS_BOOT_ARGS is not set
++CONFIG_SPL_SPI_LOAD=y
++CONFIG_SYS_SPI_U_BOOT_OFFS=0x24000
++CONFIG_SYS_SPI_KERNEL_OFFS=0x0
++CONFIG_TPL=y
++CONFIG_TPL_SYS_MALLOC_SIMPLE=y
++# CONFIG_TPL_SEPARATE_BSS is not set
++CONFIG_HUSH_PARSER=y
++# CONFIG_CMDLINE_EDITING is not set
++# CONFIG_AUTO_COMPLETE is not set
++# CONFIG_SYS_LONGHELP is not set
++# CONFIG_CMD_BDI is not set
++# CONFIG_CMD_CONSOLE is not set
++# CONFIG_CMD_HELP is not set
++# CONFIG_BOOTM_PLAN9 is not set
++# CONFIG_BOOTM_RTEMS is not set
++# CONFIG_BOOTM_VXWORKS is not set
++# CONFIG_CMD_ELF is not set
++# CONFIG_CMD_FDT is not set
++# CONFIG_CMD_IMI is not set
++# CONFIG_CMD_XIMG is not set
++# CONFIG_CMD_EXPORTENV is not set
++# CONFIG_CMD_IMPORTENV is not set
++# CONFIG_CMD_EDITENV is not set
++# CONFIG_CMD_CRC32 is not set
++CONFIG_CMD_GPIO=y
++# CONFIG_CMD_LOADB is not set
++# CONFIG_CMD_LOADS is not set
++# CONFIG_CMD_PINMUX is not set
++# CONFIG_CMD_ITEST is not set
++# CONFIG_CMD_SOURCE is not set
++# CONFIG_CMD_SETEXPR is not set
++# CONFIG_CMD_CYCLIC is not set
++CONFIG_SPL_OF_CONTROL=y
++CONFIG_TPL_OF_CONTROL=y
++CONFIG_TPL_OF_PLATDATA=y
++CONFIG_ENV_OVERWRITE=y
++CONFIG_ENV_IS_IN_SPI_FLASH=y
++# CONFIG_NET is not set
++CONFIG_TPL_DM=y
++CONFIG_SPL_DM_DEVICE_REMOVE=y
++CONFIG_CLK=y
++CONFIG_SPL_CLK=y
++CONFIG_CLK_INGENIC_T30=y
++CONFIG_SPL_GPIO_HOG=y
++CONFIG_MTD=y
++CONFIG_DM_SPI_FLASH=y
++CONFIG_SPI_FLASH_SFDP_SUPPORT=y
++CONFIG_SPI_FLASH_GIGADEVICE=y
++CONFIG_SPI_FLASH_MACRONIX=y
++CONFIG_SPI_FLASH_WINBOND=y
++CONFIG_SPI_FLASH_XMC=y
++CONFIG_PINCTRL=y
++CONFIG_SPL_PINCTRL=y
++CONFIG_PINCTRL_INGENIC=y
++CONFIG_RAM=y
++CONFIG_TPL_RAM=y
++CONFIG_RAM_INGENIC_DDR_T31=y
++CONFIG_DM_SERIAL=y
++CONFIG_SYS_NS16550=y
++CONFIG_SPI=y
++CONFIG_DM_SPI=y
++CONFIG_SPI_INGENIC=y
++CONFIG_SYSRESET=y
++CONFIG_SYSRESET_WATCHDOG=y
++CONFIG_SYSRESET_WATCHDOG_AUTO=y
++# CONFIG_WATCHDOG is not set
++# CONFIG_WATCHDOG_AUTOSTART is not set
++CONFIG_WDT_INGENIC=y
++CONFIG_SPL_CRC32_SLICE_BY_4=y
++CONFIG_LZMA=y
++# CONFIG_GZIP is not set
++CONFIG_SPL_LZMA=y
++CONFIG_SPL_LZO_CHECKSUM=y
++CONFIG_SPL_GZIP=y
++CONFIG_SPL_ZLIB_ADLER32_BY_WORD=y
 diff --git a/configs/isvp_t30n_msc0_defconfig b/configs/isvp_t30n_msc0_defconfig
 new file mode 100644
 index 0000000000..c2bf3a26de
@@ -41349,6 +42610,270 @@ index 0000000000..a9576d277e
 +CONFIG_LZMA=y
 +CONFIG_SPL_LZMA=y
 +CONFIG_SPL_LZMA_SIZE_OPTIMIZATION=y
+diff --git a/configs/isvp_t30n_zrt320_defconfig b/configs/isvp_t30n_zrt320_defconfig
+new file mode 100644
+index 0000000000..ac65c4c219
+--- /dev/null
++++ b/configs/isvp_t30n_zrt320_defconfig
+@@ -0,0 +1,131 @@
++CONFIG_MIPS=y
++CONFIG_SKIP_LOWLEVEL_INIT=y
++CONFIG_SYS_MALLOC_LEN=0x1000000
++CONFIG_SPL_GPIO=y
++CONFIG_SPL_LIBCOMMON_SUPPORT=y
++CONFIG_SPL_LIBGENERIC_SUPPORT=y
++CONFIG_NR_DRAM_BANKS=1
++CONFIG_SF_DEFAULT_SPEED=50000000
++CONFIG_ENV_SIZE=0x10000
++CONFIG_ENV_OFFSET=0x50000
++CONFIG_ENV_SECT_SIZE=0x10000
++CONFIG_DM_GPIO=y
++CONFIG_SPL_DM_SPI=y
++CONFIG_DEFAULT_DEVICE_TREE="t30n-isvp"
++CONFIG_SPL_SYS_MALLOC_F_LEN=0x10000
++CONFIG_SPL_SERIAL=y
++CONFIG_TPL_TEXT_BASE=0x80001000
++CONFIG_TPL_SYS_MALLOC_F_LEN=0x400
++CONFIG_TPL_LIBCOMMON_SUPPORT=y
++CONFIG_TPL_LIBGENERIC_SUPPORT=y
++CONFIG_SPL_STACK=0x83480000
++CONFIG_SPL_TEXT_BASE=0x83400000
++CONFIG_SPL_BSS_START_ADDR=0x80004000
++CONFIG_SPL_BSS_MAX_SIZE=0x2000
++CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_LOAD_ADDR=0x80600000
++# CONFIG_SPL_SHARES_INIT_SP_ADDR is not set
++CONFIG_SPL_HAVE_INIT_STACK=y
++CONFIG_SPL=y
++CONFIG_SPL_SPI_FLASH_SUPPORT=y
++CONFIG_SPL_SPI=y
++CONFIG_ARCH_XBURST=y
++CONFIG_SOC_T30=y
++CONFIG_XBURST_ZRT=y
++CONFIG_XBURST_ZRT_UNPACK_WRITEBACK=y
++CONFIG_XBURST_ZRT_FAST_START=y
++CONFIG_CMD_ZRT=y
++CONFIG_SPL_XBURST_ZRT=y
++CONFIG_TARGET_ISVP_T30=y
++CONFIG_TPL_MAX_SIZE=0x6800
++CONFIG_BUILD_TARGET="u-boot-lzma.img"
++CONFIG_SYS_MIPS_TIMER_FREQ=450000000
++CONFIG_MIPS_CACHE_SETUP=y
++CONFIG_BOARD_INIT=y
++CONFIG_SPL_MAX_SIZE=0x1c000
++CONFIG_SPL_LEGACY_IMAGE_CRC_CHECK=y
++CONFIG_SPL_SYS_MALLOC=y
++CONFIG_SPL_HAS_CUSTOM_MALLOC_START=y
++CONFIG_SPL_CUSTOM_SYS_MALLOC_ADDR=0x83480000
++CONFIG_SPL_I2C=y
++CONFIG_SPL_DM_SPI_FLASH=y
++CONFIG_SPL_OS_BOOT=y
++# CONFIG_SPL_OS_BOOT_ARGS is not set
++CONFIG_SPL_SPI_LOAD=y
++CONFIG_SYS_SPI_U_BOOT_OFFS=0x24000
++CONFIG_SYS_SPI_KERNEL_OFFS=0x0
++CONFIG_TPL=y
++CONFIG_TPL_SYS_MALLOC_SIMPLE=y
++# CONFIG_TPL_SEPARATE_BSS is not set
++CONFIG_HUSH_PARSER=y
++# CONFIG_CMDLINE_EDITING is not set
++# CONFIG_AUTO_COMPLETE is not set
++# CONFIG_SYS_LONGHELP is not set
++# CONFIG_CMD_BDI is not set
++# CONFIG_CMD_CONSOLE is not set
++# CONFIG_CMD_HELP is not set
++# CONFIG_BOOTM_PLAN9 is not set
++# CONFIG_BOOTM_RTEMS is not set
++# CONFIG_BOOTM_VXWORKS is not set
++# CONFIG_CMD_ELF is not set
++# CONFIG_CMD_FDT is not set
++# CONFIG_CMD_IMI is not set
++# CONFIG_CMD_XIMG is not set
++# CONFIG_CMD_EXPORTENV is not set
++# CONFIG_CMD_IMPORTENV is not set
++# CONFIG_CMD_EDITENV is not set
++# CONFIG_CMD_CRC32 is not set
++CONFIG_CMD_GPIO=y
++# CONFIG_CMD_LOADB is not set
++# CONFIG_CMD_LOADS is not set
++# CONFIG_CMD_PINMUX is not set
++# CONFIG_CMD_ITEST is not set
++# CONFIG_CMD_SOURCE is not set
++# CONFIG_CMD_SETEXPR is not set
++# CONFIG_CMD_CYCLIC is not set
++CONFIG_SPL_OF_CONTROL=y
++CONFIG_TPL_OF_CONTROL=y
++CONFIG_DEVICE_TREE_INCLUDES="t30-isvp-zrt.dtsi"
++CONFIG_TPL_OF_PLATDATA=y
++CONFIG_ENV_OVERWRITE=y
++CONFIG_ENV_IS_IN_SPI_FLASH=y
++# CONFIG_NET is not set
++CONFIG_TPL_DM=y
++CONFIG_ADC=y
++CONFIG_SPL_ADC=y
++CONFIG_ADC_INGENIC_SADC=y
++CONFIG_SPL_ADC_INGENIC_SADC=y
++CONFIG_CLK=y
++CONFIG_SPL_CLK=y
++CONFIG_CLK_INGENIC_T30=y
++CONFIG_DM_I2C=y
++CONFIG_SYS_I2C_INGENIC=y
++CONFIG_MTD=y
++CONFIG_DM_SPI_FLASH=y
++CONFIG_SPI_FLASH_SFDP_SUPPORT=y
++CONFIG_SPI_FLASH_GIGADEVICE=y
++CONFIG_SPI_FLASH_MACRONIX=y
++CONFIG_SPI_FLASH_WINBOND=y
++CONFIG_SPI_FLASH_XMC=y
++CONFIG_PINCTRL=y
++CONFIG_SPL_PINCTRL=y
++CONFIG_PINCTRL_INGENIC=y
++CONFIG_RAM=y
++CONFIG_TPL_RAM=y
++CONFIG_RAM_INGENIC_DDR_T31=y
++CONFIG_DM_SERIAL=y
++CONFIG_SYS_NS16550=y
++CONFIG_SPI=y
++CONFIG_DM_SPI=y
++CONFIG_SPI_INGENIC=y
++CONFIG_SYSRESET=y
++CONFIG_SYSRESET_WATCHDOG=y
++CONFIG_SYSRESET_WATCHDOG_AUTO=y
++# CONFIG_WATCHDOG is not set
++# CONFIG_WATCHDOG_AUTOSTART is not set
++CONFIG_WDT_INGENIC=y
++CONFIG_SPL_CRC32_SLICE_BY_4=y
++CONFIG_LZMA=y
++# CONFIG_GZIP is not set
++CONFIG_SPL_LZMA=y
++CONFIG_SPL_GZIP=y
+diff --git a/configs/isvp_t30n_zrt_defconfig b/configs/isvp_t30n_zrt_defconfig
+new file mode 100644
+index 0000000000..c1feb5505b
+--- /dev/null
++++ b/configs/isvp_t30n_zrt_defconfig
+@@ -0,0 +1,121 @@
++CONFIG_MIPS=y
++CONFIG_SKIP_LOWLEVEL_INIT=y
++CONFIG_SYS_MALLOC_LEN=0x1000000
++CONFIG_SPL_LIBCOMMON_SUPPORT=y
++CONFIG_SPL_LIBGENERIC_SUPPORT=y
++CONFIG_NR_DRAM_BANKS=1
++CONFIG_SF_DEFAULT_SPEED=50000000
++CONFIG_ENV_SIZE=0x8000
++CONFIG_ENV_OFFSET=0x30000
++CONFIG_ENV_SECT_SIZE=0x10000
++CONFIG_DM_GPIO=y
++CONFIG_SPL_DM_SPI=y
++CONFIG_DEFAULT_DEVICE_TREE="t30n-isvp"
++CONFIG_SPL_SYS_MALLOC_F_LEN=0x10000
++CONFIG_SPL_SERIAL=y
++CONFIG_TPL_TEXT_BASE=0x80001000
++CONFIG_TPL_SYS_MALLOC_F_LEN=0x400
++CONFIG_TPL_LIBCOMMON_SUPPORT=y
++CONFIG_TPL_LIBGENERIC_SUPPORT=y
++CONFIG_SPL_STACK=0x83480000
++CONFIG_SPL_TEXT_BASE=0x83400000
++CONFIG_SPL_BSS_START_ADDR=0x80004000
++CONFIG_SPL_BSS_MAX_SIZE=0x2000
++CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_LOAD_ADDR=0x80600000
++# CONFIG_SPL_SHARES_INIT_SP_ADDR is not set
++CONFIG_SPL_HAVE_INIT_STACK=y
++CONFIG_SPL=y
++CONFIG_SPL_SPI_FLASH_SUPPORT=y
++CONFIG_SPL_SPI=y
++CONFIG_ARCH_XBURST=y
++CONFIG_SOC_T30=y
++CONFIG_XBURST_ZRT=y
++CONFIG_XBURST_ZRT_UNPACK_WRITEBACK=y
++CONFIG_CMD_ZRT=y
++CONFIG_SPL_XBURST_ZRT=y
++CONFIG_TARGET_ISVP_T30=y
++CONFIG_TPL_MAX_SIZE=0x6800
++CONFIG_BUILD_TARGET="u-boot-lzma.img"
++CONFIG_SYS_MIPS_TIMER_FREQ=450000000
++CONFIG_MIPS_CACHE_SETUP=y
++CONFIG_BOARD_INIT=y
++CONFIG_SPL_MAX_SIZE=0x12000
++CONFIG_SPL_LEGACY_IMAGE_CRC_CHECK=y
++CONFIG_SPL_SYS_MALLOC=y
++CONFIG_SPL_HAS_CUSTOM_MALLOC_START=y
++CONFIG_SPL_CUSTOM_SYS_MALLOC_ADDR=0x83480000
++CONFIG_SPL_DM_SPI_FLASH=y
++CONFIG_SPL_OS_BOOT=y
++# CONFIG_SPL_OS_BOOT_ARGS is not set
++CONFIG_SPL_SPI_LOAD=y
++CONFIG_SYS_SPI_U_BOOT_OFFS=0x1a000
++CONFIG_SYS_SPI_KERNEL_OFFS=0x0
++CONFIG_TPL=y
++CONFIG_TPL_SYS_MALLOC_SIMPLE=y
++# CONFIG_TPL_SEPARATE_BSS is not set
++CONFIG_HUSH_PARSER=y
++# CONFIG_CMDLINE_EDITING is not set
++# CONFIG_AUTO_COMPLETE is not set
++# CONFIG_SYS_LONGHELP is not set
++# CONFIG_CMD_BDI is not set
++# CONFIG_CMD_CONSOLE is not set
++# CONFIG_CMD_HELP is not set
++# CONFIG_BOOTM_PLAN9 is not set
++# CONFIG_BOOTM_RTEMS is not set
++# CONFIG_BOOTM_VXWORKS is not set
++# CONFIG_CMD_ELF is not set
++# CONFIG_CMD_FDT is not set
++# CONFIG_CMD_IMI is not set
++# CONFIG_CMD_XIMG is not set
++# CONFIG_CMD_EXPORTENV is not set
++# CONFIG_CMD_IMPORTENV is not set
++# CONFIG_CMD_EDITENV is not set
++# CONFIG_CMD_CRC32 is not set
++CONFIG_CMD_GPIO=y
++# CONFIG_CMD_LOADB is not set
++# CONFIG_CMD_LOADS is not set
++# CONFIG_CMD_PINMUX is not set
++# CONFIG_CMD_ITEST is not set
++# CONFIG_CMD_SOURCE is not set
++# CONFIG_CMD_SETEXPR is not set
++# CONFIG_CMD_CYCLIC is not set
++CONFIG_SPL_OF_CONTROL=y
++CONFIG_TPL_OF_CONTROL=y
++CONFIG_DEVICE_TREE_INCLUDES="t30-isvp-zrt.dtsi"
++CONFIG_OF_SPL_REMOVE_PROPS="pinctrl-names interrupt-parent interrupts"
++CONFIG_TPL_OF_PLATDATA=y
++CONFIG_ENV_OVERWRITE=y
++CONFIG_ENV_IS_IN_SPI_FLASH=y
++# CONFIG_NET is not set
++CONFIG_TPL_DM=y
++CONFIG_CLK=y
++CONFIG_SPL_CLK=y
++CONFIG_CLK_INGENIC_T30=y
++CONFIG_MTD=y
++CONFIG_DM_SPI_FLASH=y
++CONFIG_SPI_FLASH_SFDP_SUPPORT=y
++CONFIG_SPI_FLASH_GIGADEVICE=y
++CONFIG_SPI_FLASH_MACRONIX=y
++CONFIG_SPI_FLASH_WINBOND=y
++CONFIG_SPI_FLASH_XMC=y
++CONFIG_PINCTRL=y
++CONFIG_PINCTRL_INGENIC=y
++CONFIG_RAM=y
++CONFIG_TPL_RAM=y
++CONFIG_RAM_INGENIC_DDR_T31=y
++CONFIG_DM_SERIAL=y
++CONFIG_SYS_NS16550=y
++CONFIG_SPI=y
++CONFIG_DM_SPI=y
++CONFIG_SPI_INGENIC=y
++CONFIG_SYSRESET=y
++CONFIG_SYSRESET_WATCHDOG=y
++CONFIG_SYSRESET_WATCHDOG_AUTO=y
++# CONFIG_WATCHDOG is not set
++# CONFIG_WATCHDOG_AUTOSTART is not set
++CONFIG_WDT_INGENIC=y
++CONFIG_SPL_CRC32_SLICE_BY_4=y
++CONFIG_LZMA=y
++# CONFIG_GZIP is not set
++CONFIG_SPL_LZMA=y
 diff --git a/configs/isvp_t30x_msc0_defconfig b/configs/isvp_t30x_msc0_defconfig
 new file mode 100644
 index 0000000000..addb65c474
@@ -41795,6 +43320,161 @@ index 0000000000..57fb193bf6
 +CONFIG_USB_GADGET_MANUFACTURER="Ingenic"
 +CONFIG_USB_GADGET_VENDOR_NUM=0xa108
 +CONFIG_USB_GADGET_PRODUCT_NUM=0xc309
++CONFIG_USB_GADGET_DWC2_OTG=y
++CONFIG_USB_GADGET_DOWNLOAD=y
++# CONFIG_WATCHDOG is not set
++# CONFIG_WATCHDOG_AUTOSTART is not set
++CONFIG_WDT_INGENIC=y
++CONFIG_FAT_WRITE=y
++CONFIG_LZMA=y
++CONFIG_SPL_LZMA=y
++CONFIG_SPL_LZMA_SIZE_OPTIMIZATION=y
+diff --git a/configs/isvp_t31_sfcnor_msc1_ddr128M_defconfig b/configs/isvp_t31_sfcnor_msc1_ddr128M_defconfig
+new file mode 100644
+index 0000000000..d1ce875609
+--- /dev/null
++++ b/configs/isvp_t31_sfcnor_msc1_ddr128M_defconfig
+@@ -0,0 +1,149 @@
++CONFIG_MIPS=y
++CONFIG_SKIP_LOWLEVEL_INIT=y
++CONFIG_SYS_MALLOC_LEN=0x1000000
++CONFIG_SPL_LIBCOMMON_SUPPORT=y
++CONFIG_SPL_LIBGENERIC_SUPPORT=y
++CONFIG_NR_DRAM_BANKS=1
++CONFIG_ENV_SIZE=0x10000
++CONFIG_ENV_OFFSET=0x50000
++CONFIG_ENV_SECT_SIZE=0x10000
++CONFIG_DM_GPIO=y
++CONFIG_SPL_DM_SPI=y
++CONFIG_DEFAULT_DEVICE_TREE="t31x-isvp-msc1"
++CONFIG_SPL_SYS_MALLOC_F_LEN=0x10000
++CONFIG_SPL_SERIAL=y
++CONFIG_TPL_TEXT_BASE=0x80001000
++CONFIG_TPL_SYS_MALLOC_F_LEN=0x400
++CONFIG_TPL_LIBCOMMON_SUPPORT=y
++CONFIG_TPL_LIBGENERIC_SUPPORT=y
++CONFIG_SPL_STACK=0x80080000
++CONFIG_SPL_TEXT_BASE=0x80020000
++CONFIG_SPL_BSS_START_ADDR=0x80004000
++CONFIG_SPL_BSS_MAX_SIZE=0x2000
++CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_LOAD_ADDR=0x80600000
++CONFIG_SPL=y
++CONFIG_SPL_SPI_FLASH_SUPPORT=y
++CONFIG_SPL_SPI=y
++CONFIG_ARCH_XBURST=y
++CONFIG_XBURST_MAC_FROM_EFUSE=y
++CONFIG_TPL_MAX_SIZE=0x6800
++CONFIG_SPL_PAYLOAD="u-boot.bin"
++CONFIG_BUILD_TARGET="u-boot-lzma.img"
++CONFIG_SYS_MIPS_TIMER_FREQ=696000000
++CONFIG_BUTTON_CMD=y
++# CONFIG_BOOTSTD is not set
++CONFIG_BOOTDELAY=1
++CONFIG_DISPLAY_CPUINFO=y
++CONFIG_BOARD_INIT=y
++CONFIG_SPL_MAX_SIZE=0x13000
++# CONFIG_SPL_SHARES_INIT_SP_ADDR is not set
++CONFIG_SPL_HAVE_INIT_STACK=y
++CONFIG_SPL_SYS_MALLOC=y
++CONFIG_SPL_HAS_CUSTOM_MALLOC_START=y
++CONFIG_SPL_CUSTOM_SYS_MALLOC_ADDR=0x80800000
++CONFIG_SPL_SYS_MALLOC_SIZE=0x400000
++CONFIG_SPL_DM_SPI_FLASH=y
++CONFIG_SPL_SPI_LOAD=y
++CONFIG_SYS_SPI_U_BOOT_OFFS=0x18000
++CONFIG_TPL=y
++CONFIG_TPL_SYS_MALLOC_SIMPLE=y
++# CONFIG_TPL_SEPARATE_BSS is not set
++CONFIG_HUSH_PARSER=y
++# CONFIG_BOOTM_PLAN9 is not set
++# CONFIG_BOOTM_RTEMS is not set
++# CONFIG_BOOTM_VXWORKS is not set
++# CONFIG_CMD_ELF is not set
++# CONFIG_CMD_XIMG is not set
++# CONFIG_CMD_CRC32 is not set
++# CONFIG_CMD_RANDOM is not set
++CONFIG_CMD_DFU=y
++CONFIG_CMD_GPIO=y
++CONFIG_CMD_MMC=y
++CONFIG_CMD_PART=y
++CONFIG_CMD_USB=y
++CONFIG_CMD_DHCP6=y
++CONFIG_IPV6_ROUTER_DISCOVERY=y
++CONFIG_CMD_DHCP=y
++CONFIG_CMD_PING=y
++CONFIG_CMD_SOUND=y
++CONFIG_CMD_FAT=y
++# CONFIG_CMD_CYCLIC is not set
++# CONFIG_SPL_DOS_PARTITION is not set
++CONFIG_EFI_PARTITION=y
++# CONFIG_SPL_EFI_PARTITION is not set
++CONFIG_SPL_OF_CONTROL=y
++CONFIG_TPL_OF_CONTROL=y
++CONFIG_OF_SPL_REMOVE_PROPS="pinctrl-names interrupt-parent interrupts"
++CONFIG_TPL_OF_PLATDATA=y
++CONFIG_ENV_OVERWRITE=y
++CONFIG_ENV_IS_IN_SPI_FLASH=y
++CONFIG_IPV6=y
++CONFIG_TPL_DM=y
++CONFIG_BUTTON=y
++CONFIG_BUTTON_GPIO=y
++CONFIG_CLK=y
++CONFIG_CLK_INGENIC_T31=y
++CONFIG_DFU_MMC=y
++CONFIG_DFU_RAM=y
++CONFIG_DFU_SF=y
++CONFIG_MMC=y
++CONFIG_JZ47XX_MMC=y
++CONFIG_MTD=y
++CONFIG_DM_SPI_FLASH=y
++CONFIG_SPI_FLASH_SFDP_SUPPORT=y
++CONFIG_SPI_FLASH_BOYA=y
++CONFIG_SPI_FLASH_DOSILICON=y
++CONFIG_SPI_FLASH_EON=y
++CONFIG_SPI_FLASH_FIDELIX=y
++CONFIG_SPI_FLASH_FUDAN=y
++CONFIG_SPI_FLASH_GALLOP=y
++CONFIG_SPI_FLASH_GIGADEVICE=y
++CONFIG_SPI_FLASH_MACRONIX=y
++CONFIG_SPI_FLASH_PUYA=y
++CONFIG_SPI_FLASH_WINBOND=y
++CONFIG_SPI_FLASH_XMC=y
++CONFIG_SPI_FLASH_XTX=y
++CONFIG_SPI_FLASH_ZBIT=y
++CONFIG_ETH_DESIGNWARE=y
++CONFIG_ETH_DESIGNWARE_INGENIC=y
++CONFIG_PHY_MOTORCOMM=y
++CONFIG_PINCTRL=y
++CONFIG_PINCTRL_INGENIC=y
++CONFIG_DM_REGULATOR=y
++CONFIG_DM_REGULATOR_FIXED=y
++CONFIG_RAM=y
++CONFIG_TPL_RAM=y
++CONFIG_RAM_INGENIC_DDR_T31=y
++CONFIG_DM_SERIAL=y
++CONFIG_SYS_NS16550=y
++CONFIG_SOUND=y
++CONFIG_I2S=y
++CONFIG_I2S_INGENIC=y
++CONFIG_SOUND_JZ_T10_CODEC=y
++CONFIG_SPI=y
++CONFIG_DM_SPI=y
++CONFIG_SPI_INGENIC=y
++CONFIG_SYSRESET=y
++CONFIG_SYSRESET_WATCHDOG=y
++CONFIG_SYSRESET_WATCHDOG_AUTO=y
++CONFIG_USB=y
++# CONFIG_SPL_DM_USB is not set
++CONFIG_DM_USB_GADGET=y
++CONFIG_USB_DWC2=y
++CONFIG_USB_HOST_ETHER=y
++CONFIG_USB_ETHER_ASIX=y
++CONFIG_USB_ETHER_ASIX88179=y
++CONFIG_USB_GADGET=y
++CONFIG_USB_GADGET_MANUFACTURER="Ingenic"
++CONFIG_USB_GADGET_VENDOR_NUM=0xa108
++CONFIG_USB_GADGET_PRODUCT_NUM=0x4d44
 +CONFIG_USB_GADGET_DWC2_OTG=y
 +CONFIG_USB_GADGET_DOWNLOAD=y
 +# CONFIG_WATCHDOG is not set
@@ -42718,10 +44398,10 @@ index 0000000000..005ba511e7
 +CONFIG_SPL_LZMA_SIZE_OPTIMIZATION=y
 diff --git a/configs/isvp_t31l_zrt_defconfig b/configs/isvp_t31l_zrt_defconfig
 new file mode 100644
-index 0000000000..b0908f4405
+index 0000000000..2a5b64c2eb
 --- /dev/null
 +++ b/configs/isvp_t31l_zrt_defconfig
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,172 @@
 +CONFIG_MIPS=y
 +CONFIG_SKIP_LOWLEVEL_INIT=y
 +CONFIG_SYS_MALLOC_LEN=0x1000000
@@ -42729,6 +44409,7 @@ index 0000000000..b0908f4405
 +CONFIG_SPL_LIBCOMMON_SUPPORT=y
 +CONFIG_SPL_LIBGENERIC_SUPPORT=y
 +CONFIG_NR_DRAM_BANKS=1
++CONFIG_SF_DEFAULT_SPEED=25000000
 +CONFIG_ENV_SIZE=0x10000
 +CONFIG_ENV_OFFSET=0x70000
 +CONFIG_ENV_SECT_SIZE=0x10000
@@ -44405,10 +46086,10 @@ index 0000000000..fe97e3233f
 +CONFIG_SPL_LZMA_SIZE_OPTIMIZATION=y
 diff --git a/configs/isvp_t31x_zrt_defconfig b/configs/isvp_t31x_zrt_defconfig
 new file mode 100644
-index 0000000000..5a1403c382
+index 0000000000..c178e3d4aa
 --- /dev/null
 +++ b/configs/isvp_t31x_zrt_defconfig
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,172 @@
 +CONFIG_MIPS=y
 +CONFIG_SKIP_LOWLEVEL_INIT=y
 +CONFIG_SYS_MALLOC_LEN=0x1000000
@@ -44416,6 +46097,7 @@ index 0000000000..5a1403c382
 +CONFIG_SPL_LIBCOMMON_SUPPORT=y
 +CONFIG_SPL_LIBGENERIC_SUPPORT=y
 +CONFIG_NR_DRAM_BANKS=1
++CONFIG_SF_DEFAULT_SPEED=25000000
 +CONFIG_ENV_SIZE=0x10000
 +CONFIG_ENV_OFFSET=0x70000
 +CONFIG_ENV_SECT_SIZE=0x10000
@@ -49819,17 +51501,29 @@ index 0000000000..438ba6f31f
 +CONFIG_LZMA=y
 +CONFIG_SPL_LZMA=y
 diff --git a/configs/sandbox_defconfig b/configs/sandbox_defconfig
-index e8b462e7c1..9e83f2f520 100644
+index e8b462e7c1..c62f4dc1db 100644
 --- a/configs/sandbox_defconfig
 +++ b/configs/sandbox_defconfig
-@@ -18,6 +18,7 @@ CONFIG_EFI_CAPSULE_ON_DISK=y
+@@ -18,6 +18,9 @@ CONFIG_EFI_CAPSULE_ON_DISK=y
  CONFIG_EFI_CAPSULE_FIRMWARE_RAW=y
  CONFIG_EFI_CAPSULE_AUTHENTICATE=y
  CONFIG_EFI_CAPSULE_CRT_FILE="board/sandbox/capsule_pub_key_good.crt"
 +CONFIG_ZRT_TAG=y
++CONFIG_ZRT_TAG_CRC=y
++CONFIG_ZRT_TAG_INFO=y
  CONFIG_BUTTON_CMD=y
  CONFIG_FIT=y
  CONFIG_CONTROL_DTB_AS_FIT=y
+@@ -407,6 +410,9 @@ CONFIG_ECDSA_VERIFY=y
+ CONFIG_RSASSA_PSS=y
+ CONFIG_TPM=y
+ CONFIG_TPM_AUTOSTART=y
++CONFIG_CRC32_SLICE_BY_4=y
++CONFIG_LZO_CHECKSUM=y
++CONFIG_ZLIB_ADLER32_BY_WORD=y
+ CONFIG_ERRNO_STR=y
+ CONFIG_GETOPT=y
+ CONFIG_TEST_FDTDEC=y
 diff --git a/doc/board/index.rst b/doc/board/index.rst
 index cc1d181a8e..71a3a5c0df 100644
 --- a/doc/board/index.rst
@@ -49859,22 +51553,22 @@ index 0000000000..e3d2db8762
 +   zeratul
 diff --git a/doc/board/ingenic/zeratul.rst b/doc/board/ingenic/zeratul.rst
 new file mode 100644
-index 0000000000..e928f38eb4
+index 0000000000..2751d6c57d
 --- /dev/null
 +++ b/doc/board/ingenic/zeratul.rst
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,350 @@
 +.. SPDX-License-Identifier: GPL-2.0+
 +
 +Zeratul fast boot
 +=================
 +
-+Zeratul is Ingenic's firmware layout for battery-powered cameras and
-+doorbells built on the T23 and T31 SoCs. Such a device is powered off until a
-+button or a motion sensor wakes it, so what counts is the time from power-on to
-+the first correctly exposed picture. The layout serves that in two ways: the
++Zeratul is Ingenic's firmware layout for battery-powered cameras and doorbells
++built on the T23, T30 and T31 SoCs. Such a device is powered off until a button
++or a motion sensor wakes it, so what counts is the time from power-on to the
++first correctly exposed picture. The layout serves that in two ways: the
 +first-stage loader starts Linux itself, and a small RISC-V core in the SoC
-+programs the image sensor and settles exposure and white balance while Linux
-+is still booting.
++programs the image sensor and settles exposure and white balance while Linux is
++still booting.
 +
 +The tag partition
 +-----------------
@@ -49899,9 +51593,46 @@ index 0000000000..e928f38eb4
 +The firmware for the RISC-V core and the sensor's image-tuning data follow the
 +segment area.
 +
++Tag CRC
++~~~~~~~
++
++Vendor tags carry no checksum of their own. A tag may add one in a segment
++of its own, which vendor loaders pass over like any segment they do not
++know:
++
++=========  ======  ==========================================================
++Offset     Size    Content
++=========  ======  ==========================================================
++0          4       magic ``TCRC`` (0x43524354, little-endian like the others)
++4          4       CRC-32, little-endian
++8          4088    padding (0xff)
++=========  ======  ==========================================================
++
++The CRC-32 is that of zlib's ``crc32()`` and U-Boot's ``crc32()``: over the
++whole segment area (64, 80 or 96 KiB, from the head to the end marker), 4 KiB
++segment by segment, leaving out every segment that starts with ``TCRC``. A
++copy of the segment may therefore sit in the backup half as well. The first
++one, in the order of the area, holds the CRC that counts. In Python::
++
++    crc = 0
++    for offs in range(0, area, 4096):
++        seg = tag[offs:offs + 4096]
++        if offs and seg[:4] == b"TCRC":
++            continue
++        crc = zlib.crc32(seg, crc)
++
++With CONFIG_ZRT_TAG_CRC (CONFIG_SPL_ZRT_TAG_CRC in SPL) the parser checks it
++and fails the tag with -EBADMSG on a mismatch; a tag without the segment is
++taken as before. A tag tool that writes the segment has to write it again
++whenever it changes the tag. The check covers the segment area only, not the
++firmware and the settings after it. It costs one CRC-32 over 60 KiB (one
++sensor) per read of the tag; the SPL loader reads the tag again in a safer
++way when it fails, and boots U-Boot when it keeps failing.
++
 +The kernel is a legacy uImage. The root filesystem is a compressed cpio
 +archive that the loader unpacks and passes to the kernel as ``rd_start`` and
-+``rd_size``. T31 systems compress both with LZO. T23 systems use JZLZMA, a
++``rd_size``. T31 systems compress both with LZO, T30 systems the root
++filesystem only. T23 systems use JZLZMA, a
 +bit-packed LZMA variant that only the SoC's hardware decompressor reads; its
 +kernels carry the uImage compression ID that otherwise means LZ4.
 +
@@ -49909,6 +51640,17 @@ index 0000000000..e928f38eb4
 +vendor SDK. The formats of the 2024 and 2025 SDKs name themselves with a
 +version string ("V1.0.0", "V4.0.0") in the head segment and are supported.
 +Tags without a known version string are booted without the fast start.
++
++The tags of the T32, T33 and T32 Pro (vendor SDK 2.x, "V1.0.0" too) have a
++layout of their own: a 256-byte header at the tag's head, under a CRC-32,
++gives the offsets of the segments, which then sit at fixed places in a 64 KiB
++area whose second half is the backup. Up to four sensors are chained inside
++one SENS and one ATAB segment, the boot info segment names the images per
++flash (``SFC0:kernel=... rootfs=...;SFC1:...``, the first section being the
++boot flash's), and the sensor settings and RISC-V firmware follow the area
++LZMA-packed. With CONFIG_ZRT_TAG_INFO (CONFIG_SPL_ZRT_TAG_INFO in SPL) the
++parser takes a tag whose header has a good CRC in this layout and any other
++in the one above; no loader uses it yet.
 +
 +Two and three sensors
 +---------------------
@@ -49952,10 +51694,67 @@ index 0000000000..e928f38eb4
 +the sensor's register list itself. The kernel command line tells the vendor
 +ISP driver what was done.
 +
++The T30 has no RISC-V core, and its tags no exposure tables. Its fast start
++reads the light sensor, leaves the level in mV in the last word of RAM below
++64 MiB (0x83fffffc), where the vendor ISP driver reads it, then powers and
++clocks the sensor and writes its register list. Its command line carries
++``rd_start`` and ``rd_size`` only.
++
++The T30 has no LZMA engine either: its loader unpacks LZO, gzip and, with
++the generic decoder, LZMA kernels. With CONFIG_SPL_LEGACY_IMAGE_CRC_CHECK
++the loader checks the kernel's header and data CRCs first and takes a kernel
++that fails them for a bad slot. The T30 defconfigs set it, the others do not.
++A tag may name no root filesystem (``rootfs=0@0``) when the kernel mounts
++one from flash; the command line then has no ``rd_start`` and ``rd_size``.
++
++The T30 SPL runs with a write-through cache, which leaves reading and
++unpacking the system CPU bound at about 7 MB/s;
++CONFIG_XBURST_ZRT_UNPACK_WRITEBACK switches to write-back while the tag, the
++kernel and the ramdisk are read, checked and unpacked, and ends each such
++window with ``flush_dcache_all()`` and ``invalidate_icache_all()``. The T30
++``flush_cache()`` takes the same whole-cache index operations for large
++ranges (the jump to Linux flushes the kernel image). A falcon boot hands
++Linux a cached KSEG0: on the way to Linux the SPL calls
++``spl_board_prepare_for_linux()``, whose SoC hook marks the Linux boot, then
++``spl_board_prepare_for_boot()``, which flushes the caches and sets K0 to
++write-back instead of the uncached K0 U-Boot proper needs, and
++``jump_to_image_linux()``. Linux 3.10 applies ``cca=`` only at the end of
++setup_arch, and entered uncached it clears its BSS and builds its memory map
++at about 5 MB/s.
++
++A falcon boot never reaches U-Boot proper. The T30 clock driver starts the
++VPLL and the EPLL, which the Linux 3.10 clock tree needs for the image
++sensor clock, when it probes in the SPL, and waits 10 ms at most for each to
++lock. GPIO levels that U-Boot proper would set from ``gpio_default`` in its
++environment go into the board's device tree as ``gpio-hog`` nodes tagged
++``bootph-pre-ram``, which an SPL with CONFIG_SPL_GPIO_HOG sets when the driver
++model starts.
++
++The ramdisk has no checksum of its own, but lzop stores an Adler-32 of every
++block: with CONFIG_SPL_LZO_CHECKSUM lzop_decompress() checks them while it
++unpacks (archives made with ``lzop --crc32`` and JZLZMA ramdisks pass
++unchecked). The tag has none
++either, unless it carries the TCRC segment described above.
++
++A failed read or check is retried in a safer way through the SPI uclass,
++each step once: SPI NOR that reads on two or four data lines is probed
++again with SPI_RX_DUAL and SPI_RX_QUAD cleared in its platform data, so
++spi-nor picks a read on one line (this needs CONFIG_SPL_DM_DEVICE_REMOVE);
++then the flash's ``max_hz`` is halved from the speed in use, which the
++uclass sets at the next bus claim. Then the second slot is tried.
++Only errors that a different read can fix are retried (a read error or
++timeout, a bad checksum, magic or size); a slot without a kernel or with a
++compression the SPL cannot unpack goes straight on to the second slot.
++
++CONFIG_XBURST_T30_CONSOLE_UART0 sends the TPL and early SPL output to UART0
++(PB19/PB22) instead of UART1, a debug aid for boards whose UART1 is not
++reachable; the DM console stays on UART1.
++
 +Device tree
 +-----------
 +
-+The fast start is a device, ``ingenic,t31-zeratul`` or ``ingenic,t23-zeratul``
++The fast start is a device, ``ingenic,t31-zeratul``, ``ingenic,t30-zeratul``
++or ``ingenic,t23-zeratul``
 +(doc/device-tree-bindings/misc/ingenic,zeratul.yaml). Its node says what the
 +board has around the sensor: the sensor clock and its pins, the ADC channel of
 +the light sensor, the LED's PWM, and the sensor's power and reset GPIOs for
@@ -49963,9 +51762,10 @@ index 0000000000..e928f38eb4
 +else by number: the sensor's I2C bus, found through the ``i2cN`` aliases, and
 +the GPIOs of the LEDs and the IR-cut filter.
 +
-+The ISVP boards' side of it is in ``arch/mips/dts/t31-isvp-zrt.dtsi`` and
-+``t23-isvp-zrt.dtsi``, which the Zeratul defconfigs append to the board's
-+device tree with CONFIG_DEVICE_TREE_INCLUDES. A board that differs gets a
++The ISVP boards' side of it is in ``arch/mips/dts/t31-isvp-zrt.dtsi``,
++``t30-isvp-zrt.dtsi`` and ``t23-isvp-zrt.dtsi``, which the Zeratul
++defconfigs append to the board's device tree with
++CONFIG_DEVICE_TREE_INCLUDES. A board that differs gets a
 +file of its own.
 +
 +In SPL the fast start needs the clock, pin, GPIO and I2C drivers, and ADC and
@@ -50012,20 +51812,39 @@ index 0000000000..e928f38eb4
 +
 +     &pins_sfc_quad { bootph-pre-ram; };
 +
++* A board asks for reads on two or four data lines only where they have
++  been seen to work. When they fail, the falcon boot's checks fail and the
++  loader reads again on one line (with CONFIG_SPL_DM_DEVICE_REMOVE), but the
++  SPL's plain U-Boot load and U-Boot itself read as the device tree says.
++* On the T30 the SPL sets the SFC up at the vendor clock before the driver
++  model starts; with the clock driver in the SPL (CONFIG_SPL_CLK), the SFC
++  driver then sets twice ``spi-max-frequency`` as its input clock, the
++  nearest step of the divider. The clock driver divides the MPLL, or the
++  PLL that ``assigned-clock-parents`` gives the SFC clock in the board's
++  device tree. From an input clock of 100 MHz on it samples half a cycle
++  late, as the vendor's kernel does. ``t30-isvp-sfc-quad.dtsi`` asks for
++  quad reads on boards with all six SFC pins wired; their defconfig wants
++  CONFIG_SPL_DM_DEVICE_REMOVE for the retry on one line. The ABUS PPIC90520
++  (``t30n-abus-ppic90520.dts``) reads on four lines at 64.3 MHz: the
++  APLL's 900 MHz / 7 = 128.6 MHz input, the source its boot ROM leaves.
++
 +Building
 +--------
 +
 +These defconfigs build Zeratul images:
 +
-+=======================  ==========  ==========
-+Defconfig                Boot flash  Tag offset
-+=======================  ==========  ==========
-+``isvp_t31l_zrt``        SPI NOR     0x80000
-+``isvp_t31x_zrt``        SPI NOR     0x80000
-+``isvp_t23zn_zrt``       SPI NOR     0x80000
-+``isvp_t31x_zrt_nand``   SPI NAND    0x100000
-+``isvp_t23zn_zrt_nand``  SPI NAND    0x100000
-+=======================  ==========  ==========
++=========================  ==========  ==========
++Defconfig                  Boot flash  Tag offset
++=========================  ==========  ==========
++``isvp_t31l_zrt``          SPI NOR     0x80000
++``isvp_t31x_zrt``          SPI NOR     0x80000
++``isvp_t23zn_zrt``         SPI NOR     0x80000
++``isvp_t30n_zrt``          SPI NOR     0x40000
++``isvp_t30n_zrt320``       SPI NOR     0x40000
++``isvp_t30n_abus_zrt320``  SPI NOR     0x40000
++``isvp_t31x_zrt_nand``     SPI NAND    0x100000
++``isvp_t23zn_zrt_nand``    SPI NAND    0x100000
++=========================  ==========  ==========
 +
 +The tag offset is CONFIG_XBURST_ZRT_TAG_OFFSET.
 +
@@ -50039,6 +51858,36 @@ index 0000000000..e928f38eb4
 +0x080000    352 K   tag
 +==========  ======  ====================================================
 +
++The T30 defconfigs keep the tag where vendor and Thingino firmware have it,
++at 0x40000, with a smaller U-Boot. ``isvp_t30n_zrt`` fits the 192 KiB boot
++partition:
++
++==========  ======  =====================================================
++Offset      Size    Content
++==========  ======  =====================================================
++0x000000    192 K   TPL, SPL and U-Boot, which starts at 0x1a000
++0x030000    32 K    U-Boot environment
++0x040000    64 K    tag
++==========  ======  =====================================================
++
++``isvp_t30n_zrt320`` has the fast start and needs a 320 KiB boot partition:
++
++==========  ======  =====================================================
++Offset      Size    Content
++==========  ======  =====================================================
++0x000000    256 K   TPL, SPL and U-Boot, which starts at 0x24000
++0x040000    64 K    tag
++0x050000    64 K    U-Boot environment
++==========  ======  =====================================================
++
++The fast start's SPL does not fit the 192 KiB boot partition with U-Boot.
++
++``isvp_t30n_abus_zrt320`` builds the ABUS PPIC90520 from its own device tree
++in the same layout, which its Thingino firmware uses, but without the fast
++start: its tags have no sensor segment, and its IMX307 is on MIPI CSI. Its
++flash reads on four lines at 64.3 MHz, and GPIO hogs set its IR-cut and LED
++pins in the SPL.
++
 +On SPI NAND the loader has the first megabyte and the tag follows it, where
 +vendor firmware has it too. The U-Boot environment is a UBI volume. Everything
 +is read with bad blocks skipped: a block that carries a bad-block marker is
@@ -50048,6 +51897,16 @@ index 0000000000..e928f38eb4
 +The kernel and root filesystem go wherever the tag's BTIF segment says. The
 +SPL of these builds is linked high in RAM (CONFIG_SPL_TEXT_BASE), clear of the
 +kernel's load address and of the unpacked root filesystem.
++
++Mainline outlook
++----------------
++
++The tag, its loader and its checks are there to boot vendor and Thingino
++firmware in their own layout. A board free to choose its layout gets the
++same falcon boot from mainline code: a FIT image with the kernel, the
++ramdisk and their hashes, loaded by the SPL with CONFIG_SPL_OS_BOOT
++(:doc:`../../develop/falcon`), and the flash speed and bus width from the
++device tree as above.
 diff --git a/doc/develop/falcon.rst b/doc/develop/falcon.rst
 index 3fc23f65c4..82962a2222 100644
 --- a/doc/develop/falcon.rst
@@ -50067,31 +51926,31 @@ index 3fc23f65c4..82962a2222 100644
      must be started.
 diff --git a/doc/device-tree-bindings/adc/ingenic,t31-adc.yaml b/doc/device-tree-bindings/adc/ingenic,t31-adc.yaml
 new file mode 100644
-index 0000000000..2afa6b7d65
+index 0000000000..dfebde8611
 --- /dev/null
 +++ b/doc/device-tree-bindings/adc/ingenic,t31-adc.yaml
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,70 @@
 +# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
 +%YAML 1.2
 +---
 +$id: http://devicetree.org/schemas/adc/ingenic,t31-adc.yaml#
 +$schema: http://devicetree.org/meta-schemas/core.yaml#
 +
-+title: Ingenic T23/T31 SAR A/D controller (SADC)
++title: Ingenic T23/T30/T31 SAR A/D controller (SADC)
 +
 +maintainers:
 +  - Alfonso Gamboa <gtxent@gmail.com>
 +
 +description: |
-+  The 10-bit SAR A/D controller of the Ingenic T23 and T31 SoCs converts
-+  its auxiliary inputs AUX0 to AUXn one at a time. The T23 has AUX0 only;
-+  the T31 has up to three inputs, of which most packages bond out AUX0
-+  only.
++  The 10-bit SAR A/D controller of the Ingenic T23, T30 and T31 SoCs
++  converts its auxiliary inputs AUX0 to AUXn one at a time. The T23 and
++  the T30 have AUX0 only; the T31 has up to three inputs, of which most
++  packages bond out AUX0 only.
 +
 +  The properties follow the Linux binding of the older Ingenic ADCs
 +  (iio/adc/ingenic,adc.yaml). Those compatibles do not fit this block:
 +  its power-down bit, channel enable bits and data registers are laid out
-+  differently and it has no touchscreen or battery channel. The two SoCs
++  differently and it has no touchscreen or battery channel. The SoCs
 +  differ in the number of channels.
 +
 +  The reference voltage is given with the generic ADC properties of
@@ -50101,6 +51960,7 @@ index 0000000000..2afa6b7d65
 +  compatible:
 +    enum:
 +      - ingenic,t23-adc
++      - ingenic,t30-adc
 +      - ingenic,t31-adc
 +
 +  '#io-channel-cells':
@@ -50738,10 +52598,10 @@ index 0000000000..c93bde55f4
 +    };
 diff --git a/doc/device-tree-bindings/misc/ingenic,zeratul.yaml b/doc/device-tree-bindings/misc/ingenic,zeratul.yaml
 new file mode 100644
-index 0000000000..bef5bf4ff8
+index 0000000000..d6244ebe9b
 --- /dev/null
 +++ b/doc/device-tree-bindings/misc/ingenic,zeratul.yaml
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,121 @@
 +# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
 +%YAML 1.2
 +---
@@ -50758,7 +52618,8 @@ index 0000000000..bef5bf4ff8
 +  is loaded: the image sensors' clock, power and reset, the light sensor, the
 +  infrared LED, and the SoC's RISC-V core, which runs the sensor firmware
 +  while Linux boots. The node is the core's control registers; the rest of
-+  it says what the board has around the sensor.
++  it says what the board has around the sensor. The T30 has no core, and its
++  node no registers.
 +
 +  The Zeratul tag in flash names other GPIOs (LEDs, IR-cut filter, the power-up
 +  sequence of newer tags), the I2C bus of each sensor and PWM channels by
@@ -50771,6 +52632,7 @@ index 0000000000..bef5bf4ff8
 +  compatible:
 +    enum:
 +      - ingenic,t23-zeratul
++      - ingenic,t30-zeratul
 +      - ingenic,t31-zeratul
 +
 +  reg:
@@ -50820,10 +52682,24 @@ index 0000000000..bef5bf4ff8
 +
 +required:
 +  - compatible
-+  - reg
 +  - clocks
 +  - clock-names
 +  - ingenic,cpm
++
++allOf:
++  - if:
++      properties:
++        compatible:
++          contains:
++            enum:
++              - ingenic,t23-zeratul
++              - ingenic,t31-zeratul
++    then:
++      required:
++        - reg
++    else:
++      properties:
++        reg: false
 +
 +additionalProperties: false
 +
@@ -50932,6 +52808,98 @@ index 0000000000..8900421ae3
 +            pinctrl-0 = <&pins_pwm0>;
 +        };
 +    };
+diff --git a/doc/device-tree-bindings/spi/ingenic,sfc.yaml b/doc/device-tree-bindings/spi/ingenic,sfc.yaml
+new file mode 100644
+index 0000000000..cdb2abd053
+--- /dev/null
++++ b/doc/device-tree-bindings/spi/ingenic,sfc.yaml
+@@ -0,0 +1,86 @@
++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++%YAML 1.2
++---
++$id: http://devicetree.org/schemas/spi/ingenic,sfc.yaml#
++$schema: http://devicetree.org/meta-schemas/core.yaml#
++
++title: Ingenic SFC (SPI flash controller)
++
++maintainers:
++  - gtxaspec <gtxent@gmail.com>
++
++description: |
++  The SPI flash controller of the Ingenic T-series and A1 SoCs. It runs
++  SPI memory operations (command, address, dummy cycles, data) on one, two
++  or four data lines and has one chip select.
++
++  The flash's clock line runs at half the controller's input clock, so the
++  driver sets the input clock to twice the speed asked for. Speeds in
++  "spi-max-frequency", on the controller and on the flash node, are those
++  of the clock line.
++
++  The first controller generation, that of the T30, keeps the transfer
++  mode in TRAN_CONF0 and has no TRAN_CONF1. With "ingenic,t31-sfc" alone
++  it reads on one data line only.
++
++allOf:
++  - $ref: spi-controller.yaml#
++
++properties:
++  compatible:
++    oneOf:
++      - enum:
++          - ingenic,a1-sfc
++          - ingenic,t31-sfc
++          - ingenic,t32-sfc
++          - ingenic,t33-sfc
++          - ingenic,t40-sfc
++          - ingenic,t41-sfc
++      - items:
++          - const: ingenic,t30-sfc
++          - const: ingenic,t31-sfc
++
++  reg:
++    maxItems: 1
++
++  clocks:
++    maxItems: 1
++    description: the controller's input clock (SSI/SFC divider of the CGU)
++
++  spi-max-frequency:
++    description: highest speed of the flash's clock line, in Hz
++
++  pinctrl-0: true
++
++  pinctrl-names:
++    const: default
++
++required:
++  - compatible
++  - reg
++  - "#address-cells"
++  - "#size-cells"
++
++unevaluatedProperties: false
++
++examples:
++  - |
++    #include <dt-bindings/clock/ingenic,t30-cgu.h>
++
++    spi@13440000 {
++        compatible = "ingenic,t30-sfc", "ingenic,t31-sfc";
++        reg = <0x13440000 0x10000>;
++        #address-cells = <1>;
++        #size-cells = <0>;
++        clocks = <&cgu T30_CLK_SFC>;
++        spi-max-frequency = <50000000>;
++        pinctrl-names = "default";
++        pinctrl-0 = <&pins_sfc>;
++
++        flash@0 {
++            compatible = "jedec,spi-nor";
++            reg = <0>;
++            spi-max-frequency = <50000000>;
++            spi-rx-bus-width = <4>;
++        };
++    };
 diff --git a/doc/usage/cmd/zrt.rst b/doc/usage/cmd/zrt.rst
 new file mode 100644
 index 0000000000..4feba50bbd
@@ -51027,7 +52995,7 @@ index ff6853b06a..4104dd1999 100644
  obj-$(CONFIG_SPL_MUSB_NEW) += usb/musb-new/
  obj-$(CONFIG_SPL_USB_GADGET) += usb/gadget/
 diff --git a/drivers/adc/Kconfig b/drivers/adc/Kconfig
-index d5ef079540..4907493d41 100644
+index d5ef079540..89c5fdd5df 100644
 --- a/drivers/adc/Kconfig
 +++ b/drivers/adc/Kconfig
 @@ -81,3 +81,21 @@ config ADC_IMX93
@@ -51036,22 +53004,22 @@ index d5ef079540..4907493d41 100644
  	  - 12-bit resolution
 +
 +config ADC_INGENIC_SADC
-+	bool "Enable Ingenic T23/T31 SADC driver"
++	bool "Enable Ingenic T23/T30/T31 SADC driver"
 +	depends on ADC && ARCH_XBURST
 +	help
 +	  This enables the driver for the SAR A/D controller of the Ingenic
-+	  T23 and T31 SoCs, which camera boards use to read a light sensor.
-+	  It provides:
-+	  - 1 (T23) or up to 3 (T31) auxiliary input channels
++	  T23, T30 and T31 SoCs, which camera boards use to read a light
++	  sensor. It provides:
++	  - 1 (T23, T30) or up to 3 (T31) auxiliary input channels
 +	  - 10-bit resolution
 +	  - single conversions
 +
 +config SPL_ADC_INGENIC_SADC
-+	bool "Enable Ingenic T23/T31 SADC driver in SPL"
++	bool "Enable Ingenic T23/T30/T31 SADC driver in SPL"
 +	depends on SPL_ADC && ARCH_XBURST
 +	help
 +	  This enables the driver for the SAR A/D controller of the Ingenic
-+	  T23 and T31 SoCs in SPL.
++	  T23, T30 and T31 SoCs in SPL.
 diff --git a/drivers/adc/Makefile b/drivers/adc/Makefile
 index 665a796541..3081354b4a 100644
 --- a/drivers/adc/Makefile
@@ -51106,13 +53074,13 @@ index b02430eb7d..d8ffd621d7 100644
  	return ret;
 diff --git a/drivers/adc/ingenic-sadc.c b/drivers/adc/ingenic-sadc.c
 new file mode 100644
-index 0000000000..58970e90d3
+index 0000000000..6137d4e665
 --- /dev/null
 +++ b/drivers/adc/ingenic-sadc.c
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,163 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
-+ * Ingenic T23/T31 SAR A/D controller (SADC)
++ * Ingenic T23/T30/T31 SAR A/D controller (SADC)
 + *
 + * Single conversions on the auxiliary inputs. The converter is powered
 + * up for each conversion and down again once its sample is read.
@@ -51250,12 +53218,17 @@ index 0000000000..58970e90d3
 +	.channels = 1,
 +};
 +
++static const struct ingenic_sadc_data t30_sadc_data = {
++	.channels = 1,
++};
++
 +static const struct ingenic_sadc_data t31_sadc_data = {
 +	.channels = 3,
 +};
 +
 +static const struct udevice_id ingenic_sadc_ids[] = {
 +	{ .compatible = "ingenic,t23-adc", .data = (ulong)&t23_sadc_data },
++	{ .compatible = "ingenic,t30-adc", .data = (ulong)&t30_sadc_data },
 +	{ .compatible = "ingenic,t31-adc", .data = (ulong)&t31_sadc_data },
 +	{ }
 +};
@@ -53370,10 +55343,10 @@ index 0000000000..85f6853eb6
 +};
 diff --git a/drivers/clk/ingenic/clk-t30.c b/drivers/clk/ingenic/clk-t30.c
 new file mode 100644
-index 0000000000..e7d394abbc
+index 0000000000..1f35f6d8c8
 --- /dev/null
 +++ b/drivers/clk/ingenic/clk-t30.c
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,449 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic T30 CGU (Clock/Power Manager) clock driver.
@@ -53393,13 +55366,14 @@ index 0000000000..e7d394abbc
 +
 +#include <clk-uclass.h>
 +#include <dm.h>
++#include <wait_bit.h>
 +#include <dm/device_compat.h>
 +#include <asm/io.h>
 +#include <linux/bitops.h>
 +#include <linux/delay.h>
 +#include <dt-bindings/clock/ingenic,t30-cgu.h>
 +
-+#define T30_CLK_COUNT		(T30_CLK_VPU + 1)
++#define T30_CLK_COUNT		(T30_CLK_EPLL + 1)
 +
 +/* CPM via the uncached MIPS KSEG1 window (as the other proven drivers). */
 +#define T30_CPM_BASE		0xb0000000
@@ -53411,6 +55385,7 @@ index 0000000000..e7d394abbc
 +#define CPM_CLKGR1		0x28
 +#define CPM_HELIXCDR		0x30
 +#define CPM_MACCDR		0x54
++#define CPM_CPEPCR		0x58	/* EPLL */
 +#define CPM_MSC0CDR		0x68
 +#define CPM_SSICDR		0x74
 +#define CPM_CIMCDR		0x7c
@@ -53440,6 +55415,7 @@ index 0000000000..e7d394abbc
 +	u16 gate_reg;	/* CLKGR0/CLKGR1 offset, 0xffff = no gate */
 +	u8 gate_bit;	/* gate bit (set = clock disabled) */
 +	u8 exact;	/* rate must divide exactly; may retarget the source */
++	u8 keep_src;	/* a rate change keeps the selected source */
 +};
 +
 +#define NO_GATE 0xffff
@@ -53461,7 +55437,7 @@ index 0000000000..e7d394abbc
 +	 */
 +	[T30_CLK_VPU]  = { CPM_HELIXCDR, 29, 28, 27, NO_GATE, 0 },
 +	[T30_CLK_ISP]  = { CPM_ISPCDR, 29, 28, 27, NO_GATE, 0 },
-+	[T30_CLK_CIM]  = { CPM_CIMCDR, 29, 28, 27, NO_GATE, 0 },
++	[T30_CLK_CIM]  = { CPM_CIMCDR, 29, 28, 27, NO_GATE, 0, 0, 1 },
 +	[T30_CLK_SFC]  = { CPM_SSICDR, 28, 27, 26, CPM_CLKGR0, 20 },
 +	[T30_CLK_MSC0] = { CPM_MSC0CDR, 29, 28, 27, CPM_CLKGR0, 4 },
 +	[T30_CLK_MSC1] = { CPM_MSC1CDR, 29, 28, 27, CPM_CLKGR0, 5 },
@@ -53473,6 +55449,9 @@ index 0000000000..e7d394abbc
 +	 * divide 50 MHz exactly, so the retarget is a safety net.
 +	 */
 +	[T30_CLK_GMAC] = { CPM_MACCDR, 29, 28, 27, CPM_CLKGR1, 4, 1 },
++	[T30_CLK_SMB0] = { 0, 0, 0, 0, CPM_CLKGR0, 7 },
++	[T30_CLK_SMB1] = { 0, 0, 0, 0, CPM_CLKGR0, 8 },
++	[T30_CLK_SADC] = { 0, 0, 0, 0, CPM_CLKGR0, 13 },
 +	[T30_CLK_UART1] = { 0, 0, 0, 0, CPM_CLKGR0, 15 },
 +	[T30_CLK_OTG]  = { 0, 0, 0, 0, CPM_CLKGR0, 3 },
 +	[T30_CLK_TCU]  = { 0, 0, 0, 0, CPM_CLKGR0, 30 },
@@ -53481,6 +55460,7 @@ index 0000000000..e7d394abbc
 +
 +struct t30_cgu_priv {
 +	void __iomem *base;
++	u64 parent_set;	/* leaves whose parent was set: rate changes keep it */
 +};
 +
 +static u32 cpm_r(struct t30_cgu_priv *p, u32 off)
@@ -53522,6 +55502,22 @@ index 0000000000..e7d394abbc
 +	}
 +}
 +
++/* PCLK: SCLK_A or MPLL, as CPCCR selects for the AHB2 domain, over PDIV */
++static ulong t30_pclk_rate(struct t30_cgu_priv *p)
++{
++	u32 cpccr = cpm_r(p, CPM_CPCCR);
++	ulong parent;
++
++	if (((cpccr >> 24) & 3) == 2)
++		parent = pll_rate(p, CPM_CPMPCR);
++	else if ((cpccr >> 30) == 1)
++		parent = EXT_RATE;
++	else
++		parent = pll_rate(p, CPM_CPAPCR);
++
++	return parent / (((cpccr >> 16) & 0xf) + 1);
++}
++
 +static ulong t30_clk_get_rate(struct clk *clk)
 +{
 +	struct t30_cgu_priv *p = dev_get_priv(clk->dev);
@@ -53538,6 +55534,12 @@ index 0000000000..e7d394abbc
 +		return pll_rate(p, CPM_CPMPCR);
 +	case T30_CLK_VPLL:
 +		return pll_rate(p, CPM_CPVPCR);
++	case T30_CLK_EPLL:
++		return pll_rate(p, CPM_CPEPCR);
++	case T30_CLK_PCLK:
++	case T30_CLK_SMB0:
++	case T30_CLK_SMB1:
++		return t30_pclk_rate(p);
 +	case T30_CLK_UART1:
 +		return EXT_RATE;	/* T30 UART is clocked from EXT */
 +	}
@@ -53602,10 +55604,17 @@ index 0000000000..e7d394abbc
 +	if (!d->cdr || !rate)
 +		return -ENOSYS;
 +
++	/*
++	 * A leaf takes the MPLL, unless it keeps its source anyway or was
++	 * given a parent (assigned-clock-parents), which it then keeps.
++	 */
 +	src = CDR_SRC_MPLL;
++	if (d->keep_src || p->parent_set & BIT_ULL(clk->id))
++		src = (cpm_r(p, d->cdr) & CDR_SRC_MASK) >> CDR_SRC_SHIFT;
 +	parent = t30_src_rate(p, src);
 +
-+	if (d->exact && (!parent || parent % rate)) {
++	if (d->exact && !(p->parent_set & BIT_ULL(clk->id)) &&
++	    (!parent || parent % rate)) {
 +		/* Retarget the mux to a locked PLL that divides exactly. */
 +		static const u8 alt[] = { CDR_SRC_VPLL, CDR_SRC_SCLKA };
 +		int i;
@@ -53672,6 +55681,7 @@ index 0000000000..e7d394abbc
 +	/* Keep the current divider; the consumer re-rates afterwards. */
 +	div = (cpm_r(p, d->cdr) & CDR_DIV_MASK) + 1;
 +	t30_cdr_program(p, d, src, div);
++	p->parent_set |= BIT_ULL(clk->id);
 +
 +	return 0;
 +}
@@ -53726,6 +55736,26 @@ index 0000000000..e7d394abbc
 +	.disable  = t30_clk_disable,
 +};
 +
++/*
++ * Wait for the lock 10 ms at most: a PLL that does not lock is reported
++ * and the boot goes on, so that it fails visibly in Linux instead of
++ * hanging the SPL or U-Boot.
++ */
++static int t30_pll_start(struct t30_cgu_priv *p, u32 reg, u32 val)
++{
++	int ret;
++
++	if (cpm_r(p, reg) & PLL_ON)
++		return 0;
++
++	cpm_w(p, reg, val);
++	ret = wait_for_bit_le32(p->base + reg, PLL_ON, true, 10, false);
++	if (ret)
++		printf("PLL %#x: no lock\n", reg);
++
++	return ret;
++}
++
 +static int t30_cgu_probe(struct udevice *dev)
 +{
 +	struct t30_cgu_priv *p = dev_get_priv(dev);
@@ -53741,11 +55771,13 @@ index 0000000000..e7d394abbc
 +	 * vendor register word for 1200.000 MHz from the 24 MHz
 +	 * crystal (measured on T21 silicon, same PLL block).
 +	 */
-+	if (!(cpm_r(p, CPM_CPVPCR) & PLL_ON)) {
-+		cpm_w(p, CPM_CPVPCR, 0x0310086d);
-+		while (!(cpm_r(p, CPM_CPVPCR) & PLL_ON))
-+			;
-+	}
++	t30_pll_start(p, CPM_CPVPCR, 0x0310086d);
++	/*
++	 * Linux takes the sensor clock from the EPLL and reads garbage from
++	 * the sensor while it is down. 1188 MHz, as the vendor's loaders set
++	 * it, is 32 times the usual 37.125 MHz sensor clock.
++	 */
++	t30_pll_start(p, CPM_CPEPCR, 0x0c50c821);
 +
 +	return 0;
 +}
@@ -55638,6 +57670,49 @@ index a91671755e..839aaf3e75 100644
  	}
  
  	if (n != blk_count) {
+diff --git a/drivers/gpio/gpio-uclass.c b/drivers/gpio/gpio-uclass.c
+index 33eaf2a202..61f84c4eff 100644
+--- a/drivers/gpio/gpio-uclass.c
++++ b/drivers/gpio/gpio-uclass.c
+@@ -296,7 +296,6 @@ struct gpio_hog_priv {
+ 
+ struct gpio_hog_data {
+ 	int gpiod_flags;
+-	int value;
+ 	u32 val[2];
+ };
+ 
+@@ -306,12 +305,11 @@ static int gpio_hog_of_to_plat(struct udevice *dev)
+ 	const char *nodename;
+ 	int ret;
+ 
+-	plat->value = 0;
++	/* An output is requested at its level, so that it never shows another */
+ 	if (dev_read_bool(dev, "input")) {
+ 		plat->gpiod_flags = GPIOD_IS_IN;
+ 	} else if (dev_read_bool(dev, "output-high")) {
+-		plat->value = 1;
+-		plat->gpiod_flags = GPIOD_IS_OUT;
++		plat->gpiod_flags = GPIOD_IS_OUT | GPIOD_IS_OUT_ACTIVE;
+ 	} else if (dev_read_bool(dev, "output-low")) {
+ 		plat->gpiod_flags = GPIOD_IS_OUT;
+ 	} else {
+@@ -346,15 +344,6 @@ static int gpio_hog_probe(struct udevice *dev)
+ 		return ret;
+ 	}
+ 
+-	if (plat->gpiod_flags == GPIOD_IS_OUT) {
+-		ret = dm_gpio_set_value(&priv->gpiod, plat->value);
+-		if (ret < 0) {
+-			debug("%s: node %s could not set gpio.\n", __func__,
+-			      dev->name);
+-			return ret;
+-		}
+-	}
+-
+ 	return 0;
+ }
+ 
 diff --git a/drivers/i2c/Kconfig b/drivers/i2c/Kconfig
 index 0b5225fd3f..260585a4a3 100644
 --- a/drivers/i2c/Kconfig
@@ -56445,6 +58520,53 @@ index 651d986830..b98e7946c7 100644
  	{ }
  };
  
+diff --git a/drivers/mtd/nand/spi/fmsh.c b/drivers/mtd/nand/spi/fmsh.c
+index dc6c3fc358..fcfdf474f5 100644
+--- a/drivers/mtd/nand/spi/fmsh.c
++++ b/drivers/mtd/nand/spi/fmsh.c
+@@ -135,6 +135,25 @@ static const struct mtd_ooblayout_ops fm25s01a_ooblayout = {
+ 	.rfree = fm25s01a_ooblayout_free,
+ };
+ 
++static int fm25s02a_ecc_get_status(struct spinand_device *spinand, u8 status)
++{
++	struct nand_device *nand = spinand_to_nand(spinand);
++
++	switch (status & STATUS_ECC_MASK) {
++	case STATUS_ECC_NO_BITFLIPS:
++		return 0;
++
++	case STATUS_ECC_HAS_BITFLIPS:
++		return nanddev_get_ecc_conf(nand)->strength;
++
++	default:
++		break;
++	}
++
++	/* 11b is uncorrectable too; the generic check only knows 10b */
++	return -EBADMSG;
++}
++
+ static const struct spinand_info fmsh_spinand_table[] = {
+ 	SPINAND_INFO("FM25G01B",
+ 		     SPINAND_ID(SPINAND_READID_METHOD_OPCODE_DUMMY, 0xd1),
+@@ -165,6 +184,16 @@ static const struct spinand_info fmsh_spinand_table[] = {
+ 					      &update_cache_variants),
+ 		     0,
+ 		     SPINAND_ECCINFO(&fm25s01a_ooblayout, NULL)),
++	SPINAND_INFO("FM25S02A",
++		     SPINAND_ID(SPINAND_READID_METHOD_OPCODE_DUMMY, 0xE5),
++		     NAND_MEMORG(1, 2048, 64, 64, 2048, 40, 1, 1, 1),
++		     NAND_ECCREQ(1, 512),
++		     SPINAND_INFO_OP_VARIANTS(&read_cache_variants,
++					      &write_cache_variants,
++					      &update_cache_variants),
++		     SPINAND_HAS_QE_BIT,
++		     SPINAND_ECCINFO(&fm25s01a_ooblayout,
++				     fm25s02a_ecc_get_status)),
+ };
+ 
+ static const struct spinand_manufacturer_ops fmsh_spinand_manuf_ops = {
 diff --git a/drivers/mtd/spi/Kconfig b/drivers/mtd/spi/Kconfig
 index 4ff58380b5..4c1633655f 100644
 --- a/drivers/mtd/spi/Kconfig
@@ -58025,10 +60147,10 @@ index 23219626e3..86f7aa2f66 100644
  obj-$(CONFIG_PINCTRL_MESON)		+= meson/
 diff --git a/drivers/pinctrl/pinctrl-ingenic.c b/drivers/pinctrl/pinctrl-ingenic.c
 new file mode 100644
-index 0000000000..bfa318f8d6
+index 0000000000..f493684976
 --- /dev/null
 +++ b/drivers/pinctrl/pinctrl-ingenic.c
-@@ -0,0 +1,775 @@
+@@ -0,0 +1,814 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic XBurst pin controller + GPIO (XBurst1 T10-T33, XBurst2 A1).
@@ -58232,6 +60354,15 @@ index 0000000000..bfa318f8d6
 +				      0x06, 0x07, 0x08, 0x09, 0x0e, 0x10,
 +				      0x11 };
 +
++/*
++ * T31 MSC1 on port B, function 1: CLK, CMD and D0..D3 = PB8..PB11, PB13,
++ * PB14 (the vendor kernel's "msc1-pB", 0x6f << 8). An SDIO Wi-Fi module on
++ * MSC1 needs these pins without pulls before Linux, which muxes them but never
++ * touches their bias: PB10 comes out of reset pulled down, and muxing alone
++ * only drops pull-ups, so the pins_mmc1 state also sets bias-disable.
++ */
++static const int t31_mmc1_pb[]	  = { 0x28, 0x29, 0x2a, 0x2b, 0x2d, 0x2e };
++
 +static const struct ingenic_group t31_groups[] = {
 +	GRP("mmc0-1bit",  txx_mmc0_1bit,  0),
 +	GRP("mmc0-4bit",  txx_mmc0_4bit,  0),
@@ -58245,6 +60376,7 @@ index 0000000000..bfa318f8d6
 +	GRP("i2c1-data-a", t31_i2c1_data_a, 2),
 +	GRP("cim-mclk",  t31_cim_mclk,   1),
 +	GRP("cim-dvp",	  t31_cim_dvp,	  1),
++	GRP("mmc1-pb",	  t31_mmc1_pb,	  1),
 +	GRP("pwm0",	  t31_pwm0,	  0),
 +	GRP("pwm1",	  t31_pwm1,	  0),
 +	GRP("pwm2",	  t31_pwm2,	  1),
@@ -58256,6 +60388,7 @@ index 0000000000..bfa318f8d6
 +static const char * const t31_g_i2c0[]  = { "i2c0-data" };
 +static const char * const t31_g_i2c1[]  = { "i2c1-data-a" };
 +static const char * const t31_g_cim[]   = { "cim-mclk", "cim-dvp" };
++static const char * const t31_g_mmc1[]  = { "mmc1-pb" };
 +static const char * const t31_g_pwm0[]  = { "pwm0" };
 +static const char * const t31_g_pwm1[]  = { "pwm1" };
 +static const char * const t31_g_pwm2[]  = { "pwm2" };
@@ -58269,10 +60402,33 @@ index 0000000000..bfa318f8d6
 +	FUNC("i2c0",  t31_g_i2c0),
 +	FUNC("i2c1",  t31_g_i2c1),
 +	FUNC("cim",   t31_g_cim),
++	FUNC("mmc1",  t31_g_mmc1),
 +	FUNC("pwm0",  t31_g_pwm0),
 +	FUNC("pwm1",  t31_g_pwm1),
 +	FUNC("pwm2",  t31_g_pwm2),
 +	FUNC("pwm3",  t31_g_pwm3),
++};
++
++/* ---- T30: the classic set plus I2C0 and the image sensor ------------ */
++static const struct ingenic_group t30_groups[] = {
++	GRP("mmc0-1bit",  txx_mmc0_1bit,  0),
++	GRP("mmc0-4bit",  txx_mmc0_4bit,  0),
++	GRP("sfc-data",	  txx_sfc4_data,  1),
++	GRP("uart0-data", txx_uart0_data, 0),
++	GRP("uart1-data", txx_uart1_data, 0),
++	GRP("mac-rmii",	  txx_mac_rmii,	  0),
++	GRP("i2c0-data",  t31_i2c0_data,  1),
++	GRP("cim-mclk",	  t31_cim_mclk,	  1),
++	GRP("cim-dvp",	  t31_cim_dvp,	  1),
++};
++static const struct ingenic_function t30_functions[] = {
++	FUNC("mmc0",  txx_g_mmc0),
++	FUNC("sfc",   txx_g_sfc),
++	FUNC("uart0", txx_g_uart0),
++	FUNC("uart1", txx_g_uart1),
++	FUNC("mac",   txx_g_mac),
++	FUNC("i2c0",  t31_g_i2c0),
++	FUNC("cim",   t31_g_cim),
 +};
 +
 +/* ---- T32/T33: 6-wire SFC0 (func 0) plus the SFC1 park group --------- */
@@ -58397,10 +60553,15 @@ index 0000000000..bfa318f8d6
 +	.nfunctions = ARRAY_SIZE(txx_classic_functions),
 +	.bank_stride = BANK_STRIDE_LEGACY, .pull = INGENIC_PULL_NONE,
 +};
-+static const struct ingenic_chip_info t21_chip_info = {		/* T21/T30 */
++static const struct ingenic_chip_info t21_chip_info = {		/* T21 */
 +	.groups = txx_classic_groups, .ngroups = ARRAY_SIZE(txx_classic_groups),
 +	.functions = txx_classic_functions,
 +	.nfunctions = ARRAY_SIZE(txx_classic_functions),
++	.bank_stride = BANK_STRIDE, .pull = INGENIC_PULL_FIELD,
++};
++static const struct ingenic_chip_info t30_chip_info = {		/* T30 */
++	.groups = t30_groups, .ngroups = ARRAY_SIZE(t30_groups),
++	.functions = t30_functions, .nfunctions = ARRAY_SIZE(t30_functions),
 +	.bank_stride = BANK_STRIDE, .pull = INGENIC_PULL_FIELD,
 +};
 +static const struct ingenic_chip_info t23_chip_info = {		/* T23 */
@@ -58636,7 +60797,7 @@ index 0000000000..bfa318f8d6
 +	{ .compatible = "ingenic,t10-pinctrl", .data = (ulong)&t10_chip_info },
 +	{ .compatible = "ingenic,t20-pinctrl", .data = (ulong)&t10_chip_info },
 +	{ .compatible = "ingenic,t21-pinctrl", .data = (ulong)&t21_chip_info },
-+	{ .compatible = "ingenic,t30-pinctrl", .data = (ulong)&t21_chip_info },
++	{ .compatible = "ingenic,t30-pinctrl", .data = (ulong)&t30_chip_info },
 +	{ .compatible = "ingenic,t23-pinctrl", .data = (ulong)&t23_chip_info },
 +	{ .compatible = "ingenic,t31-pinctrl", .data = (ulong)&t31_chip_info },
 +	{ .compatible = "ingenic,t32-pinctrl", .data = (ulong)&t32_chip_info },
@@ -65998,10 +68159,10 @@ index 13d9c5dce8..f55549e09e 100644
  obj-$(CONFIG_ROCKCHIP_SFC) += rockchip_sfc.o
 diff --git a/drivers/spi/ingenic_sfc.c b/drivers/spi/ingenic_sfc.c
 new file mode 100644
-index 0000000000..db1cfee62d
+index 0000000000..dd19ff0027
 --- /dev/null
 +++ b/drivers/spi/ingenic_sfc.c
-@@ -0,0 +1,459 @@
+@@ -0,0 +1,508 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic SFC (SPI Flash Controller) SPI-MEM driver.
@@ -66057,6 +68218,21 @@ index 0000000000..db1cfee62d
 + * that misreads at 61 MHz without the delay reads right with it.
 + */
 +#define SFC_SAMPLE_HALF_CYCLE	1
++#define SFC_SMP_DELAY_MSK	0x1f
++/*
++ * First SFC generation (T30): there is no TRAN_CONF1, the transfer mode
++ * (1-1-4 etc.) is TRAN_CONF[31:29] (vendor jz_sfc.h TRAN_MODE_OFFSET 29),
++ * and the vendor leaves GLB.WP_EN clear.
++ */
++#define SFC_TRAN_MODE_CONF0	BIT(8)
++/*
++ * The T30's vendor kernel samples half a cycle late from an input clock of
++ * 100 MHz on, and on time below, as its loaders read. Where the rate is
++ * known, the half cycle follows it; a T30N reads corrupt data at 200 MHz
++ * without it.
++ */
++#define SFC_SMP_DELAY_BY_RATE	BIT(9)
++#define SFC_SMP_DELAY_MIN_RATE	100000000
 +
 +static inline u32 sfc_readl(struct sfc_priv *sfc, unsigned int off)
 +{
@@ -66175,6 +68351,8 @@ index 0000000000..db1cfee62d
 +static int sfc_hw_exec_op(struct sfc_priv *sfc, const struct spi_mem_op *op)
 +{
 +	u32 timeout = 0xffff;
++	u32 left = 0;
++	int ret;
 +	u32 dummy = 0;
 +	u32 data_dir = 1;
 +	sfc_reg_t reg = { 0 };
@@ -66225,23 +68403,33 @@ index 0000000000..db1cfee62d
 +	reg.sfc_tran_cfg0.dmy_bits = dummy;
 +	sfc_writel(sfc, SFC_TRAN_CONF0(0), reg.b32);
 +
-+	reg.b32 = sfc_readl(sfc, SFC_TRAN_CONF1(0));
-+	reg.sfc_tran_cfg1.tran_md = sfc_set_tran_mode(op);
-+	sfc_writel(sfc, SFC_TRAN_CONF1(0), reg.b32);
++	if (dev_get_driver_data(sfc->dev) & SFC_TRAN_MODE_CONF0) {
++		/* bits 31:29, called clk_mode in the later generations */
++		reg.b32 = sfc_readl(sfc, SFC_TRAN_CONF0(0));
++		reg.sfc_tran_cfg0.clk_mode = sfc_set_tran_mode(op);
++		sfc_writel(sfc, SFC_TRAN_CONF0(0), reg.b32);
++	} else {
++		reg.b32 = sfc_readl(sfc, SFC_TRAN_CONF1(0));
++		reg.sfc_tran_cfg1.tran_md = sfc_set_tran_mode(op);
++		sfc_writel(sfc, SFC_TRAN_CONF1(0), reg.b32);
++	}
 +
 +	sfc_writel(sfc, SFC_DEV_ADDR(0), op->addr.val);
 +	sfc_writel(sfc, SFC_DEV_ADDR_PLUS(0), 0);
 +	sfc_writel(sfc, SFC_TRIG, TRIG_START);
 +
++	/* the FIFO helpers return the bytes left after a timeout */
 +	if (op->data.dir == SPI_MEM_DATA_OUT)
-+		sfc_write_data(sfc, op->data.buf.out, op->data.nbytes);
++		left = sfc_write_data(sfc, op->data.buf.out, op->data.nbytes);
 +	else if (op->data.dir == SPI_MEM_DATA_IN)
-+		sfc_read_data(sfc, op->data.buf.in, op->data.nbytes);
++		left = sfc_read_data(sfc, op->data.buf.in, op->data.nbytes);
++	ret = left ? -ETIMEDOUT : 0;
 +
 +	timeout = 0xffff;
 +	while (!(sfc_readl(sfc, SFC_SR) & SR_END)) {
 +		if (timeout == 0) {
 +			printf("SFC: wait end timeout\n");
++			ret = -ETIMEDOUT;
 +			break;
 +		}
 +		timeout--;
@@ -66250,16 +68438,18 @@ index 0000000000..db1cfee62d
 +	if (sfc_readl(sfc, SFC_SR) & SR_END)
 +		sfc_writel(sfc, SFC_SCR, CLR_END);
 +
-+	return 0;
++	return ret;
 +}
 +
 +static int sfc_hw_init(struct sfc_priv *sfc)
 +{
 +	sfc_reg_t reg = { 0 };
++	ulong data = dev_get_driver_data(sfc->dev);
++	bool v1 = data & SFC_TRAN_MODE_CONF0;
 +	u32 i;
 +
 +	reg.b32 = sfc_readl(sfc, SFC_GLB0);
-+	reg.sfc_glb0.wp_en = 1;
++	reg.sfc_glb0.wp_en = !v1;
 +	reg.sfc_glb0.tran_dir = 0;
 +	reg.sfc_glb0.op_mode = 0;
 +	reg.sfc_glb0.threshold = THRESHOLD;
@@ -66269,7 +68459,7 @@ index 0000000000..db1cfee62d
 +	reg.sfc_dev_conf.cmd_type = 0;
 +	reg.sfc_dev_conf.cpol = 0;
 +	reg.sfc_dev_conf.cpha = 0;
-+	reg.sfc_dev_conf.smp_delay = dev_get_driver_data(sfc->dev);
++	reg.sfc_dev_conf.smp_delay = data & SFC_SMP_DELAY_MSK;
 +	reg.sfc_dev_conf.thold = 0;
 +	reg.sfc_dev_conf.tsetup = 0;
 +	reg.sfc_dev_conf.tsh = 0;
@@ -66279,6 +68469,13 @@ index 0000000000..db1cfee62d
 +	sfc_writel(sfc, SFC_DEV_CONF, reg.b32);
 +
 +	for (i = 0; i < 6; i++) {
++		if (v1) {
++			/* single lane, FMAT 0; there is no TRAN_CONF1 */
++			sfc_writel(sfc, SFC_TRAN_CONF0(i),
++				   sfc_readl(sfc, SFC_TRAN_CONF0(i)) &
++				   ~(TRAN_CONF0_FMAT | TRAN_CONF0_TRAN_MODE));
++			continue;
++		}
 +		sfc_writel(sfc, SFC_TRAN_CONF0(i),
 +			   sfc_readl(sfc, SFC_TRAN_CONF0(i)) &
 +			   ~TRAN_CONF0_FMAT);
@@ -66343,6 +68540,16 @@ index 0000000000..db1cfee62d
 +	rate = clk_set_rate(&sfc->clk, (ulong)speed * SFC_CLK_DIV);
 +	if (IS_ERR_VALUE(rate))
 +		rate = clk_get_rate(&sfc->clk);
++
++	if (!IS_ERR_VALUE(rate) && rate &&
++	    dev_get_driver_data(bus) & SFC_SMP_DELAY_BY_RATE) {
++		sfc_reg_t reg;
++
++		reg.b32 = sfc_readl(sfc, SFC_DEV_CONF);
++		reg.sfc_dev_conf.smp_delay = rate < SFC_SMP_DELAY_MIN_RATE ?
++					     0 : SFC_SAMPLE_HALF_CYCLE;
++		sfc_writel(sfc, SFC_DEV_CONF, reg.b32);
++	}
 +
 +	sfc_debug("SFC: %u Hz asked, input clock %lu Hz\n", speed, rate);
 +
@@ -66444,6 +68651,9 @@ index 0000000000..db1cfee62d
 +
 +static const struct udevice_id sfc_ids[] = {
 +	{ .compatible = "ingenic,a1-sfc" },
++	{ .compatible = "ingenic,t30-sfc",
++	  .data = SFC_SAMPLE_HALF_CYCLE | SFC_TRAN_MODE_CONF0 |
++		  SFC_SMP_DELAY_BY_RATE },
 +	{ .compatible = "ingenic,t31-sfc", .data = SFC_SAMPLE_HALF_CYCLE },
 +	{ .compatible = "ingenic,t32-sfc" },
 +	{ .compatible = "ingenic,t33-sfc" },
@@ -66463,10 +68673,10 @@ index 0000000000..db1cfee62d
 +};
 diff --git a/drivers/spi/ingenic_sfc.h b/drivers/spi/ingenic_sfc.h
 new file mode 100644
-index 0000000000..8337c5c97c
+index 0000000000..8f508d8b04
 --- /dev/null
 +++ b/drivers/spi/ingenic_sfc.h
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,172 @@
 +/* SPDX-License-Identifier: GPL-2.0+ */
 +/*
 + * Ingenic SFC (SPI Flash Controller) register definitions.
@@ -66516,6 +68726,8 @@ index 0000000000..8337c5c97c
 +
 +/* SFC_TRAN_CONF0 */
 +#define TRAN_CONF0_FMAT			BIT(23)
++/* first generation (T30): transfer mode, there is no TRAN_CONF1 */
++#define TRAN_CONF0_TRAN_MODE		GENMASK(31, 29)
 +
 +/* SFC_TRAN_CONF1 */
 +#define TRAN_CONF1_TRAN_MODE_OFFSET	4
@@ -67845,10 +70057,10 @@ index 0000000000..c50ba1c3a8
 +#endif /* __CONFIG_ISVP_T23_H__ */
 diff --git a/include/configs/isvp-t30.h b/include/configs/isvp-t30.h
 new file mode 100644
-index 0000000000..ba24e35272
+index 0000000000..e2ac140b3a
 --- /dev/null
 +++ b/include/configs/isvp-t30.h
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,44 @@
 +/* SPDX-License-Identifier: GPL-2.0+ */
 +/*
 + * Ingenic ISVP-T30 configuration
@@ -67884,7 +70096,12 @@ index 0000000000..ba24e35272
 + * heap into (phantom) pre-DDR DRAM.
 + */
 +#ifndef CONFIG_TPL_BUILD
++#ifdef CONFIG_SPL_XBURST_ZRT
++/* Falcon mode loads the kernel over the usual place: keep it next to SPL */
++#define CFG_MALLOC_F_ADDR	(CONFIG_SPL_TEXT_BASE + 0x20000)
++#else
 +#define CFG_MALLOC_F_ADDR	0x80014000
++#endif
 +#endif
 +
 +#endif /* __CONFIG_ISVP_T30_H__ */
@@ -68474,10 +70691,10 @@ index 0000000000..787a0df3bd
 +#endif /* __DT_BINDINGS_CLOCK_T23_CGU_H__ */
 diff --git a/include/dt-bindings/clock/ingenic,t30-cgu.h b/include/dt-bindings/clock/ingenic,t30-cgu.h
 new file mode 100644
-index 0000000000..c508e3d309
+index 0000000000..83c7e5dd63
 --- /dev/null
 +++ b/include/dt-bindings/clock/ingenic,t30-cgu.h
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,81 @@
 +/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
 +/*
 + * This header provides clock numbers for the ingenic,t30-cgu DT binding.
@@ -68556,6 +70773,7 @@ index 0000000000..c508e3d309
 +#define T30_CLK_CE_I2ST		56
 +#define T30_CLK_CE_I2SR		57
 +#define T30_CLK_VPU		58
++#define T30_CLK_EPLL		59
 +
 +#endif /* __DT_BINDINGS_CLOCK_T30_CGU_H__ */
 diff --git a/include/dt-bindings/clock/ingenic,t31-cgu.h b/include/dt-bindings/clock/ingenic,t31-cgu.h
@@ -68918,10 +71136,10 @@ index 390d18fd9d..8c4a810f05 100644
   *
 diff --git a/include/zrt_tag.h b/include/zrt_tag.h
 new file mode 100644
-index 0000000000..f25fe5924f
+index 0000000000..d1ab42f445
 --- /dev/null
 +++ b/include/zrt_tag.h
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,168 @@
 +/* SPDX-License-Identifier: GPL-2.0+ */
 +/*
 + * Ingenic Zeratul fast-boot "tag" partition.
@@ -68930,6 +71148,11 @@ index 0000000000..f25fe5924f
 + * magic, written twice: the primary copies follow the head segment, the backup
 + * copies fill the second half. It closes with an end marker. The RISC-V
 + * firmware and the sensor (IQ) settings follow the segment area.
++ *
++ * The tags of the T32, T33 and T32 Pro ("tag_info" layout) start with a
++ * 256-byte header under a CRC-32 that gives the segments' offsets, chain up
++ * to four sensors in one SENS and one ATAB segment, and keep the backup half
++ * at a fixed 32 KiB whatever the number of sensors.
 + */
 +
 +#ifndef __ZRT_TAG_H
@@ -68954,8 +71177,58 @@ index 0000000000..f25fe5924f
 +#define ZRT_SEG_AE_TABLE	0x42415441	/* "ATAB" */
 +#define ZRT_SEG_AE_TABLE1	0x31415441	/* "ATA1" */
 +#define ZRT_SEG_AE_TABLE2	0x32415441	/* "ATA2" */
++/* Not from the vendor: CRC-32 of the segment area, TCRC segments left out */
++#define ZRT_SEG_CRC		0x43524354	/* "TCRC" */
 +
-+#define ZRT_MAX_SENSORS		3
++/* The segment layout has one segment per sensor, for up to three */
++#define ZRT_SEG_MAX_SENSORS	3
++#define ZRT_MAX_SENSORS		4
++
++/* tag_info layout: the header, and where its fields are */
++#define ZRT_INFO_SIZE		0x100
++#define ZRT_INFO_HALF		0x8000
++#define ZRT_INFO_CRC		0x04
++#define ZRT_INFO_VERSION	0x08
++#define ZRT_INFO_SENSOR_SIZE	0x14
++#define ZRT_INFO_AE_TABLE_SIZE	0x24
++#define ZRT_INFO_SENSOR		0x34
++#define ZRT_INFO_CMDLINE	0x38
++#define ZRT_INFO_BOOTINFO	0x3c
++#define ZRT_INFO_AE_TABLE	0x44
++#define ZRT_INFO_ENV		0x4c
++#define ZRT_INFO_IQ		0x50
++#define ZRT_INFO_RISCV		0x64
++#define ZRT_INFO_CAMERAS	0x80
++#define ZRT_INFO_MASK_BOOT	0x84
++/* In a SENS record: the distance to the next sensor's record */
++#define ZRT_INFO_SENS_STEP	0x1c
++/* In an ATAB record: the four table lengths, in entries of 8 bytes */
++#define ZRT_INFO_ATAB_LENS	0x10
++#define ZRT_INFO_ATAB_TABLES	0x100
++
++/**
++ * enum zrt_tag_layout - how a tag places its segments
++ * @ZRT_LAYOUT_SEGMENTS: found by magic; the area grows with the sensors
++ * @ZRT_LAYOUT_INFO: at the offsets of the tag_info header
++ */
++enum zrt_tag_layout {
++	ZRT_LAYOUT_SEGMENTS,
++	ZRT_LAYOUT_INFO,
++};
++
++/**
++ * struct zrt_tag_blob - firmware or settings stored after the segment area
++ * @offset: offset from the tag's head
++ * @size: bytes in the tag
++ * @packed: LZMA-packed
++ * @mask: bit n set when sensor n has one
++ */
++struct zrt_tag_blob {
++	u32 offset;
++	u32 size;
++	bool packed;
++	u32 mask;
++};
 +
 +/* Bits of zrt_tag.backup: the segment was taken from its backup copy */
 +#define ZRT_BACKUP_HEAD		BIT(0)
@@ -68976,8 +71249,10 @@ index 0000000000..f25fe5924f
 +
 +/**
 + * struct zrt_tag - what the loader needs from a tag
++ * @layout: ZRT_LAYOUT_*
 + * @area: size of the segment area
-+ * @sensors: number of image sensors, which the area size tells
++ * @sensors: number of image sensors, which the area size or the tag_info
++ *	header tells
 + * @cmdline: kernel command line
 + * @env: vendor environment string ("senv;...;eenv;"), appended to the
 + *	command line
@@ -68988,11 +71263,16 @@ index 0000000000..f25fe5924f
 + * @backup: ZRT_BACKUP_* bits
 + * @sensor: sensor init segments; that of the first sensor is NULL when missing
 + * @ae_table: start exposure table segments, likewise
++ * @iq: sensor settings blobs (tag_info layout only)
++ * @riscv: RISC-V firmware blobs (tag_info layout only)
++ * @mask_boot_funcs: the tag leaves light sensing, IR-cut and LEDs to the
++ *	RISC-V firmware (tag_info layout only)
 + * @riscv_fw: -1 when the RISC-V firmware was unusable or not looked at
 + * @sensor_setting_fw: 0 when the sensor settings were good, else -1
 + * @sensor_i2c_error: -1 when the loader failed to program a sensor
 + */
 +struct zrt_tag {
++	enum zrt_tag_layout layout;
 +	u32 area;
 +	unsigned int sensors;
 +	const char *cmdline;
@@ -69004,6 +71284,9 @@ index 0000000000..f25fe5924f
 +	u32 backup;
 +	const void *sensor[ZRT_MAX_SENSORS];
 +	const void *ae_table[ZRT_MAX_SENSORS];
++	struct zrt_tag_blob iq;
++	struct zrt_tag_blob riscv;
++	bool mask_boot_funcs;
 +	int riscv_fw;
 +	int sensor_setting_fw;
 +	int sensor_i2c_error;
@@ -69014,12 +71297,366 @@ index 0000000000..f25fe5924f
 + * @buf: tag, from its head; strings are terminated in place
 + * @len: bytes available at @buf
 + * @tag: result; its pointers point into @buf
++ * With CONFIG_ZRT_TAG_INFO, a tag whose tag_info header (or its backup) has
++ * a good CRC is taken in the tag_info layout, any other in the segment
++ * layout; a loader that wants one of them checks @tag->layout.
++ *
 + * Return: 0, -EINVAL on a bad tag, -ENOENT when a needed segment or key is
-+ *	missing from both copies
++ *	missing from both copies, -EBADMSG when the tag has a CRC segment
++ *	that does not match (with CONFIG_ZRT_TAG_CRC)
 + */
 +int zrt_tag_parse(void *buf, size_t len, struct zrt_tag *tag);
 +
 +#endif
+diff --git a/lib/Kconfig b/lib/Kconfig
+index e86548985d..cfc8926f66 100644
+--- a/lib/Kconfig
++++ b/lib/Kconfig
+@@ -732,6 +732,13 @@ config SPL_CRC32
+ 	  detected accidental image corruption. For secure applications you
+ 	  should consider SHA256 or SHA384.
+ 
++config SPL_CRC32_SLICE_BY_4
++	bool "Faster CRC32 in SPL, a word at a time"
++	depends on SPL_CRC32 && !ARM64_CRC32 && !DYNAMIC_CRC_TABLE
++	help
++	  The same as CRC32_SLICE_BY_4, in SPL. Useful where SPL checks the
++	  CRC of a large image, such as the kernel in a falcon boot.
++
+ config SPL_SHA1
+ 	bool "Enable SHA1 support in SPL"
+ 	default y if SHA1
+@@ -905,6 +912,20 @@ config CRC32
+ 	help
+ 	  Enables CRC32 support in U-Boot. This is normally required.
+ 
++config CRC32_SLICE_BY_4
++	bool "Faster CRC32, a word at a time"
++	depends on !ARM64_CRC32 && !DYNAMIC_CRC_TABLE
++	help
++	  Calculate the CRC32 a word at a time with four lookup tables
++	  (slice-by-4) instead of a byte at a time with one. The result is
++	  the same. The four lookups of a word do not wait for each other,
++	  which saves a third or more of the time on a simple in-order CPU.
++
++	  The tables are built on the first call and take 4 KiB of .bss
++	  (of EFI runtime data with EFI_LOADER); the code grows by about 150
++	  bytes. The first call must come when .bss is usable, which in
++	  U-Boot proper is after relocation.
++
+ config CRC32C
+ 	bool
+ 
+@@ -950,6 +971,16 @@ config LZO
+ 	help
+ 	  This enables support for the LZO compression algorithm.
+ 
++config LZO_CHECKSUM
++	bool "Check the block checksums of lzop data"
++	depends on LZO
++	select ZLIB
++	help
++	  lzop stores an Adler-32 checksum of every uncompressed block, unless
++	  it was told otherwise. With this lzop_decompress() checks them and
++	  fails on a mismatch, instead of returning corrupted data. Archives
++	  made without them (lzop --crc32) are not checked.
++
+ config GZIP
+ 	bool "Enable gzip decompression support"
+ 	select ZLIB
+@@ -957,6 +988,17 @@ config GZIP
+ 	help
+ 	  This enables support for GZIP compression algorithm.
+ 
++config ZLIB_ADLER32_BY_WORD
++	bool "Faster Adler-32, a word at a time"
++	depends on ZLIB
++	help
++	  Calculate the Adler-32 of word-aligned data 64 bytes at a time,
++	  adding up the bytes of a word in four 16-bit lanes, instead of a
++	  byte at a time. The result is the same. This needs about 2.7
++	  instead of 5 instructions per byte on a 32-bit MIPS, which speeds
++	  up checking large lzop data (LZO_CHECKSUM). The code grows by about
++	  600 bytes.
++
+ config ZLIB_UNCOMPRESS
+ 	bool "Enables zlib's uncompress() functionality"
+ 	help
+@@ -1065,6 +1107,14 @@ config SPL_LZO
+ 	help
+ 	  This enables support for LZO compression algorithm in the SPL.
+ 
++config SPL_LZO_CHECKSUM
++	bool "Check the block checksums of lzop data in SPL"
++	depends on SPL_LZO
++	select SPL_ZLIB
++	help
++	  The same check as LZO_CHECKSUM, in the SPL: lzop_decompress() checks
++	  the Adler-32 of every uncompressed block and fails on a mismatch.
++
+ config SPL_GZIP
+ 	bool "Enable gzip decompression support for SPL build"
+ 	select SPL_ZLIB
+@@ -1082,6 +1132,13 @@ config SPL_ZLIB
+ 	help
+ 	  This enables compression lib for SPL boot.
+ 
++config SPL_ZLIB_ADLER32_BY_WORD
++	bool "Faster Adler-32 in SPL, a word at a time"
++	depends on SPL_ZLIB
++	help
++	  The same as ZLIB_ADLER32_BY_WORD, in SPL: speeds up the check of
++	  the block checksums of lzop data (SPL_LZO_CHECKSUM).
++
+ config TPL_ZLIB
+ 	bool
+ 	help
+diff --git a/lib/crc32.c b/lib/crc32.c
+index f36f176306..31e71a99a4 100644
+--- a/lib/crc32.c
++++ b/lib/crc32.c
+@@ -29,6 +29,12 @@
+ 
+ #define tole(x) cpu_to_le32(x)
+ 
++#ifndef USE_HOSTCC
++#if CONFIG_IS_ENABLED(CRC32_SLICE_BY_4)
++#define CRC32_SLICE4
++#endif
++#endif
++
+ #ifdef CONFIG_DYNAMIC_CRC_TABLE
+ 
+ static int __efi_runtime_data crc_table_empty = 1;
+@@ -175,6 +181,59 @@ const uint32_t * ZEXPORT get_crc_table()
+ #  define DO_CRC(x) crc = tab[((crc >> 24) ^ (x)) & 255] ^ (crc << 8)
+ # endif
+ 
++#ifdef CRC32_SLICE4
++/*
++ * Slice-by-4: tab4[k][n] is the CRC of byte n followed by k zero bytes, in
++ * CPU byte order. A word takes four lookups that do not depend on each
++ * other, instead of a chain of four. Built on the first call, in .bss or,
++ * with EFI_LOADER, in the EFI runtime data.
++ */
++static uint32_t __efi_runtime_data tab4[4][256];
++static bool __efi_runtime_data tab4_ready;
++
++static void __efi_runtime make_tab4(void)
++{
++	uint32_t c;
++	int n, k;
++
++	for (n = 0; n < 256; n++)
++		tab4[0][n] = le32_to_cpu(crc_table[n]);
++	for (k = 1; k < 4; k++) {
++		for (n = 0; n < 256; n++) {
++			c = tab4[k - 1][n];
++			tab4[k][n] = tab4[0][c & 0xff] ^ (c >> 8);
++		}
++	}
++	tab4_ready = true;
++}
++
++/* x is a byte offset into table k: a lookup is one add and one load */
++#define TAB4(k, x)	(*(const uint32_t *)((const uint8_t *)tab4[k] + (x)))
++
++static uint32_t __efi_runtime crc32_slice4(uint32_t crc, const uint8_t *p,
++					   size_t len)
++{
++	const uint32_t *w, *end;
++
++	if (!tab4_ready)
++		make_tab4();
++
++	for (; len && ((uintptr_t)p & 3); len--)
++		crc = tab4[0][(crc ^ *p++) & 0xff] ^ (crc >> 8);
++	w = (const uint32_t *)p;
++	end = w + len / 4;
++	while (w != end) {
++		crc ^= le32_to_cpu(*w++);
++		crc = TAB4(3, (crc << 2) & 0x3fc) ^ TAB4(2, (crc >> 6) & 0x3fc) ^
++		      TAB4(1, (crc >> 14) & 0x3fc) ^ TAB4(0, (crc >> 22) & 0x3fc);
++	}
++	for (p = (const uint8_t *)w, len &= 3; len; len--)
++		crc = tab4[0][(crc ^ *p++) & 0xff] ^ (crc >> 8);
++
++	return crc;
++}
++#endif
++
+ /* ========================================================================= */
+ 
+ /* No ones complement version. JFFS2 (and other things ?)
+@@ -191,6 +250,10 @@ uint32_t __efi_runtime crc32_no_comp(uint32_t crc, const Bytef *buf, uInt len)
+     const uint32_t *tab = crc_table;
+     const uint32_t *b =(const uint32_t *)buf;
+     size_t rem_len;
++
++#ifdef CRC32_SLICE4
++	return crc32_slice4(crc, buf, len);
++#endif
+ #ifdef CONFIG_DYNAMIC_CRC_TABLE
+     if (crc_table_empty)
+       make_crc_table();
+diff --git a/lib/lzo/lzo1x_decompress.c b/lib/lzo/lzo1x_decompress.c
+index 03027e5dc3..74a74cdf8d 100644
+--- a/lib/lzo/lzo1x_decompress.c
++++ b/lib/lzo/lzo1x_decompress.c
+@@ -16,6 +16,7 @@
+ #include <linux/string.h>
+ #include <asm/byteorder.h>
+ #include <asm/unaligned.h>
++#include <u-boot/zlib.h>
+ #include "lzodefs.h"
+ 
+ #define HAVE_IP(x, ip_end, ip) ((size_t)(ip_end - ip) < (x))
+@@ -30,6 +31,7 @@ static const unsigned char lzop_magic[] = {
+ };
+ 
+ #define HEADER_HAS_FILTER	0x00000800L
++#define HEADER_ADLER32_D	0x00000001L
+ 
+ bool lzop_is_valid_header(const unsigned char *src)
+ {
+@@ -42,7 +44,8 @@ bool lzop_is_valid_header(const unsigned char *src)
+ 	return true;
+ }
+ 
+-static inline const unsigned char *parse_header(const unsigned char *src)
++static inline const unsigned char *parse_header(const unsigned char *src,
++						u32 *flags)
+ {
+ 	u16 version;
+ 	int i;
+@@ -60,7 +63,8 @@ static inline const unsigned char *parse_header(const unsigned char *src)
+ 	src += 7;
+ 	if (version >= 0x0940)
+ 		src++;
+-	if (get_unaligned_be32(src) & HEADER_HAS_FILTER)
++	*flags = get_unaligned_be32(src);
++	if (*flags & HEADER_HAS_FILTER)
+ 		src += 4; /* filter info */
+ 
+ 	/* skip flags, mode and mtime_low */
+@@ -80,11 +84,11 @@ int lzop_decompress(const unsigned char *src, size_t src_len,
+ {
+ 	unsigned char *start = dst;
+ 	const unsigned char *send = src + src_len;
+-	u32 slen, dlen;
++	u32 slen, dlen, flags, adler;
+ 	size_t tmp, remaining;
+ 	int r;
+ 
+-	src = parse_header(src);
++	src = parse_header(src, &flags);
+ 	if (!src)
+ 		return LZO_E_ERROR;
+ 
+@@ -100,8 +104,9 @@ int lzop_decompress(const unsigned char *src, size_t src_len,
+ 			return LZO_E_OK;
+ 		}
+ 
+-		/* read compressed block size, and skip block checksum info */
++		/* read compressed block size and the uncompressed data's checksum */
+ 		slen = get_unaligned_be32(src);
++		adler = get_unaligned_be32(src + 4);
+ 		src += 8;
+ 
+ 		if (slen <= 0 || slen > dlen)
+@@ -130,6 +135,10 @@ int lzop_decompress(const unsigned char *src, size_t src_len,
+ 				return LZO_E_ERROR;
+ 		}
+ 
++		if (CONFIG_IS_ENABLED(LZO_CHECKSUM) &&
++		    (flags & HEADER_ADLER32_D) && adler32(1, dst, dlen) != adler)
++			return LZO_E_ERROR;
++
+ 		src += slen;
+ 		dst += dlen;
+ 		remaining -= dlen;
+diff --git a/lib/zlib/adler32.c b/lib/zlib/adler32.c
+index b468441d73..5222876d87 100644
+--- a/lib/zlib/adler32.c
++++ b/lib/zlib/adler32.c
+@@ -53,6 +53,51 @@
+ #  define MOD4(a) a %= BASE
+ #endif
+ 
++/*
++ * 64 bytes at a time, a word at a time, with the same sums as DO16: every
++ * word adds its bytes to four 16-bit lanes (e: bytes 0 and 2, o: bytes 1
++ * and 3), and pe, po add up the running lane sums. After 16 words a lane
++ * is at most 16 * 255 and a running sum at most 136 * 255, so no lane
++ * carries into the next. adler then grows by the sum of the 64 bytes, and
++ * sum2 by 64 * adler plus every byte times 64 minus its offset, which is
++ * 4 * (pe + po) - (o_lo + 2 * e_hi + 3 * o_hi). buf must be word aligned.
++ */
++#define ADLER_WORD(q) do {                              \
++    u32 w = le32_to_cpu(*(const u32 *)(q));             \
++    e += w & 0x00ff00ff;                                \
++    o += (w >> 8) & 0x00ff00ff;                         \
++    pe += e;                                            \
++    po += o;                                            \
++} while (0)
++
++static noinline void adler32_by_word(unsigned long *adler, unsigned long *sum2,
++                                     const Bytef *buf, unsigned int blocks)
++{
++    unsigned long a = *adler, b = *sum2;
++    u32 e, o, pe, po;
++    int i;
++
++    while (blocks--) {
++        e = 0;
++        o = 0;
++        pe = 0;
++        po = 0;
++        /* written out four times: -Os does not unroll */
++        for (i = 0; i < 4; i++, buf += 16) {
++            ADLER_WORD(buf);
++            ADLER_WORD(buf + 4);
++            ADLER_WORD(buf + 8);
++            ADLER_WORD(buf + 12);
++        }
++        b += 64 * a + 4 * ((pe & 0xffff) + (pe >> 16) +
++                           (po & 0xffff) + (po >> 16)) -
++             ((o & 0xffff) + 2 * (e >> 16) + 3 * (o >> 16));
++        a += (e & 0xffff) + (e >> 16) + (o & 0xffff) + (o >> 16);
++    }
++    *adler = a;
++    *sum2 = b;
++}
++
+ /* ========================================================================= */
+ uLong ZEXPORT adler32(uLong adler, const Bytef *buf, uInt len)
+ {
+@@ -94,6 +139,12 @@ uLong ZEXPORT adler32(uLong adler, const Bytef *buf, uInt len)
+     while (len >= NMAX) {
+         len -= NMAX;
+         n = NMAX / 16;          /* NMAX is divisible by 16 */
++        if (CONFIG_IS_ENABLED(ZLIB_ADLER32_BY_WORD) &&
++            !((uintptr_t)buf & 3)) {
++            adler32_by_word(&adler, &sum2, buf, NMAX / 64);
++            buf += NMAX / 64 * 64;
++            n = NMAX % 64 / 16;
++        }
+         do {
+             DO16(buf);          /* 16 sums unrolled */
+             buf += 16;
+@@ -104,6 +155,12 @@ uLong ZEXPORT adler32(uLong adler, const Bytef *buf, uInt len)
+ 
+     /* do remaining bytes (less than NMAX, still just one modulo) */
+     if (len) {                  /* avoid modulos if none remaining */
++        if (CONFIG_IS_ENABLED(ZLIB_ADLER32_BY_WORD) &&
++            !((uintptr_t)buf & 3)) {
++            adler32_by_word(&adler, &sum2, buf, len / 64);
++            buf += len & ~63U;
++            len &= 63;
++        }
+         while (len >= 16) {
+             len -= 16;
+             DO16(buf);
 diff --git a/net/dhcpv6.c b/net/dhcpv6.c
 index 4fd32a4ad6..35765a2618 100644
 --- a/net/dhcpv6.c
@@ -69180,10 +71817,10 @@ index a8803ded81..b1f0db9e15 100644
  obj-$(CONFIG_EXPO) += expo.o
 diff --git a/test/boot/zrt_tag.c b/test/boot/zrt_tag.c
 new file mode 100644
-index 0000000000..e4303fb932
+index 0000000000..2dee6469fc
 --- /dev/null
 +++ b/test/boot/zrt_tag.c
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,416 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Tests for the Ingenic Zeratul tag parser. All start with 'zrt_tag'
@@ -69191,6 +71828,7 @@ index 0000000000..e4303fb932
 +
 +#include <malloc.h>
 +#include <zrt_tag.h>
++#include <u-boot/crc.h>
 +#include <asm/unaligned.h>
 +#include <linux/sizes.h>
 +#include <linux/string.h>
@@ -69395,6 +72033,446 @@ index 0000000000..e4303fb932
 +	return 0;
 +}
 +BOOTSTD_TEST(zrt_tag_bad, 0);
++
++/* A CRC segment, with a backup copy, and a tag that does not match it */
++static int zrt_tag_crc(struct unit_test_state *uts)
++{
++	/* zlib.crc32() of make_tag(SZ_64K) without the slots 0x5000, 0xd000 */
++	const u32 crc = 0x45b8aa62;
++	struct zrt_tag tag;
++	void *buf;
++
++	if (!IS_ENABLED(CONFIG_ZRT_TAG_CRC))
++		return -EAGAIN;
++
++	buf = make_tag(SZ_64K);
++	ut_assertnonnull(buf);
++	ut_assertok(zrt_tag_parse(buf, ZRT_TAG_AREA_MAX, &tag));
++
++	put_unaligned_le32(ZRT_SEG_CRC, buf + 0x5000);
++	put_unaligned_le32(crc, buf + 0x5004);
++	put_unaligned_le32(ZRT_SEG_CRC, buf + 0xd000);
++	put_unaligned_le32(crc, buf + 0xd004);
++	ut_assertok(zrt_tag_parse(buf, ZRT_TAG_AREA_MAX, &tag));
++	free(buf);
++
++	/* A bit flipped in an erased slot */
++	buf = make_tag(SZ_64K);
++	ut_assertnonnull(buf);
++	put_unaligned_le32(ZRT_SEG_CRC, buf + 0x5000);
++	put_unaligned_le32(crc, buf + 0x5004);
++	*(u8 *)(buf + 0x7123) ^= 0x10;
++	ut_asserteq(-EBADMSG, zrt_tag_parse(buf, ZRT_TAG_AREA_MAX, &tag));
++	free(buf);
++
++	return 0;
++}
++BOOTSTD_TEST(zrt_tag_crc, 0);
++
++#define INFO_BOOTINFO	"SFC0:kernel=4M@0xc0000 rootfs=2M@0x4c0000 " \
++			"kernel2=4M@0x6c0000 rootfs2=2M@0xac0000;" \
++			"SFC1:kernel=1M@0x0"
++#define INFO_SENS_STEP	0x300
++/* Day and night tables of 2 and 1 entries: 0x100 + 3 * 8 bytes */
++#define INFO_ATAB_STEP	0x118
++
++static void put_info_header(void *hdr, u32 cameras)
++{
++	memset(hdr, 0, ZRT_INFO_SIZE);
++	put_unaligned_le32(ZRT_TAG_HEAD, hdr);
++	put_unaligned_le32(1, hdr + ZRT_INFO_VERSION);
++	put_unaligned_le32(0x1000, hdr + ZRT_INFO_SENSOR_SIZE);
++	put_unaligned_le32(0x1000, hdr + ZRT_INFO_AE_TABLE_SIZE);
++	put_unaligned_le32(0x1000, hdr + ZRT_INFO_SENSOR);
++	put_unaligned_le32(0x2000, hdr + ZRT_INFO_CMDLINE);
++	put_unaligned_le32(0x3000, hdr + ZRT_INFO_BOOTINFO);
++	put_unaligned_le32(0x4000, hdr + ZRT_INFO_AE_TABLE);
++	put_unaligned_le32(0x7000, hdr + ZRT_INFO_ENV);
++	put_unaligned_le32(0x10000, hdr + ZRT_INFO_IQ);
++	put_unaligned_le32(0x32000, hdr + ZRT_INFO_IQ + 4);
++	put_unaligned_le32(1, hdr + ZRT_INFO_IQ + 8);
++	put_unaligned_le32(0x42000, hdr + ZRT_INFO_RISCV);
++	put_unaligned_le32(0x2c800, hdr + ZRT_INFO_RISCV + 4);
++	put_unaligned_le32(1, hdr + ZRT_INFO_RISCV + 8);
++	put_unaligned_le32(1, hdr + ZRT_INFO_RISCV + 12);
++	put_unaligned_le32(cameras, hdr + ZRT_INFO_CAMERAS);
++	*(u8 *)(hdr + ZRT_INFO_MASK_BOOT) = 1;
++	put_unaligned_le32(crc32(0, hdr, ZRT_INFO_SIZE), hdr + ZRT_INFO_CRC);
++}
++
++/* A tag_info tag with two sensors, its backup half a copy of the primary */
++static void *make_info_tag(void)
++{
++	void *tag = malloc(ZRT_TAG_AREA_MAX);
++	int i;
++
++	if (!tag)
++		return NULL;
++	memset(tag, 0xff, ZRT_TAG_AREA_MAX);
++	put_info_header(tag, 2);
++	put_segment(tag, 0x2000, ZRT_SEG_CMDLINE, CMDLINE);
++	put_segment(tag, 0x3000, ZRT_SEG_BOOTINFO, INFO_BOOTINFO);
++	put_segment(tag, 0x7000, ZRT_SEG_ENV, ENV);
++	for (i = 0; i < 2; i++) {
++		void *sens = tag + 0x1000 + i * INFO_SENS_STEP;
++		void *atab = tag + 0x4000 + i * INFO_ATAB_STEP;
++
++		put_unaligned_le32(ZRT_SEG_SENSOR, sens);
++		put_unaligned_le32(INFO_SENS_STEP, sens + ZRT_INFO_SENS_STEP);
++		put_unaligned_le32(ZRT_SEG_AE_TABLE, atab);
++		put_unaligned_le32(2, atab + ZRT_INFO_ATAB_LENS);
++		put_unaligned_le32(1, atab + ZRT_INFO_ATAB_LENS + 4);
++		put_unaligned_le32(0, atab + ZRT_INFO_ATAB_LENS + 8);
++		put_unaligned_le32(0, atab + ZRT_INFO_ATAB_LENS + 12);
++	}
++	put_unaligned_le32(ZRT_TAG_END, tag + ZRT_INFO_HALF - 4);
++	memcpy(tag + ZRT_INFO_HALF, tag, ZRT_INFO_HALF);
++
++	return tag;
++}
++
++/* The T32/T33 layout: offsets from the header, sensors chained */
++static int zrt_tag_info_basic(struct unit_test_state *uts)
++{
++	struct zrt_tag tag;
++	void *buf;
++
++	if (!IS_ENABLED(CONFIG_ZRT_TAG_INFO))
++		return -EAGAIN;
++
++	buf = make_info_tag();
++	ut_assertnonnull(buf);
++	ut_assertok(zrt_tag_parse(buf, ZRT_TAG_AREA_MAX, &tag));
++	ut_asserteq(ZRT_LAYOUT_INFO, tag.layout);
++	ut_asserteq(SZ_64K, tag.area);
++	ut_asserteq(0, tag.backup);
++	ut_asserteq_str(CMDLINE, tag.cmdline);
++	ut_asserteq_str(ENV, tag.env);
++	/* the boot flash's section only */
++	ut_asserteq(4 * SZ_1M, tag.kernel.size);
++	ut_asserteq(0xc0000, tag.kernel.offset);
++	ut_asserteq(2 * SZ_1M, tag.rootfs.size);
++	ut_asserteq(0x4c0000, tag.rootfs.offset);
++	ut_asserteq(0x6c0000, tag.kernel2.offset);
++	ut_asserteq(0xac0000, tag.rootfs2.offset);
++	ut_asserteq(2, tag.sensors);
++	ut_asserteq_ptr(buf + 0x1000, tag.sensor[0]);
++	ut_asserteq_ptr(buf + 0x1000 + INFO_SENS_STEP, tag.sensor[1]);
++	ut_asserteq_ptr(buf + 0x4000, tag.ae_table[0]);
++	ut_asserteq_ptr(buf + 0x4000 + INFO_ATAB_STEP, tag.ae_table[1]);
++	ut_assertnull(tag.sensor[2]);
++	ut_asserteq(0x10000, tag.iq.offset);
++	ut_asserteq(0x32000, tag.iq.size);
++	ut_assert(tag.iq.packed);
++	ut_asserteq(0x42000, tag.riscv.offset);
++	ut_asserteq(0x2c800, tag.riscv.size);
++	ut_asserteq(1, tag.riscv.mask);
++	ut_assert(tag.mask_boot_funcs);
++	free(buf);
++
++	return 0;
++}
++BOOTSTD_TEST(zrt_tag_info_basic, 0);
++
++/* A broken header, segment or record is taken from the backup half */
++static int zrt_tag_info_backup(struct unit_test_state *uts)
++{
++	struct zrt_tag tag;
++	void *buf;
++
++	if (!IS_ENABLED(CONFIG_ZRT_TAG_INFO))
++		return -EAGAIN;
++
++	buf = make_info_tag();
++	ut_assertnonnull(buf);
++	put_unaligned_le32(0, buf + ZRT_INFO_CRC);
++	put_unaligned_le32(0, buf + 0x2000);
++	put_unaligned_le32(0, buf + 0x4000 + INFO_ATAB_STEP);
++	put_segment(buf, ZRT_INFO_HALF + 0x2000, ZRT_SEG_CMDLINE,
++		    "backup " CMDLINE);
++
++	ut_assertok(zrt_tag_parse(buf, ZRT_TAG_AREA_MAX, &tag));
++	ut_asserteq(ZRT_LAYOUT_INFO, tag.layout);
++	ut_asserteq(ZRT_BACKUP_HEAD | ZRT_BACKUP_CMDLINE | ZRT_BACKUP_SENSOR,
++		    tag.backup);
++	ut_asserteq_str("backup " CMDLINE, tag.cmdline);
++	ut_asserteq_ptr(buf + ZRT_INFO_HALF + 0x4000 + INFO_ATAB_STEP,
++			tag.ae_table[1]);
++	free(buf);
++
++	return 0;
++}
++BOOTSTD_TEST(zrt_tag_info_backup, 0);
++
++/* Headers that fail their CRC, impossible sensor counts and chains */
++static int zrt_tag_info_bad(struct unit_test_state *uts)
++{
++	struct zrt_tag tag;
++	void *buf;
++
++	if (!IS_ENABLED(CONFIG_ZRT_TAG_INFO))
++		return -EAGAIN;
++
++	/* without a good header the tag is read in the segment layout */
++	buf = make_info_tag();
++	ut_assertnonnull(buf);
++	put_unaligned_le32(0, buf + ZRT_INFO_CRC);
++	put_unaligned_le32(0, buf + ZRT_INFO_HALF + ZRT_INFO_CRC);
++	ut_assertok(zrt_tag_parse(buf, ZRT_TAG_AREA_MAX, &tag));
++	ut_asserteq(ZRT_LAYOUT_SEGMENTS, tag.layout);
++	free(buf);
++
++	buf = make_info_tag();
++	ut_assertnonnull(buf);
++	put_info_header(buf, ZRT_MAX_SENSORS + 1);
++	ut_asserteq(-EINVAL, zrt_tag_parse(buf, ZRT_TAG_AREA_MAX, &tag));
++	free(buf);
++
++	buf = make_info_tag();
++	ut_assertnonnull(buf);
++	put_unaligned_le32(0, buf + 0x1000 + ZRT_INFO_SENS_STEP);
++	ut_asserteq(-EINVAL, zrt_tag_parse(buf, ZRT_TAG_AREA_MAX, &tag));
++	free(buf);
++
++	return 0;
++}
++BOOTSTD_TEST(zrt_tag_info_bad, 0);
+diff --git a/test/dm/gpio.c b/test/dm/gpio.c
+index 2401c5ed1b..d0f355a6ab 100644
+--- a/test/dm/gpio.c
++++ b/test/dm/gpio.c
+@@ -128,7 +128,7 @@ static int dm_test_gpio(struct unit_test_state *uts)
+ 	ut_assertok(dm_gpio_set_value(desc, 1));
+ 	ut_asserteq(1, dm_gpio_get_value(desc));
+ 	ut_assertok(gpio_hog_lookup_name("hog_output_high", &desc));
+-	ut_asserteq(GPIOD_IS_OUT, desc->flags);
++	ut_asserteq(GPIOD_IS_OUT | GPIOD_IS_OUT_ACTIVE, desc->flags);
+ 	ut_asserteq(13, desc->offset);
+ 	ut_asserteq(1, dm_gpio_get_value(desc));
+ 	ut_assertok(dm_gpio_set_value(desc, 0));
+diff --git a/test/lib/Makefile b/test/lib/Makefile
+index 9fc4a1a9b5..0ab14ab171 100644
+--- a/test/lib/Makefile
++++ b/test/lib/Makefile
+@@ -35,6 +35,8 @@ obj-$(CONFIG_SHA256) += test_sha256_hmac.o
+ obj-$(CONFIG_HKDF_MBEDTLS) += test_sha256_hkdf.o
+ obj-$(CONFIG_GETOPT) += getopt.o
+ obj-$(CONFIG_CRC8) += test_crc8.o
++obj-y += test_crc32.o
++obj-$(CONFIG_ZLIB) += test_adler32.o
+ obj-$(CONFIG_REGEX) += slre.o
+ obj-$(CONFIG_UT_LIB_CRYPT) += test_crypt.o
+ obj-$(CONFIG_UT_TIME) += time.o
+diff --git a/test/lib/compression.c b/test/lib/compression.c
+index 31b6e5b1eb..d08b72f04e 100644
+--- a/test/lib/compression.c
++++ b/test/lib/compression.c
+@@ -606,3 +606,29 @@ static int compression_test_bootm_none(struct unit_test_state *uts)
+ 	return run_bootm_test(uts, IH_COMP_NONE, compress_using_none);
+ }
+ LIB_TEST(compression_test_bootm_none, 0);
++
++/* A block whose stored checksum does not match fails with LZO_CHECKSUM */
++static int compression_test_lzop_checksum(struct unit_test_state *uts)
++{
++	/* the Adler-32 of the sample's first and only block */
++	const int csum_offset = 55;
++	char in[sizeof(lzo_compressed)];
++	char out[512];
++	size_t out_len = sizeof(out);
++
++	if (!IS_ENABLED(CONFIG_LZO_CHECKSUM))
++		return -EAGAIN;
++
++	memcpy(in, lzo_compressed, lzo_compressed_size);
++	ut_asserteq(LZO_E_OK, lzop_decompress((u8 *)in, lzo_compressed_size,
++					      (u8 *)out, &out_len));
++	ut_asserteq(strlen(plain), out_len);
++
++	in[csum_offset] ^= 0x01;
++	out_len = sizeof(out);
++	ut_asserteq(LZO_E_ERROR, lzop_decompress((u8 *)in, lzo_compressed_size,
++						 (u8 *)out, &out_len));
++
++	return 0;
++}
++LIB_TEST(compression_test_lzop_checksum, 0);
+diff --git a/test/lib/test_adler32.c b/test/lib/test_adler32.c
+new file mode 100644
+index 0000000000..55f13ab40e
+--- /dev/null
++++ b/test/lib/test_adler32.c
+@@ -0,0 +1,79 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Unit test for adler32(): against the plain definition, so that a faster
++ * implementation (ZLIB_ADLER32_BY_WORD) must give the same result
++ */
++
++#include <malloc.h>
++#include <linux/sizes.h>
++#include <test/lib.h>
++#include <test/ut.h>
++#include <u-boot/zlib.h>
++
++#define ADLER32_TEST_LEN	(SZ_256K + 8)
++
++/* the plain definition, with the modulo after every byte */
++static u32 adler32_plain(u32 adler, const u8 *p, size_t len)
++{
++	u32 a = adler & 0xffff, b = adler >> 16;
++
++	while (len--) {
++		a = (a + *p++) % 65521;
++		b = (b + a) % 65521;
++	}
++	return (b << 16) | a;
++}
++
++static void adler32_test_fill(u8 *buf, size_t len, u32 seed)
++{
++	while (len--) {
++		seed = seed * 1103515245 + 12345;
++		*buf++ = seed >> 16;
++	}
++}
++
++static int adler32_test_one(struct unit_test_state *uts, const u8 *p,
++			    size_t len)
++{
++	ut_asserteq(adler32_plain(1, p, len), adler32(1, p, len));
++	ut_asserteq(adler32_plain(0xfff0abcd, p, len),
++		    adler32(0xfff0abcd, p, len));
++
++	return 0;
++}
++
++static int lib_adler32(struct unit_test_state *uts)
++{
++	static const size_t lens[] = { 5503, 5504, 5551, 5552, 5553, 11104,
++				       11105, 65539, SZ_256K };
++	u8 *buf;
++	size_t n, i;
++	int al;
++
++	ut_asserteq(0x11e60398, adler32(1, (const u8 *)"Wikipedia", 9));
++
++	buf = malloc(ADLER32_TEST_LEN);
++	ut_assertnonnull(buf);
++	adler32_test_fill(buf, ADLER32_TEST_LEN, 1);
++
++	/* every length up to 300 at every alignment */
++	for (al = 0; al < 4; al++)
++		for (n = 0; n <= 300; n++)
++			ut_assertok(adler32_test_one(uts, buf + al + n, n));
++	for (al = 0; al < 4; al++)
++		for (i = 0; i < ARRAY_SIZE(lens); i++)
++			ut_assertok(adler32_test_one(uts, buf + al, lens[i]));
++
++	/* a checksum calculated in two parts, split at an odd offset */
++	ut_asserteq(adler32(1, buf, 70001),
++		    adler32(adler32(1, buf, 333), buf + 333, 70001 - 333));
++
++	/* all ones: the largest lane sums */
++	memset(buf, 0xff, ADLER32_TEST_LEN);
++	ut_assertok(adler32_test_one(uts, buf, ADLER32_TEST_LEN));
++
++	free(buf);
++
++	return 0;
++}
++LIB_TEST(lib_adler32, 0);
+diff --git a/test/lib/test_crc32.c b/test/lib/test_crc32.c
+new file mode 100644
+index 0000000000..ddb2af1102
+--- /dev/null
++++ b/test/lib/test_crc32.c
+@@ -0,0 +1,85 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Unit test for crc32(): against a bit-wise CRC-32, so that a faster
++ * implementation (CRC32_SLICE_BY_4) must give the same result
++ */
++
++#include <malloc.h>
++#include <linux/sizes.h>
++#include <test/lib.h>
++#include <test/ut.h>
++#include <u-boot/crc.h>
++
++#define CRC32_TEST_LEN	(SZ_256K + 8)
++
++/* the plain definition, one bit at a time (no inversion) */
++static u32 crc32_bitwise(u32 crc, const u8 *p, size_t len)
++{
++	int k;
++
++	while (len--) {
++		crc ^= *p++;
++		for (k = 0; k < 8; k++)
++			crc = crc & 1 ? (crc >> 1) ^ 0xedb88320 : crc >> 1;
++	}
++	return crc;
++}
++
++static void crc32_test_fill(u8 *buf, size_t len, u32 seed)
++{
++	while (len--) {
++		seed = seed * 1103515245 + 12345;
++		*buf++ = seed >> 16;
++	}
++}
++
++static int crc32_test_one(struct unit_test_state *uts, const u8 *p,
++			  size_t len)
++{
++	u32 want = ~crc32_bitwise(~0U, p, len);
++
++	ut_asserteq(want, crc32(0, p, len));
++	ut_asserteq(crc32_bitwise(0x12345678, p, len),
++		    crc32_no_comp(0x12345678, p, len));
++
++	return 0;
++}
++
++static int lib_crc32(struct unit_test_state *uts)
++{
++	static const size_t lens[] = { 1021, 4096, 4099, 65536, 65539,
++				       SZ_256K };
++	u8 *buf;
++	size_t n, i;
++	int al;
++
++	ut_asserteq(0xcbf43926, crc32(0, (const u8 *)"123456789", 9));
++	ut_asserteq(0, crc32(0, NULL, 0));
++
++	buf = malloc(CRC32_TEST_LEN);
++	ut_assertnonnull(buf);
++	crc32_test_fill(buf, CRC32_TEST_LEN, 1);
++
++	/* every length up to 300 at every alignment */
++	for (al = 0; al < 4; al++)
++		for (n = 0; n <= 300; n++)
++			ut_assertok(crc32_test_one(uts, buf + al + n, n));
++	for (al = 0; al < 4; al++)
++		for (i = 0; i < ARRAY_SIZE(lens); i++)
++			ut_assertok(crc32_test_one(uts, buf + al, lens[i]));
++
++	/* a CRC calculated in two parts, split at an odd offset */
++	ut_asserteq(crc32(0, buf + 1, 70001),
++		    crc32(crc32(0, buf + 1, 333), buf + 334, 70001 - 333));
++
++	/* all ones and all zeroes */
++	memset(buf, 0xff, CRC32_TEST_LEN);
++	ut_assertok(crc32_test_one(uts, buf, CRC32_TEST_LEN));
++	memset(buf, 0, CRC32_TEST_LEN);
++	ut_assertok(crc32_test_one(uts, buf + 3, CRC32_TEST_LEN - 3));
++
++	free(buf);
++
++	return 0;
++}
++LIB_TEST(lib_crc32, 0);
 diff --git a/test/py/tests/test_zrt.py b/test/py/tests/test_zrt.py
 new file mode 100644
 index 0000000000..ed98dd8782
