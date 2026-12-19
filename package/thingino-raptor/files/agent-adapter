@@ -140,6 +140,18 @@ agent_config_file_value() {
 		END { print v }' "$AGENT_CONFIG" 2>/dev/null
 }
 
+# agent_stream_size_listed <id> <w> <h>: the size is one the profile lists for
+# the stream (stream-choices.js, written at build from
+# BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM<id>_RESOLUTIONS).
+agent_stream_size_listed() {
+	_sl=$(sed -n "s/^ *stream$1: {resolutions: \[\([^]]*\)\].*/\1/p" \
+		"${AGENT_STREAM_CHOICES:-/var/www/a/stream-choices.js}" 2>/dev/null | tr 'X' 'x')
+	case "$_sl" in
+		*"\"$2x$3\""*) return 0 ;;
+	esac
+	return 1
+}
+
 agent_config_file_bool() {
 	value=$(agent_config_file_value "$1" "$2" | tr 'A-Z' 'a-z')
 	case "$value" in
@@ -3724,29 +3736,102 @@ agent_set_setting() {
 			agent_config_save
 			agent_print_setting_restart "$path" audio_enabled "$value"
 			;;
-		streams/[01]/width)
-			stream_id=${path#streams/}
-			stream_id=${stream_id%/width}
-			value=$(agent_setting_value "$body_file" width) || return 1
-			agent_validate_int "$value" || return 1
-			height=$(agent_stream_field "$stream_id" height)
-			[ -n "$height" ] || height=1080
-			agent_ctl rvd set-resolution "$stream_id" "$value" "$height" >/dev/null 2>&1 || return 1
-			agent_config_set "$(agent_stream_section "$stream_id")" width "$value" || return 1
-			agent_config_save
-			agent_print_setting_update "$path" width "$value"
-			;;
-		streams/[01]/height)
-			stream_id=${path#streams/}
-			stream_id=${stream_id%/height}
-			value=$(agent_setting_value "$body_file" height) || return 1
-			agent_validate_int "$value" || return 1
-			width=$(agent_stream_field "$stream_id" width)
-			[ -n "$width" ] || width=1920
-			agent_ctl rvd set-resolution "$stream_id" "$width" "$value" >/dev/null 2>&1 || return 1
-			agent_config_set "$(agent_stream_section "$stream_id")" height "$value" || return 1
-			agent_config_save
-			agent_print_setting_update "$path" height "$value"
+		streams/[01]/width | streams/[01]/height)
+			# Own names: agent-lib's helpers set path, file, field and value as
+			# globals, which would change what the reply names.
+			_sz_path=$path
+			_sz_id=${path#streams/}
+			_sz_key=${_sz_id#*/}
+			_sz_id=${_sz_id%/*}
+			_sz_value=$(agent_setting_value "$body_file" "$_sz_key") || return 1
+			agent_validate_int "$_sz_value" || return 1
+			# The body may carry the other side too, so a size goes as one change:
+			# sent apart, each half is tried with the other's old value, a size
+			# the encoder may refuse.
+			# Without it, the other side is the one the next start reads: the
+			# file's (a size may be staged there), else the running stream's.
+			_sz_sect=$(agent_stream_section "$_sz_id")
+			if [ "$_sz_key" = width ]; then
+				_sz_w=$_sz_value
+				_sz_h=$(agent_json_config_value "$body_file" height)
+				[ -n "$_sz_h" ] || _sz_h=$(agent_config_file_value "$_sz_sect" height)
+				[ -n "$_sz_h" ] || _sz_h=$(agent_stream_field "$_sz_id" height)
+				[ -n "$_sz_h" ] || _sz_h=1080
+			else
+				_sz_h=$_sz_value
+				_sz_w=$(agent_json_config_value "$body_file" width)
+				[ -n "$_sz_w" ] || _sz_w=$(agent_config_file_value "$_sz_sect" width)
+				[ -n "$_sz_w" ] || _sz_w=$(agent_stream_field "$_sz_id" width)
+				[ -n "$_sz_w" ] || _sz_w=1920
+			fi
+			agent_validate_int "$_sz_w" || return 1
+			agent_validate_int "$_sz_h" || return 1
+			# rvd's own bounds (32-4096): a size it refuses outright is not kept
+			# for the next start either, which reads the file unchecked.
+			for _sz_v in "$_sz_w" "$_sz_h"; do
+				case "$_sz_v" in
+					*[!0-9]* | 0*)
+						echo "width and height must be 32-4096" >&2
+						return 1
+						;;
+				esac
+				if [ "$_sz_v" -lt 32 ] || [ "$_sz_v" -gt 4096 ]; then
+					echo "width and height must be 32-4096" >&2
+					return 1
+				fi
+			done
+			# The page sends the stream's JPEG with a size the board holds only
+			# without it (and back on with any other). rvd makes a JPEG channel
+			# only at start, so a JPEG change waits for the restart with the size.
+			_sz_jpeg=$(agent_json_config_value "$body_file" jpeg)
+			if [ -n "$_sz_jpeg" ]; then
+				agent_validate_bool "$_sz_jpeg" || return 1
+				# What the next start reads: the file's value, rvd's default true.
+				_sz_was=$(agent_config_file_bool "$_sz_sect" jpeg true)
+				[ "$_sz_was" = "$_sz_jpeg" ] && _sz_jpeg=
+			fi
+			if [ -z "$_sz_jpeg" ] &&
+				_sz_reply=$(agent_ctl rvd set-resolution "$_sz_id" "$_sz_w" "$_sz_h" 2>/dev/null); then
+				agent_config_set "$_sz_sect" width "$_sz_w" || return 1
+				agent_config_set "$_sz_sect" height "$_sz_h" || return 1
+				agent_config_save
+				agent_print_setting_update "$_sz_path" "$_sz_key" "$_sz_value"
+			else
+				# rvd answers "init failed" and keeps the old size when it cannot
+				# rebuild the stream at the new one live: on the Infinity6C a larger
+				# main than the encoder's ring pool was made for, which cannot grow
+				# while the substream is on it. The next start sizes the pool for
+				# it, so the size waits for that. The same answer comes from a size
+				# the encoder never takes, which would stop the next start, so only
+				# a size of the profile's list is kept; anything else is an error.
+				# A JPEG change is staged without asking rvd, for a listed size too.
+				if [ -z "$_sz_jpeg" ]; then
+					case "$_sz_reply" in
+						*'init failed'*) ;;
+						*)
+							echo "set-resolution: ${_sz_reply:-raptorctl failed}" >&2
+							return 1
+							;;
+					esac
+				fi
+				if ! agent_stream_size_listed "$_sz_id" "$_sz_w" "$_sz_h"; then
+					if [ -n "$_sz_jpeg" ]; then
+						echo "set-resolution: the JPEG changes only with one of the profile's sizes, not ${_sz_w}x${_sz_h}" >&2
+					else
+						echo "set-resolution: ${_sz_w}x${_sz_h} cannot be applied live and is not one of the profile's sizes" >&2
+					fi
+					return 1
+				fi
+				# The JPEG first: a cut between the writes then leaves a larger
+				# main without its JPEG, not with it.
+				if [ -n "$_sz_jpeg" ]; then
+					agent_config_set "$_sz_sect" jpeg "$_sz_jpeg" || return 1
+				fi
+				agent_config_set "$_sz_sect" width "$_sz_w" || return 1
+				agent_config_set "$_sz_sect" height "$_sz_h" || return 1
+				agent_config_save
+				agent_print_setting_restart "$_sz_path" "$_sz_key" "$_sz_value"
+			fi
 			;;
 		streams/[01]/fps)
 			stream_id=${path#streams/}
