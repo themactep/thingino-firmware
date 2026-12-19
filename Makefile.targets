@@ -292,11 +292,11 @@ setup-hooks:
 
 build: BR2_MAKE_JOBS =
 build_fast: BR2_MAKE_JOBS = -j$(NPROC)
-ifeq ($(SOC_VENDOR),ingenic)
+ifneq ($(SOC_VENDOR),novatek)
 build build_fast: $(U_BOOT_ENV_TXT)
 	@$(TEAL) "$@"
 else
-# Other vendors make every image, bootloader included, in Buildroot's post-image step.
+# Novatek makes every image, bootloader included, in Buildroot's post-image step.
 build build_fast:
 	@$(TEAL) "$@"
 	$(call thingino_run_build,$(BR2_MAKE) $(BR2_MAKE_JOBS) all)

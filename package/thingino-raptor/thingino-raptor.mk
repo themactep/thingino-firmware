@@ -275,6 +275,8 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/var/www/a/streamer-choices.js
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer-preset.js \
 		$(TARGET_DIR)/var/www/a/streamer-preset.js
+	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer-memory.js \
+		$(TARGET_DIR)/var/www/a/streamer-memory.js
 	$(call THINGINO_RAPTOR_INSTALL_STREAM_CHOICES)
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer-osd.js \
 		$(TARGET_DIR)/var/www/a/streamer-osd.js
@@ -343,6 +345,14 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 			$(TARGET_DIR)/var/www/config-wlanap.html; \
 		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/config-wlanap.js \
 			$(TARGET_DIR)/var/www/a/config-wlanap.js; \
+	fi
+	# Video pipeline watchdog (SigmaStar: it reads mi_venc's frame counters):
+	# fault reports, a raptor restart on an encoder stall, a reboot if that fails.
+	if [ "$(BR2_SOC_VENDOR_SIGMASTAR)" = "y" ]; then \
+		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/raptor-watchdog \
+			$(TARGET_DIR)/usr/sbin/raptor-watchdog; \
+		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/S34raptor-watchdog \
+			$(TARGET_DIR)/etc/init.d/S34raptor-watchdog; \
 	fi
 	# Photosensing page for ric; daynightd ships its own under the same name.
 	if [ "$(BR2_PACKAGE_THINGINO_RAPTOR_RIC)" = "y" ]; then \

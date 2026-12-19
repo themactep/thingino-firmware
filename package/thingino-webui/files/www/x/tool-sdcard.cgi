@@ -228,8 +228,8 @@ filesystems_json() {
 	def=$(formatsd --default 2>/dev/null)
 	for fs in $(formatsd --filesystems 2>/dev/null); do
 		case "$fs" in
-			exfat) label="ExFAT" desc="Large files; read by modern computers and phones." ;;
-			fat32) label="FAT32" desc="Read by nearly every device." ;;
+			exfat) label="ExFAT" desc="Large files (4 GB+); legacy driver, not advised for 24/7 recording." ;;
+			fat32) label="FAT32" desc="Maximum compatibility. Best choice for continuous recording." ;;
 			ext4) label="ext4" desc="Journaled: no long check after a power cut, steady on a full card. Not read by Windows or macOS." ;;
 			*) continue ;;
 		esac

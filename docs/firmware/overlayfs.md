@@ -62,13 +62,32 @@ This is the contract every writer relies on. `jct /etc/foo restore` unlinks
 overlay backup/restore tars `/overlay`. The contract is identical on the 3.10 legacy
 driver and the mainline driver; the two differ only in the mount line.
 
-The Thingino config uses the same split. `/rom/etc/thingino.json` is the
-image file, `/etc/thingino.user.json` is the writable delta, and
-`/etc/thingino.json` is a working view built in tmpfs and bind-mounted over
-the overlay path. The overlay copy is never edited or removed. `jct` routes
-writes to the user file, so a full overlay copy of the image config never
-forms. `jct /etc/thingino.json restore` is intercepted: it clears the delta
-and rebuilds the tmpfs view instead of unlinking the overlay file.
+### Thingino configuration
+
+The Thingino config uses the same split:
+
+- `/rom/etc/thingino.json` is the image file. It is assembled at build time
+  from `configs/common.thingino.json`, the camera `thingino.json`, and the
+  package JSON fragments. On MMC roots, which have no `/rom`, the build-time
+  user layers are merged into this file instead.
+- `/etc/thingino.user.json` is the user layer. Runtime writes go here, and on
+  MTD images the build-time user layers (`user/common/`, `user/<camera>/`,
+  `user/<camera>/<ip>/`) are shipped here as a delta against the image file.
+- `/etc/thingino.json` is a working view built in tmpfs from the image file
+  and the delta, then bind-mounted over the overlay path.
+
+The overlay copy is never edited or removed. `jct` routes writes to the user
+file, so a full overlay copy of the image config never forms. `jct
+/etc/thingino.json restore` is intercepted: it clears the delta and rebuilds
+the tmpfs view instead of unlinking the overlay file.
+
+A user file from an earlier build can still hold a full config instead of a
+delta. On first boot `thingino-config` exports it against the image file and
+keeps only the differences, so a stale full file becomes a delta. The build
+and `user-push` do the same to a user-layer file still named
+`thingino.json`: it is renamed to `thingino.user.json` when first seen.
+`cfg-backup` saves only the delta, and on restore it merges the saved delta
+over the image delta instead of replacing it.
 
 A partition written by an older build may hold a flat upperdir at the partition root
 instead. On first boot it is folded under `root/` exactly once, marked with

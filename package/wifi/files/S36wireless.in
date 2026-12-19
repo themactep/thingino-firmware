@@ -388,8 +388,6 @@ start() {
 		else
 			echo "Cannot preset MAC: /usr/share/wifi/wifi_cfg missing"
 		fi
-	else
-		echo "GMAC is enabled, disabling MSC1..."
 	fi
 	@endif@
 

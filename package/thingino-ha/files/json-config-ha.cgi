@@ -153,11 +153,16 @@ handle_post() {
 	en_white=$(normalize_bool "$new_en_white") || bad_bool
 	en_floodlight=$(normalize_bool "$new_en_floodlight") || bad_bool
 	en_lamp_socket=$(normalize_bool "$new_en_lamp_socket") || bad_bool
+	en_spotlight=$(normalize_bool "$new_en_spotlight") || bad_bool
 	en_gain=$(normalize_bool "$new_en_gain") || bad_bool
 	en_rssi=$(normalize_bool "$new_en_rssi") || bad_bool
 	en_snapshot=$(normalize_bool "$new_en_snapshot") || bad_bool
 	en_reboot=$(normalize_bool "$new_en_reboot") || bad_bool
 	en_ota=$(normalize_bool "$new_en_ota") || bad_bool
+	en_doorbell=$(normalize_bool "$new_en_doorbell") || bad_bool
+	en_firmware_version=$(normalize_bool "$new_en_firmware_version") || bad_bool
+	en_firmware_timestamp=$(normalize_bool "$new_en_firmware_timestamp") || bad_bool
+	en_live_view=$(normalize_bool "$new_en_live_view") || bad_bool
 
 	device_name=$(strip_json_string "$new_device_name")
 	device_model=$(strip_json_string "$new_device_model")

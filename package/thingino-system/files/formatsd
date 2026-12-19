@@ -8,7 +8,7 @@
 
 # dashcam: a 64 MB FAT partition for firmware updates, then recordings
 LAYOUT=single
-DEFAULT_FS=exfat
+DEFAULT_FS=fat32
 
 filesystems() {
 	command -v mkfs.exfat >/dev/null && echo exfat

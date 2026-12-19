@@ -30,6 +30,7 @@ define THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS_MODALIAS
 endef
 
 define THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS
+	$(if $(filter y,$(KERNEL_VERSION_7)),$(call THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS_MODALIAS))
 	$(if $(filter y,$(BR2_PACKAGE_THINGINO_SYSTEM_SWAP) $(BR2_PACKAGE_THINGINO_SYSTEM_ZRAM)),$(call THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS_SWAP))
 	$(if $(filter y,$(BR2_THINGINO_FLASH_NAND)),$(call THINGINO_SYSTEM_BUSYBOX_CONFIG_FIXUPS_NAND))
 endef
@@ -76,7 +77,7 @@ define THINGINO_SYSTEM_INSTALL_TARGET_CMDS
 			$(TARGET_DIR)/usr/sbin/formatsd; \
 	fi
 	if [ "$(BR2_THINGINO_DEV_DASHCAM)" = "y" ]; then \
-		sed -i 's/^LAYOUT=single$$/LAYOUT=dashcam/; s/^DEFAULT_FS=exfat$$/DEFAULT_FS=ext4/' \
+		sed -i 's/^LAYOUT=single$$/LAYOUT=dashcam/; s/^DEFAULT_FS=fat32$$/DEFAULT_FS=ext4/' \
 			$(TARGET_DIR)/usr/sbin/formatsd; \
 	fi
 	if [ "$(BR2_THINGINO_SDCARD)" = "y" ]; then \
@@ -92,6 +93,15 @@ define THINGINO_SYSTEM_INSTALL_TARGET_CMDS
 	if [ "$(BR2_PACKAGE_THINGINO_SYSTEM_ZRAM)" = "y" ]; then \
 		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/S12swap \
 			$(TARGET_DIR)/etc/init.d/S12swap; \
+	fi
+
+	# 7.x loads drivers by modalias: mdev -d, a MODALIAS rule in mdev.conf
+	# and one modprobe pass over every modalias already in sysfs. It
+	# replaces S30mdev (SD automount, scan only). mdev.conf and the
+	# modprobe.d blacklist are written by scripts/rootfs_script.sh.
+	if [ "$(KERNEL_VERSION_7)" = "y" ]; then \
+		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/S10modalias \
+			$(TARGET_DIR)/etc/init.d/S10modalias; \
 	fi
 
 	# The A1 keeps USB and its disk filesystems out of the kernel image -
@@ -152,6 +162,22 @@ define THINGINO_SYSTEM_INSTALL_TARGET_CMDS
 				$(TARGET_DIR)/etc/init.d/S02growroot; \
 			$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/novatek/S03nandimport \
 				$(TARGET_DIR)/etc/init.d/S03nandimport; \
+		fi; \
+	fi
+	if [ "$(BR2_PACKAGE_THINGINO_SYSTEM_SIGMASTAR)" = "y" ]; then \
+		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/sigmastar/soc \
+			$(TARGET_DIR)/usr/sbin/soc; \
+		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/sigmastar/S03mac \
+			$(TARGET_DIR)/etc/init.d/S03mac; \
+		$(INSTALL) -D -m 0644 $(THINGINO_SYSTEM_PKGDIR)/files/sigmastar/lib-serial-mac \
+			$(TARGET_DIR)/etc/init.d/lib-serial-mac; \
+		if [ "$(BR2_PACKAGE_THINGINO_SYSTEM_USB_ROLE)" = "y" ]; then \
+			$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/sigmastar/usb-role \
+				$(TARGET_DIR)/usr/sbin/usb-role; \
+		fi; \
+		if [ "$(BR2_PACKAGE_THINGINO_SYSTEM_SENSOR_UTILS)" = "y" ]; then \
+			$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/sigmastar/sensor \
+				$(TARGET_DIR)/usr/sbin/sensor; \
 		fi; \
 	fi
 endef

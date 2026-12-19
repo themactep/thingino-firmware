@@ -6,10 +6,12 @@ WLAN_MODULE_NAME="@WLAN_MODULE_NAME@"
 # that later has no usable route can bring the wireless back instead of
 # leaving the camera with no network at all.
 STOPPED_FLAG="/run/wired_gateway_stopped"
-LOCK="/run/wired_gateway.lock"
+GUARD_PIDFILE="/run/wired_gateway_guard.pid"
 
-# Wired uplinks are the on-board and USB Ethernet ports. The WLAN, an AP
-# interface, a loopback and the external cameras' link are not candidates.
+# Wired uplinks are the on-board and USB Ethernet ports. The WLAN and an AP
+# interface are not candidates, and neither is a loopback.
+# The external cameras' link (camera-link, from thingino-raptor) is never an
+# uplink: treating its link-up as one stops the radio and drops the stream.
 wired_ifaces() {
 	ip -o link show 2>/dev/null | awk -F': ' -v skip="$(camera-link 2>/dev/null)" '{
 		n = $2
@@ -71,8 +73,32 @@ has_any_wired_uplink() {
 	return 1
 }
 
+# A route can outlive its upstream, so an uplink only counts as usable while
+# its IPv4 gateway answers. ifplugd reports carrier changes only.
+wired_gateway_reachable() {
+	local iface gw
+
+	for iface in $(wired_ifaces); do
+		has_wired_uplink "$iface" || continue
+		gw=$(ip -4 route show default dev "$iface" 2>/dev/null |
+			awk '/^default/ { for (i = 1; i < NF; i++) if ($i == "via") { print $(i + 1); exit } }')
+		# No IPv4 gateway to probe (an IPv6 uplink): trust the route.
+		[ -n "$gw" ] || return 0
+		ping -c 1 -W 1 "$gw" >/dev/null 2>&1 && return 0
+	done
+	return 1
+}
+
+has_any_wired_link() {
+	local iface
+
+	for iface in $(wired_ifaces); do
+		[ "$(cat "/sys/class/net/$iface/carrier" 2>/dev/null)" = "1" ] && return 0
+	done
+	return 1
+}
+
 stop_wireless() {
-	[ -f "$STOPPED_FLAG" ] && return 0
 	[ -x /etc/init.d/S38wpa_supplicant ] && /etc/init.d/S38wpa_supplicant stop
 	[ -x /etc/init.d/S36wireless ] && /etc/init.d/S36wireless stop
 	unload_wlan_module
@@ -100,7 +126,7 @@ start_wireless() {
 	# With no stored credentials S38 only records the pending decision;
 	# the boot path confirms it from watch_wired_uplink, so do the same
 	# when the wired link disappears after boot.
-	if [ -f /run/portal_pending ] || [ -f /run/portal_mode ]; then
+	if [ -f /run/portal_pending ]; then
 		/etc/init.d/S38wpa_supplicant portal_confirmed
 	fi
 }
@@ -112,9 +138,7 @@ watch_wired_uplink() {
 		while [ "$attempt" -lt 10 ]; do
 			if has_any_wired_uplink; then
 				echo "Wired uplink found, stopping WiFi" >&2
-				exec 9>"$LOCK"
-				flock 9
-				stop_wireless 9>&-
+				stop_wireless
 				exit 0
 			fi
 			attempt=$((attempt + 1))
@@ -122,7 +146,7 @@ watch_wired_uplink() {
 		done
 	fi
 	# No wired uplink: this is a wireless camera, bring the portal up
-	if [ -f /run/portal_pending ] || [ -f /run/portal_mode ]; then
+	if [ -f /run/portal_pending ]; then
 		/etc/init.d/S38wpa_supplicant portal_confirmed
 	fi
 	# udhcpc runs backgrounded (-b), so a slow lease can arrive after the
@@ -230,23 +254,6 @@ recheck() {
 	esac
 }
 
-# The lock is on fd 9; the radio helpers run with it closed so daemons they
-# start do not inherit it and hold it forever.
-# Link and lease follow-up from ifplugd.action and the udhcpc hook. A wired
-# link's DHCP runs beside the WLAN (the wired route wins on metric), so the
-# radio stops only once a wired uplink exists and comes back when it is gone.
-recheck() {
-	case "$1" in
-		up)
-			has_any_wired_uplink && stop_wireless 9>&-
-			;;
-		down)
-			has_any_wired_uplink && return 0
-			[ -f "$STOPPED_FLAG" ] && start_wireless 9>&-
-			;;
-	esac
-}
-
 case "$1" in
 	start)
 		# The uplink probe needs up to 10 s; on wifi-only cameras it
@@ -255,11 +262,6 @@ case "$1" in
 		start_guard
 		;;
 	recheck)
-		recheck "$2"
-		;;
-	recheck)
-		exec 9>"$LOCK"
-		flock 9
 		recheck "$2"
 		;;
 esac

@@ -194,8 +194,8 @@ Merge order (later wins for conflicting keys):
 Device-scoped user values win over camera-scoped user values, which
 win over global user values, which win over package and camera defaults.
 
-These layers are build-time and land in the image file. Runtime edits are
-separate on MTD:
+On MTD images the user layers are part of the runtime delta, not the image
+file. Runtime edits are separate on MTD:
 
 - The image config stays in `/rom/etc/thingino.json` and is never written.
 - Runtime edits are stored in `/etc/thingino.user.json` as a delta. `jct`
@@ -206,7 +206,8 @@ separate on MTD:
   never edited or removed. Use `jct` or edit the user file.
 - `jct ... del` removes a user override. A key that exists only in the image
   file stays until the image changes.
-- `cfg-backup` saves only `/etc/thingino.user.json`.
+- `cfg-backup` saves only `/etc/thingino.user.json`; on restore it merges the
+  saved delta over the user delta shipped in the image.
 
 Example:
 

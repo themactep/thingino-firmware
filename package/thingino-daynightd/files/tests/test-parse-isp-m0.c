@@ -155,6 +155,14 @@ static void write_broken(const char *src, const char *dst) {
     }
 }
 
+/* A switch to day on the color temperature, back to night `lasted` seconds
+ * later. Returns the time of the switch back. */
+static time_t ct_day_for(time_t at, int lasted) {
+    ct_note_switch(MODE_DAY, true, at);
+    ct_note_switch(MODE_NIGHT, false, at + lasted);
+    return at + lasted;
+}
+
 /* Records n samples and returns how many of them wrote HISTORY_FILE. */
 static int history_writes(int n) {
     sensor_sample_t s;

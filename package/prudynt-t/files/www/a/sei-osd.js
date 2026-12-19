@@ -137,9 +137,6 @@
         return;
       }
 
-      const overlay = ensureOverlay();
-      if (!overlay) return;
-
       renderOverlay(data.elements);
     } catch (_) {}
   }

@@ -79,6 +79,8 @@ menuconfig BR2_THINGINO_SYSTEM_PACKAGES
 	select BR2_PACKAGE_THINGINO_ONVIF if BR2_THINGINO_DEV_IPCAM
 	select BR2_PACKAGE_THINGINO_WEBUI
 	select BR2_PACKAGE_UBOOT_TOOLS
+	# Ingenic only: a SigmaStar board keeps its vendor bootloader, or builds
+	# one through sigmastar-uboot, never through BR2_TARGET_UBOOT.
 	select BR2_TARGET_UBOOT if BR2_SOC_VENDOR_INGENIC
 	select BR2_THINGINO_PACKAGES
 	# buildroot package configuration
