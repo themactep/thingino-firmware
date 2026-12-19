@@ -202,6 +202,11 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/var/www/x/webrtc-whip.cgi
 	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/zoom.cgi \
 		$(TARGET_DIR)/var/www/x/zoom.cgi
+
+	# RTSP playlist (M3U) for IPTV players (TiviMate, OTT Navigator, ...)
+	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/playlist.m3u \
+		$(TARGET_DIR)/var/www/x/playlist.m3u
+
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/zoom.js \
 		$(TARGET_DIR)/var/www/a/zoom.js
 
