@@ -1,6 +1,6 @@
 // O-KAM QC3 (T23DL, GC1084, AIC8800DC USB) per-board GPIO definitions.
-// Injected into the kernel 4.4+ device tree; ignored on 3.10.
-
+// Reset key PB26 (OEM vp_gpio: input with edge irq, polled by the key thread).
+// On kernel 3.10 the key and card-detect pins are read by scripts/button_pins.sh, mmc_cd_pin.sh.
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/pinctrl/ingenic-pinctrl.h>
@@ -18,7 +18,7 @@
 		reset {
 			label = "reset";
 			linux,code = <KEY_ENTER>;
-			gpios = <&gpa 6 GPIO_ACTIVE_LOW INGENIC_GPIO_PULLUP>;
+			gpios = <&gpb 26 GPIO_ACTIVE_LOW INGENIC_GPIO_PULLUP>;
 		};
 	};
 };
