@@ -316,6 +316,75 @@ config BR2_PACKAGE_THINGINO_KOPT_IPV6
 	help
 	  Enable IPv6 networking support.
 
+config BR2_PACKAGE_THINGINO_KOPT_I2C_DEV
+	bool "I2C userspace access"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  /dev/i2c-* character devices, for userspace drivers such as
+	  raptor's g-sensor reader.
+
+config BR2_PACKAGE_THINGINO_KOPT_NVT_AUDIO
+	bool "Novatek audio (ALSA)"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	depends on BR2_SOC_VENDOR_NOVATEK
+	help
+	  The NA51055 embedded codec through the vendor ALSA SoC driver:
+	  capture and playback cards.
+
+config BR2_PACKAGE_THINGINO_KOPT_NVT_WATCHDOG
+	bool "Novatek hardware watchdog"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	depends on BR2_SOC_VENDOR_NOVATEK
+	help
+	  Builds the NA51055 watchdog driver into the kernel, so
+	  /dev/watchdog exists when inittab starts the watchdog daemon
+	  at sysinit (a module would load too late). Range 1-89 s.
+
+config BR2_PACKAGE_THINGINO_KOPT_NVT_HASH
+	bool "Novatek hash engine (SHA-1/SHA-256)"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	depends on BR2_SOC_VENDOR_NOVATEK
+	help
+	  The NA51055 hash engine as the kernel's sha1/sha256, so AF_ALG
+	  users such as the recorder's signing hash on it instead of the
+	  CPU.
+
+config BR2_PACKAGE_THINGINO_KOPT_PSTORE_RAM
+	bool "Crash log in RAM (pstore/ramoops)"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Keeps the kernel console, panics and oopses in a reserved RAM
+	  region that survives a reset (not a power cut). After the next
+	  boot the previous run's log is in /sys/fs/pstore. The board's
+	  device tree must carry a ramoops reserved-memory node.
+
+config BR2_PACKAGE_THINGINO_KOPT_AF_ALG_HASH
+	bool "Kernel hashes for userspace (AF_ALG)"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Lets userspace use the kernel's hash implementations through
+	  AF_ALG sockets, such as the NEON SHA-512 on ARM, which is several
+	  times faster than portable C on 32-bit cores.
+
+config BR2_PACKAGE_THINGINO_KOPT_ZRAM
+	bool "Compressed swap in RAM (zram)"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	help
+	  Swap, zsmalloc and zram with LZ4, for kernels whose config lacks
+	  them. With BR2_PACKAGE_THINGINO_SYSTEM_ZRAM the camera compresses
+	  idle pages when memory runs short, instead of evicting the code of
+	  running programs and re-reading it from flash.
+
+config BR2_PACKAGE_THINGINO_KOPT_NVT_THERMAL
+	bool "Novatek SoC temperature"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	depends on BR2_SOC_VENDOR_NOVATEK
+	help
+	  Loads the SoC ADC driver, which exposes the die temperature as
+	  thermal_zone0 (millidegrees), and the ADC inputs under IIO. The
+	  driver's critical trip is off: nothing powers the camera off when
+	  it overheats.
+
 config BR2_PACKAGE_THINGINO_KOPT_PWM
 	bool "PWM"
 	depends on BR2_PACKAGE_THINGINO_KOPT
@@ -517,6 +586,16 @@ config BR2_PACKAGE_THINGINO_KOPT_EXTFS
 	depends on BR2_PACKAGE_THINGINO_KOPT
 	help
 	  Enables EXT2 and EXT4 filesystem support with all dependencies.
+
+config BR2_PACKAGE_THINGINO_KOPT_F2FS
+	bool "F2FS Filesystem Support"
+	depends on BR2_PACKAGE_THINGINO_KOPT
+	depends on BR2_USE_WCHAR # f2fs-tools
+	select BR2_PACKAGE_F2FS_TOOLS
+	help
+	  Flash-Friendly File System for SD cards, with mkfs.f2fs and
+	  fsck.f2fs. Data synced with fdatasync survives power loss
+	  (roll-forward recovery at mount).
 
 config BR2_PACKAGE_THINGINO_KOPT_DMIC
 	bool "I2S DMIC Support"
