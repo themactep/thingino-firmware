@@ -1,4 +1,6 @@
 config BR2_PACKAGE_THINGINO_SYSUPGRADE
 	bool "thingino-sysupgrade"
+	# Its Ingenic/NOR layouts do not fit Novatek NAND or card installs
+	depends on !BR2_SOC_VENDOR_NOVATEK
 	help
 	  Enables FOTA (firmware-over-the-air) support package
