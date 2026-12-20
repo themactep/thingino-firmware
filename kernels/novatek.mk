@@ -3,7 +3,7 @@
 # thingino changes as commits on top. Pinned, because the vendor HDAL modules
 # are matched to it by CRC.
 
-KERNEL_SITE := https://github.com/gtxaspec/thingino-linux
+KERNEL_SITE := https://github.com/thingino/thingino-linux
 
 ifeq ($(KERNEL_VERSION),)
 KERNEL_VERSION := 4.19.91
