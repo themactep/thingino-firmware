@@ -1,0 +1,12 @@
+config BR2_PACKAGE_NOVATEK_LIB
+	bool "novatek-lib"
+	depends on BR2_SOC_VENDOR_NOVATEK
+	help
+	  Prebuilt Novatek HDAL userspace libraries (libhdal, libvendor_isp,
+	  libvendor_media, libnvtlibc) and the HDAL headers the Raptor HAL
+	  builds against.
+
+	  Normally selected by novatek-sdk rather than chosen directly;
+	  neither half of the vendor stack is useful alone.
+
+	  https://github.com/thingino/novatek-lib

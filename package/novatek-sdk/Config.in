@@ -1,0 +1,28 @@
+config BR2_PACKAGE_NOVATEK_SDK
+	bool "novatek-sdk"
+	depends on BR2_SOC_VENDOR_NOVATEK
+	depends on BR2_LINUX_KERNEL
+	select BR2_PACKAGE_NOVATEK_LIB
+	help
+	  The kernel side of the Novatek vendor stack: the prebuilt HDAL and
+	  VOS modules, the sensor driver for BR2_SENSOR_1_NAME built from
+	  source, and the sensor configuration and ISP tuning.
+
+	  The vendor modules are prebuilt against Linux 4.19.91, matched by
+	  symbol CRC to the novatek-na51055-4.19.91 kernel branch.
+
+	  Selects novatek-lib, which carries the HDAL userspace libraries
+	  and headers. Neither half is useful alone.
+
+	  https://github.com/thingino/novatek-sdk
+
+if BR2_PACKAGE_NOVATEK_SDK
+
+config BR2_PACKAGE_NOVATEK_SDK_SENSOR_BOARD
+	string "Sensor files board"
+	default "usb529pro"
+	help
+	  The board whose sensor configuration and ISP tuning to install:
+	  sensor-cfg/<board>/ and sensor-iq/<board>/ in novatek-sdk.
+
+endif
