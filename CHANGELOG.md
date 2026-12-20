@@ -4,6 +4,18 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- T41 kernel: review follow-up to the Helix hung-job fix (linux 4.4.94
+  soc/t41 patch 0004, Lu-Fi/openimp#1278). Stop ack bound 200 ms (was
+  20 ms; vendor about 655 ms), longest ack in `helix.stop_ack_max_us`;
+  a new job clears the old length/status, so a stale length is never
+  reported as output; clocks are prepared at probe, so open/release no
+  longer sleep under spinlocks, and the IVDC window is mapped once.
+  Documented: the IVDC block reset (no stop ack after the VPU1 release)
+  resets the whole IVDC, so a concurrent IVDC-direct H.264/H.265 stream
+  needs a restart. Open errors reach userspace as -EIO/-EBUSY (was
+  -EINVAL); the vendor libimp and OpenIMP only test the sign. The
+  -ERESTARTSYS restart loops on t32/t23 (4.4.94), 3.10.14 and 5.15.170
+  are not changed here (no device test there).
 - T41 kernel: a hung Helix (JPEG, VPU1) job no longer kills the SoC
   (linux 4.4.94 soc/t41 patch 0003, Lu-Fi/openimp#1278, beyond vendor).
   A job that reads from the IVDC and never gets its picture left a bus
