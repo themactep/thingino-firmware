@@ -32,6 +32,17 @@ if grep -q "^KERNEL_VERSION_7=y" "$BR2_CONFIG"; then
 	sed -i 's/ 0x8000$/ 0x10000/' "${TARGET_DIR}/etc/fw_env.config"
 fi
 
+# Both locations above are Ingenic layouts. On Novatek mtd1 holds the device
+# tree: use the location its bootloader package ships, or leave fw_setenv
+# nothing to write through.
+if grep -q "^BR2_SOC_VENDOR_NOVATEK=y" "$BR2_CONFIG"; then
+	if [ -f "${TARGET_DIR}/usr/share/u-boot/fw_env.config" ]; then
+		mv "${TARGET_DIR}/usr/share/u-boot/fw_env.config" "${TARGET_DIR}/etc/fw_env.config"
+	else
+		rm -f "${TARGET_DIR}/etc/fw_env.config"
+	fi
+fi
+
 # 7.x runs mdev -d on every boot (S10modalias), so mdev.conf is written for
 # it: the MODALIAS rule first and not final, the storage rules only where
 # automount is installed, and a last catch-all that leaves the nodes devtmpfs

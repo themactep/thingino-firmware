@@ -67,7 +67,11 @@ distclean: clean-nfs-debug
 # assemble final images
 pack: $(FIRMWARE_BIN_FULL)
 	@$(TEAL) "$@"
-ifeq ($(BR2_PACKAGE_THINGINO_KOPT_MMC0_BOOT),y)
+ifeq ($(SOC_VENDOR),novatek)
+	@$(SCRIPTS_DIR)/generate_release_artifacts.sh "$(OUTPUT_DIR)"
+	@$(ORANGE) "Camera: $(CAMERA)"
+	@echo "Image: $(FIRMWARE_BIN_FULL)"
+else ifeq ($(BR2_PACKAGE_THINGINO_KOPT_MMC0_BOOT),y)
 	@$(SCRIPTS_DIR)/generate_release_artifacts.sh "$(OUTPUT_DIR)"
 	@$(ORANGE) "Camera: $(CAMERA) (MMC boot)"
 	@echo "Image: $(FIRMWARE_BIN_FULL)"

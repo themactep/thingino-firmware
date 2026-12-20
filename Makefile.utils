@@ -64,6 +64,21 @@ $(FIRMWARE_BIN_FULL): $(U_BOOT_BIN) $(KERNEL_BIN) $(ROOTFS_BIN)
 	HOST_DIR=$(HOST_DIR) \
 	$(BR2_EXTERNAL)/board/sigmastar/post-image.sh $(OUTPUT_DIR)/images
 
+else ifeq ($(SOC_VENDOR),novatek)
+# Run as Buildroot would run a post-image script: from its tree (genimage.sh),
+# with its environment.
+$(FIRMWARE_BIN_FULL): $(U_BOOT_BIN) $(KERNEL_BIN) $(ROOTFS_BIN)
+	@$(TEAL) "$@"
+ifeq ($(BR2_PACKAGE_NOVATEK_UBOOT_BOOT_SD),y)
+	$(call thingino_run_build,$(BR2_MAKE) $(BR2_MAKE_JOBS) rootfs-ext2)
+endif
+	cd $(BUILDROOT_DIR) && \
+	PATH="$(HOST_DIR)/bin:$(HOST_DIR)/sbin:$$PATH" BR2_CONFIG=$(OUTPUT_DIR)/.config HOST_DIR=$(HOST_DIR) \
+	BINARIES_DIR=$(OUTPUT_DIR)/images BUILD_DIR=$(OUTPUT_DIR)/build TARGET_DIR=$(OUTPUT_DIR)/target \
+	BR2_EXTERNAL_THINGINO_PATH=$(BR2_EXTERNAL) CAMERA=$(CAMERA) CAMERA_SUBDIR=$(CAMERA_SUBDIR) \
+	$(BR2_EXTERNAL)/board/novatek/post-image.sh $(OUTPUT_DIR)/images
+	cp -f $(OUTPUT_DIR)/images/$(if $(filter y,$(BR2_PACKAGE_NOVATEK_UBOOT_BOOT_SD)),sdcard.img,autoupdate-full.bin) $@
+
 else ifeq ($(BR2_PACKAGE_THINGINO_KOPT_MMC0_BOOT),y)
 # MMC SD card image layout:
 #   Block 0:      INGE header (total size + descriptor terminator)
@@ -334,6 +349,9 @@ endif
 $(U_BOOT_BIN): $(U_BOOT_ENV_TXT)
 ifeq ($(SOC_VENDOR),sigmastar)
 	@test -f $@ || { echo "ERROR: $@ not found -- is BR2_PACKAGE_SIGMASTAR_UBOOT set?"; exit 1; }
+	@touch $@
+else ifeq ($(SOC_VENDOR),novatek)
+	@test -f $@ || { echo "ERROR: $@ not found -- is BR2_PACKAGE_NOVATEK_UBOOT set?"; exit 1; }
 	@touch $@
 else
 	$(info -------------------------------- $@ (rebuilding with actual partition sizes))
