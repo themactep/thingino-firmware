@@ -185,71 +185,72 @@ if [ "${REQUEST_METHOD:-GET}" = GET ] && is_event_stream_request; then
 	fi
 fi
 
-BODY_FILE=
-if [ -n "$CONTENT_LENGTH" ] && [ "$CONTENT_LENGTH" -gt 0 ] 2>/dev/null; then
-	BODY_FILE=$(mktemp /tmp/agent-cgi-body.XXXXXX) || json_error '500 Internal Server Error' 'Unable to create temporary body file.'
-	dd bs=1 count="$CONTENT_LENGTH" of="$BODY_FILE" 2>/dev/null || {
-		rm -f "$BODY_FILE"
-		json_error '500 Internal Server Error' 'Unable to read request body.'
-	}
-fi
-
-HEADERS_FILE=$(mktemp /tmp/agent-cgi-headers.XXXXXX) || {
-	rm -f "$BODY_FILE"
-	json_error '500 Internal Server Error' 'Unable to create temporary header file.'
-}
-BODY_OUT=$(mktemp /tmp/agent-cgi-out.XXXXXX) || {
-	rm -f "$BODY_FILE" "$HEADERS_FILE"
-	json_error '500 Internal Server Error' 'Unable to create temporary response file.'
+# uhttpd SIGKILLs this CGI when the client disconnects; the relay runs in a
+# subshell so its trap still removes the temporary files after that kill.
+relay_cleanup() {
+	rm -f "$BODY_FILE" "$HEADERS_FILE" "$BODY_OUT" 2>/dev/null
 }
 
-set -- -sS -D "$HEADERS_FILE" -o "$BODY_OUT" -X "${REQUEST_METHOD:-GET}"
-if [ -n "$CONTENT_TYPE" ]; then
-	set -- "$@" -H "Content-Type:$CONTENT_TYPE"
-fi
-if [ -n "$HTTP_ACCEPT" ]; then
-	set -- "$@" -H "Accept:$HTTP_ACCEPT"
-fi
-auth_header=$(agent_auth_header || true)
-if [ -n "$auth_header" ]; then
-	set -- "$@" -H "$auth_header"
-fi
-if [ -n "$BODY_FILE" ]; then
-	set -- "$@" --data-binary "@$BODY_FILE"
-fi
+(
+	BODY_FILE=
+	HEADERS_FILE=
+	BODY_OUT=
+	trap relay_cleanup EXIT
+	trap 'exit 1' HUP INT TERM PIPE
 
-curl_failed=1
-for candidate in $(agent_request_urls); do
-	TARGET_URL="$candidate$TARGET_PATH"
-	if [ -n "$FORWARD_QUERY" ]; then
-		TARGET_URL="$TARGET_URL?$FORWARD_QUERY"
+	if [ -n "$CONTENT_LENGTH" ] && [ "$CONTENT_LENGTH" -gt 0 ] 2>/dev/null; then
+		BODY_FILE=$(mktemp /tmp/agent-cgi-body.XXXXXX) || json_error '500 Internal Server Error' 'Unable to create temporary body file.'
+		dd bs=1 count="$CONTENT_LENGTH" of="$BODY_FILE" 2>/dev/null || json_error '500 Internal Server Error' 'Unable to read request body.'
 	fi
-	insecure_flag=""
-	case "$candidate" in
-		https://*) insecure_flag='-k' ;;
-	esac
-	if [ -n "$insecure_flag" ]; then
-		if curl "$@" "$insecure_flag" "$TARGET_URL"; then
-			curl_failed=0
-			break
-		fi
-	else
-		if curl "$@" "$TARGET_URL"; then
-			curl_failed=0
-			break
-		fi
+
+	HEADERS_FILE=$(mktemp /tmp/agent-cgi-headers.XXXXXX) || json_error '500 Internal Server Error' 'Unable to create temporary header file.'
+	BODY_OUT=$(mktemp /tmp/agent-cgi-out.XXXXXX) || json_error '500 Internal Server Error' 'Unable to create temporary response file.'
+
+	set -- -sS -D "$HEADERS_FILE" -o "$BODY_OUT" -X "${REQUEST_METHOD:-GET}"
+	if [ -n "$CONTENT_TYPE" ]; then
+		set -- "$@" -H "Content-Type:$CONTENT_TYPE"
 	fi
-done
-if [ "$curl_failed" -ne 0 ]; then
-	rm -f "$BODY_FILE" "$HEADERS_FILE" "$BODY_OUT"
-	json_error '502 Bad Gateway' 'Camera agent request failed.'
-fi
+	if [ -n "$HTTP_ACCEPT" ]; then
+		set -- "$@" -H "Accept:$HTTP_ACCEPT"
+	fi
+	auth_header=$(agent_auth_header || true)
+	if [ -n "$auth_header" ]; then
+		set -- "$@" -H "$auth_header"
+	fi
+	if [ -n "$BODY_FILE" ]; then
+		set -- "$@" --data-binary "@$BODY_FILE"
+	fi
 
-STATUS_LINE=$(awk 'toupper($1) ~ /^HTTP\// { code=$2; text=$3; for (i = 4; i <= NF; i++) text = text " " $i } END { if (code == "") code=502; if (text == "") text="Bad Gateway"; sub(/\r$/, "", text); printf "%s %s", code, text }' "$HEADERS_FILE")
-CONTENT_TYPE=$(awk 'BEGIN { IGNORECASE=1 } /^Content-Type:/ { sub(/^Content-Type:[[:space:]]*/, "", $0); sub(/\r$/, "", $0); print; exit }' "$HEADERS_FILE")
-[ -n "$CONTENT_TYPE" ] || CONTENT_TYPE='application/json'
+	curl_failed=1
+	for candidate in $(agent_request_urls); do
+		TARGET_URL="$candidate$TARGET_PATH"
+		if [ -n "$FORWARD_QUERY" ]; then
+			TARGET_URL="$TARGET_URL?$FORWARD_QUERY"
+		fi
+		insecure_flag=""
+		case "$candidate" in
+			https://*) insecure_flag='-k' ;;
+		esac
+		if [ -n "$insecure_flag" ]; then
+			if curl "$@" "$insecure_flag" "$TARGET_URL"; then
+				curl_failed=0
+				break
+			fi
+		else
+			if curl "$@" "$TARGET_URL"; then
+				curl_failed=0
+				break
+			fi
+		fi
+	done
+	if [ "$curl_failed" -ne 0 ]; then
+		json_error '502 Bad Gateway' 'Camera agent request failed.'
+	fi
 
-send_status "$STATUS_LINE" "$CONTENT_TYPE"
-cat "$BODY_OUT"
+	STATUS_LINE=$(awk 'toupper($1) ~ /^HTTP\// { code=$2; text=$3; for (i = 4; i <= NF; i++) text = text " " $i } END { if (code == "") code=502; if (text == "") text="Bad Gateway"; sub(/\r$/, "", text); printf "%s %s", code, text }' "$HEADERS_FILE")
+	CONTENT_TYPE=$(awk 'BEGIN { IGNORECASE=1 } /^Content-Type:/ { sub(/^Content-Type:[[:space:]]*/, "", $0); sub(/\r$/, "", $0); print; exit }' "$HEADERS_FILE")
+	[ -n "$CONTENT_TYPE" ] || CONTENT_TYPE='application/json'
 
-rm -f "$BODY_FILE" "$HEADERS_FILE" "$BODY_OUT"
+	send_status "$STATUS_LINE" "$CONTENT_TYPE"
+	cat "$BODY_OUT"
+)
