@@ -1,0 +1,5 @@
+# Novatek's half of BR2_THINGINO_SYSTEM_PACKAGES. The board needs the vendor
+# modules whatever the streamer, so they are not left to the Raptor HAL.
+config BR2_THINGINO_SYSTEM_PACKAGES_NOVATEK
+	bool
+	select BR2_PACKAGE_NOVATEK_SDK
