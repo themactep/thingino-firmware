@@ -4,6 +4,15 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- wpa_supplicant: new light build option for 8 MB flash images,
+  `BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT` (default off). It builds from a
+  short feature list: nl80211 (+WEXT when a driver selects it), WPA2-PSK, AP
+  mode for the setup portal, bgscan simple, the control interface; no P2P,
+  WPS, autoscan, debug output or config write-back. The backend is a choice:
+  mbedtls (default, adds SAE/WPA3-Personal, OpenWrt hostapd mbedtls patches
+  110-149 by Glenn Strauss) or internal (WPA2-PSK only). libnl is trimmed to
+  libnl-3 + libnl-genl-3 unless a target program links more. Builds without
+  the option are unchanged. See docs/wifi/wpa-supplicant-light.md.
 - wyze cam4: describe the red/blue status LEDs in the device tree so the
   stock `led` tool finds them, and drive the white flood enable (GPIO 47)
   with `gpio.white` (48) from `light`.
