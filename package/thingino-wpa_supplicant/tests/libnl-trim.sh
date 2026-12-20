@@ -29,7 +29,8 @@ mklib() {
 	done
 	# shellcheck disable=SC2086 # links holds separate linker flags
 	"$cc" -shared -fPIC -o "$dir/usr/lib/$name.so.200.0.0" \
-		-Wl,-soname,"$name.so.200" "$work/$name.c" -L"$dir/usr/lib" $links
+		-Wl,-soname,"$name.so.200" "$work/$name.c" -L"$dir/usr/lib" \
+		-Wl,--no-as-needed $links
 	ln -sf "$name.so.200.0.0" "$dir/usr/lib/$name.so.200"
 }
 
