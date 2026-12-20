@@ -685,9 +685,20 @@ def fetch_qemu(pkg, version, site):
     q = os.path.join(cache, "qemu-system-mipsel")
     if os.access(q, os.X_OK):
         return q
+    # Sessions started together would unpack into the same directory
+    os.makedirs(os.path.dirname(cache), exist_ok=True)
+    with open(cache + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not os.access(q, os.X_OK):
+            _fetch_qemu_release(cache, site, asset, sha)
+    return q
+
+
+def _fetch_qemu_release(cache, site, asset, sha):
     import urllib.request
     url = f"{site}/{asset}"
-    print(f"fetching QEMU {version} into {cache}", file=sys.stderr)
+    print(f"fetching QEMU {os.path.basename(cache)} into {cache}",
+          file=sys.stderr)
     os.makedirs(cache, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cache) as tmp:
         tgz = os.path.join(tmp, asset)
@@ -711,7 +722,6 @@ def fetch_qemu(pkg, version, site):
             if os.path.isdir(dest):
                 shutil.rmtree(dest)
             os.replace(os.path.join(unpacked, name), dest)
-    return q
 
 
 def free_port(prefer=None):
