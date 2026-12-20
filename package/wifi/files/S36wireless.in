@@ -346,6 +346,9 @@ start() {
 	@if WIFI_MODULE_IS_SDIO@
 	echo "$WLAN_MODULE_NAME is an SDIO module"
 
+	@if WIFI_SDIO_PRESENT@
+	echo "SDIO card enumerated at boot"
+	@else@
 	@if WIFI_SDIO_SHARED_GMAC@
 	sdio_gmac_ok=1
 	@else@
@@ -373,6 +376,7 @@ start() {
 	else
 		echo "GMAC is enabled, disabling MSC1..."
 	fi
+	@endif@
 	@endif@
 	@endif@
 
