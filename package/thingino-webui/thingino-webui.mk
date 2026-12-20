@@ -390,6 +390,7 @@ endif
 # .gz siblings, and the copies cost about 300 KiB of flash. Runs after the
 # final asset tag so the .gz matches the final file; the .gz takes the
 # original's mtime, and uhttpd ignores a .gz older than its file.
+# gzip -k needs GNU gzip or busybox gzip with -k; the build host has GNU gzip.
 ifeq ($(BR2_PACKAGE_THINGINO_UHTTPD_GZIP_STATIC),y)
 define THINGINO_WEBUI_PRECOMPRESS
 	find $(TARGET_DIR)/var/www -type f \( -name '*.js' -o -name '*.css' \

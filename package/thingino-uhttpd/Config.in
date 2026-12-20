@@ -91,7 +91,7 @@ config BR2_PACKAGE_THINGINO_UHTTPD_GZIP_STATIC
 	depends on BR2_PACKAGE_THINGINO_WEBUI
 	help
 	  Store a gzip copy of each web UI text asset (js, css, html,
-	  svg, json; 1 KiB or larger) next to the original, and start
+	  svg, json; larger than 1 KiB) next to the original, and start
 	  uhttpd with -z so it sends the .gz to clients that accept gzip.
 
 	  The web UI transfers about 75% fewer bytes on a first visit
