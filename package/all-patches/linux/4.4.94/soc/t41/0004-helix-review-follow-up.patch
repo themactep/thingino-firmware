@@ -1,0 +1,314 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] helix: review follow-up to the hung-job fix (t41)
+
+On top of soc/t41 0001-0003.
+
+- Stop ack bound: 200 ms (was 20 ms; the vendor busy-waited 0x7fff x
+  20 us, about 655 ms).  A healthy core acks on the first read, so the
+  fast path is unchanged; a valid but slow ack no longer turns every
+  later open/reset into -EIO.  The longest ack seen since boot is in
+  helix.stop_ack_max_us (read-only); acks over 1 ms that set a new
+  maximum are logged.
+- vpu_start(): bslen, status and cmpx are cleared together with the
+  completion, under vpu->slock.  A timed-out job left its length in
+  bslen; a later job that completes with ENDFLAG but without JPGEND
+  would have reported that stale length as its output and as success.
+- IVDC block reset (IVDC 0x00 = 3, step 0x04 of ivdc_timeout_steps,
+  only when the stop ack does not come after the VPU1 release): it
+  resets the whole IVDC, not only VPU1.  A concurrent encoder that takes
+  its picture from the IVDC (VPU0, H.264/H.265 direct mode) loses its
+  IVDC setup and gets no IVDC frames until its user sets the IVDC up
+  again (stream restart).  Encoders that read from memory are not
+  affected.  Documented at the step definition.
+- Clocks: prepared once at probe and unprepared at remove; open and
+  release only clk_enable()/clk_disable() (atomic), so vpu_release()
+  no longer calls a sleeping clk_unprepare() under vpu->slock and
+  vlist->slock.  The IVDC window is mapped once at probe instead of an
+  ioremap()/iounmap() per job (vpu_start runs under vlist->slock).
+- Open errors: ops->open failures now reach userspace as -EIO (hung
+  core) or -EBUSY (OPCR idle) instead of -EINVAL.  The vendor libimp
+  (T41 1.2.5, encode.c.o) only tests the sign of the ioctl result:
+  hwicodec_pf_jpege_t10_init +0xb8 bltz after IOCTL_CHANNEL_REQ,
+  hwicodec_pf_jpege_t10_enc +0x244 bgez after IOCTL_CHANNEL_RUN; no
+  errno compare in soc.c.o/encode.c.o.  OpenIMP treats any nonzero
+  result as a failed job (errno only picks the log text).
+- Scope: t41 only.  4.4.94 t32 and t23 (and 3.10.14, 5.15.170) still
+  carry the vendor -ERESTARTSYS restart loops in soc_vpu.c and helix.c,
+  so a signal during a hung job can still spin there.  Their timeout
+  branches do not read Helix registers, so the watchdog stall of this
+  fix is t41-specific; the wait change for those SoCs is left for a
+  follow-up with a device test there.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/drivers/video/ingenic_vpu/helix/helix.c
++++ b/drivers/video/ingenic_vpu/helix/helix.c
+@@ -25,6 +25,7 @@
+ 	char                name[16];
+ 	int                 irq;
+ 	void __iomem        *iomem;
++	void __iomem        *ivdc;		/* IVDC registers, mapped once at probe */
+ 	struct clk          *clk;
+ 	struct clk          *clk_gate;
+ 	struct clk          *ahb1_gate;
+@@ -48,17 +49,27 @@
+  * picture from the IVDC and never gets it), any access to the Helix
+  * registers stalls the CPU for good and the watchdog resets the SoC; the
+  * CPM request itself is safe.  So: ask for the stop, wait for the ack with
+- * interrupts enabled and at most 20 ms (the vendor busy-waited 0x7fff x
+- * 20 us, at open with a spinlock held), and touch neither the registers
+- * nor the soft reset without the ack.  The request stays set on return.
+- * Only the Helix bits of CPM_SRBC are changed (read-modify-write each time,
+- * no snapshot kept across the sleeps).
++ * interrupts enabled, and touch neither the registers nor the soft reset
++ * without the ack.  The request stays set on return.  Only the Helix bits
++ * of CPM_SRBC are changed (read-modify-write each time, no snapshot kept
++ * across the sleeps).
++ *
++ * Bound: 200 ms.  The vendor busy-waited 0x7fff x 20 us (about 655 ms, at
++ * open with a spinlock held); a hung IVDC read never acks, a healthy core
++ * acks at once and the loop returns on the first read.  The longest ack
++ * seen since boot is in helix.stop_ack_max_us (read-only).
+  */
+-#define HELIX_STOP_ACK_TIMEOUT_US	20000
++#define HELIX_STOP_ACK_TIMEOUT_US	200000
+ 
+-static bool helix_stop_ack(void)
++static unsigned int stop_ack_max_us;
++module_param(stop_ack_max_us, uint, 0444);
++MODULE_PARM_DESC(stop_ack_max_us, "longest CPM stop ack wait seen since boot (us)");
++
++static bool helix_stop_ack(struct jz_vpu_helix *vpu)
+ {
+-	ktime_t end = ktime_add_us(ktime_get(), HELIX_STOP_ACK_TIMEOUT_US);
++	ktime_t start = ktime_get();
++	ktime_t end = ktime_add_us(start, HELIX_STOP_ACK_TIMEOUT_US);
++	unsigned int us;
+ 	bool ack;
+ 
+ 	might_sleep();
+@@ -66,9 +77,18 @@
+ 	for (;;) {
+ 		ack = cpm_inl(CPM_SRBC) & (1 << CPM_HELIX_ACK);
+ 		if (ack || ktime_after(ktime_get(), end))
+-			return ack;
++			break;
+ 		usleep_range(20, 50);
+ 	}
++	if (ack) {
++		us = ktime_us_delta(ktime_get(), start);
++		if (us > stop_ack_max_us) {
++			stop_ack_max_us = us;
++			if (us > 1000)
++				dev_info(vpu->vpu.dev, "stop ack after %u us\n", us);
++		}
++	}
++	return ack;
+ }
+ 
+ static void helix_irq_on(struct jz_vpu_helix *vpu)
+@@ -110,7 +130,7 @@
+ {
+ 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+ 
+-	if (!helix_stop_ack()) {
++	if (!helix_stop_ack(vpu)) {
+ 		dev_warn(vpu->vpu.dev, "[%d:%d] wait stop ack timeout, no reset\n",
+ 			 current->tgid, current->pid);
+ 		helix_wedge(vpu);
+@@ -131,17 +151,17 @@
+ 	if (cpm_inl(CPM_OPCR) & OPCR_IDLE)
+ 		return -EBUSY;
+ 
+-	/* clocks and the reset may sleep, so no spinlock around them */
+-	clk_prepare_enable(vpu->clk);
+-	clk_prepare_enable(vpu->ahb1_gate);
+-	clk_prepare_enable(vpu->clk_gate);
++	/* the clocks are prepared at probe; the reset may sleep, so no spinlock around it */
++	clk_enable(vpu->clk);
++	clk_enable(vpu->ahb1_gate);
++	clk_enable(vpu->clk_gate);
+ 
+ 	/* no stop ack: the core is hung, do not use it */
+ 	ret = vpu_reset(dev);
+ 	if (ret < 0) {
+-		clk_disable_unprepare(vpu->clk);
+-		clk_disable_unprepare(vpu->clk_gate);
+-		clk_disable_unprepare(vpu->ahb1_gate);
++		clk_disable(vpu->clk);
++		clk_disable(vpu->clk_gate);
++		clk_disable(vpu->ahb1_gate);
+ 		return ret;
+ 	}
+ 
+@@ -188,9 +208,14 @@
+ 
+ 	cpm_clear_bit(CPM_HELIX_SR, CPM_SRBC);
+ 
+-	clk_disable_unprepare(vpu->clk);
+-	clk_disable_unprepare(vpu->clk_gate);
+-	clk_disable_unprepare(vpu->ahb1_gate);
++	/*
++	 * Release runs under vpu->slock and, from soc_vpu.c, under
++	 * vlist->slock: only clk_disable (atomic), the clocks stay prepared
++	 * until remove (clk_unprepare may sleep).
++	 */
++	clk_disable(vpu->clk);
++	clk_disable(vpu->clk_gate);
++	clk_disable(vpu->ahb1_gate);
+ 	/* Clear completion use_count here to avoid a unhandled irq after vpu off */
+ 
+ 	vpu->done.done = 0;
+@@ -249,8 +274,12 @@
+  *   0x01  IVDC 0x88 = 0, 0x90 = 0 (VPU1 start and run FIFO)
+  *   0x02  IVDC 0x84 = 0
+  *   0x04  if there is no stop ack after that: IVDC 0x00 = 3 (block reset,
+- *         as libimp does at init; ends the hung read, the IVDC then needs
+- *         a new setup for VPU0) and ask again
++ *         as libimp does at init) and ask again.  This resets the whole
++ *         IVDC, not only its VPU1 side: it ends the hung read, but a
++ *         concurrent H.264/H.265 encoder that takes its picture from the
++ *         IVDC (VPU0) loses its IVDC setup too and gets no IVDC frames
++ *         until its user sets the IVDC up again (stream restart).
++ *         Encoders that read from memory are not affected.
+  * Read-only at run time; set on the kernel command line
+  * (helix.ivdc_timeout_steps=N) for tests.
+  */
+@@ -290,7 +319,7 @@
+ 
+ 	if (timed_out && cnode->frame_type == FRAME_TYPE_IVDC) {
+ 		vpu->ivdc_failed = true;
+-		ivdc = ioremap(IVDC_BASE_ADDR, 0x1000);
++		ivdc = vpu->ivdc;
+ 	}
+ 	if (ivdc) {
+ 		helix_ivdc_log(vpu, ivdc, "timeout");
+@@ -302,16 +331,15 @@
+ 			writel(0, ivdc + 0x84);
+ 		}
+ 	}
+-	ack = helix_stop_ack();
++	ack = helix_stop_ack(vpu);
+ 	if (!ack && ivdc && (steps & IVDC_TMO_BLOCK_RESET)) {
+ 		cpm_clear_bit(CPM_HELIX_STP, CPM_SRBC);
+ 		writel(3, ivdc);
+ 		dev_warn(vpu->vpu.dev, "no stop ack: IVDC block reset\n");
+-		ack = helix_stop_ack();
++		ack = helix_stop_ack(vpu);
+ 	}
+ 	if (ivdc) {
+ 		helix_ivdc_log(vpu, ivdc, ack ? "released" : "still hung");
+-		iounmap(ivdc);
+ 	}
+ 	if (!ack) {
+ 		helix_wedge(vpu);
+@@ -331,6 +359,7 @@
+ static long vpu_start(struct device *dev, const struct channel_node * const cnode)
+ {
+ 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
++	unsigned long slock_flag = 0;
+ 
+ 	/*
+ 	 * A hung core is not touched; a reset with the ack clears it.  Every
+@@ -347,8 +376,17 @@
+ 		dev_warn_ratelimited(vpu->vpu.dev, "IVDC job refused after an IVDC timeout\n");
+ 		return -EIO;
+ 	}
+-	/* a completion that came after a timeout belongs to no job */
++	/*
++	 * A completion, length or status left over from a timed-out job
++	 * belongs to no job: a later job that completes without JPGEND would
++	 * report the old length as its output.
++	 */
++	spin_lock_irqsave(&vpu->slock, slock_flag);
+ 	reinit_completion(&vpu->done);
++	vpu->bslen = 0;
++	vpu->status = 0;
++	vpu->cmpx = 0;
++	spin_unlock_irqrestore(&vpu->slock, slock_flag);
+ 	//struct channel_list *clist = list_entry(cnode->clist, struct channel_list, list);
+ 
+ #ifdef DUMP_HELIX_REG
+@@ -364,12 +402,11 @@
+ 			| VDMA_ACFG_RUN);
+ */
+ 	if (cnode->frame_type == FRAME_TYPE_IVDC) {
+-		void *ivdc_iomap = ioremap(IVDC_BASE_ADDR, 0x1000);
++		/* mapped at probe: START runs under vlist->slock (ioremap may sleep) */
+ 		/*IVDC Fifo Register Write 1*/
+-		writel(1, ivdc_iomap+0x90);
++		writel(1, vpu->ivdc + 0x90);
+ 		/*IVDC Start Register Write 1*/
+-		writel(1, ivdc_iomap+0x88);
+-		iounmap(ivdc_iomap);
++		writel(1, vpu->ivdc + 0x88);
+ 	}
+ 	vpu_writel(vpu, REG_VDMA_TASKRG_T21, VDMA_ACFG_DHA(cnode->dma_addr)
+ 			| VDMA_ACFG_RUN);
+@@ -558,6 +595,13 @@
+ 		goto err_get_vpu_iomem;
+ 	}
+ 
++	vpu->ivdc = ioremap(IVDC_BASE_ADDR, 0x1000);
++	if (!vpu->ivdc) {
++		dev_err(&pdev->dev, "ivdc ioremap failed\n");
++		ret = -ENXIO;
++		goto err_get_ivdc_iomem;
++	}
++
+ 	vpu->ahb1_gate = clk_get(&pdev->dev, "div_ispa");
+ 	if (IS_ERR(vpu->ahb1_gate)) {
+ 		dev_err(&pdev->dev, "ahb1_gate get failed\n");
+@@ -580,6 +624,17 @@
+     }
+     clk_set_rate(vpu->ahb1_gate, 500000000);
+ 
++	/* prepared once (may sleep); open / release only enable / disable */
++	ret = clk_prepare(vpu->clk);
++	if (ret < 0)
++		goto err_prepare_clk;
++	ret = clk_prepare(vpu->ahb1_gate);
++	if (ret < 0)
++		goto err_prepare_ahb1_gate;
++	ret = clk_prepare(vpu->clk_gate);
++	if (ret < 0)
++		goto err_prepare_clk_gate;
++
+ 	spin_lock_init(&vpu->slock);
+ 	mutex_init(&vpu->mutex);
+ 	init_completion(&vpu->done);
+@@ -607,12 +662,20 @@
+ err_vpu_register:
+ 	free_irq(vpu->irq, vpu);
+ err_vpu_request_irq:
++	clk_unprepare(vpu->clk_gate);
++err_prepare_clk_gate:
++	clk_unprepare(vpu->ahb1_gate);
++err_prepare_ahb1_gate:
++	clk_unprepare(vpu->clk);
++err_prepare_clk:
+     clk_put(vpu->clk);
+ err_get_vpu_clk_cgu:
+ 	clk_put(vpu->clk_gate);
+ err_get_vpu_clk_gate:
+ 	clk_put(vpu->ahb1_gate);
+ err_get_ahb1_clk_gate:
++	iounmap(vpu->ivdc);
++err_get_ivdc_iomem:
+ 	iounmap(vpu->iomem);
+ err_get_vpu_iomem:
+ err_get_vpu_resource:
+@@ -628,9 +691,13 @@
+ 
+ 	vpu_unregister(&vpu->vpu.vlist);
+ 	free_irq(vpu->irq, vpu);
++	clk_unprepare(vpu->clk_gate);
++	clk_unprepare(vpu->ahb1_gate);
++	clk_unprepare(vpu->clk);
+     clk_put(vpu->clk);
+ 	clk_put(vpu->clk_gate);
+ 	clk_put(vpu->ahb1_gate);
++	iounmap(vpu->ivdc);
+ 	iounmap(vpu->iomem);
+ 	kfree(vpu);
+ 
