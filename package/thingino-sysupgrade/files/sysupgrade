@@ -23,7 +23,7 @@ SD_CARD_ROOT="/mnt/mmcblk0p1"
 
 self=$(realpath $0)
 selfupdate="true"
-bbapplets="date dd echo flash_eraseall flashcp killall pidof reboot rm sh sleep sync tail watchdog wc"
+bbapplets="date dd echo flash_eraseall flashcp killall md5sum mount pidof reboot rm sh sleep sync tail watchdog wc"
 upgrade=""
 gestalt_app="/sbin/gestalt"
 
@@ -919,6 +919,120 @@ read_le32() {
 	echo $((0x$hex))
 }
 
+# The offset of partition $1, summing /proc/mtd (a map without gaps).
+mtd_offset_of() {
+	local off=0 sz name
+	while read -r _ sz _ name; do
+		name="${name#\"}"
+		name="${name%\"}"
+		[ "$name" = "all" ] && continue
+		[ "$name" = "upgrade" ] && continue
+		[ "$name" = "$1" ] && {
+			echo "$off"
+			return 0
+		}
+		off=$((off + 0x$sz))
+	done <<EOF
+$(tail -n +2 /proc/mtd)
+EOF
+	return 1
+}
+
+# SigmaStar: "env" (a Thingino map), "none" (a vendor map), or fails.
+sstar_map() {
+	if mtd_offset_of env >/dev/null; then
+		echo env
+	elif mtd_offset_of ENV >/dev/null; then
+		return 1
+	else
+		echo none
+	fi
+}
+
+# SigmaStar: a whole uImage at $2 within $3 bytes, a whole squashfs at $4 within $5.
+sstar_fits() {
+	local fsz n
+	fsz=$(stat -c%s "$1")
+	[ "$(xxd -s "$2" -l 4 -p "$1")" = "27051956" ] || return 1
+	n=$(xxd -s $(($2 + 12)) -l 4 -p "$1")
+	[ -n "$n" ] && [ $((64 + 0x$n)) -le "$3" ] &&
+		[ $(($2 + 64 + 0x$n)) -le "$fsz" ] || return 1
+	[ "$(xxd -s "$4" -l 4 -p "$1")" = "68737173" ] || return 1
+	n=$(read_le32 "$1" $(($4 + 40))) || return 1
+	[ "$(read_le32 "$1" $(($4 + 44)))" = 0 ] &&
+		[ "$n" -le "$5" ] && [ $(($4 + n)) -le "$fsz" ]
+}
+
+# SigmaStar: whether image $1 is laid out as the running map.
+sstar_same_layout() {
+	local d fsz
+	sstar_fits "$1" "$(mtd_offset_of kernel)" "$(get_mtd_size kernel)" \
+		"$(mtd_offset_of rootfs)" "$(get_mtd_size rootfs)" || return 1
+	d=$(mtd_offset_of data) || return 0
+	fsz=$(stat -c%s "$1")
+	[ "$fsz" -le "$d" ] || [ "$fsz" -ge $((d + $(get_mtd_size data))) ]
+}
+
+# SigmaStar: a whole U-Boot uImage at $2 ending by $3.
+sstar_uboot_whole() {
+	local sz end
+	[ "$(xxd -s "$2" -l 4 -p "$1")" = "27051956" ] || return 1
+	sz=$(xxd -s $(($2 + 12)) -l 4 -p "$1")
+	[ -n "$sz" ] || return 1
+	end=$(($2 + 64 + 0x$sz))
+	[ "$(stat -c%s "$1")" -ge "$end" ] && [ "$end" -le "$3" ]
+}
+
+# SigmaStar: "offset size" of the UBOOT entry in the table after the
+# flash-chip record at 0x9000.
+sstar_uboot_slot() {
+	local win="$workdir/sstar-table.bin" at
+	dd if="$1" of="$win" bs=4096 skip=9 count=4 2>/dev/null || return 1
+	[ "$(head -c 16 "$win")" = "MSTARSEMIUSFDCIS" ] || return 1
+	at=$(xxd -p -c 1 "$win" | awk '
+		{ b[NR - 1] = $0 }
+		END {
+			for (i = 0; i + 32 <= NR; i++) {
+				if (b[i] b[i + 1] b[i + 2] b[i + 3] b[i + 4] != "55424f4f54")
+					continue
+				z = 1
+				for (j = 5; j < 16; j++)
+					if (b[i + j] != "00")
+						z = 0
+				if (z) {
+					print i
+					exit
+				}
+			}
+		}')
+	[ -n "$at" ] || return 1
+	echo "$(read_le32 "$win" $((at + 20))) $(read_le32 "$win" $((at + 24)))"
+}
+
+# The end of the partition that holds flash offset $1, from /proc/mtd.
+sstar_part_end() {
+	local off=0 sz name
+	while read -r _ sz _ name; do
+		name="${name#\"}"
+		name="${name%\"}"
+		[ "$name" = "all" ] && continue
+		[ "$name" = "upgrade" ] && continue
+		off=$((off + 0x$sz))
+		[ "$off" -gt "$1" ] && {
+			echo "$off"
+			return 0
+		}
+	done <<PARTLIST
+$(tail -n +2 /proc/mtd)
+PARTLIST
+	return 1
+}
+
+# Whether this unit's flash starts with the SigmaStar IPL.
+sstar_unit() {
+	[ "$SSTAR_IPL_MAGIC" = "$(xxd -s 4 -l 4 -p /dev/mtd0 2>/dev/null)" ]
+}
+
 # squashfs + data at byte <base> of <file>, for partitions of $rsz and $dsz:
 # the check reads it in place, the split copies it to $workdir
 rootfs_image_check() {
@@ -1141,6 +1255,10 @@ fi
 if [ -z "$mtd_dev" ]; then
 	case "$(xxd -l 4 -p "$fw_file")" in
 		"$U_BOOT_MAGIC")
+			# a SigmaStar unit's flash starts with its IPL, which this
+			# image would replace
+			sstar_unit &&
+				die "$fw_file is a full image without the SigmaStar IPL: not an image for this unit"
 			# Full upgrade: flash each partition individually from a
 			# detached tmpfs process so overwriting rootfs cannot kill
 			# the flash loop or the SSH session.
@@ -1175,6 +1293,51 @@ if [ -z "$mtd_dev" ]; then
 				echo "Bootloader detected"
 				mtd_dev=$(full_upgrade_partition_name)
 				part_size=$(full_upgrade_partition_size)
+				# SigmaStar: the unit's IPL and partition table, before
+				# its U-Boot slot, stay as they are: write from the slot.
+				if [ "$SSTAR_IPL_MAGIC" = "$(xxd -s 4 -l 4 -p "$fw_file")" ]; then
+					# stage 2 writes at flash offsets through this
+					# device: it must span the whole flash
+					[ "$(awk -v d="$mtd_dev:" '$1 == d { print $4 }' /proc/mtd)" = '"all"' ] ||
+						die "No \"all\" partition on this build (0x1000000@0(all) in mtdparts): a full image cannot be written through /dev/$mtd_dev"
+					sstar_kind=$(sstar_map) ||
+						die "This unit's vendor map keeps its own env partition (ENV): no image is laid out for it"
+					[ "$sstar_kind" = "env" ] ||
+						die "This unit's flash has no env partition (a vendor map): a full image cannot be written over it"
+					sstar_same_layout "$fw_file" ||
+						die "$fw_file is not laid out as this unit's flash: its kernel and rootfs must be whole and fit the unit's partitions, and it must not end inside the data partition"
+					sstar_end=$(mtd_offset_of env)
+					sstar_slot=$(sstar_uboot_slot "/dev/$mtd_dev") ||
+						die "No partition table at 0x9000 on /dev/$mtd_dev, the only place read: cannot tell where this unit's U-Boot is"
+					# the rest of the boot area (the vendor's KEY and ENV) stays
+					sstar_keep=${sstar_slot% *}
+					sstar_uend=$((sstar_keep + ${sstar_slot#* }))
+					sstar_pend=$(sstar_part_end "$sstar_keep") || sstar_pend=$sstar_end
+					[ "$sstar_pend" -gt "$sstar_end" ] && sstar_pend=$sstar_end
+					[ "$sstar_uend" -lt "$sstar_end" ] && sstar_end=$sstar_uend
+					sstar_uboot_whole "$fw_file" "$sstar_keep" "$sstar_end" ||
+						die "No whole U-Boot in $fw_file at $(printf '0x%x' "$sstar_keep"), where this unit's IPL loads it, ending before $(printf '0x%x' "$sstar_end") (the end of the table's UBOOT entry, or the env): an image for another board, a cut file, or from before this check"
+					sstar_es=$(awk -v d="$mtd_dev:" '$1 == d { print $3 }' /proc/mtd)
+					[ -n "$sstar_es" ] && [ $((sstar_keep % 0x$sstar_es)) -eq 0 ] &&
+						[ $((sstar_uend % 0x$sstar_es)) -eq 0 ] ||
+						die "U-Boot slot $(printf '0x%x' "$sstar_keep")-$(printf '0x%x' "$sstar_uend") is not on erase blocks of /dev/$mtd_dev"
+					echo "Keeping the unit's IPL and partition table: writing from $(printf '0x%x' "$sstar_keep")"
+					sstar_hold=""
+					if [ "$sstar_uend" -lt "$sstar_pend" ]; then
+						sstar_hold="$sstar_uend:$sstar_pend"
+						echo "Keeping $(printf '0x%x-0x%x' "$sstar_uend" "$sstar_pend"), past the UBOOT entry of the unit's table"
+					fi
+					# U-Boot's env holds the unit's MAC: it stays.
+					sstar_at=$(mtd_offset_of env)
+					sstar_hold="$sstar_hold $sstar_at:$((sstar_at + $(get_mtd_size env)))"
+					echo "Keeping the unit's env (its MAC) at $(printf '0x%x' "$sstar_at")"
+					# --backup writes the config to the backup partition
+					# before stage 2: that partition must not be written.
+					if [ "$do_backup" = "true" ] && sstar_at=$(mtd_offset_of backup); then
+						sstar_hold="$sstar_hold $sstar_at:$((sstar_at + $(get_mtd_size backup)))"
+						echo "Keeping the config backup at $(printf '0x%x' "$sstar_at")"
+					fi
+				fi
 			else
 				die "Unknown file"
 			fi
@@ -1218,7 +1381,7 @@ watchdog_device=$(jct /etc/thingino.json get watchdog.device 2>/dev/null)
 [ -n "$watchdog_device" ] || watchdog_device="/dev/watchdog"
 # Only a rootfs or full image write needs stage 2 off the rootfs.
 [ "$mtd_dev" = "$(get_mtd_dev kernel)" ] || ram_root || [ $? -eq 2 ] || pin_libs
-if ! WATCHDOG_DEV="$watchdog_device" PATH="/tmp/sysupgrade" exec "$workdir/busybox" sh "$workdir/$stage2app" "$fw_file" "$mtd_dev"; then
+if ! WATCHDOG_DEV="$watchdog_device" SSTAR_KEEP="${sstar_keep:-0}" SSTAR_HOLD="${sstar_hold:-}" PATH="/tmp/sysupgrade" exec "$workdir/busybox" sh "$workdir/$stage2app" "$fw_file" "$mtd_dev"; then
 	die "Error: Failed to execute $workdir/$stage2app"
 fi
 

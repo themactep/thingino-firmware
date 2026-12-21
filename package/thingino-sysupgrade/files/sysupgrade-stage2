@@ -1,6 +1,6 @@
 #!/tmp/busybox sh
 # shellcheck disable=SC2329
-# SC2329: flash_firmware and flash_full are invoked through $flash_fn (:175).
+# SC2329: flash_firmware and flash_full are invoked through $flash_fn.
 
 export PATH="/tmp/sysupgrade"
 echo "stage 2 PATH is $PATH"
@@ -14,7 +14,143 @@ die() {
 	exit 1
 }
 
+# SigmaStar full image: write from $SSTAR_KEEP on, past $SSTAR_HOLD's
+# START:END ranges.
+flash_from_slot() {
+	local len
+	len=$(wc -c <"$fw_file")
+	echo_c 112 "\nFlashing firmware from $(printf '0x%x' "$SSTAR_KEEP") (IPL and partition table kept)"
+	write_held "$SSTAR_KEEP" "$len" || return 1
+	echo "Verified"
+	return 0
+}
+
+# Write bytes $1..$2 of the image (write_span), but not the ranges in
+# $SSTAR_HOLD.
+write_held() {
+	local at=$1 hold s e
+	for hold in $SSTAR_HOLD; do
+		s=${hold%:*}
+		e=${hold#*:}
+		[ "$e" -gt "$at" ] || continue
+		[ "$s" -lt "$2" ] || break
+		echo "Keeping $(printf '0x%x-0x%x' "$s" "$e")"
+		if [ "$s" -gt "$at" ]; then
+			write_span "$at" "$s" || return 1
+		fi
+		at=$e
+	done
+	if [ "$at" -lt "$2" ]; then
+		write_span "$at" "$2" || return 1
+	fi
+}
+
+# Write bytes $1..$2 through mtdblock unless the flash holds them; verify.
+write_range() {
+	local blk="/dev/mtdblock${mtd_dev#/dev/mtd}" want got
+	want=$(dd if="$fw_file" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$1" count=$(($2 - $1)) 2>/dev/null | md5sum)
+	got=$(dd if="$mtd_dev" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$1" count=$(($2 - $1)) 2>/dev/null | md5sum)
+	if [ "${want%% *}" = "${got%% *}" ]; then
+		echo "$(printf '0x%x-0x%x' "$1" "$2") unchanged, not written"
+		return 0
+	fi
+	dd if="$fw_file" of="$blk" bs=4096 iflag=skip_bytes,count_bytes oflag=seek_bytes \
+		skip="$1" seek="$1" count=$(($2 - $1)) conv=notrunc,fsync 2>/dev/null || return 1
+	sync
+	got=$(dd if="$mtd_dev" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$1" count=$(($2 - $1)) 2>/dev/null | md5sum)
+	if [ "${want%% *}" != "${got%% *}" ]; then
+		echo_c 160 "Verify failed at $(printf '0x%x' "$1"): ${got%% *}, expected ${want%% *}"
+		return 1
+	fi
+	echo "$(printf '0x%x-0x%x' "$1" "$2") verified ${got%% *}"
+	return 0
+}
+
+# "START END DEV" per partition, from sysfs.
+part_table() {
+	local m name off sz
+	for m in /sys/class/mtd/mtd*/offset; do
+		[ -f "$m" ] || continue
+		m=${m%/offset}
+		read -r name <"$m/name"
+		[ "$name" = "all" ] && continue
+		[ "$name" = "upgrade" ] && continue
+		read -r off <"$m/offset"
+		read -r sz <"$m/size"
+		echo "$off $((off + sz)) ${m##*/}"
+	done
+}
+
+# Write bytes $1..$2, a partition at a time: whole ones through /dev/mtdN.
+write_span() {
+	local ps pe dev s e table
+	table=$(part_table)
+	[ -n "$table" ] || {
+		write_range "$1" "$2"
+		return
+	}
+	while read -r ps pe dev; do
+		{ [ "$pe" -le "$1" ] || [ "$ps" -ge "$2" ]; } && continue
+		s=$1
+		[ "$ps" -gt "$s" ] && s=$ps
+		e=$2
+		[ "$pe" -lt "$e" ] && e=$pe
+		if [ "$s" -eq "$ps" ]; then
+			write_part "$dev" "$s" "$e" || return 1
+		else
+			write_range "$s" "$e" || return 1
+		fi
+	done <<EOF
+$table
+EOF
+}
+
+# Remount read-only the old root's mounts of partition $1.
+ro_mounts() {
+	local src mnt _ r=0
+	while read -r src mnt _; do
+		[ "$src" = "/dev/mtdblock${1#mtd}" ] || continue
+		mount -o remount,ro "$mnt" 2>/dev/null || {
+			echo "$mnt stays read-write"
+			r=1
+		}
+	done </proc/mounts
+	return "$r"
+}
+
+# Write bytes $2..$3 to partition $1, erased whole, unless it holds them.
+write_part() {
+	local want got
+	want=$(dd if="$fw_file" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$2" count=$(($3 - $2)) 2>/dev/null | md5sum)
+	got=$(dd if="/dev/$1" bs=4096 iflag=count_bytes \
+		count=$(($3 - $2)) 2>/dev/null | md5sum)
+	if [ "${want%% *}" = "${got%% *}" ]; then
+		echo "$(printf '0x%x-0x%x' "$2" "$3") ($1) unchanged, not written"
+		return 0
+	fi
+	ro_mounts "$1" || echo "Writing $1 all the same"
+	flash_eraseall "/dev/$1" >/dev/null 2>&1 || return 1
+	dd if="$fw_file" of="/dev/$1" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$2" count=$(($3 - $2)) 2>/dev/null || return 1
+	got=$(dd if="/dev/$1" bs=4096 iflag=count_bytes \
+		count=$(($3 - $2)) 2>/dev/null | md5sum)
+	if [ "${want%% *}" != "${got%% *}" ]; then
+		echo_c 160 "Verify failed on $1: ${got%% *}, expected ${want%% *}"
+		return 1
+	fi
+	echo "$(printf '0x%x-0x%x' "$2" "$3") ($1) verified ${got%% *}"
+	return 0
+}
+
 flash_firmware() {
+	[ "${SSTAR_KEEP:-0}" -gt 0 ] && {
+		flash_from_slot
+		return
+	}
 	echo_c 112 "\nFlashing firmware to $mtd_dev"
 	local test_output
 	test_output=$(flashcp -A 2>&1) || true
