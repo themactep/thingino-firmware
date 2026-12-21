@@ -214,8 +214,17 @@ get_mtd_dev() { awk -F: "/\"$1\"$/{print \$1}" /proc/mtd; }
 
 cleanup() {
 	echo "Clean up temporary files."
-	rm -rf "$workdir"
+	workdir_remove
 	exit ${1:-0}
+}
+
+# rm -rf would follow the binds of a RAM root left in $workdir.
+workdir_remove() {
+	if mountpoint -q "$workdir/root" && ! ram_root_undo "$workdir/root"; then
+		echo_c 160 "Warning: $workdir/root is still mounted, $workdir not removed"
+		return 1
+	fi
+	rm -rf "$workdir"
 }
 
 clone_app() {
@@ -230,6 +239,131 @@ clone_app() {
 		die "Error: Failed to copy $1 to $workdir/$target"
 	fi
 	chmod +x "$workdir/$target"
+}
+
+# Whether free memory holds a copy of the loader and C library, 2 MiB to spare.
+mem_room() {
+	local lib kb=2048 avail
+	for lib in $LOADER_LIBS; do
+		[ -e "$lib" ] && kb=$((kb + $(wc -c <"$(readlink -f "$lib")") / 1024 + 1))
+	done
+	avail=$(awk '/^MemAvailable:/ {a = $2; h = 1} /^MemFree:/ {f = $2} END {print h ? a : f}' /proc/meminfo)
+	[ "${avail:-0}" -ge "$kb" ] && return 0
+	echo_c 160 "Not enough free memory for a copy of the C library: it is read from the rootfs"
+	return 1
+}
+
+LOADER_LIBS="/lib/ld-uClibc.so.0 /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib/ld.so.1 /lib/libc.so.0 /lib/libc.so /lib/libc.so.6"
+
+# Copy the loader and C library to tmpfs and bind the copies over the rootfs's.
+# Returns 1 if nothing was pinned.
+pin_libs() {
+	local lib real pinned=
+	mem_room || return 1
+	mkdir -p "$workdir/lib"
+	for lib in $LOADER_LIBS; do
+		[ -e "$lib" ] || continue
+		real=$(readlink -f "$lib")
+		[ -f "$workdir/lib/${real##*/}" ] && continue
+		if cp "$real" "$workdir/lib/${real##*/}" &&
+			mount --bind "$workdir/lib/${real##*/}" "$real"; then
+			echo "Pinned $real in RAM"
+			pinned=1
+		else
+			rm -f "$workdir/lib/${real##*/}"
+			echo_c 160 "Warning: could not pin $real in RAM"
+		fi
+	done
+	[ -n "$pinned" ]
+}
+
+# Run stage 2 from a tmpfs root, off the rootfs being written.
+# Returns 1, with the mounts undone, if a step fails.
+ram_root() {
+	local r="$workdir/root" s
+	# cleanup's rm -rf would follow the binds under $workdir until the pivot.
+	# PIPE stays ignored into stage 2.
+	trap '' HUP INT ABRT PIPE TERM
+	for s in S31raptor S31prudynt; do
+		[ -x "/etc/init.d/$s" ] && "/etc/init.d/$s" stop
+	done
+	if ! mem_room; then
+		trap - HUP PIPE
+		trap cleanup 2 6 15
+		return 2
+	fi
+	if ! mkdir -p "$r" || ! mount -t tmpfs -o size=4m none "$r"; then
+		trap - HUP PIPE
+		trap cleanup 2 6 15
+		return 1
+	fi
+	if ! ram_root_fill "$r"; then
+		ram_root_undo "$r" || die "Cannot unmount $r: nothing written"
+		trap - HUP PIPE
+		trap cleanup 2 6 15
+		return 1
+	fi
+	if ! cd "$r" || ! "$workdir/busybox" pivot_root . old; then
+		cd /
+		ram_root_undo "$r" || die "Cannot unmount $r: nothing written"
+		trap - HUP PIPE
+		trap cleanup 2 6 15
+		return 1
+	fi
+	cd /
+	# The binds are the root's now: INT, ABRT, TERM and HUP as on master.
+	trap - HUP
+	trap cleanup 2 6 15
+	echo "Stage 2 runs from a root in RAM (the old root is at /old)"
+	# Only /tmp is bound into the RAM root.
+	case "$fw_file" in
+		/tmp/*) ;;
+		/*) fw_file="/old$fw_file" ;;
+	esac
+}
+
+# The busybox's libraries, /bin/sh, and /tmp, /dev, /proc and /sys.
+ram_root_fill() {
+	local r="$1" name path ld=""
+	mkdir -p "$r/bin" "$r/dev" "$r/proc" "$r/sys" "$r/tmp" "$r/old" || return 1
+	LD_TRACE_LOADED_OBJECTS=1 "$workdir/busybox" >"$r/libs.txt" 2>/dev/null
+	while read -r name _ path _; do
+		case "$path" in
+			/*) ;;
+			*) case "$name" in
+				/*) path=$name ;;
+				*) continue ;;
+			esac ;;
+		esac
+		mkdir -p "$r${path%/*}" && cp -L "$path" "$r$path" || return 1
+		case "$name" in
+			/*) ;;
+			"${path##*/}") ;;
+			*) ln -sf "${path##*/}" "$r${path%/*}/$name" || return 1 ;;
+		esac
+		case "${path##*/}" in
+			ld-* | ld.so*) ld=1 ;;
+		esac
+	done <"$r/libs.txt"
+	[ -n "$ld" ] || return 1
+	# Every applet, so services left running still find their commands.
+	for name in $("$workdir/busybox" --list); do
+		ln -s "$workdir/busybox" "$r/bin/$name" || return 1
+	done
+	[ -e "$r/bin/sh" ] &&
+		mount --bind /tmp "$r/tmp" &&
+		mount --bind /dev "$r/dev" &&
+		mount -t proc proc "$r/proc" &&
+		mount -t sysfs sysfs "$r/sys"
+}
+
+ram_root_undo() {
+	local m
+	for m in sys proc dev tmp; do
+		mountpoint -q "$1/$m" && { umount "$1/$m" || umount -l "$1/$m"; }
+	done
+	umount "$1" || umount -l "$1" || return 1
+	! mountpoint -q "$1"
 }
 
 # url file options
@@ -639,7 +773,7 @@ fi
 # work in $workdir
 if [ -d "$workdir" ] && [ "$(dirname "$self")" != "$workdir" ]; then
 	echo_c 112 "\nRemove stale $workdir from a previous run"
-	rm -rf "$workdir"
+	workdir_remove || die "Cannot clear $workdir"
 fi
 if [ ! -d "$workdir" ]; then
 	echo_c 112 "\nCreate $workdir directory"
@@ -822,6 +956,7 @@ rootfs_image_split() {
 	else
 		echo "No appended data - data partition unchanged"
 	fi
+	return 0
 }
 
 # Snapshot config files to the backup MTD partition before flashing.
@@ -958,10 +1093,26 @@ if [ "rootfs" = "$upgrade" ]; then
 		echo "Hardware watchdog taken over (30s timeout)"
 	fi
 	(
-		trap - HUP INT PIPE QUIT ABRT TERM
+		# A signal still stops it; a session gone before it (PIPE, a hung-up
+		# tty) only fails its messages, which must not count as one.
+		trap - HUP INT QUIT ABRT TERM
 		stop_services
+		true
 	) || flash_failed "Interrupted while stopping services"
 	rootfs_image_split "$fw_file" "$rbase" || flash_failed "Cannot extract the image to $workdir (out of space?)"
+	# The RAM busybox loads its libraries from this rootfs: pin them.
+	[ "$fw_file" = "$workdir/fw.bin" ] && rm -f "$fw_file"
+	# Restart the feeder on the copies; the watchdog stays armed meanwhile.
+	if pin_libs && [ -n "$wd_pid" ] && kill -0 "$wd_pid" 2>/dev/null; then
+		kill -KILL "$wd_pid"
+		wait "$wd_pid" 2>/dev/null
+		"$workdir/busybox" setsid "$workdir/busybox" watchdog -T 30 -t 10 -F /dev/watchdog &
+		wd_pid=$!
+		"$workdir/busybox" sleep 1
+		kill -0 "$wd_pid" 2>/dev/null ||
+			die "Cannot restart the watchdog feeder: nothing written, the watchdog resets the camera"
+		echo "Hardware watchdog fed from RAM"
+	fi
 
 	echo_c 112 "\nFlashing rootfs to /dev/$rdev"
 	sync
@@ -995,10 +1146,11 @@ if [ -z "$mtd_dev" ]; then
 			clone_app /bin/busybox
 			clone_app /sbin/$stage2app
 			for a in $bbapplets; do expand_bb $a; done
-			export PATH="$workdir:$PATH"
 			watchdog_device=$(jct /etc/thingino.json get watchdog.device 2>/dev/null)
 			[ -n "$watchdog_device" ] || watchdog_device=$(fw_printenv -n watchdog_device 2>/dev/null)
 			[ -n "$watchdog_device" ] || watchdog_device="/dev/watchdog"
+			ram_root || [ $? -eq 2 ] || pin_libs
+			export PATH="$workdir:$PATH"
 			if ! DO_BACKUP="$do_backup" WATCHDOG_DEV="$watchdog_device" \
 				exec "$workdir/busybox" sh "$workdir/$stage2app" full "$fw_file"; then
 				die "Error: Failed to execute $workdir/$stage2app"
@@ -1060,6 +1212,8 @@ echo_c 208 "Switch to Stage 2.\n"
 watchdog_device=$(jct /etc/thingino.json get watchdog.device 2>/dev/null)
 [ -n "$watchdog_device" ] || watchdog_device=$(fw_printenv -n watchdog_device 2>/dev/null)
 [ -n "$watchdog_device" ] || watchdog_device="/dev/watchdog"
+# Only a rootfs or full image write needs stage 2 off the rootfs.
+[ "$mtd_dev" = "$(get_mtd_dev kernel)" ] || ram_root || [ $? -eq 2 ] || pin_libs
 if ! WATCHDOG_DEV="$watchdog_device" PATH="/tmp/sysupgrade" exec "$workdir/busybox" sh "$workdir/$stage2app" "$fw_file" "$mtd_dev"; then
 	die "Error: Failed to execute $workdir/$stage2app"
 fi
