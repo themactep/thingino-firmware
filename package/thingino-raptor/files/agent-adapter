@@ -456,6 +456,36 @@ agent_has_privacy() {
 	fi
 }
 
+# A park position (motors.privacy_x / privacy_y, -1 = keep the axis) comes
+# from the camera profile; privacy.park is the user switch, default on.
+agent_privacy_park_available() {
+	[ -x /usr/sbin/motors-privacy ] || {
+		printf 'false'
+		return
+	}
+	for axis in privacy_x privacy_y; do
+		case "$(agent_json_config_value "$THINGINO_CONFIG_FILE" "motors.$axis")" in
+			'' | null | -1 | *[!0-9]*) ;;
+			*)
+				printf 'true'
+				return
+				;;
+		esac
+	done
+	printf 'false'
+}
+
+agent_privacy_park() {
+	[ "$(agent_privacy_park_available)" = true ] || {
+		printf 'false'
+		return
+	}
+	case "$(agent_json_config_value "$THINGINO_CONFIG_FILE" privacy.park)" in
+		false) printf 'false' ;;
+		*) printf 'true' ;;
+	esac
+}
+
 agent_has_daynight() {
 	if agent_has_daynightd || command -v raptorctl >/dev/null 2>&1 || [ -x /usr/bin/ric ]; then
 		printf 'true'
@@ -3160,6 +3190,9 @@ agent_get_setting() {
 		privacy/on-boot)
 			agent_print_setting_leaf on_boot "$(agent_json_value_or "$(agent_json_config_value "$THINGINO_CONFIG_FILE" privacy.on_boot)" false)"
 			;;
+		privacy/park)
+			printf '{"park":%s,"available":%s}\n' "$(agent_privacy_park)" "$(agent_privacy_park_available)"
+			;;
 		ric/settings)
 			agent_ctl ric get-thresholds 2>/dev/null || return 1
 			;;
@@ -3689,6 +3722,15 @@ agent_set_setting() {
 			}
 			agent_print_setting_update "$path" on_boot "$value"
 			;;
+		privacy/park)
+			value=$(agent_setting_value "$body_file" park) || return 1
+			agent_validate_bool "$value" || return 1
+			jct "$THINGINO_CONFIG_FILE" set privacy.park "$value" >/dev/null 2>&1 || {
+				echo "failed to persist privacy.park" >&2
+				return 1
+			}
+			agent_print_setting_update "$path" park "$value"
+			;;
 		ric/*)
 			agent_set_ric_setting "$path" "$body_file"
 			;;
@@ -4133,6 +4175,13 @@ agent_privacy() {
 			;;
 	esac
 	agent_privacy_write_state "$enabled"
+	# Pan/tilt cameras with a park position also turn the lens away.
+	if [ "$channel" = "all" ] && [ -x /usr/sbin/motors-privacy ]; then
+		case "$enabled" in
+			true) /usr/sbin/motors-privacy on </dev/null >/dev/null 2>&1 & ;;
+			false) /usr/sbin/motors-privacy off </dev/null >/dev/null 2>&1 & ;;
+		esac
+	fi
 	printf '{"status":"accepted"}\n'
 }
 

@@ -160,6 +160,12 @@ position_motors() {
 	fi
 }
 
+# Park the lens if privacy mode came on before the motors were ready.
+resume_privacy() {
+	[ -x /usr/sbin/motors-privacy ] || return 0
+	/usr/sbin/motors-privacy resume </dev/null >/dev/null 2>&1 &
+}
+
 start() {
 	echo -c 15 "Setting up motors"
 
@@ -227,11 +233,15 @@ start() {
 	# FIXME: motors may have different speeds for pan and tilt
 	set_motors_speed $speed_pan
 
+	# Privacy mode switched on meanwhile parks the lens after homing.
+	touch /run/motors-homing
 	if [ "false" = "$homing" ]; then
 		echo "Homing disabled"
 	elif home_motors; then
 		position_motors
 	fi
+	rm -f /run/motors-homing
+	resume_privacy
 }
 
 stop() {
