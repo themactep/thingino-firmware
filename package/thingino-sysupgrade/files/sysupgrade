@@ -471,9 +471,15 @@ handle_payload() {
 			curl_range="-r $offset-$range_end"
 			skip_sha256=1
 		elif [ "boot" = "$upgrade" ]; then
-			# Download only the first 320 KB (boot partition)
+			# Download the boot partition; on SigmaStar, on to the kernel's header
 			offset=0
 			range_end=$((320 * 1024 - 1))
+			if [ "$SSTAR_IPL_MAGIC" = "$(xxd -s 4 -l 4 -p "/dev/$(get_mtd_dev boot)" 2>/dev/null)" ] &&
+				grep -q '"kernel"$' /proc/mtd; then
+				kernel_off=$(get_image_offset kernel)
+				[ $((kernel_off + 64)) -gt $((range_end + 1)) ] &&
+					range_end=$((kernel_off + 63))
+			fi
 			curl_range="-r 0-$range_end"
 			skip_sha256=1
 		elif [ "part" = "$upgrade" ]; then
@@ -1033,6 +1039,30 @@ sstar_unit() {
 	[ "$SSTAR_IPL_MAGIC" = "$(xxd -s 4 -l 4 -p /dev/mtd0 2>/dev/null)" ]
 }
 
+# Write bytes $3..$4 of $2 to mtdblock $1 unless the flash holds them; verify.
+sstar_write_range() {
+	local want got
+	want=$(dd if="$2" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$3" count=$(($4 - $3)) 2>/dev/null | md5sum)
+	got=$(dd if="/dev/mtd${1#/dev/mtdblock}" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$3" count=$(($4 - $3)) 2>/dev/null | md5sum)
+	if [ "${want%% *}" = "${got%% *}" ]; then
+		echo "$(printf '0x%x-0x%x' "$3" "$4") unchanged, not written"
+		return 0
+	fi
+	dd if="$2" of="$1" bs=4096 iflag=skip_bytes,count_bytes oflag=seek_bytes \
+		skip="$3" seek="$3" count=$(($4 - $3)) conv=notrunc,fsync 2>/dev/null || return 1
+	sync
+	got=$(dd if="/dev/mtd${1#/dev/mtdblock}" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$3" count=$(($4 - $3)) 2>/dev/null | md5sum)
+	[ "${want%% *}" = "${got%% *}" ] || {
+		echo_c 160 "Verify failed at $(printf '0x%x' "$3"): ${got%% *}, expected ${want%% *}"
+		return 1
+	}
+	echo "$(printf '0x%x-0x%x' "$3" "$4") verified ${got%% *}"
+	return 0
+}
+
 # squashfs + data at byte <base> of <file>, for partitions of $rsz and $dsz:
 # the check reads it in place, the split copies it to $workdir
 rootfs_image_check() {
@@ -1099,6 +1129,55 @@ if [ "boot" = "$upgrade" ]; then
 	# Extract boot partition; size from mtd0 (skip "all" if present)
 	boot_sz=$(get_mtd_size boot)
 	[ -z "$boot_sz" ] && die "Boot partition not found in /proc/mtd"
+
+	# a SigmaStar unit's flash starts with its IPL, which this image's
+	# boot partition would replace
+	[ "$SSTAR_IPL_MAGIC" = "$(xxd -s 4 -l 4 -p "$fw_file")" ] || ! sstar_unit ||
+		die "$fw_file has no SigmaStar IPL: not a bootloader image for this unit"
+
+	# SigmaStar: write only the table's UBOOT entry.
+	if [ "$SSTAR_IPL_MAGIC" = "$(xxd -s 4 -l 4 -p "$fw_file")" ]; then
+		bdev=$(get_mtd_dev boot)
+		sstar_slot=$(sstar_uboot_slot "/dev/$bdev") ||
+			die "No partition table at 0x9000 on /dev/$bdev, the only place read: cannot tell where this unit's U-Boot is"
+		sstar_keep=${sstar_slot% *}
+		sstar_uend=$((sstar_keep + ${sstar_slot#* }))
+		[ "$sstar_uend" -gt "$boot_sz" ] && sstar_uend=$boot_sz
+		[ "$(sstar_map)" = "env" ] ||
+			die "This unit's flash has no env partition of Thingino's: the new U-Boot would not find its env"
+		# The image must be laid out as this unit, as far as the file reaches.
+		fw_sz=$(stat -c%s "$fw_file")
+		sstar_koff=$(mtd_offset_of kernel)
+		if [ "$fw_sz" -gt "$(mtd_offset_of rootfs)" ]; then
+			sstar_same_layout "$fw_file"
+		else
+			[ "$fw_sz" -ge $((sstar_koff + 64)) ] &&
+				[ "$(xxd -s "$sstar_koff" -l 4 -p "$fw_file")" = "27051956" ]
+		fi ||
+			die "$fw_file is not laid out as this unit's flash (no uImage at $(printf '0x%x' "$sstar_koff"), or the file stops before it): the new U-Boot would not find its env or kernel"
+		sstar_uboot_whole "$fw_file" "$sstar_keep" "$sstar_uend" ||
+			die "No whole U-Boot in $fw_file at $(printf '0x%x' "$sstar_keep"), where this unit's IPL loads it, ending before $(printf '0x%x' "$sstar_uend") (the end of the table's UBOOT entry)"
+		sstar_es=$(awk -v d="$bdev:" '$1 == d { print $3 }' /proc/mtd)
+		[ -n "$sstar_es" ] && [ $((sstar_keep % 0x$sstar_es)) -eq 0 ] &&
+			[ $((sstar_uend % 0x$sstar_es)) -eq 0 ] ||
+			die "U-Boot slot $(printf '0x%x' "$sstar_keep")-$(printf '0x%x' "$sstar_uend") is not on erase blocks of /dev/$bdev"
+		boot_end=$sstar_uend
+		[ "$fw_sz" -lt "$boot_end" ] && boot_end=$fw_sz
+		echo "Keeping the unit's IPL and partition table: writing from $(printf '0x%x' "$sstar_keep")"
+		# The writer's tools and their libraries from RAM, not the flash it writes.
+		clone_app /bin/busybox
+		for a in $bbapplets; do expand_bb $a; done
+		export PATH="$workdir:$PATH"
+		pin_libs
+		# A dropped session or Ctrl-C must not stop the writer half way, as on -r.
+		trap '' HUP INT PIPE QUIT ABRT TERM TSTP
+		sstar_write_range "/dev/mtdblock${bdev#mtd}" "$fw_file" "$sstar_keep" "$boot_end" ||
+			die "boot flash failed"
+		echo_c 46 "Bootloader upgrade complete (env kept). Rebooting..."
+		sync
+		reboot -f || die "Reboot failed: the new U-Boot is written and verified; reboot by hand"
+		exit 0
+	fi
 	boot_kb=$((boot_sz / 1024))
 	dd if="$fw_file" of="$workdir/boot.bin" bs=1024 count=$boot_kb 2>/dev/null
 	truncate -s ${boot_sz} "$workdir/boot.bin"
