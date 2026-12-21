@@ -989,6 +989,25 @@ sstar_uboot_whole() {
 	[ "$(stat -c%s "$1")" -ge "$end" ] && [ "$end" -le "$3" ]
 }
 
+# SigmaStar: variable $2 of the env an image carries at 0x50000 (past its
+# 4-byte CRC), and the same as a number, for a 0x-prefixed hex value only.
+sstar_env_get() {
+	dd if="$1" bs=65536 iflag=skip_bytes skip=$((0x50004)) count=1 2>/dev/null |
+		tr '\0' '\n' | sed -n "s/^$2=//p" | head -n 1
+}
+sstar_env_hex() {
+	local v
+	v=$(sstar_env_get "$1" "$2")
+	case "$v" in
+		0x[0-9a-fA-F]*) ;;
+		*) return 1 ;;
+	esac
+	case "${v#0x}" in
+		*[!0-9a-fA-F]*) return 1 ;;
+	esac
+	echo $((v))
+}
+
 # SigmaStar: "offset size" of the UBOOT entry in the table after the
 # flash-chip record at 0x9000.
 sstar_uboot_slot() {
@@ -1144,7 +1163,7 @@ if [ "boot" = "$upgrade" ]; then
 		sstar_uend=$((sstar_keep + ${sstar_slot#* }))
 		[ "$sstar_uend" -gt "$boot_sz" ] && sstar_uend=$boot_sz
 		[ "$(sstar_map)" = "env" ] ||
-			die "This unit's flash has no env partition of Thingino's: the new U-Boot would not find its env"
+			die "This unit's flash has no env partition of Thingino's: the new U-Boot would not find its env; move a vendor map with a full image first"
 		# The image must be laid out as this unit, as far as the file reaches.
 		fw_sz=$(stat -c%s "$fw_file")
 		sstar_koff=$(mtd_offset_of kernel)
@@ -1381,11 +1400,36 @@ if [ -z "$mtd_dev" ]; then
 						die "No \"all\" partition on this build (0x1000000@0(all) in mtdparts): a full image cannot be written through /dev/$mtd_dev"
 					sstar_kind=$(sstar_map) ||
 						die "This unit's vendor map keeps its own env partition (ENV): no image is laid out for it"
-					[ "$sstar_kind" = "env" ] ||
-						die "This unit's flash has no env partition (a vendor map): a full image cannot be written over it"
-					sstar_same_layout "$fw_file" ||
-						die "$fw_file is not laid out as this unit's flash: its kernel and rootfs must be whole and fit the unit's partitions, and it must not end inside the data partition"
-					sstar_end=$(mtd_offset_of env)
+					if [ "$sstar_kind" = "env" ]; then
+						sstar_same_layout "$fw_file" ||
+							die "$fw_file is not laid out as this unit's flash: its kernel and rootfs must be whole and fit the unit's partitions, and it must not end inside the data partition"
+						sstar_end=$(mtd_offset_of env)
+					else
+						# the move: the layout the image's env gives
+						if ! sstar_ka=$(sstar_env_hex "$fw_file" kernaddr) ||
+							! sstar_ks=$(sstar_env_hex "$fw_file" kernsize) ||
+							! sstar_ra=$(sstar_env_hex "$fw_file" rootaddr) ||
+							! sstar_rs=$(sstar_env_hex "$fw_file" rootsize) ||
+							! sstar_da=$(sstar_env_hex "$fw_file" dataaddr); then
+							die "The image's env (at 0x50000) does not give kernaddr, kernsize, rootaddr, rootsize and dataaddr: not an image for the move"
+						fi
+						sstar_fits "$fw_file" "$sstar_ka" "$sstar_ks" "$sstar_ra" "$sstar_rs" ||
+							die "$fw_file does not hold its kernel and rootfs whole where its env puts them: a cut or damaged image"
+						fw_sz=$(stat -c%s "$fw_file")
+						[ "$fw_sz" -eq "$sstar_da" ] || [ "$fw_sz" -ge "$part_size" ] ||
+							die "$fw_file ends at $(printf '0x%x' "$fw_sz"), not at its data partition ($(printf '0x%x' "$sstar_da")): a cut image, or one that ends inside the old overlay"
+						# the env's CRC (zlib's, the gzip trailer's)
+						[ "$(dd if="$fw_file" bs=4096 iflag=skip_bytes,count_bytes \
+							skip=$((0x50004)) count=$((0x10000 - 4)) 2>/dev/null |
+							gzip -c | tail -c 8 | head -c 4 | xxd -p)" = \
+							"$(xxd -s $((0x50000)) -l 4 -p "$fw_file")" ] ||
+							die "The image's env at 0x50000 fails its CRC: its U-Boot would take a default env, without this unit's MAC"
+						# stage 2 finds the old map's partitions past
+						# the image by their sysfs offsets
+						[ -f /sys/class/mtd/mtd0/offset ] ||
+							die "No partition offsets in sysfs (/sys/class/mtd/mtd0/offset): the old map's partitions past the image could not be erased"
+						sstar_end=$((0x50000))
+					fi
 					sstar_slot=$(sstar_uboot_slot "/dev/$mtd_dev") ||
 						die "No partition table at 0x9000 on /dev/$mtd_dev, the only place read: cannot tell where this unit's U-Boot is"
 					# the rest of the boot area (the vendor's KEY and ENV) stays
@@ -1401,15 +1445,27 @@ if [ -z "$mtd_dev" ]; then
 						[ $((sstar_uend % 0x$sstar_es)) -eq 0 ] ||
 						die "U-Boot slot $(printf '0x%x' "$sstar_keep")-$(printf '0x%x' "$sstar_uend") is not on erase blocks of /dev/$mtd_dev"
 					echo "Keeping the unit's IPL and partition table: writing from $(printf '0x%x' "$sstar_keep")"
+					# the env (the unit's MAC) stays, or the image brings the unit's
 					sstar_hold=""
 					if [ "$sstar_uend" -lt "$sstar_pend" ]; then
 						sstar_hold="$sstar_uend:$sstar_pend"
 						echo "Keeping $(printf '0x%x-0x%x' "$sstar_uend" "$sstar_pend"), past the UBOOT entry of the unit's table"
 					fi
-					# U-Boot's env holds the unit's MAC: it stays.
-					sstar_at=$(mtd_offset_of env)
-					sstar_hold="$sstar_hold $sstar_at:$((sstar_at + $(get_mtd_size env)))"
-					echo "Keeping the unit's env (its MAC) at $(printf '0x%x' "$sstar_at")"
+					if [ "$sstar_kind" = "env" ]; then
+						sstar_at=$(mtd_offset_of env)
+						sstar_hold="$sstar_hold $sstar_at:$((sstar_at + $(get_mtd_size env)))"
+						echo "Keeping the unit's env (its MAC) at $(printf '0x%x' "$sstar_at")"
+					else
+						sstar_mac=$(sstar_env_get "$fw_file" ethaddr | tr 'A-F' 'a-f')
+						[ -n "$sstar_mac" ] ||
+							die "The image's env has no ethaddr: this unit's MAC would be lost; use an image made for this unit"
+						[ ! -r /sys/class/net/eth0/address ] ||
+							[ "$sstar_mac" = "$(cat /sys/class/net/eth0/address)" ] ||
+							die "The image's env gives MAC $sstar_mac, and this unit's eth0 is $(cat /sys/class/net/eth0/address): use the image made for this unit"
+						# the move: stage 2 erases the old map's
+						# partitions past the image (its overlay)
+						sstar_move=1
+					fi
 					# --backup writes the config to the backup partition
 					# before stage 2: that partition must not be written.
 					if [ "$do_backup" = "true" ] && sstar_at=$(mtd_offset_of backup); then
@@ -1460,7 +1516,7 @@ watchdog_device=$(jct /etc/thingino.json get watchdog.device 2>/dev/null)
 [ -n "$watchdog_device" ] || watchdog_device="/dev/watchdog"
 # Only a rootfs or full image write needs stage 2 off the rootfs.
 [ "$mtd_dev" = "$(get_mtd_dev kernel)" ] || ram_root || [ $? -eq 2 ] || pin_libs
-if ! WATCHDOG_DEV="$watchdog_device" SSTAR_KEEP="${sstar_keep:-0}" SSTAR_HOLD="${sstar_hold:-}" PATH="/tmp/sysupgrade" exec "$workdir/busybox" sh "$workdir/$stage2app" "$fw_file" "$mtd_dev"; then
+if ! WATCHDOG_DEV="$watchdog_device" SSTAR_KEEP="${sstar_keep:-0}" SSTAR_HOLD="${sstar_hold:-}" SSTAR_MOVE="${sstar_move:-}" PATH="/tmp/sysupgrade" exec "$workdir/busybox" sh "$workdir/$stage2app" "$fw_file" "$mtd_dev"; then
 	die "Error: Failed to execute $workdir/$stage2app"
 fi
 

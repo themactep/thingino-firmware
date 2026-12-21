@@ -20,6 +20,10 @@ flash_from_slot() {
 	local len
 	len=$(wc -c <"$fw_file")
 	echo_c 112 "\nFlashing firmware from $(printf '0x%x' "$SSTAR_KEEP") (IPL and partition table kept)"
+	[ -n "${SSTAR_MOVE:-}" ] && {
+		flash_move "$len"
+		return
+	}
 	write_held "$SSTAR_KEEP" "$len" || return 1
 	echo "Verified"
 	return 0
@@ -43,6 +47,57 @@ write_held() {
 	if [ "$at" -lt "$2" ]; then
 		write_span "$at" "$2" || return 1
 	fi
+}
+
+# The move: the old overlay read-only, the rest written, the tail erased,
+# the U-Boot slot last.
+flash_move() {
+	local ps pe dev end=""
+	while read -r ps pe dev; do
+		[ -n "$ps" ] || continue
+		[ "$ps" -le "$SSTAR_KEEP" ] && [ "$pe" -gt "$SSTAR_KEEP" ] && end=$pe
+	done <<EOF
+$(part_table)
+EOF
+	[ -n "$end" ] && [ "$end" -lt "$1" ] || end=$1
+	while read -r ps pe dev; do
+		[ -n "$ps" ] && [ "$pe" -gt "$end" ] || continue
+		if ! ro_mounts "$dev"; then
+			echo_c 160 "Cannot make $dev read-only: nothing written"
+			return 1
+		fi
+	done <<EOF
+$(part_table)
+EOF
+	if [ "$end" -lt "$1" ]; then
+		write_held "$end" "$1" || return 1
+	fi
+	erase_tail "$1" || return 1
+	write_held "$SSTAR_KEEP" "$end" || return 1
+	echo "Verified"
+	return 0
+}
+
+# The move: erase the old map's partitions past the image (its overlay).
+erase_tail() {
+	local table ps pe dev
+	table=$(part_table)
+	[ -n "$table" ] || {
+		echo_c 160 "No partition offsets in sysfs: cannot find the old map's overlay"
+		return 1
+	}
+	while read -r ps pe dev; do
+		[ "$ps" -ge "$1" ] || continue
+		ro_mounts "$dev" || return 1
+		if ! flash_eraseall "/dev/$dev" >/dev/null 2>&1; then
+			echo_c 160 "Could not erase $dev"
+			return 1
+		fi
+		echo "$(printf '0x%x-0x%x' "$ps" "$pe") ($dev, past the image) erased"
+	done <<EOF
+$table
+EOF
+	return 0
 }
 
 # Write bytes $1..$2 through mtdblock unless the flash holds them; verify.
