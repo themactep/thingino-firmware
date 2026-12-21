@@ -1,0 +1,8 @@
+#!/bin/sh
+#
+# ONVIF SetHomePosition. Home is the first preset, where the camera parks
+# at boot; the current position is saved into it, keeping its name.
+
+id=$(ptz_presets -g 2>/dev/null | head -n 1 | cut -d, -f1)
+
+exec ptz_presets -a "${id:-0}" ""
