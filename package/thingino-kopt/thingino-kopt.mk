@@ -834,6 +834,8 @@ V4L2_GAIN_DB_imx327 = 30
 # 12-bit frames with the 12 optical black lines ahead of the image, in the CSI mode the ISP names SONY
 V4L2_SHIM_imx307 = mbus_code=12306 mipi_sony=1 mipi_ob=12
 V4L2_SHIM_imx327 = $(V4L2_SHIM_imx307)
+# The jxh63p vendor driver turns the CSI adaptive settle time off; with it on the VIC counts a line and frame size error on every frame
+V4L2_SHIM_jxh63p = mipi_settle_adapt=0
 
 ifeq ($(BR2_SENSOR_1_V4L2),y)
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_V4L2_SENSOR
