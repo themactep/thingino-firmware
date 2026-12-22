@@ -1700,6 +1700,10 @@ config RAPTOR_RECORDING_STORAGE_PATH
 	string "storage_path (default /mnt/mmcblk0p1/raptor)"
 	default ""
 
+config RAPTOR_RECORDING_MIN_FREE_PCT
+	string "min_free_pct (0-90, default 10, or 0 with another limit or a storage_path set)"
+	default ""
+
 config RAPTOR_RECORDING_MAX_STORAGE_MB
 	string "max_storage_mb (0=unlimited, default 0)"
 	default ""

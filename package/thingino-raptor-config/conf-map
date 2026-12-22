@@ -256,6 +256,7 @@ str recording stream RAPTOR_RECORDING_STREAM
 bool recording audio RAPTOR_RECORDING_AUDIO
 str recording segment_minutes RAPTOR_RECORDING_SEGMENT_MINUTES
 str recording storage_path RAPTOR_RECORDING_STORAGE_PATH
+str recording min_free_pct RAPTOR_RECORDING_MIN_FREE_PCT
 str recording max_storage_mb RAPTOR_RECORDING_MAX_STORAGE_MB
 str recording prebuffer_sec RAPTOR_RECORDING_PREBUFFER_SEC
 str recording clip_length_sec RAPTOR_RECORDING_CLIP_LENGTH_SEC
