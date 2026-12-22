@@ -124,6 +124,10 @@
       line = "Standing by for storage";
       detail =
         "It writes nothing until the storage path is on mounted, writable media, and resumes by itself.";
+    } else if (st.too_small) {
+      line = "Standing by for storage";
+      detail =
+        "The card's partition is under 512 MB, so the recorder does not use it on its own. Use a larger card, or set the storage path to record to this one.";
     } else if (!status) {
       line = "Running";
     } else if (status.mode === "motion") {
