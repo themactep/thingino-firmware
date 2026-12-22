@@ -647,6 +647,11 @@ UBOOT_LAYOUT_FRAGMENT := $(BR2_EXTERNAL)/configs/uboot/layout/sfcnor.config
 endif
 
 UBOOT_CONFIG_FRAGMENT_FILES :=
+# Every board of this version; the layout, variant and board fragments follow.
+ifeq ($(THINGINO_UBOOT_VERSION_TAG),2026-10)
+	UBOOT_CONFIG_FRAGMENT_FILES += $(BR2_EXTERNAL)/configs/uboot/v2026-10.config
+endif
+
 ifneq ($(wildcard $(UBOOT_LAYOUT_FRAGMENT)),)
 	UBOOT_CONFIG_FRAGMENT_FILES += $(UBOOT_LAYOUT_FRAGMENT)
 endif
