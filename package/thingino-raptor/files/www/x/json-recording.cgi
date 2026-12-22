@@ -7,6 +7,7 @@ require_auth
 CONF=/etc/raptor.conf
 RMR=/usr/bin/rmr
 DEFAULT_PATH=/mnt/mmcblk0p1/raptor
+AUTO_MIN_KIB=524288
 ALLOWED_ROOTS="/mnt/"
 
 send_json() {
@@ -142,6 +143,7 @@ $(awk '
 	}
 	l == "" || l ~ /^[#;]/ { next }
 	l ~ /^\[/ {
+		if (!index(l, "]")) next
 		s = substr(l, 2)
 		sub(/\].*$/, "", s)
 		gsub(/^[ \t]+|[ \t]+$/, "", s)
@@ -161,7 +163,7 @@ $(awk '
 		if (k == "storage_path") {
 			# Shown as it is set, spaces included; a save still holds a new one to valid_path.
 			if (v ~ /["\\[:cntrl:]]/) next
-		} else if (v !~ /^[A-Za-z0-9._\/:,+-]*$/ && !(k == "streams" && v ~ /^[A-Za-z0-9_:, -]*$/)) next
+		} else if (v !~ /^[A-Za-z0-9._\/:,+ -]*$/) next
 		print s, k, v
 	}' "$CONF" 2>/dev/null)
 EOF
@@ -325,13 +327,19 @@ probe_storage() {
 }
 
 state_json() {
-	local built=false motion_built=false path spath
+	local built=false motion_built=false too_small=false path spath
 	[ -x "$RMR" ] && built=true
 	[ -x /usr/bin/rmd ] && motion_built=true
 	probe_rmr
 	path=$s_storage_path
 	[ -n "$path" ] || path=${rmr_path:-$DEFAULT_PATH}
 	probe_storage "${path%/}"
+	# rmr stands by on a card partition it picked itself that is under 512 MB
+	if [ -z "$s_storage_path" ] && [ -n "$rmr_path" ] && [ "$st_total" != null ]; then
+		case "$st_device" in
+			/dev/mmcblk*) [ "$st_total" -lt "$AUTO_MIN_KIB" ] && too_small=true ;;
+		esac
+	fi
 	json_str "$path"
 	path=$_r
 	json_str "$s_storage_path"
@@ -343,7 +351,7 @@ state_json() {
 \"clip_max_mb\":$s_clip_max_mb,\"prebuffer_sec\":$s_prebuffer_sec,\"clip_length_sec\":$s_clip_length_sec},\
 \"timelapse_enabled\":$tl_enabled,\"motion_enabled\":$motion_enabled,\"motion_built\":$motion_built,\
 \"rmr\":{\"running\":$rmr_running,\"status\":$rmr_status},\
-\"storage\":{\"path\":\"$path\",\"on_media\":$st_on_media,\"writable\":$st_writable,\
+\"storage\":{\"path\":\"$path\",\"on_media\":$st_on_media,\"writable\":$st_writable,\"too_small\":$too_small,\
 \"device\":\"$st_device\",\"mount\":\"$st_mount\",\"total_kib\":$st_total,\"avail_kib\":$st_avail}}"
 }
 

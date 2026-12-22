@@ -135,6 +135,7 @@ agent_config_bool() {
 agent_config_file_value() {
 	awk -v s="[$1]" -v k="$2" '
 		{ line = $0; sub(/#.*/, "", line); gsub(/[ \t\r"]/, "", line) }
+		substr(line, 1, 1) == "[" && !index($0, "]") { next }
 		substr(line, 1, 1) == "[" { in_s = (tolower(line) == tolower(s)); next }
 		in_s && index(tolower(line), tolower(k) "=") == 1 { v = substr(line, length(k) + 2) }
 		END { print v }' "$AGENT_CONFIG" 2>/dev/null
