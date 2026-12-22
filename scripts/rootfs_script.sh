@@ -9,6 +9,13 @@
 set -euo pipefail
 
 BOOTLOADER=$(echo ${BR2_TARGET_UBOOT_BOARD_DEFCONFIG:-$BR2_TARGET_UBOOT_BOARDNAME} | tr -d '"')
+# SigmaStar's bootloader packages are not BR2_TARGET_UBOOT. The name is of the
+# one built; a board on its OEM U-Boot keeps that.
+if grep -q "^BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE=y" "$BR2_CONFIG"; then
+	BOOTLOADER=$(sed -n 's/^BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_DEFCONFIG="\(.*\)"$/\1/p' "$BR2_CONFIG")
+elif grep -q "^BR2_PACKAGE_SIGMASTAR_UBOOT=y" "$BR2_CONFIG"; then
+	BOOTLOADER=${SOC_FAMILY}
+fi
 
 # Preset the hostname
 IMAGE_ID=${CAMERA}
