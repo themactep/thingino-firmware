@@ -13,4 +13,5 @@ config BR2_PACKAGE_SIGMASTAR_LIGHT
 	  for the IR bank, gpio.white.pwm_channel for the white one; a
 	  bank the file does not name is absent) and written to
 	  /etc/default/light. The board device tree must mux the pads to
-	  those channels.
+	  those channels. A board that names no channel gets nothing from
+	  this package and keeps the streamer's light tool.
