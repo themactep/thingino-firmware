@@ -84,6 +84,24 @@ conf_int() {
 	[ "$_r" != -0 ] || _r=0
 }
 
+# min_free_pct as rmr reads it: a decimal number, "10%" allowed, held to 0-90;
+# anything else is as unset, and _r is empty.
+conf_pct() {
+	local v=${1%"%"} neg=
+	v=${v%"${v##*[![:blank:]]}"}
+	case "$v" in
+		-*) neg=1 v=${v#-} ;;
+		+*) v=${v#+} ;;
+	esac
+	to_int "$v" ''
+	[ -n "$_r" ] || return 0
+	if [ -n "$neg" ]; then
+		_r=0
+	elif [ "${#_r}" -gt 2 ] || [ "$_r" -gt 90 ]; then
+		_r=90
+	fi
+}
+
 json_str() {
 	case "$1" in
 		*[\"\\]* | *"
@@ -125,9 +143,11 @@ read_conf() {
 			recording.segment_seconds) c_recording_segment_seconds=$val ;;
 			recording.audio) c_recording_audio=$val ;;
 			recording.segment_minutes) c_recording_segment_minutes=$val ;;
-			recording.storage_path) c_recording_storage_path=$val ;;
+			recording.storage_path) c_recording_storage_path=$val c_recording_path_hidden= ;;
+			recording.path_hidden) c_recording_path_hidden=1 ;;
 			recording.max_storage_mb) c_recording_max_storage_mb=$val ;;
 			recording.min_free_mb) c_recording_min_free_mb=$val ;;
+			recording.min_free_pct) c_recording_min_free_pct=$val ;;
 			recording.clip_max_mb) c_recording_clip_max_mb=$val ;;
 			recording.prebuffer_sec) c_recording_prebuffer_sec=$val ;;
 			recording.clip_length_sec) c_recording_clip_length_sec=$val ;;
@@ -137,11 +157,12 @@ read_conf() {
 	done <<EOF
 $(awk '
 	{
+		n = length($0)
 		sub(/\r$/, "")
 		l = $0
 		gsub(/^[ \t]+|[ \t]+$/, "", l)
 	}
-	l == "" || l ~ /^[#;]/ { next }
+	n > 511 || l == "" || l ~ /^[#;]/ { next } # raptor drops an over-long line whole
 	l ~ /^\[/ {
 		if (!index(l, "]")) next
 		s = substr(l, 2)
@@ -157,12 +178,16 @@ $(awk '
 		k = substr(l, 1, i - 1)
 		v = substr(l, i + 1)
 		gsub(/^[ \t]+|[ \t]+$/, "", k)
-		sub(/[ \t]#.*$/, "", v)
 		gsub(/^[ \t]+|[ \t]+$/, "", v)
+		sub(/[ \t]+#.*$/, "", v)
 		k = tolower(k)
 		if (k == "storage_path") {
 			# Shown as it is set, spaces included; a save still holds a new one to valid_path.
-			if (v ~ /["\\[:cntrl:]]/) next
+			if (v ~ /["\\[:cntrl:]]/) k = "path_hidden"
+		} else if (k == "min_free_pct") {
+			if (v !~ /^[0-9+-]+[ \t]*%?$/) v = ""
+		} else if (k == "max_storage_mb" || k == "min_free_mb") {
+			sub(/[^A-Za-z0-9+-].*$/, "", v) # the number in "500 MB"
 		} else if (v !~ /^[A-Za-z0-9._\/:,+ -]*$/) next
 		print s, k, v
 	}' "$CONF" 2>/dev/null)
@@ -193,6 +218,12 @@ load_settings() {
 	s_max_storage_mb=$_r
 	conf_int "${c_recording_min_free_mb:-}" 0
 	s_min_free_mb=$_r
+	conf_pct "${c_recording_min_free_pct:-}"
+	s_min_free_pct=$_r
+	# What rmr takes for an unset share: 10 when nothing else limits the recording.
+	s_min_free_pct_default=0
+	[ "$s_min_free_mb" -gt 0 ] || [ "$s_max_storage_mb" -gt 0 ] || [ -n "$s_storage_path" ] ||
+		[ -n "${c_recording_path_hidden:-}" ] || s_min_free_pct_default=10
 	conf_int "${c_recording_clip_max_mb:-}" 100
 	s_clip_max_mb=$_r
 	conf_int "${c_recording_prebuffer_sec:-}" 5
@@ -335,7 +366,7 @@ state_json() {
 	[ -n "$path" ] || path=${rmr_path:-$DEFAULT_PATH}
 	probe_storage "${path%/}"
 	# rmr stands by on a card partition it picked itself that is under 512 MB
-	if [ -z "$s_storage_path" ] && [ -n "$rmr_path" ] && [ "$st_total" != null ]; then
+	if [ -z "$s_storage_path" ] && [ -z "${c_recording_path_hidden:-}" ] && [ -n "$rmr_path" ] && [ "$st_total" != null ]; then
 		case "$st_device" in
 			/dev/mmcblk*) [ "$st_total" -lt "$AUTO_MIN_KIB" ] && too_small=true ;;
 		esac
@@ -348,6 +379,7 @@ state_json() {
 \"settings\":{\"enabled\":$s_enabled,\"mode\":\"$s_mode\",\"stream\":$s_stream,\"streams\":\"$s_streams\",\
 \"audio\":$s_audio,\"segment_minutes\":$s_segment_minutes,\"segment_seconds\":$s_segment_seconds,\"storage_path\":\"$spath\",\
 \"max_storage_mb\":$s_max_storage_mb,\"min_free_mb\":$s_min_free_mb,\
+\"min_free_pct\":${s_min_free_pct:-null},\"min_free_pct_default\":$s_min_free_pct_default,\
 \"clip_max_mb\":$s_clip_max_mb,\"prebuffer_sec\":$s_prebuffer_sec,\"clip_length_sec\":$s_clip_length_sec},\
 \"timelapse_enabled\":$tl_enabled,\"motion_enabled\":$motion_enabled,\"motion_built\":$motion_built,\
 \"rmr\":{\"running\":$rmr_running,\"status\":$rmr_status},\
@@ -404,6 +436,7 @@ parse_pairs() {
 			storage_path) Q_storage_path=$value ;;
 			max_storage_mb) Q_max_storage_mb=$value ;;
 			min_free_mb) Q_min_free_mb=$value ;;
+			min_free_pct) Q_min_free_pct=$value ;;
 			clip_max_mb) Q_clip_max_mb=$value ;;
 			prebuffer_sec) Q_prebuffer_sec=$value ;;
 			clip_length_sec) Q_clip_length_sec=$value ;;
@@ -431,9 +464,19 @@ set_key() {
 	changed=1
 }
 
+# A limit of the recording, in the pass (set, then clear) that its new value belongs to.
+set_limit() {
+	if [ "$3" = "$4" ]; then
+		[ "$pass" = clear ] || return 0
+	else
+		[ "$pass" = set ] || return 0
+	fi
+	[ -n "$write_failed" ] || set_key "$1" "$2" "$3"
+}
+
 do_save() {
-	local n_enabled n_mode n_stream n_audio n_segment n_path n_max n_free n_cmax n_prebuf n_clip
-	local msg want=false
+	local n_enabled n_mode n_stream n_audio n_segment n_path n_max n_free n_pct n_cmax n_prebuf n_clip
+	local msg pass want=false
 	# Not while S31raptor starts or stops the stack (it holds this lock). Taken
 	# before the settings are read, so that the save compares against what it
 	# changes and saving again still sees the change.
@@ -466,6 +509,13 @@ do_save() {
 	field_num "${Q_min_free_mb-}" "${Q_min_free_mb+x}" "$s_min_free_mb" 0 100000 \
 		"Free space to keep must be 0 (none) to 100000 MB"
 	n_free=$_r
+	if [ -n "${Q_min_free_pct+x}" ] && [ -z "$Q_min_free_pct" ]; then
+		n_pct= # back to rmr's default
+	else
+		field_num "${Q_min_free_pct-}" "${Q_min_free_pct+x}" "$s_min_free_pct" 0 90 \
+			"Free space to keep must be 0 (none) to 90 % of the storage, or empty for the default"
+		n_pct=$_r
+	fi
 	field_num "${Q_clip_max_mb-}" "${Q_clip_max_mb+x}" "$s_clip_max_mb" 0 4000000 \
 		"Clip quota must be 0 (none) to 4000000 MB"
 	n_cmax=$_r
@@ -490,9 +540,14 @@ do_save() {
 	set_key stream "$s_stream" "$n_stream"
 	set_key audio "$s_audio" "$n_audio"
 	set_key segment_minutes "$s_segment_minutes" "$n_segment"
-	set_key storage_path "$s_storage_path" "$n_path"
-	set_key max_storage_mb "$s_max_storage_mb" "$n_max"
-	set_key min_free_mb "$s_min_free_mb" "$n_free"
+	# With none of these set rmr deletes down to its default share, so a save that
+	# is cut short must not have cleared one before the other is in.
+	for pass in set clear; do
+		set_limit storage_path "$s_storage_path" "$n_path" ""
+		set_limit max_storage_mb "$s_max_storage_mb" "$n_max" 0
+		set_limit min_free_mb "$s_min_free_mb" "$n_free" 0
+		set_limit min_free_pct "$s_min_free_pct" "$n_pct" ""
+	done
 	set_key clip_max_mb "$s_clip_max_mb" "$n_cmax"
 	set_key prebuffer_sec "$s_prebuffer_sec" "$n_prebuf"
 	set_key clip_length_sec "$s_clip_length_sec" "$n_clip"

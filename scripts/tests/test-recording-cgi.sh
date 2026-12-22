@@ -235,7 +235,7 @@ echo "== state, defaults, no storage ($SH)"
 cgi GET ""
 has "GET answers 200 JSON" "$HDR" '^Status: 200 OK'
 ok "defaults as rmr reads them" "$(jq_ "['data']['settings']")" \
-	'{"enabled":false,"mode":"continuous","stream":0,"streams":"","audio":true,"segment_minutes":5,"segment_seconds":0,"storage_path":"","max_storage_mb":0,"min_free_mb":0,"clip_max_mb":100,"prebuffer_sec":5,"clip_length_sec":60}'
+	'{"enabled":false,"mode":"continuous","stream":0,"streams":"","audio":true,"segment_minutes":5,"segment_seconds":0,"storage_path":"","max_storage_mb":0,"min_free_mb":0,"min_free_pct":null,"min_free_pct_default":10,"clip_max_mb":100,"prebuffer_sec":5,"clip_length_sec":60}'
 ok "no path set, rmr not running: the path rmr picks with a card in the first slot" "$(jq_ "['data']['storage']['path']")" '"/mnt/mmcblk0p1/raptor"'
 ok "built" "$(jq_ "['data']['built']")" true
 ok "no card: not on media, not writable" "$(jq_ "['data']['storage']['on_media']"),$(jq_ "['data']['storage']['writable']")" "false,false"

@@ -113,7 +113,12 @@
                 <p>
                   <label for="rec_min_free_mb">Free space to keep, MB</label>
                   <input type="number" class="form-control" id="rec_min_free_mb" min="0" max="100000" step="1"
-                    data-help="The recorder deletes its oldest continuous segments to keep this much free. 0 = none: a full storage stops recording">
+                    data-help="The recorder deletes its oldest continuous segments to keep this much free. 0 = none">
+                </p>
+                <p>
+                  <label for="rec_min_free_pct">Free space to keep, % of the storage</label>
+                  <input type="number" class="form-control" id="rec_min_free_pct" min="0" max="90" step="1"
+                    data-help="The same as a share of the storage; with both set, the larger holds. Empty: the recorder's default, 10 % when no size cap, free space or storage path is set, else none. 0 = none. With no free space to keep and no size cap, a full storage stops recording">
                 </p>
                 <p>
                   <label for="rec_clip_max_mb">Size cap for motion clips, MB</label>

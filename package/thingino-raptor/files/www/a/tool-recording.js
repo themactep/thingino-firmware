@@ -13,6 +13,7 @@
     storage_path: "value",
     max_storage_mb: "value",
     min_free_mb: "value",
+    min_free_pct: "value",
     clip_max_mb: "value",
     prebuffer_sec: "value",
     clip_length_sec: "value",
@@ -105,6 +106,11 @@
     el("rec-notes").appendChild(div);
   }
 
+  // Whether rmr keeps space free: in MB, or by the share set, else its default.
+  function keepsFree(s) {
+    return s.min_free_mb > 0 || (s.min_free_pct ?? s.min_free_pct_default) > 0;
+  }
+
   function renderRecorder(data) {
     const s = data.settings;
     const st = data.storage;
@@ -149,12 +155,19 @@
           " so far";
       }
     } else if (status.enabled) {
+      // Under its default share rmr stops only when it has nothing left to
+      // free, and what it freed last stays free.
+      const byDefault = s.min_free_pct === null && s.min_free_pct_default > 0;
+      const full = byDefault
+        ? (st.total_kib * s.min_free_pct_default) / 100
+        : 1024;
       line =
-        st.avail_kib != null && st.avail_kib < 1024
+        st.avail_kib != null && st.avail_kib < full
           ? "Stopped: the storage is full"
           : "Not recording";
-      detail =
-        "The recorder stops when the storage fills and stays stopped, even once space is freed. Free some space and press Rec on the control bar, or set a size cap or free space to keep and save.";
+      detail = byDefault
+        ? "The recorder stops when the storage is full of other files and it has no older recording to delete, and stays stopped, even once space is freed. Free some space and press Rec on the control bar."
+        : "The recorder stops when the storage fills and stays stopped, even once space is freed. Free some space and press Rec on the control bar, or set a size cap or free space to keep and save.";
     } else {
       line =
         data.timelapse_enabled && !s.enabled
@@ -204,7 +217,7 @@
       note("danger", "The storage is mounted but not writable.");
     }
     const totalMb = st.total_kib != null ? st.total_kib / 1024 : null;
-    if (s.enabled && s.max_storage_mb === 0 && s.min_free_mb === 0) {
+    if (s.enabled && s.max_storage_mb <= 0 && !keepsFree(s)) {
       note(
         "warning",
         "Neither a size cap nor free space to keep is set: recording stops when the storage is full.",
@@ -229,9 +242,11 @@
     }
 
     if (capBtn) {
+      // Not beside the default share: a cap would turn that off.
       const offer =
         capSuggestion > 0 &&
-        (s.max_storage_mb === 0 || s.max_storage_mb > capSuggestion);
+        ((s.max_storage_mb <= 0 && !keepsFree(s)) ||
+          s.max_storage_mb > capSuggestion);
       capBtn.hidden = !offer;
       if (offer)
         capBtn.textContent =
@@ -264,10 +279,12 @@
       const input = el("rec_" + name);
       if (!input || edited.has(name)) return;
       if (FIELDS[name] === "bool") input.checked = settings[name] === true;
-      else input.value = settings[name];
+      else input.value = settings[name] ?? "";
     });
     const path = el("rec_storage_path");
     if (path) path.placeholder = data.storage.path;
+    const share = el("rec_min_free_pct");
+    if (share) share.placeholder = settings.min_free_pct_default + " (default)";
   }
 
   function lockForm(data) {
@@ -314,7 +331,10 @@
           ? input.checked
             ? "true"
             : "false"
-          : input.value.trim();
+          : // Not a number: refused by the save, not taken as an emptied field.
+            input.validity && input.validity.badInput
+            ? "?"
+            : input.value.trim();
     });
     return params;
   }
