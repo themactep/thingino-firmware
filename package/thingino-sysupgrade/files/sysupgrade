@@ -905,6 +905,13 @@ case "$upgrade" in
 	full | part | local | boot | rootfs | kernel) handle_payload "$@" ;;
 esac
 
+# Whether the $3 bytes at byte offset $2 of file $1, or what the file has of
+# them, are all erased flash (0xff). $2 and $3 are multiples of 4096.
+is_erased() {
+	[ "$(dd if="$1" bs=4096 skip=$(($2 / 4096)) count=$(($3 / 4096)) 2>/dev/null |
+		tr -d '\377' | wc -c)" -eq 0 ]
+}
+
 # Read the little-endian u32 at byte offset $2 of file $1 as decimal.
 # BusyBox od without DESKTOP has no -A/-t, so read the raw bytes with xxd
 # and swap them into big-endian order by hand.
@@ -936,9 +943,18 @@ rootfs_image_check() {
 	[ "$src_size" -lt "$sqfs_size" ] && die "Image rootfs truncated ($src_size of $sqfs_size bytes)"
 	rootfs_len=$sqfs_aligned
 	[ "$src_size" -lt "$rootfs_len" ] && rootfs_len=$src_size
+	# A fixed rootfs partition is padded with 0xff: the data starts after it
+	data_off=$sqfs_aligned
+	if [ "$sqfs_aligned" -lt "$rsz" ] && is_erased "$src" $((base + sqfs_aligned)) 65536; then
+		is_erased "$src" $((base + sqfs_aligned)) $((rsz - sqfs_aligned)) ||
+			die "Image partitions differ from this camera's. Use -f."
+		data_off=$rsz
+	fi
 	data_size=0
-	if [ "$sqfs_aligned" -lt "$src_size" ]; then
-		data_size=$((src_size - sqfs_aligned))
+	if [ "$data_off" -lt "$src_size" ] && ! is_erased "$src" $((base + data_off)) $(((src_size - data_off + 4095) / 4096 * 4096)); then
+		is_erased "$src" $((base + data_off)) 65536 &&
+			die "Image partitions differ from this camera's. Use -f."
+		data_size=$((src_size - data_off))
 		echo "Appended data partition: $data_size bytes"
 		[ "$data_size" -gt "$dsz" ] &&
 			die "Appended data ($data_size) larger than partition ($dsz). Use -f."
@@ -951,7 +967,7 @@ rootfs_image_split() {
 	dd if="$src" of="$workdir/rootfs.bin" bs=1 skip="$base" count=$sqfs_aligned 2>/dev/null &&
 		[ "$(stat -c%s "$workdir/rootfs.bin")" = "$rootfs_len" ] || return 1
 	if [ "$data_size" -gt 0 ]; then
-		dd if="$src" of="$workdir/data.bin" bs=1 skip=$((base + sqfs_aligned)) 2>/dev/null &&
+		dd if="$src" of="$workdir/data.bin" bs=1 skip=$((base + data_off)) 2>/dev/null &&
 			[ "$(stat -c%s "$workdir/data.bin")" = "$data_size" ] || return 1
 	else
 		echo "No appended data - data partition unchanged"
