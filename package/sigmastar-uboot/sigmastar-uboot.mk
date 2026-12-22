@@ -88,9 +88,13 @@ define SIGMASTAR_UBOOT_BUILD_CMDS
 	cd $(@D) && $(SHELL) make_boot_spinor.sh $(SIGMASTAR_UBOOT_SOC_FAMILY)
 endef
 
+# sigmastar-uboot-mainline installs the container under the same name, with its
+# own U-Boot in it.
+ifneq ($(BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE),y)
 define SIGMASTAR_UBOOT_INSTALL_IMAGES_CMDS
 	$(INSTALL) -D -m 0644 $(@D)/BOOT.bin \
 		$(BINARIES_DIR)/u-boot-$(SIGMASTAR_UBOOT_SOC_MODEL)-nor.bin
 endef
+endif
 
 $(eval $(generic-package))

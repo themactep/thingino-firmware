@@ -53,7 +53,7 @@ BR2_LINUX_KERNEL_XZ=y
 # BR2_LINUX_KERNEL_INSTALL_TARGET is not set
 
 # The vendor U-Boot is kept; sigmastar-uboot installs the u-boot-<SOC_MODEL>-nor.bin that
-# `pack` needs.
+# `pack` needs. With sigmastar-uboot-mainline in the profile, mainline U-Boot is in it.
 BR2_PACKAGE_SIGMASTAR_UBOOT=y
 
 BR2_PACKAGE_HOST_BUILDSCOPE=y
