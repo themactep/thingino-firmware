@@ -86,7 +86,25 @@ define SIGMASTAR_UBOOT_BUILD_CMDS
 	$(SIGMASTAR_UBOOT_MAKE_ENV) $(MAKE) -C $(@D) \
 		KCFLAGS="-DPRODUCT_SOC=$(SIGMASTAR_UBOOT_SOC_MODEL) -std=gnu11"
 	cd $(@D) && $(SHELL) make_boot_spinor.sh $(SIGMASTAR_UBOOT_SOC_FAMILY)
+	$(SIGMASTAR_UBOOT_PUT_SFDCIS)
 endef
+
+# The SFDCIS block at 0x9000 tells the IPL how to drive the NOR chip.
+# make_boot_spinor.sh writes OpenIPC's generic one (ID ee ee 00); a profile
+# that names its chip gets that chip's record instead, the block the vendor
+# tools leave on the board, so a full image writes back what the unit holds.
+SIGMASTAR_UBOOT_SFDCIS = $(call qstrip,$(BR2_PACKAGE_SIGMASTAR_UBOOT_SFDCIS))
+ifneq ($(SIGMASTAR_UBOOT_SFDCIS),)
+SIGMASTAR_UBOOT_SFDCIS_FILE = \
+	$(BR2_EXTERNAL_THINGINO_PATH)/board/sigmastar/$(SIGMASTAR_UBOOT_SOC_FAMILY)/sfdcis/$(SIGMASTAR_UBOOT_SFDCIS).bin
+define SIGMASTAR_UBOOT_PUT_SFDCIS
+	test $$(stat -c%s $(SIGMASTAR_UBOOT_SFDCIS_FILE)) -eq 4096
+	test "$$(head -c 16 $(SIGMASTAR_UBOOT_SFDCIS_FILE))" = MSTARSEMIUSFDCIS
+	test "$$(dd if=$(@D)/BOOT.bin bs=1 skip=$$((0x9000)) count=16 status=none)" = MSTARSEMIUSFDCIS
+	dd if=$(SIGMASTAR_UBOOT_SFDCIS_FILE) of=$(@D)/BOOT.bin bs=4096 seek=9 \
+		conv=notrunc status=none
+endef
+endif
 
 # sigmastar-uboot-mainline installs the container under the same name, with its
 # own U-Boot in it.
