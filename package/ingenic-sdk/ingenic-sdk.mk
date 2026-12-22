@@ -385,6 +385,9 @@ define GENERATE_MODULE_LOADER_7X
 		else \
 			echo "soc-vpu-$(SOC_FAMILY)" > $(TARGET_DIR)/etc/modules.d/10-vpu; \
 			echo "ipu-$(SOC_FAMILY)" > $(TARGET_DIR)/etc/modules.d/12-ipu; \
+			if [ "$(SOC_FAMILY)" = "t32" ] || [ "$(SOC_FAMILY)" = "t33" ]; then \
+				echo "i2d" > $(TARGET_DIR)/etc/modules.d/12-i2d; \
+			fi; \
 		fi; \
 	fi
 endef
