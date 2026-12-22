@@ -1069,13 +1069,16 @@ if [ "rootfs" = "$upgrade" ]; then
 	done
 	wd_pid=
 	flash_failed() {
-		if [ -z "$wd_pid" ] || ! kill -0 "$wd_pid" 2>/dev/null; then
-			die "$1"
-		fi
-		kill -STOP "$wd_pid"
+		[ -z "$wd_pid" ] && die "$1"
+		kill -STOP "$wd_pid" 2>/dev/null
 		echo_c 160 "$1"
 		echo "Resetting through the hardware watchdog"
-		while :; do :; done
+		# A feeder that is gone stopped the timer on a driver without
+		# WDIOF_MAGICCLOSE: open the device again, which arms it.
+		{ while :; do :; done; } 2>/dev/null >/dev/watchdog
+		# busy: the stopped feeder holds it, unless that is a zombie
+		[ -e "/proc/$wd_pid/exe" ] && while :; do :; done
+		die "Cannot open /dev/watchdog: restart the camera by hand"
 	}
 	trap '' HUP INT PIPE QUIT ABRT TERM TSTP
 	if [ -c /dev/watchdog ]; then
@@ -1102,15 +1105,16 @@ if [ "rootfs" = "$upgrade" ]; then
 	rootfs_image_split "$fw_file" "$rbase" || flash_failed "Cannot extract the image to $workdir (out of space?)"
 	# The RAM busybox loads its libraries from this rootfs: pin them.
 	[ "$fw_file" = "$workdir/fw.bin" ] && rm -f "$fw_file"
-	# Restart the feeder on the copies; the watchdog stays armed meanwhile.
+	# Restart the feeder on the copies.
 	if pin_libs && [ -n "$wd_pid" ] && kill -0 "$wd_pid" 2>/dev/null; then
 		kill -KILL "$wd_pid"
 		wait "$wd_pid" 2>/dev/null
 		"$workdir/busybox" setsid "$workdir/busybox" watchdog -T 30 -t 10 -F /dev/watchdog &
 		wd_pid=$!
-		"$workdir/busybox" sleep 1
-		kill -0 "$wd_pid" 2>/dev/null ||
-			die "Cannot restart the watchdog feeder: nothing written, the watchdog resets the camera"
+		# a busybox that cannot start fails the sleep too
+		if ! "$workdir/busybox" sleep 1 || ! kill -0 "$wd_pid" 2>/dev/null; then
+			flash_failed "Cannot restart the watchdog feeder: nothing written"
+		fi
 		echo "Hardware watchdog fed from RAM"
 	fi
 
