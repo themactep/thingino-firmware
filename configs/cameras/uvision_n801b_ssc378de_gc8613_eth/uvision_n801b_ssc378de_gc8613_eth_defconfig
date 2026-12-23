@@ -8,6 +8,7 @@ BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE=y
 BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_DEFCONFIG="anpviz_n801b"
 BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_OFFSET=0x10000
 BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_SIZE=0x19000
+BR2_PACKAGE_THINGINO_RAPTOR_SUB_SOURCE="port"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES="baseline main high"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES="1000000 2000000 3000000 4000000 6000000 8000000"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_NOJPEG_RESOLUTIONS="3840x2160"
@@ -45,9 +46,14 @@ ROOTFS_PARTITION_KB=7168
 # Kernel: the command line, the flash table included, comes from U-Boot's
 # environment (board/sigmastar/post-image.sh), with a 70 MB MMA carve.
 #
-# Streams: a 2560x1440 main with JPEG and a 960x540 substream. A 4K main runs
-# only without its own JPEG, hence the NOJPEG list; its snapshots then come
+# Streams: a 3840x2160 main without JPEG and a 960x540 substream. A 4K main
+# runs only without its own JPEG, hence the NOJPEG list; its snapshots come
 # from the substream.
+#
+# SUB_SOURCE="port": the substream has a scaler port of its own, as on the
+# MC-A85, whose encoder stopped both streams at night on the cascade (the HAL
+# default). That has not been seen on this board, and the port is not shown to
+# cure it.
 #
 # IR-cut: GPIO 80 (day) and 81 (night), pulsed for 250 ms. The IR and white LED
 # banks are on PWM 1 and PWM 9 (thingino.json).
