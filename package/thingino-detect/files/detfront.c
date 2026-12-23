@@ -94,6 +94,8 @@ void df_parse_keep(df_cfg *c, const char *s)
         size_t n = strcspn(s, ",");
         snprintf(name, sizeof name, "%.*s", (int)n, s);
         int k = label_index(c, name);
+        /* a model with one class for all vehicles names it "vehicle" */
+        if (k < 0 && !strcmp(name, "car")) k = label_index(c, "vehicle");
         if (k < 0) {
             if (*name) df_log(c, LOG_WARNING, "report: the model has no class '%s'; skipped", name);
         } else {
@@ -264,7 +266,7 @@ static void sock_send(sock_t *s, const char *line, size_t n)
  * again. */
 static const struct { const char *file, *members; } GROUPS[] = {
     { "ipud_person",  "person" },
-    { "ipud_vehicle", "bicycle,car,motorcycle,bus,truck" },
+    { "ipud_vehicle", "bicycle,car,motorcycle,bus,truck,vehicle" },
     { "ipud_pet",     "cat,dog" },
 };
 #define NGROUPS (int)(sizeof GROUPS / sizeof GROUPS[0])

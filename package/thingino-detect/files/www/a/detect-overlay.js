@@ -8,6 +8,7 @@
     motorcycle: "#ff9f40",
     bus: "#4dffb8",
     truck: "#b84dff",
+    vehicle: "#4da6ff",
   };
   const OTHER = "#ffd24d";
 
