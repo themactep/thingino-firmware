@@ -9,6 +9,7 @@ BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE=y
 BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_DEFCONFIG="anpviz_b8a83"
 BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_OFFSET=0x12000
 BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_SIZE=0x1c000
+BR2_PACKAGE_THINGINO_RAPTOR_SUB_SOURCE="port"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES="baseline main high"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES="1000000 2000000 3000000 4000000 6000000 8000000"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_NOJPEG_RESOLUTIONS="3840x2160"
@@ -47,13 +48,16 @@ ROOTFS_PARTITION_KB=7168
 # environment (board/sigmastar/post-image.sh), with a 70 MB MMA carve. The
 # fragment names the device tree and builds the microSD slot as modules.
 #
-# Streams: a 2560x1440 main with JPEG and a 960x540 substream, in a 70 MB
-# heap. The page offers 3840x2160 down to 1280x720 for the main, and 960x540
-# and 640x360 for the substream. A 1280x720 substream is not offered: under a
-# 3840x2160 main it wedged the encoder at night (its instance faulted, then its
-# 0x14400 of the encoder's 0x1d000 on-chip SRAM found none free) and both
-# streams stopped until a reboot. A 4K main runs only without its own JPEG,
-# hence the NOJPEG list; its snapshots then come from the substream.
+# Streams: a 3840x2160 main without JPEG and a 960x540 substream, in a 70 MB
+# heap. A 4K main runs only without its own JPEG, hence the NOJPEG list; its
+# snapshots come from the substream.
+#
+# SUB_SOURCE="port": the substream has a scaler port of its own, as in the OEM
+# firmware. On the encoder's cascade (the HAL default) a camera with a
+# 3840x2160 main stopped both streams at night until a reboot, with a 1280x720
+# and with a 960x540 substream. The cause is not known, and the port is not
+# shown to cure it. The page offers 3840x2160 down to 1280x720 for the main,
+# and 960x540 and 640x360 for the substream.
 #
 # IR-cut: GPIO 80 (day) and 81 (night), pulsed for 250 ms. The IR and white LED
 # banks are on PWM 1 and PWM 9 (thingino.json).
