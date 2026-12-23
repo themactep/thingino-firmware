@@ -916,15 +916,20 @@ const imageConfigKeyMap = {
   defog: "defog_strength",
 };
 
+// image field id -> the agent's config key, where it is not the id itself
+// (less "image_")
+const imageAgentKeyMap = {
+  backlight: "backlight_comp",
+  wide_dynamic_range: "drc_strength",
+  tone: "highlight_depress",
+  defog: "defog_strength",
+};
+
 const imageRangeKeyMap = {
   brightness: "brightness",
   contrast: "contrast",
   sharpness: "sharpness",
   saturation: "saturation",
-  backlight: "backlight_comp",
-  wide_dynamic_range: "drc_strength",
-  tone: "highlight_depress",
-  defog: "defog_strength",
 };
 
 const previewSliderIds = [
@@ -1146,6 +1151,9 @@ async function fetchImagingStateFromAgent() {
     saturation: image.saturation,
   };
   imagingFields.forEach((field) => {
+    // Backlight, WDR, Highlights and Defog are streamer-image.js's, which reads
+    // their values and ranges from the agent itself.
+    if (!(field in mapped)) return;
     const value = mapped[field];
     const range = ranges ? ranges[imageRangeKeyMap[field]] : null;
     if (value === undefined || value === null || (ranges && !range)) {
@@ -1208,7 +1216,7 @@ const imageChanges = new Map();
 let imageChange = 0;
 
 function imageAgentKey(id) {
-  return id.replace(/^image_/, "");
+  return imageAgentKeyMap[id] || id.replace(/^image_/, "");
 }
 
 function imageFieldValue(input) {
@@ -1269,9 +1277,12 @@ async function showCameraValues(fields) {
 async function queueImageSave(id, value) {
   if (Number.isNaN(value)) return;
   if (typeof value !== "boolean") updateImagingLabel(id, value);
+  // on the T31 setting either of these clears the other
+  const other = { tone: "backlight", backlight: "tone" }[id];
+  const input = other && $(`#${other}`);
   imageChanges.set(id, ++imageChange);
   imageSaves.delete(id);
-  imageSaves.set(id, { value });
+  imageSaves.set(id, { value, other, shown: input && imageFieldValue(input) });
   markImageSaving(id, true);
   if (imageSaving) return;
   imageSaving = true;
@@ -1281,6 +1292,7 @@ async function queueImageSave(id, value) {
     imageSaves.delete(next);
     try {
       await patchImageField(next, save.value);
+      if (save.shown !== undefined) reread.set(save.other, save.shown);
     } catch (err) {
       console.error("Failed to save " + next, err);
       const sent = save.value;

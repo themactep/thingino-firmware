@@ -64,7 +64,7 @@ AGENT_AWK_LOAD='
 BEGIN {
 	# The keys wanted of each reply, with their type: n, s, b or o, an object
 	# that holds at most one more level.
-	want["isp"] = "nbrightness ncontrast nsaturation nsharpness nhflip nvflip nae_comp nwb_r nwb_b swb_mode ocaps"
+	want["isp"] = "nbrightness ncontrast nsaturation nsharpness nsinter ntemper ndrc_strength ndefog_strength nhighlight_depress nbacklight_comp nhflip nvflip nae_comp nwb_r nwb_b swb_mode ocaps"
 	want["wb"] = "smode nr_gain nb_gain sreason"
 	want["exposure"] = "nexposure_us ntotal_gain nae_luma nev"
 	want["ric"] = "sstate smode"
@@ -504,8 +504,7 @@ agent_ctl() {
 	esac
 }
 
-# Sinter/temper strength exist only on T20-T31; the HAL reports them as not
-# supported on later SoCs.
+# Sinter/temper on T20-T31; elsewhere from get-isp "caps" (agent_image_knob).
 agent_has_nr() {
 	[ -n "$AGENT_SOC_FAMILY" ] || AGENT_SOC_FAMILY=$(soc -f 2>/dev/null)
 	case "$AGENT_SOC_FAMILY" in
@@ -516,10 +515,31 @@ agent_has_nr() {
 
 # Set $value: rvd applies 128 when raptor.conf leaves sinter/temper unset.
 agent_image_nr() {
-	value=
-	agent_has_nr || return 0
-	agent_conf image "$1"
-	value=${value:-128}
+	if agent_has_nr; then
+		agent_conf image "$1"
+		value=${value:-128}
+		return 0
+	fi
+	agent_image_knob "$1"
+}
+
+# agent_isp_cap <knob>: get-isp lists the knob under "caps". Sets $value to them.
+agent_isp_cap() {
+	agent_reply isp caps
+	case "$value" in
+		*'"'"$1"'":{'*) return 0 ;;
+	esac
+	return 1
+}
+
+# agent_image_knob <knob>: set $value to the knob in the camera's own units,
+# where the HAL publishes it; empty where it does not, so the page hides it.
+agent_image_knob() {
+	if agent_isp_cap "$1"; then
+		agent_image_raw "$1"
+	else
+		value=
+	fi
 }
 
 # Set $value to true or false, looked up once.
@@ -2184,6 +2204,10 @@ agent_print_config() {
 	printf '"noise_reduction":%s,' "${value:-null}"
 	agent_image_nr temper
 	printf '"temporal_noise_reduction":%s,' "${value:-null}"
+	for key in drc_strength defog_strength highlight_depress backlight_comp; do
+		agent_image_knob "$key"
+		printf '"%s":%s,' "$key" "${value:-null}"
+	done
 	agent_conf sensor antiflicker
 	printf '"anti_flicker":%s,' "${value:-null}"
 	agent_image_raw ae_comp
@@ -2881,6 +2905,11 @@ agent_get_setting() {
 			agent_image_nr temper
 			agent_print_setting_leaf temporal_noise_reduction "$value"
 			;;
+		image/drc-strength | image/defog-strength | image/highlight-depress | image/backlight-comp)
+			_kn_key=$(printf '%s' "${path#image/}" | tr '-' '_')
+			agent_image_knob "$_kn_key"
+			agent_print_setting_leaf "$_kn_key" "$value"
+			;;
 		image/anti-flicker)
 			agent_conf sensor antiflicker
 			agent_print_setting_leaf anti_flicker "$value"
@@ -3183,6 +3212,41 @@ agent_set_setting() {
 			agent_config_set image temper "$value" || return 1
 			agent_config_save
 			agent_print_setting_update "$path" temporal_noise_reduction "$value"
+			;;
+		image/drc-strength | image/defog-strength | image/highlight-depress | image/backlight-comp)
+			_kn_path=$path
+			_kn_key=$(printf '%s' "${path#image/}" | tr '-' '_')
+			case "$_kn_key" in
+				drc_strength) _kn_cmd=set-drc ;;
+				defog_strength) _kn_cmd=set-defog-strength ;;
+				highlight_depress) _kn_cmd=set-highlight-depress ;;
+				backlight_comp) _kn_cmd=set-backlight-comp ;;
+			esac
+			_kn_value=$(agent_setting_value "$body_file" "$_kn_key") || return 1
+			if ! agent_isp_cap "$_kn_key"; then
+				echo "$_kn_key is not supported on this camera" >&2
+				return 1
+			fi
+			case "$_kn_value" in
+				'' | *[!0-9]* | 0?*)
+					echo "$_kn_key: a whole number required" >&2
+					return 1
+					;;
+			esac
+			_kn_range=$(printf '%s\n' "$value" | sed -n 's/.*"'"$_kn_key"'":{"min":\(-\{0,1\}[0-9]*\),"max":\(-\{0,1\}[0-9]*\).*/\1 \2/p')
+			if [ -z "$_kn_range" ]; then
+				echo "$_kn_key: no range published" >&2
+				return 1
+			fi
+			if ! { [ "$_kn_value" -ge "${_kn_range% *}" ] 2>/dev/null &&
+				[ "$_kn_value" -le "${_kn_range#* }" ] 2>/dev/null; }; then
+				echo "$_kn_key: ${_kn_range% *} to ${_kn_range#* }" >&2
+				return 1
+			fi
+			agent_ctl rvd "$_kn_cmd" "$_kn_value" >/dev/null 2>&1 || return 1
+			agent_config_set image "$_kn_key" "$_kn_value" || return 1
+			agent_config_save
+			agent_print_setting_update "$_kn_path" "$_kn_key" "$_kn_value"
 			;;
 		image/sharpness)
 			value=$(agent_setting_value "$body_file" sharpness) || return 1
