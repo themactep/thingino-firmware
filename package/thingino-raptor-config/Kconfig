@@ -66,6 +66,14 @@ config RAPTOR_ENV_SOC_MODEL
 
 menu "Raptor configuration (raptor.conf)"
 
+menu "System [system]"
+
+config RAPTOR_SYSTEM_ENC_POOL_KB
+	string "enc_pool_kb - T23 encoder bitstream pool in rmem (0=SDK size)"
+	default ""
+
+endmenu
+
 menu "Sensor [sensor]"
 depends on RAPTOR_ENV_SENSOR_QTY < 2
 
@@ -1312,6 +1320,10 @@ config RAPTOR_OSD_ISP_OSD_FALSE
 	bool "false"
 
 endchoice
+
+config RAPTOR_OSD_POOL_KB
+	string "pool_kb - rmem for OSD bitmaps (0=auto)"
+	default ""
 
 config RAPTOR_OSD_FONT
 	string "font path (default /usr/share/fonts/default.ttf)"
