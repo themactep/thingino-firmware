@@ -1,8 +1,9 @@
 #!/bin/bash
-# Host test of the raptor Recording page: json-recording.cgi (state and
-# settings), the agent's record action and the page's plugin manifest, with
-# stand-ins for raptorctl, pidof and start-stop-daemon. The raptorctl one keeps
-# the config file and a running rmr's own copy apart, as the real one does.
+# Host test of the raptor Recording page: json-recording.cgi (state, settings
+# and the recorded files), the agent's record action and the page's plugin
+# manifest, with stand-ins for raptorctl, pidof and start-stop-daemon. The
+# raptorctl one keeps the config file and a running rmr's own copy apart, as
+# the real one does.
 # Usage: bash scripts/tests/test-recording-cgi.sh ["shell command"]
 #   the shell the scripts run under, default dash; "busybox sh" is the camera's
 # shellcheck disable=SC2016,SC2086  # $SH is a command and its argument
@@ -34,12 +35,14 @@ printf 'require_auth() { :; }\n' >"$W/auth.sh"
 sed -e "s#/var/www/x/auth.sh#$W/auth.sh#" -e "s#^CONF=.*#CONF=$W/raptor.conf#" -e "s#/usr/bin/#$W/usrbin/#g" \
 	-e "s#^ALLOWED_ROOTS=.*#ALLOWED_ROOTS=\"/mnt/ /dev/shm/\"#" -e "s#/etc/default/raptor#$W/default-raptor#g" \
 	-e "s#/proc/\$p/oom_score_adj#$W/oom-\$p#" -e "s#/var/run/rss#$W/rss#g" \
+	-e "s#^IDX_DIR=.*#IDX_DIR=$W/idx#" \
 	"$R/www/x/json-recording.cgi" >"$W/cgi"
 if ! grep -q '^ALLOWED_ROOTS="/mnt/"$' "$R/www/x/json-recording.cgi"; then
 	echo "the CGI serves another root than /mnt/: is that meant?"
 	exit 2
 fi
-if ! grep -q "^CONF=$W/raptor.conf" "$W/cgi" || ! grep -q "^RMR=$W/usrbin/rmr" "$W/cgi" || ! grep -q '/dev/shm/' "$W/cgi" || ! grep -q "$W/oom-" "$W/cgi"; then
+if ! grep -q "^CONF=$W/raptor.conf" "$W/cgi" || ! grep -q "^RMR=$W/usrbin/rmr" "$W/cgi" || ! grep -q '/dev/shm/' "$W/cgi" || ! grep -q "$W/oom-" "$W/cgi" ||
+	! grep -q "^IDX_DIR=$W/idx" "$W/cgi"; then
 	echo "the CGI's path lines were not found: the test's sed needs a look"
 	exit 2
 fi
@@ -126,7 +129,8 @@ cat >"$W/bin/pidof" <<'EOF'
 W=${W:-$(cd "$(dirname "$0")/.." && pwd)}
 [ -e "$W/unkillable-$1" ] && echo 1 && exit 0
 f="$W/pids/$1"
-[ -f "$f" ] && kill -0 "$(cat "$f")" 2>/dev/null && cat "$f" && exit 0
+# shellcheck disable=SC2046  # a restart can leave two pids, one per word
+[ -f "$f" ] && kill -0 $(cat "$f") 2>/dev/null && cat "$f" && exit 0
 exit 1
 EOF
 cat >"$W/bin/start-stop-daemon" <<'EOF'
@@ -184,12 +188,12 @@ hasnt() {
 	else echo "ok    $1"; fi
 }
 
-# cgi METHOD QUERY [BODY]: headers in $HDR, body in the file $W/body
+# cgi METHOD QUERY [BODY] [RANGE]: headers in $HDR, body in the file $W/body and in $OUT
 cgi() {
 	local body=${3:-}
 	: >"$W/raptorctl.log"
 	printf '%s' "$body" | env REQUEST_METHOD="$1" QUERY_STRING="$2" CONTENT_LENGTH="${#body}" \
-		HTTP_COOKIE="thingino_session=secret" $SH "$W/cgi" >"$W/resp" 2>"$W/stderr"
+		HTTP_COOKIE="thingino_session=secret" ${4:+HTTP_RANGE="$4"} $SH "$W/cgi" >"$W/resp" 2>"$W/stderr"
 	python3 - "$W/resp" "$W/hdr" "$W/body" <<'EOF'
 import sys
 raw = open(sys.argv[1], "rb").read()
@@ -198,10 +202,12 @@ open(sys.argv[2], "wb").write(raw[:i] if i >= 0 else raw)
 open(sys.argv[3], "wb").write(raw[i + 4:] if i >= 0 else b"")
 EOF
 	HDR=$(tr -d '\r' <"$W/hdr")
+	OUT=$(tr -d '\000' <"$W/body")
 	[ -s "$W/stderr" ] && { echo "      stderr: $(head -c 300 "$W/stderr")"; fail=$((fail + 1)); }
 	return 0
 }
 jq_() { python3 -c "import json,sys; d=json.load(open('$W/body')); print(json.dumps(eval('d'+sys.argv[1]), separators=(',',':')))" "$1" 2>&1; }
+files_() { python3 -c "import json; d=json.load(open('$W/body')); print(json.dumps([{k: v for k, v in f.items() if k != 'dur'} for f in d['data']['files']], separators=(',',':')))" 2>&1; }
 running() { "$W/bin/pidof" "$1" >/dev/null 2>&1 && echo yes || echo no; }
 conf_of() { FROMFILE=1 "$W/bin/raptorctl" config get "$1" "$2" 2>/dev/null || echo "(unset)"; }
 
@@ -533,6 +539,524 @@ cgi POST "" "action=save&enabled=true&storage_path=$(printf '%s' "$BASE" | sed '
 ok "rmr started" "$(running rmr)" yes
 ok "... and its oom_score_adj written as S31raptor does" "$(cat "$W/oom-$(cat "$W/pids/rmr")" 2>/dev/null)" "-500"
 kill "$(cat "$W/pids/rmr")" 2>/dev/null
+
+echo "== rmr's own pick of the storage with no storage_path"
+write_conf
+cat >"$W/bin/df" <<'EOF2'
+#!/bin/sh
+# no path asked for: the card table in $W/df-table; else the real df
+[ "$#" -le 1 ] && exec cat "$W/df-table"
+PATH=$(printf '%s' "$PATH" | sed "s#$W/bin:##")
+exec df "$@"
+EOF2
+chmod +x "$W/bin/df"
+cat >"$W/df-table" <<'EOF2'
+Filesystem           1024-blocks    Used Available Capacity Mounted on
+/dev/root                  5120     5120         0 100% /
+/dev/mmcblk0p1           102400     1000    101400   1% /mnt/mmcblk0p1
+/dev/mmcblk0p2         30000000    10000  29990000   1% /mnt/mmcblk0p2
+/dev/mmcblk0p3         20000000    10000  19990000   1% /mnt/mmcblk0p3
+/dev/sda1              90000000    10000  89990000   1% /mnt/usb
+EOF2
+cgi GET ""
+ok "rmr not running: raptor/ on the largest card partition under /mnt/ (not the USB disk)" "$(jq_ "['data']['storage']['path']")" '"/mnt/mmcblk0p2/raptor"'
+cat >"$W/df-table" <<'EOF2'
+Filesystem           1024-blocks    Used Available Capacity Mounted on
+/dev/mmcblk1p1           524287     1000    523287   1% /mnt/mmcblk1p1
+EOF2
+cgi GET ""
+ok "a card partition under 512 MB is not picked: rmr's fallback" "$(jq_ "['data']['storage']['path']")" '"/mnt/mmcblk0p1/raptor"'
+cat >"$W/df-table" <<'EOF2'
+Filesystem           1024-blocks    Used Available Capacity Mounted on
+/dev/mmcblk1p1           524288     1000    523288   1% /mnt/mmcblk1p1
+EOF2
+cgi GET ""
+ok "512 MB exactly is picked" "$(jq_ "['data']['storage']['path']")" '"/mnt/mmcblk1p1/raptor"'
+rm -f "$W/bin/df" "$W/df-table"
+
+echo "== files"
+write_conf
+"$W/bin/raptorctl" config set recording storage_path "$BASE"
+D=$BASE/2026-12-12
+mkdir -p "$D/17" "$D/16" "$D/18" "$BASE/2026-12-11" "$BASE/clips/2026-12-12" "$BASE/timelapse/2026-12-10" "$BASE/lost+found" "$BASE/other"
+head -c 3000 /dev/urandom >"$BASE/2026-12-11/23-55-00.mp4"      # before hour folders: flat
+head -c 1000 /dev/urandom >"$D/16-55-00.mp4"                     # a flat file the day the layout changed
+head -c 2000 /dev/urandom >"$D/17/17-00-00.mp4"
+head -c 900 /dev/urandom >"$D/17/17-00-00_sub.mp4"               # [recording] streams' second stream
+head -c 1500 /dev/urandom >"$D/17/17-05-00.mp4"
+head -c 400 /dev/urandom >"$D/17/17-05-00.1.mp4"                 # a name already taken
+head -c 300 /dev/urandom >"$D/17/17-05-00_s1-main.2.mp4"
+head -c 100 /dev/urandom >"$D/16/16-59-59.mp4"
+: >"$D/17/17-10-00.mp4"
+head -c 500 /dev/urandom >"$BASE/clips/2026-12-12/17-01-07.mp4"
+head -c 250 /dev/urandom >"$BASE/clips/2026-12-12/17-01-07_sub.mp4"
+head -c 700 /dev/urandom >"$BASE/timelapse/2026-12-10/00-00-00.mp4"
+head -c 50000 /dev/urandom >"$BASE/other/big.bin"
+echo notvideo >"$D/17/notes.txt"
+echo notvideo >"$D/17/17-05-00.mp4.tmp"
+echo bad >"$D/18/17-20-00.mp4"                     # an hour folder its name does not match
+echo bad >"$D/17/17-00-00_a.b.mp4"                 # not a tag
+echo bad >"$D/17/17-00-00_.mp4"
+echo bad >"$D/17/17-00-00_abcdefghijklmnop.mp4"    # a tag of 16
+echo bad >"$D/17/17-00-00.10.mp4"
+mkdir -p "$D/17/17"
+echo bad >"$D/17/17/17-00-00.mp4"                  # a folder too deep
+echo secret >"$OUTSIDE/19-00-00.mp4"
+mkdir -p "$OUTSIDE/2026-11-10" "$OUTSIDE/20"
+echo secret >"$OUTSIDE/2026-11-10/01-00-00.mp4"
+echo secret >"$OUTSIDE/20/20-00-00.mp4"
+ln -s "$OUTSIDE/19-00-00.mp4" "$D/17/17-15-00.mp4"   # a file that is a link
+ln -s "$OUTSIDE/20" "$D/20"                          # an hour folder that is a link
+ln -s "$OUTSIDE/2026-11-10" "$BASE/2026-11-10"       # a day folder that is a link
+printf '{"recording":true,"clip":false,"enabled":true,"mode":"continuous","storage_path":"%s","file":"%s/17/17-05-00.mp4","frames":10,"dropped":0,"bytes":1500}\n' "$BASE" "$D" >"$W/rmr-status"
+kill "$(cat "$W/pids/rmr" 2>/dev/null)" 2>/dev/null
+# shellcheck disable=SC2217  # the redirections are the point: the "rmr" holds them open
+sleep 600 <"$D/17/17-05-00.mp4" 3<"$D/17/17-10-00.mp4" 4<"$D/17/17-00-00_sub.mp4" >/dev/null 2>&1 &
+echo $! >"$W/pids/rmr"
+
+cgi GET ""
+ok "day folders, newest first; a linked folder and other names left out" "$(jq_ "['data']['days']")" \
+	'{"continuous":["2026-12-12","2026-12-11"],"clips":["2026-12-12"],"timelapse":["2026-12-10"]}'
+ok "the storage is one this page serves" "$(jq_ "['data']['storage']['allowed']")" true
+ok "the timelapse's own quota, rmr's default" "$(jq_ "['data']['timelapse_max_mb']")" 2048
+cgi GET "list=continuous&day=2026-12-12"
+ok "a day of both layouts: hour folders and flat, tagged and taken names, newest first, open ones marked" "$(files_)" \
+	'[{"name":"17/17-10-00.mp4","tag":"","size":0,"open":true},{"name":"17/17-05-00_s1-main.2.mp4","tag":"s1-main","size":300,"open":false},{"name":"17/17-05-00.mp4","tag":"","size":1500,"open":true},{"name":"17/17-05-00.1.mp4","tag":"","size":400,"open":false},{"name":"17/17-00-00_sub.mp4","tag":"sub","size":900,"open":true},{"name":"17/17-00-00.mp4","tag":"","size":2000,"open":false},{"name":"16/16-59-59.mp4","tag":"","size":100,"open":false},{"name":"16-55-00.mp4","tag":"","size":1000,"open":false}]'
+has "a length is a number of seconds" "$OUT" '"dur":[0-9]+'
+# the index: a folder read earlier and then changed is read again; an open file's size is live
+sleep 4
+cgi GET "list=continuous&day=2026-12-11" >/dev/null
+head -c 77 /dev/zero >"$BASE/2026-12-11/23-59-00.mp4"
+cgi GET "list=continuous&day=2026-12-11"
+ok "a file added to a folder that was read before is listed on the next read" "$(files_)" \
+	'[{"name":"23-59-00.mp4","tag":"","size":77,"open":false},{"name":"23-55-00.mp4","tag":"","size":3000,"open":false}]'
+rm -f "$BASE/2026-12-11/23-59-00.mp4"
+cgi GET "list=continuous&day=2026-12-11"
+ok "... and a removed one is no longer listed" "$(files_)" '[{"name":"23-55-00.mp4","tag":"","size":3000,"open":false}]'
+cgi GET "list=continuous&day=2026-12-12" >/dev/null
+head -c 6 /dev/zero >>"$D/17/17-10-00.mp4"
+cgi GET "list=continuous&day=2026-12-12"
+ok "an open file's size is read on each request, not from the index" "$(jq_ "['data']['files'][0]['size']")" 6
+: >"$D/17/17-10-00.mp4"
+# a file written in the last 3 s is not kept in the index: its size is read again
+head -c 100 /dev/zero >"$BASE/2026-12-11/23-58-00.mp4"
+cgi GET "list=continuous&day=2026-12-11" >/dev/null
+head -c 200 /dev/zero >>"$BASE/2026-12-11/23-58-00.mp4"
+cgi GET "list=continuous&day=2026-12-11"
+ok "a file written within 3 s is read again, its size not kept from an earlier read" "$(jq_ "['data']['files'][0]['size']")" 300
+rm -f "$BASE/2026-12-11/23-58-00.mp4"
+# a usage poll between a delete and a list: the list must not show the deleted file
+sleep 4
+cgi GET "list=continuous&day=2026-12-11" >/dev/null
+head -c 10 /dev/zero >"$BASE/2026-12-11/23-57-00.mp4"
+cgi GET "list=continuous&day=2026-12-11" >/dev/null
+rm -f "$BASE/2026-12-11/23-57-00.mp4"
+sleep 4
+cgi GET "usage=1" >/dev/null
+cgi GET "list=continuous&day=2026-12-11"
+ok "a file deleted, then a usage poll, is not listed by the next list" "$(files_)" \
+	'[{"name":"23-55-00.mp4","tag":"","size":3000,"open":false}]'
+cgi GET "list=continuous&day=2026-12-11"
+ok "a day before hour folders" "$(files_)" '[{"name":"23-55-00.mp4","tag":"","size":3000,"open":false}]'
+cgi GET "list=clips&day=2026-12-12"
+ok "clips of a day, with a tagged one" "$(files_)" \
+	'[{"name":"17-01-07_sub.mp4","tag":"sub","size":250,"open":false},{"name":"17-01-07.mp4","tag":"","size":500,"open":false}]'
+cgi GET "list=timelapse&day=2026-12-10"
+ok "the timelapse of a day" "$(files_)" '[{"name":"00-00-00.mp4","tag":"","size":700,"open":false}]'
+cgi GET "list=continuous&day=2026-11-10"
+ok "a linked day folder lists nothing" "$(files_)" "[]"
+cgi GET "list=continuous&day=2026-01-01"
+ok "a day with no folder lists nothing" "$(files_)" "[]"
+cgi GET "list=elsewhere&day=2026-12-12"
+has "an unknown kind: 400" "$HDR" '^Status: 400'
+cgi GET "list=continuous&day=..%2F..%2Fetc"
+has "a day that is not a day: 400" "$HDR" '^Status: 400'
+cgi GET "usage=1"
+# Used: the bytes of the .mp4 files rmr wrote (valid names, regular files), in KiB, floored once per kind
+used_kib() {
+	find "$@" -type f -name '*.mp4' 2>/dev/null | grep -E '/[0-9]{2}-[0-9]{2}-[0-9]{2}(_[A-Za-z0-9_-]+)?(\.[1-9])?\.mp4$' |
+		while read -r f; do stat -c %s "$f"; done | awk '{ s += $1 } END { print int((s + 0) / 1024) }'
+}
+ok "usage: the segments are the bytes of their .mp4 files, in KiB (not other/)" "$(jq_ "['data']['continuous_kib']")" \
+	"$(used_kib "$BASE/2026-12-11" "$BASE/2026-12-12")"
+ok "... clips/ and timelapse/ likewise" "$(jq_ "['data']['clips_kib']"),$(jq_ "['data']['timelapse_kib']")" \
+	"$(used_kib "$BASE/clips"),$(used_kib "$BASE/timelapse")"
+
+echo "== the saved index of a closed day"
+saved() { find "$BASE/index" -name "*.c_2026-11-20" | wc -l; }
+RAMIDX=$W/idx/$(printf '%s' "$BASE" | tr '/' '_')
+OLD=$BASE/2026-11-20
+mkdir -p "$OLD"
+head -c 1111 /dev/zero >"$OLD/10-00-00.mp4"
+head -c 2222 /dev/zero >"$OLD/11-00-00.mp4"
+sleep 4
+two='[{"name":"11-00-00.mp4","tag":"","size":2222,"open":false},{"name":"10-00-00.mp4","tag":"","size":1111,"open":false}]'
+cgi GET "list=continuous&day=2026-11-20"
+ok "a closed day is listed" "$(files_)" "$two"
+ok "... and saved on the card" "$(saved)" 2
+rm -rf "$RAMIDX"
+sed -i 's/2222/3333/' "$BASE/index/f.c_2026-11-20"
+cgi GET "list=continuous&day=2026-11-20"
+ok "a cold start reads the saved copy back" "$(jq_ "['data']['files'][0]['size']")" 3333
+rm -rf "$RAMIDX"
+rm -f "$OLD/11-00-00.mp4"
+sleep 4
+cgi GET "usage=1" # reads the folder, not the rows: the kept rows are of the folder before
+cgi GET "list=continuous&day=2026-11-20"
+ok "a day changed since it was saved is read again" "$(files_)" '[{"name":"10-00-00.mp4","tag":"","size":1111,"open":false}]'
+ok "... and saved again" "$(grep -c '11-00-00' "$BASE/index/f.c_2026-11-20")" 0
+# a saved file cut short by a power loss: read again, not trusted
+one='[{"name":"10-00-00.mp4","tag":"","size":1111,"open":false}]'
+for f in f g; do
+	cp "$BASE/index/$f.c_2026-11-20" "$W/whole"
+	# the last: in the middle of a number, or of the rows
+	for left in 0 9 $(($(stat -c %s "$W/whole") - 4)); do
+		head -c "$left" "$W/whole" >"$BASE/index/$f.c_2026-11-20"
+		rm -rf "$RAMIDX"
+		cgi GET "list=continuous&day=2026-11-20"
+		ok "a saved $f file cut at $left bytes: the day is read again" "$(files_)" "$one"
+		ok "... and saved whole" "$(cmp "$W/whole" "$BASE/index/$f.c_2026-11-20" && echo same)" same
+	done
+done
+cgi GET "usage=1"
+hasnt "the index folder is not a day" "$(cgi GET ""; jq_ "['data']['days']")" 'index'
+cgi GET "list=continuous&day=2026-11-20&x=1" >/dev/null
+rm -rf "$OLD"
+cgi GET "usage=1"
+ok "a day removed: its saved copies go" "$(saved)" 0
+cgi GET "file=index%2Fg.c_2026-12-11"
+has "a saved index file is not served" "$HDR" '^Status: 404'
+
+today=$(date +%Y-%m-%d)
+mkdir -p "$BASE/clips/$today"
+head -c 10 /dev/zero >"$BASE/clips/$today/00-00-01.mp4"
+touch -d '1 hour ago' "$BASE/clips/$today/00-00-01.mp4" "$BASE/clips/$today"
+cgi GET "list=clips&day=$today"
+ok "today is listed" "$(files_)" '[{"name":"00-00-01.mp4","tag":"","size":10,"open":false}]'
+ok "... and not saved on the card: it still changes" "$(find "$BASE/index" -name "*$today" | wc -l)" 0
+# a file added in the same second as the last read leaves the folder's mtime as it was
+touch "$BASE/clips/$today"
+cgi GET "list=clips&day=$today"
+stamp=$(stat -c %y "$BASE/clips/$today")
+head -c 20 /dev/zero >"$BASE/clips/$today/00-00-02.mp4"
+touch -d '1 hour ago' "$BASE/clips/$today/00-00-02.mp4"
+touch -d "$stamp" "$BASE/clips/$today"
+cgi GET "list=clips&day=$today"
+has "a folder changed under 3 s ago is read again" "$(files_)" '00-00-02'
+rm -rf "${BASE:?}/clips/$today"
+# the same, listed again only once the folder is no longer young: a read of a
+# young folder is not kept, neither in RAM nor on the card
+CLIPDAY=$BASE/clips/2026-10-02
+mkdir -p "$CLIPDAY"
+echo x >"$CLIPDAY/10-00-00.mp4"
+touch -d '1 hour ago' "$CLIPDAY/10-00-00.mp4"
+touch "$CLIPDAY"
+cgi GET "list=clips&day=2026-10-02"
+stamp=$(stat -c %y "$CLIPDAY")
+echo x >"$CLIPDAY/10-05-00.mp4"
+touch -d '1 hour ago' "$CLIPDAY/10-05-00.mp4"
+touch -d "$stamp" "$CLIPDAY"
+sleep 4
+cgi GET "list=clips&day=2026-10-02"
+has "a file that came in the second of a read is listed later" "$(files_)" '10-05-00'
+rm -rf "$RAMIDX"
+cgi GET "list=clips&day=2026-10-02"
+has "... and after a reboot" "$(files_)" '10-05-00'
+rm -rf "$CLIPDAY"
+rm -rf "$RAMIDX" "$BASE/index"
+cgi GET "list=continuous&day=2026-11-20"
+ok "the answer names the day asked for, with every group read" "$(python3 -c "import json; print(json.load(open('$W/body'))['data']['day'])")" 2026-11-20
+# a name in an index file goes into rm: only our own names do
+mkdir -p "$BASE/index/g.x" "$RAMIDX/g.x"
+echo x >"$MEDIA/victim"
+echo x >"$W/idx/victim"
+echo 'E x/../../../victim' >"$BASE/index/g.a"
+echo 'E x/../../victim' >"$BASE/index/g.b"
+cgi GET "usage=1"
+ok "a name in an index file deletes nothing elsewhere" "$(cat "$MEDIA/victim" "$W/idx/victim" 2>&1 | tr '\n' ' ')" "x x "
+rm -rf "$BASE/index" "$RAMIDX" "$MEDIA/victim" "$W/idx/victim"
+# no room in /tmp: files end at 1 KB, a write past that fails
+CLIPDAY=$BASE/clips/2026-10-03
+for i in 10 11 12 13 14 15 16 17 18 19 20 21; do
+	mkdir -p "$BASE/clips/2026-08-$i"
+	mkdir -p "$CLIPDAY"
+	echo x >"$CLIPDAY/$i-00-00.mp4"
+done
+find "$BASE/clips" -exec touch -d '1 hour ago' {} +
+small() { (
+	trap '' XFSZ
+	ulimit -f 1
+	REQUEST_METHOD=GET QUERY_STRING="$1" $SH "$W/cgi" 2>/dev/null | cat
+); }
+has "no room for the rows: an error, not an empty day" "$(small "list=clips&day=2026-10-03")" "500 Internal"
+has "no room to read the folders: an error, not a smaller sum" "$(small "usage=1")" "500 Internal"
+rm -rf "$RAMIDX" "$BASE/index"
+cgi GET "list=clips&day=2026-10-03"
+ok "with room again: the day" "$(grep -o '"name"' "$W/body" | wc -l)" 12
+rm -rf "$CLIPDAY" "$BASE"/clips/2026-08-*
+
+# the folder changes after the request began, and again in that same second
+D2=$BASE/clips/2026-10-05
+mkdir -p "$D2" "$W/late"
+echo x >"$D2/10-00-00.mp4"
+echo x >"$D2/10-05-00.mp4"
+touch -d '1 hour ago' "$D2"/* "$D2"
+printf '#!/bin/sh\n[ -e "%s" ] && sleep 1.1 && rm -f "%s"\nexec /usr/bin/find "$@"\n' "$D2/10-00-00.mp4" "$D2/10-00-00.mp4" >"$W/late/find"
+chmod +x "$W/late/find"
+sed "2i PATH=$W/late:\$PATH" "$W/cgi" >"$W/late/cgi"
+REQUEST_METHOD=GET QUERY_STRING="list=clips&day=2026-10-05" $SH "$W/late/cgi" >/dev/null 2>&1
+stamp=$(stat -c %y "$D2")
+rm "$D2/10-05-00.mp4"
+echo x >"$D2/10-10-00.mp4"
+touch -d '1 hour ago' "$D2/10-10-00.mp4"
+touch -d "$stamp" "$D2"
+sleep 4
+cgi GET "list=clips&day=2026-10-05"
+ok "a folder changed twice in a second while it is read: listed as it is" "$(files_)" '[{"name":"10-10-00.mp4","tag":"","size":2,"open":false}]'
+rm -rf "$D2"
+# a request ended half way (a page closed) leaves no folder in /tmp
+D2=$BASE/2026-10-04/10
+mkdir -p "$D2"
+for m in 00 01 02 03 04 05 06 07 08 09; do echo x >"$D2/10-$m-00.mp4"; done
+mkdir -p "$W/slow"
+printf '#!/bin/sh\n: >"%s/slow/at"\nsleep 1\nexec /usr/bin/sort "$@"\n' "$W" >"$W/slow/sort"
+chmod +x "$W/slow/sort"
+sed "2i PATH=$W/slow:\$PATH" "$W/cgi" >"$W/slow/cgi"
+REQUEST_METHOD=GET QUERY_STRING="list=continuous&day=2026-10-04" $SH "$W/slow/cgi" >/dev/null 2>&1 &
+s1=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+	[ -e "$W/slow/at" ] && break
+	sleep 0.2
+done
+ok "a request at work has its folder" "$(find "$RAMIDX" -name 't.*' | wc -l)" 1
+kill -TERM "$s1"
+wait "$s1"
+ok "... and ended half way, leaves none" "$(find "$RAMIDX" -name 't.*' | wc -l)" 0
+rm -rf "$BASE/2026-10-04"
+
+echo "== requests side by side, as the page sends them"
+P=$BASE/2026-10-01
+mkdir -p "$BASE/clips/2026-10-01"
+for h in 00 01 02 03 04 05; do
+	mkdir -p "$P/$h"
+	for m in 00 05 10 15 20 25 30 35 40 45 50 55; do echo x >"$P/$h/$h-$m-00.mp4"; done
+	echo x >"$BASE/clips/2026-10-01/$h-00-00.mp4"
+	mkdir -p "$BASE/2026-09-1${h#0}"
+	echo x >"$BASE/2026-09-1${h#0}/00-00-00.mp4"
+done
+find "$P" "$BASE/clips/2026-10-01" "$BASE"/2026-09-1? -exec touch -d '1 hour ago' {} +
+side() { REQUEST_METHOD=GET QUERY_STRING="$1" $SH "$W/cgi" 2>&1 | grep -o '"name"' | wc -l; }
+bad=
+for _ in 1 2 3 4 5 6 7 8; do
+	rm -rf "$RAMIDX" "$BASE/index"
+	side "list=continuous&day=2026-10-01" >"$W/side1" &
+	s1=$!
+	side "list=clips&day=2026-10-01" >"$W/side2" &
+	s2=$!
+	side "usage=1" >"$W/side3" &
+	wait "$s1" "$s2" $!
+	got="$(cat "$W/side1"),$(cat "$W/side2")"
+	[ "$got" = 72,6 ] || bad="$bad $got"
+done
+ok "both lists of a day whole, eight times from no index" "$bad" ""
+rm -rf "$P" "$BASE/clips/2026-10-01" "$BASE"/2026-09-1?
+
+echo "== one file, whole and by range"
+F="$D/17/17-00-00.mp4"
+cgi GET "file=2026-12-12%2F17%2F17-00-00.mp4"
+has "whole file: 200, first" "$(head -n 1 <<<"$HDR")" '^Status: 200 OK'
+has "... with its length" "$HDR" 'Content-Length: 2000'
+has "... and range support" "$HDR" 'Accept-Ranges: bytes'
+has "... inline" "$HDR" 'Content-Disposition: inline; filename="2026-12-12_17_17-00-00.mp4"'
+ok "... byte for byte" "$(md5sum <"$W/body")" "$(md5sum <"$F")"
+cgi GET "file=2026-12-12%2F17%2F17-00-00.mp4&dl=1"
+has "dl=1: an attachment" "$HDR" 'Content-Disposition: attachment; filename="2026-12-12_17_17-00-00.mp4"'
+cgi HEAD "file=2026-12-12%2F17%2F17-00-00.mp4"
+ok "HEAD: the headers, no body" "$(head -n 1 <<<"$HDR"),$(wc -c <"$W/body")" "Status: 200 OK,0"
+cgi GET "file=2026-12-12%2F17%2F17-00-00.mp4" "" "bytes=100-199"
+has "a range: 206, first" "$(head -n 1 <<<"$HDR")" '^Status: 206'
+has "... Content-Range" "$HDR" 'Content-Range: bytes 100-199/2000'
+has "... Content-Length" "$HDR" 'Content-Length: 100'
+ok "... exactly those bytes" "$(md5sum <"$W/body")" "$(dd if="$F" bs=1 skip=100 count=100 2>/dev/null | md5sum)"
+cgi GET "file=2026-12-12%2F17%2F17-00-00.mp4" "" "bytes=010-019"
+has "leading zeros are decimal, not octal" "$HDR" 'Content-Range: bytes 10-19/2000'
+ok "... bytes 10 to 19" "$(md5sum <"$W/body")" "$(dd if="$F" bs=1 skip=10 count=10 2>/dev/null | md5sum)"
+cgi GET "file=2026-12-12%2F17%2F17-00-00.mp4" "" "bytes=1990-"
+has "an open-ended range" "$HDR" 'Content-Range: bytes 1990-1999/2000'
+ok "... its ten bytes" "$(md5sum <"$W/body")" "$(tail -c 10 "$F" | md5sum)"
+cgi GET "file=2026-12-12%2F17%2F17-00-00.mp4" "" "bytes=-25"
+has "a suffix range" "$HDR" 'Content-Range: bytes 1975-1999/2000'
+ok "... the last 25 bytes" "$(md5sum <"$W/body")" "$(tail -c 25 "$F" | md5sum)"
+cgi GET "file=2026-12-12%2F17%2F17-00-00.mp4" "" "bytes=-99999"
+has "a suffix longer than the file: all of it" "$HDR" 'Content-Range: bytes 0-1999/2000'
+cgi GET "file=2026-12-12%2F17%2F17-00-00.mp4" "" "bytes=1000-99999"
+has "an end past the file is cut to it" "$HDR" 'Content-Range: bytes 1000-1999/2000'
+cgi GET "file=2026-12-12%2F17%2F17-00-00.mp4" "" "bytes=2000-"
+has "a start past the file: 416" "$HDR" '^Status: 416'
+has "... with the size" "$HDR" 'Content-Range: bytes \*/2000'
+cgi GET "file=2026-12-12%2F17%2F17-00-00.mp4" "" "bytes=50-40"
+has "a start after the end: 416" "$HDR" '^Status: 416'
+cgi GET "file=2026-12-12%2F17%2F17-00-00.mp4" "" "bytes=0-9,20-29"
+has "several ranges: the whole file" "$HDR" '^Status: 200 OK'
+# shellcheck disable=SC2016  # the unexpanded text is what is sent
+cgi GET "file=2026-12-12%2F17%2F17-00-00.mp4" "" 'bytes=$(id)-'
+has "a range that is not numbers: the whole file" "$HDR" '^Status: 200 OK'
+cgi GET "file=2026-12-12%2F17%2F17-00-00.mp4" "" "bytes=1234567890123-"
+has "a range of more than 12 digits: the whole file" "$HDR" '^Status: 200 OK'
+for rel in "2026-12-12%2F16-55-00.mp4" "2026-12-12%2F17%2F17-00-00_sub.mp4" "2026-12-12%2F17%2F17-05-00.1.mp4" \
+	"2026-12-12%2F17%2F17-05-00_s1-main.2.mp4" "clips%2F2026-12-12%2F17-01-07_sub.mp4" "timelapse%2F2026-12-10%2F00-00-00.mp4"; do
+	cgi GET "file=$rel"
+	f=$BASE/$(printf '%s' "$rel" | sed 's#%2F#/#g')
+	ok "served: $rel" "$(md5sum <"$W/body")" "$(md5sum <"$f")"
+done
+
+head -c 4000000 /dev/zero >"$D/17/17-20-00.mp4"
+(while :; do head -c 65536 /dev/zero >>"$D/17/17-20-00.mp4"; done) &
+grower=$!
+sleep 0.2
+cgi GET "file=2026-12-12%2F17%2F17-20-00.mp4"
+kill "$grower" 2>/dev/null
+wait "$grower" 2>/dev/null
+ok "a file growing while it is served: the body is the Content-Length it was sent with" \
+	"$(wc -c <"$W/body" | tr -d ' ')" "$(sed -n 's/^Content-Length: //p' <<<"$HDR")"
+rm -f "$D/17/17-20-00.mp4"
+
+echo "== nothing outside the recordings is served or deleted"
+ln -s "$OUTSIDE" "$BASE/timelapse/2026-11-11"
+mkdir -p "$MEDIA/raptor2/2026-12-12"
+echo sibling >"$MEDIA/raptor2/2026-12-12/00-00-00.mp4"
+for bad in "..%2F..%2F..%2Fetc%2Fpasswd" "%2Fetc%2Fpasswd" "2026-12-12%2F..%2F..%2Foutside%2F19-00-00.mp4" \
+	"2026-12-12%2F17%2Fnotes.txt" "2026-12-12%2F17%2F17-05-00.mp4.tmp" "2026-12-12%2F17%2F17-15-00.mp4" \
+	"2026-12-12%2F20%2F20-00-00.mp4" "2026-11-10%2F01-00-00.mp4" "2026-12-12%2F18%2F17-20-00.mp4" \
+	"2026-12-12%2F17%2F17-00-00_a.b.mp4" "2026-12-12%2F17%2F17-00-00_.mp4" "2026-12-12%2F17%2F17-00-00_abcdefghijklmnop.mp4" \
+	"2026-12-12%2F17%2F17-00-00.10.mp4" "2026-12-12%2F17%2F17%2F17-00-00.mp4" "2026-12-12%2F7%2F17-00-00.mp4" \
+	"timelapse%2F2026-11-11%2F19-00-00.mp4" "clips%2F..%2F2026-12-12%2F17%2F17-00-00.mp4" "clips%2Fclips%2F2026-12-12%2F17-01-07.mp4" \
+	"2026-12-12" "2026-12-12%2F17" "2026-12-12%2F17%2F" "2026-12-12%2F17%2F17-00-00.mp4%00x" "2026-12-12%2F17%2F17-00-00.mp4%0Ax" \
+	"..%2Fraptor2%2F2026-12-12%2F00-00-00.mp4" "%2e%2e%2f2026-12-12%2F16-55-00.mp4" "2026-12-99%2F99-99-99.mp4" \
+	"lost%2Bfound%2Fx.mp4" "other%2Fbig.bin" "-rf" ""; do
+	cgi GET "file=$bad&x=1"
+	if [ -z "$bad" ]; then has "file= with no name falls through to the state" "$OUT" '"settings"'; else
+		has "not served: $bad" "$HDR" '^Status: 404'
+		hasnt "... no outside content: $bad" "$OUT" 'secret|sibling|root:|bad'
+	fi
+	cgi POST "" "action=delete&file=$bad"
+	has "not deleted: ${bad:-(empty)}" "$HDR" '^Status: 400'
+done
+ok "the outside files are all still there" \
+	"$(cat "$OUTSIDE/19-00-00.mp4" "$OUTSIDE/2026-11-10/01-00-00.mp4" "$OUTSIDE/20/20-00-00.mp4" "$MEDIA/raptor2/2026-12-12/00-00-00.mp4" | tr '\n' ' ')" "secret secret secret sibling "
+ok "the links, the other files and the misnamed ones are still there" \
+	"$([ -L "$D/17/17-15-00.mp4" ] && [ -L "$D/20" ] && [ -f "$D/17/notes.txt" ] && [ -f "$D/18/17-20-00.mp4" ] && [ -f "$BASE/other/big.bin" ] && echo yes)" yes
+cgi GET "action=delete&file=2026-12-12%2F17%2F17-00-00.mp4"
+ok "a delete by GET serves the file and deletes nothing" "$(head -n 1 <<<"$HDR"),$([ -f "$F" ] && echo kept)" "Status: 200 OK,kept"
+
+echo "== delete"
+cgi POST "" "action=delete&file=2026-12-12%2F17%2F17-05-00.mp4"
+has "the segment rmr is writing: 409" "$HDR" '^Status: 409'
+cgi POST "" "action=delete&file=2026-12-12%2F17%2F17-10-00.mp4"
+has "a segment rmr holds open that its status does not name: 409" "$HDR" '^Status: 409'
+cgi POST "" "action=delete&file=2026-12-12%2F17%2F17-00-00_sub.mp4"
+has "another stream's open file: 409" "$HDR" '^Status: 409'
+ok "... all three kept" "$([ -f "$D/17/17-05-00.mp4" ] && [ -f "$D/17/17-10-00.mp4" ] && [ -f "$D/17/17-00-00_sub.mp4" ] && echo yes)" yes
+ln -s "$D/17/17-05-00.1.mp4" "$W/alias"
+kill "$(cat "$W/pids/rmr")" 2>/dev/null
+# shellcheck disable=SC2217  # held open through a link: the kernel names the real file
+sleep 600 <"$W/alias" >/dev/null 2>&1 &
+echo $! >"$W/pids/rmr"
+cgi POST "" "action=delete&file=2026-12-12%2F17%2F17-05-00.1.mp4"
+has "a file rmr opened by another name: 409" "$HDR" '^Status: 409'
+kill "$(cat "$W/pids/rmr")" 2>/dev/null
+sleep 600 >/dev/null 2>&1 &
+h1=$!
+# shellcheck disable=SC2217  # the second rmr of a restart holds the file open
+sleep 600 <"$D/17/17-05-00.1.mp4" >/dev/null 2>&1 &
+h2=$!
+echo "$h1 $h2" >"$W/pids/rmr"
+cgi POST "" "action=delete&file=2026-12-12%2F17%2F17-05-00.1.mp4"
+has "two rmr pids (a restart): a file the second holds open: 409" "$HDR" '^Status: 409'
+kill "$h1" "$h2" 2>/dev/null
+"$W/bin/start-stop-daemon" -S -b -x "$W/usrbin/rmr"
+cgi POST "" "action=delete&file=2026-12-12%2F17%2F17-00-00.mp4"
+ok "a closed file is deleted" "$OUT,$([ -e "$F" ] || echo gone)" '{"ok":true},gone'
+ok "its hour folder stays while it holds files" "$([ -d "$D/17" ] && echo yes)" yes
+cgi POST "" "action=delete&file=2026-12-12%2F16%2F16-59-59.mp4"
+ok "the last file of an hour takes its hour folder with it" "$([ -e "$D/16" ] || echo gone)" gone
+ok "... and not the day, which holds more" "$([ -d "$D" ] && echo yes)" yes
+cgi POST "" "action=delete&file=clips%2F2026-12-12%2F17-01-07.mp4"
+cgi POST "" "action=delete&file=clips%2F2026-12-12%2F17-01-07_sub.mp4"
+ok "the last clip of a day takes the day folder" "$([ -e "$BASE/clips/2026-12-12" ] || echo gone)" gone
+ok "... and nothing above it" "$([ -d "$BASE/clips" ] && echo yes)" yes
+cgi POST "" "action=delete&file=2026-12-11%2F23-55-00.mp4"
+ok "a flat day's last file takes the day folder" "$([ -e "$BASE/2026-12-11" ] || echo gone)" gone
+cgi POST "" "action=delete&file=2026-12-11%2F23-55-00.mp4"
+has "deleting it twice: 400 the second time" "$HDR" '^Status: 400'
+
+echo "== a storage path this page does not serve"
+"$W/bin/raptorctl" config set recording storage_path "$ELSE"
+mkdir -p "$ELSE/2026-12-12/17"
+echo x >"$ELSE/2026-12-12/17/17-00-00.mp4"
+cgi GET ""
+ok "allowed false, no day folders listed" "$(jq_ "['data']['storage']['allowed']"),$(jq_ "['data']['days']['continuous']")" "false,[]"
+cgi GET "file=2026-12-12%2F17%2F17-00-00.mp4"
+has "its files are not served" "$HDR" '^Status: 404'
+cgi POST "" "action=delete&file=2026-12-12%2F17%2F17-00-00.mp4"
+has "... nor deleted" "$HDR" '^Status: 400'
+cgi GET "list=continuous&day=2026-12-12"
+has "... nor listed" "$HDR" '^Status: 403'
+cgi GET "usage=1"
+has "... nor counted" "$HDR" '^Status: 403'
+ok "the file is still there" "$(cat "$ELSE/2026-12-12/17/17-00-00.mp4")" x
+touch -d '2 days ago' "$ELSE/2026-12-12/17/17-00-00.mp4" "$ELSE/2026-12-12/17" "$ELSE/2026-12-12"
+rm -rf "$W/idx"
+cgi GET ""
+sleep 2
+ok "opening the page writes nothing there" "$(ls "$ELSE")" 2026-12-12
+mkdir -p "$ELSE/2026-12-12/17"
+"$W/bin/raptorctl" config set recording storage_path "$MEDIA/copy"
+mkdir -p "$MEDIA/copy/2026-12-12" "$MEDIA/copy/2026-12-12 copy"
+head -c 102400 /dev/zero >"$MEDIA/copy/2026-12-12/10-00-00.mp4"
+cgi GET "usage=1"
+has "a folder named like a day and more is not that day again" "$OUT" '"continuous_kib":100,'
+rm -rf "$MEDIA/copy"
+# files end at 1 KB, as with /tmp full: the day's file list is longer
+"$W/bin/raptorctl" config set recording storage_path "$MEDIA/few"
+mkdir -p "$MEDIA/few/2026-12-12"
+for i in 10 11 12 13 14 15 16 17 18 19 20 21 22 23; do
+	for m in 10 20 30; do head -c 2048 /dev/zero >"$MEDIA/few/2026-12-12/$i-$m-00.mp4"; done
+done
+find "$MEDIA/few" -exec touch -d '1 hour ago' {} +
+has "Used counts every file of the day" "$(small "usage=1")" '"continuous_kib":84,'
+rm -rf "$MEDIA/few"
+mkdir -p "$MEDIA/other/2026-12-12"
+echo x >"$MEDIA/other/2026-12-12/17-00-00.mp4"
+touch -d '1 hour ago' "$MEDIA/other/2026-12-12/17-00-00.mp4" "$MEDIA/other/2026-12-12"
+ln -s "$MEDIA/other" "$MEDIA/inside"
+"$W/bin/raptorctl" config set recording storage_path "$MEDIA/inside"
+cgi GET "list=continuous&day=2026-12-12"
+has "a storage path that is a link to a folder under the root is listed" "$(files_)" "17-00-00"
+rm -rf "$MEDIA/other" "$MEDIA/inside"
+ln -s "$ELSE" "$MEDIA/linked"
+"$W/bin/raptorctl" config set recording storage_path "$MEDIA/linked"
+cgi GET ""
+ok "a storage path that is a link to a folder this page does not serve: allowed false" "$(jq_ "['data']['storage']['allowed']")" false
+cgi GET "file=2026-12-12%2F17%2F17-00-00.mp4"
+has "... its files are not served" "$HDR" '^Status: 404'
+cgi POST "" "action=delete&file=2026-12-12%2F17%2F17-00-00.mp4"
+has "... nor deleted" "$HDR" '^Status: 400'
+cgi GET "list=continuous&day=2026-12-12"
+has "... nor listed" "$HDR" '^Status: 403'
+ok "... and the file is still there" "$(cat "$ELSE/2026-12-12/17/17-00-00.mp4")" x
+"$W/bin/raptorctl" config set recording storage_path "$MEDIA/nocard/raptor"
+cgi GET ""
+ok "a storage path that does not exist yet (no card) is still one this page serves" "$(jq_ "['data']['storage']['allowed']")" true
+"$W/bin/raptorctl" config set recording storage_path relative/path
+cgi GET ""
+ok "a relative path in the file does not hang the state" "$(jq_ "['data']['storage']['on_media']")" false
+write_conf
+printf '{"recording":true,"clip":false,"enabled":true,"mode":"continuous","storage_path":"%s","file":"","frames":0}\n' "$BASE" >"$W/rmr-status"
+cgi GET "list=continuous&day=2026-12-12"
+has "no storage_path: the files under the running rmr's own pick" "$OUT" '"name":"17/17-05-00.mp4"'
+kill "$(cat "$W/pids/rmr")" 2>/dev/null
+rm -f "$W/rmr-status"
 
 echo "== the agent's record action (the Rec buttons)"
 sed -e "s#/usr/libexec/agent/lib.sh#$TREE/package/thingino-agent/files/agent-lib#" \
