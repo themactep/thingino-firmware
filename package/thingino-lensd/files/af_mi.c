@@ -178,6 +178,106 @@ static int isp_load(void)
 	return ((int (*)(unsigned short))dlsym(hsys, "MI_SYS_Init"))(0);
 }
 
+/*
+ * A call for an ISP channel that does not exist oopses the vendor's MI module
+ * and leaves its device locked, so the next rvd hangs. raptor stops lensd
+ * before it takes rvd down (the raptor.d hook); this is for an rvd that ends
+ * any other way. Every ISP call is made only while the process that has
+ * channel 0 runs, for one that is killed, and while rvd's main ring exists,
+ * for one that exits: it unlinks its rings before it destroys the channel,
+ * and a killed one leaves them. An rvd that ends during a call can still be
+ * met.
+ */
+#define RVD_RING "/dev/shm/rss_ring_main"
+#define ISP_PROC "/proc/mi_modules/mi_isp/mi_isp0"
+#define PF_EXITING 0x4	/* linux/sched.h: set before the kernel closes its files */
+
+/* the process that has ISP channel 0 started, 0 for none, -1 when the MI
+ * module does not say */
+static int isp_channel_pid(void)
+{
+	char line[256];
+	int c, dev, chn, pass, on, pid = 0, table = 0, started = 0, seen = 0;
+	FILE *f = fopen(ISP_PROC, "r");
+
+	if (!f)
+		return -1;
+	while (fgets(line, sizeof(line), f)) {
+		if (strstr(line, "ChnId")) {
+			table = strstr(line, "user_pid") ? 1 : strstr(line, "PassId") && strstr(line, " start ") ? 2 : 0;
+			seen |= table;
+			continue;
+		}
+		if (table == 1 && sscanf(line, "%d %*x %*x %d", &chn, &c) == 2) {
+			if (chn == 0)
+				pid = c;
+		} else if (table == 1) {
+			table = 0;
+		} else if (table == 2 && sscanf(line, "%d %d %d %d", &dev, &chn, &pass, &on) == 4) {
+			if (dev == 0 && chn == 0 && pass == 0)
+				started = on;
+		}
+	}
+	fclose(f);
+	if (seen != 3)
+		return -1;
+	return started ? pid : 0;
+}
+
+/* pid's start time, 0 when it is gone or going */
+static unsigned long long running_since(int pid)
+{
+	char path[32], line[512], *p;
+	unsigned long flags = 0;
+	unsigned long long t = 0;
+	char st = 0;
+	FILE *f;
+
+	snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+	f = fopen(path, "r");
+	if (!f)
+		return 0;
+	p = fgets(line, sizeof(line), f) ? strrchr(line, ')') : NULL;
+	fclose(f);
+	/* state, 5 fields, flags, 12 fields, starttime */
+	if (!p || sscanf(p + 1, " %c %*d %*d %*d %*d %*d %lu %*u %*u %*u %*u %*u %*u %*d %*d %*d %*d %*d %*d %llu",
+			 &st, &flags, &t) != 3)
+		return 0;
+	return st == 'Z' || st == 'X' || (flags & PF_EXITING) ? 0 : t;
+}
+
+static int isp_up(void)
+{
+	static int isp_pid, misses, said;
+	static unsigned long long since;
+	static long looked;
+
+	if (access(RVD_RING, F_OK))
+		return 0;
+	if (isp_pid > 0 && running_since(isp_pid) == since)
+		return 1;
+	if (isp_pid > 0) {
+		logm(LOG_WARNING, "the ISP channel's process %d is gone: no focus values until there is another", isp_pid);
+		misses = 0;
+		looked = 0;
+	}
+	isp_pid = 0;
+	/* the read takes about 0.1 s: once a second, then every 5 s */
+	if (looked && now_ms() - looked < (misses < 30 ? 1000 : 5000))
+		return 0;
+	looked = now_ms();
+	misses++;
+	isp_pid = isp_channel_pid();
+	if (isp_pid < 0 && !said) {
+		said = 1;
+		logm(LOG_ERR, "%s does not say who has the ISP channel: no focus values", ISP_PROC);
+	}
+	since = isp_pid > 0 ? running_since(isp_pid) : 0;
+	if (!since)
+		isp_pid = 0;
+	return isp_pid > 0;
+}
+
 /* The setters take a non-const pointer; hand them copies. */
 static int af_apply(void)
 {
@@ -213,7 +313,7 @@ static int af_values(unsigned int *fva, unsigned int *fvb)
 	uint64_t a = 0, b = 0;
 	int i;
 
-	if (isp.get_stats(0, 0, s))
+	if (!isp_up() || isp.get_stats(0, 0, s))
 		return -1;
 	for (i = 0; i < 4; i++) {
 		a += u40(s + 5 * (fields[i] * 16 + 0));
@@ -244,14 +344,18 @@ int af_option(int opt, const char *arg)
 int af_start(int fd)
 {
 	unsigned int a, b;
+	int i;
 
 	if (isp_load()) {
 		logm(LOG_ERR, "MI init failed");
 		return -1;
 	}
 	/* Stats exist only once rvd has the ISP channel up. */
-	while (af_values(&a, &b))
+	for (i = 0; af_values(&a, &b); i++) {
+		if (i == 10)
+			logm(LOG_WARNING, "waiting for rvd's ISP channel; no commands are taken until it is up");
 		sleep(1);
+	}
 	af_apply();
 	handshake(fd);
 	return 0;
@@ -289,7 +393,7 @@ void af_frame(int fd, int hz)
 /* An rvd restart recreates the ISP channel with vendor defaults. */
 void af_check(void)
 {
-	if (!af_config_current())
+	if (isp_up() && !af_config_current())
 		af_apply();
 }
 
