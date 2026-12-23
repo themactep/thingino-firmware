@@ -65,6 +65,7 @@ def read(sec, key):
     return None
 if a[:2] == ["config", "set"]:
     sec, key, val = a[2:5]
+    if os.environ.get("FAILKEY") == key: sys.exit(1)
     lines, out, cur, done = open(conf).read().split("\n"), [], None, False
     for line in lines:
         m = re.match(r"\s*\[([^\]]+)\]", line)
@@ -261,6 +262,145 @@ has "PUT: 405" "$HDR" '^Status: 405'
 printf 'x%.0s' $(seq 1 5000) >"$W/big"
 cgi POST "" "action=save&junk=$(cat "$W/big")"
 has "an oversized body: 413" "$HDR" '^Status: 413'
+
+echo "== the free share (min_free_pct) as rmr reads it"
+# want MB,CAP,SHARE LINES: the page's two limits and the share in effect. The
+# values are what rmr's rmr_storage_floor_pct() gives through raptor's config
+# reader (gtxaspec/raptor#168) for the same lines.
+want() {
+	write_conf
+	printf '[recording]\n%b\n' "$2" >>"$W/raptor.conf"
+	cgi GET ""
+	ok "$(printf '%.90s' "$2")" "$(limits)" "$1"
+}
+share() { python3 -c "import json;s=json.load(open('$W/body'))['data']['settings'];print(s['min_free_pct_default'] if s['min_free_pct'] is None else s['min_free_pct'])"; }
+limits() { echo "$(jq_ "['data']['settings']['min_free_mb']"),$(jq_ "['data']['settings']['max_storage_mb']"),$(share)"; }
+while IFS='|' read -r pct v; do
+	want "0,0,$pct" "min_free_pct = $v"
+done <<'EOF'
+10|
+0|0
+5|5
+10|10
+90|90
+90|91
+90|100
+10|10%
+10|10 %
+25|25 \t%
+10|%
+0|-3
+0|-0
+7|+7
+10|010
+8|08
+10|0x10
+10|abc
+10|10abc
+10|1 0
+10|10%%
+10|5.5
+90|99999999999
+0|-99999999999
+7|7 # seven
+EOF
+# another limit, or a path, turns the default off; a share that is set stays
+while IFS='|' read -r mb cap pct other; do
+	want "$mb,$cap,$pct" "$other"
+	want "$mb,$cap,0" "$other\nmin_free_pct = 0"
+	want "$mb,$cap,10" "$other\nmin_free_pct = 10"
+done <<'EOF'
+500|0|0|min_free_mb = 500
+0|9000|0|max_storage_mb = 9000
+-5|0|10|min_free_mb = -5
+0|-1|10|max_storage_mb = -1
+0|0|0|storage_path = /mnt/x/rec
+EOF
+# lines as a hand might write them
+while IFS='|' read -r limits lines; do
+	want "$limits" "$lines"
+done <<'EOF'
+500,0,0|min_free_mb = 500 MB
+0,50000,0|max_storage_mb = 50000 MB
+0,60,0|max_storage_mb = 0\nmax_storage_mb = 60 GB
+0,0,10|min_free_mb = 500\nmin_free_mb = none
+0,0,10|min_free_mb = "500"
+500,0,0|min_free_mb = 0x1F4
+1,0,0|min_free_mb = 1.5
+0,8,0|max_storage_mb = 010
+500,0,0|min_free_mb = 500 # MB
+0,0,0|storage_path =   # auto
+0,0,0|storage_path = # auto
+0,0,0|storage_path = /mnt/a # b
+0,0,0|storage_path = /mnt/a#b
+0,0,10|storage_path =
+0,0,0|storage_path = "/mnt/x"
+0,0,10|storage_path = "/mnt/x"\nstorage_path =
+0,0,10|min_free_pct =   # none
+0,0,20|min_free_pct = 20 %  # x
+0,0,20|min_free_pct = 20\r
+0,0,15|MIN_FREE_PCT = 15
+0,0,10|min_free_pct = 20\nmin_free_pct = 1 0
+0,0,10|min_free_pct = 0\nmin_free_pct = "10"
+EOF
+# a line of 512 characters is dropped whole, one of 511 is read
+long=$(printf 'x%.0s' $(seq 1 493)) # with "min_free_pct = 5 #": 511
+want 0,0,5 "min_free_pct = 20\nmin_free_pct = 5 #$long"
+want 0,0,20 "min_free_pct = 20\nmin_free_pct = 5 #x$long"
+want 0,0,0 'storage_path = "/mnt/x"'
+ok "a path the page cannot show is left out of the field" "$(jq_ "['data']['settings']['storage_path']")" '""'
+"$W/bin/start-stop-daemon" -S -b -x "$W/usrbin/rmr"
+mkdir -p "$BASE"
+printf '{"recording":true,"clip":false,"enabled":true,"mode":"continuous","storage_path":"%s"}\n' "$BASE" >"$W/rmr-status"
+printf '#!/bin/sh\necho head\necho "/dev/mmcblk0p1 524287 1000 200000 1%% %s"\n' "$MEDIA" >"$W/bin/df"
+chmod +x "$W/bin/df"
+cgi GET ""
+ok "... and a card under 512 MB on it is not rmr's own pick: not too small" "$(jq_ "['data']['storage']['too_small']")" false
+rm -f "$W/bin/df" "$W/rmr-status"
+kill "$(cat "$W/pids/rmr")" 2>/dev/null
+
+echo "== saving the free share"
+write_conf
+printf '[recording]\nmin_free_mb = 500\n' >>"$W/raptor.conf"
+cgi POST "" "action=save&min_free_mb=0&min_free_pct=0"
+ok "a limit is written before another is cleared" "$(grep '^config set' "$W/raptorctl.log" | cut -d' ' -f4,5 | tr '\n' ,)" "min_free_pct 0,min_free_mb 0,"
+cgi POST "" "action=save&min_free_mb=500&min_free_pct="
+ok "... in the other direction too" "$(grep '^config set' "$W/raptorctl.log" | cut -d' ' -f4,5 | tr '\n' ,)" "min_free_mb 500,min_free_pct ,"
+for other in max_storage_mb=9000 "storage_path=$BASE"; do
+	write_conf
+	printf '[recording]\n%s\n' "$other" >>"$W/raptor.conf"
+	key=${other%%=*}
+	none=
+	[ "$key" = storage_path ] || none=0
+	cgi POST "" "action=save&$key=$none&min_free_pct=0"
+	ok "... and before $key is" "$(grep '^config set' "$W/raptorctl.log" | cut -d' ' -f4,5 | tr '\n' ,)" "min_free_pct 0,$key $none,"
+done
+write_conf
+printf '[recording]\nmin_free_mb = 500\n' >>"$W/raptor.conf"
+export FAILKEY=min_free_pct
+cgi POST "" "action=save&min_free_mb=0&min_free_pct=0"
+unset FAILKEY
+has "a limit that cannot be written: 500" "$HDR" '^Status: 500'
+ok "... and the other limit is not cleared" "$(conf_of recording min_free_mb)" 500
+write_conf
+for bad in 91 -1 x 5.5 '%3F' 100 '10%25'; do
+	cgi POST "" "action=save&min_free_pct=$bad"
+	has "refused: min_free_pct=$bad" "$HDR" '^Status: 422'
+done
+ok "a refused share writes nothing" "$(conf_of recording min_free_pct)" "(unset)"
+cgi POST "" "action=save&min_free_pct="
+ok "an unset share saved empty: nothing written" "$(grep -c '^config set' "$W/raptorctl.log")" 0
+cgi POST "" "action=save&min_free_pct=10"
+ok "the default's own number can be set" "$(conf_of recording min_free_pct)" 10
+cgi POST "" "action=save&min_free_mb=500"
+ok "a set share stays beside an MB floor" "$(jq_ "['data']['settings']['min_free_pct']")" 10
+cgi POST "" "action=save&min_free_pct="
+ok "emptied: unset again, and with an MB floor the default is 0" "$(conf_of recording min_free_pct),$(jq_ "['data']['settings']['min_free_pct']"),$(jq_ "['data']['settings']['min_free_pct_default']")" ",null,0"
+cgi POST "" "action=save&min_free_mb=0"
+ok "the MB floor off: the default is 10 again" "$(jq_ "['data']['settings']['min_free_pct_default']")" 10
+cgi POST "" "action=save&min_free_pct=0"
+ok "0 is written, not taken as unset" "$(conf_of recording min_free_pct),$(jq_ "['data']['settings']['min_free_pct']")" "0,0"
+write_conf
 
 echo "== a save writes the changed keys and starts rmr"
 echo 'RSS_TEST=exported' >"$W/default-raptor"
