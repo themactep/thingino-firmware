@@ -109,10 +109,10 @@ index 0000000..c3cefbd
 +- `rvd/rvd_frame_loop.c` — post-start apply hook.
 +- `raptorctl/raptorctl_dispatch.c`, `raptorctl/raptorctl_help.c` — CLI surface.
 diff --git a/raptorctl/raptorctl_dispatch.c b/raptorctl/raptorctl_dispatch.c
-index c573a41..640d52a 100644
+index cc88414..6bc90c5 100644
 --- a/raptorctl/raptorctl_dispatch.c
 +++ b/raptorctl/raptorctl_dispatch.c
-@@ -96,6 +96,8 @@ static const struct cmd_arg args_enc_crop[] = {{"channel", A_INT}, {"enable", A_
+@@ -97,6 +97,8 @@ static const struct cmd_arg args_enc_crop[] = {{"channel", A_INT}, {"enable", A_
  					       {"y", A_INT},	   {"w", A_INT},      {"h", A_INT},
  					       {NULL, A_END}};
  
@@ -121,7 +121,7 @@ index c573a41..640d52a 100644
  static const struct cmd_arg args_resolution[] = {
  	{"channel", A_INT}, {"width", A_INT}, {"height", A_INT}, {NULL, A_END}};
  
-@@ -178,6 +180,7 @@ static const struct cmd_def cmd_table[] = {
+@@ -180,6 +182,7 @@ static const struct cmd_def cmd_table[] = {
  	{"set-enc-denoise", NULL, 5, args_enc_denoise},
  	{"set-gdr", NULL, 3, args_gdr},
  	{"set-enc-crop", NULL, 6, args_enc_crop},
@@ -129,7 +129,7 @@ index c573a41..640d52a 100644
  
  	/* Video encoder: channel-only get commands (struct/custom response) */
  	{"get-bitrate", NULL, 1, args_ch},
-@@ -193,6 +196,7 @@ static const struct cmd_def cmd_table[] = {
+@@ -195,6 +198,7 @@ static const struct cmd_def cmd_table[] = {
  	{"get-enc-denoise", NULL, 1, args_ch},
  	{"get-gdr", NULL, 1, args_ch},
  	{"get-enc-crop", NULL, 1, args_ch},
@@ -138,7 +138,7 @@ index c573a41..640d52a 100644
  	{"request-pskip", NULL, 1, args_ch},
  	{"request-gdr", NULL, 2, args_ch_val},
 diff --git a/raptorctl/raptorctl_help.c b/raptorctl/raptorctl_help.c
-index eb0a403..bd63d07 100644
+index 583c1b4..b5b041f 100644
 --- a/raptorctl/raptorctl_help.c
 +++ b/raptorctl/raptorctl_help.c
 @@ -42,6 +42,7 @@ const struct help_entry help_entries[] = {
@@ -158,7 +158,7 @@ index eb0a403..bd63d07 100644
  	{"rvd", "get-fps <ch>                        Show frame rate"},
  	{"rvd", "get-gop <ch>                        Show GOP length"},
 diff --git a/rvd/rvd_ctrl.c b/rvd/rvd_ctrl.c
-index 990cf9e..6af0238 100644
+index b3f9de2..af732cb 100644
 --- a/rvd/rvd_ctrl.c
 +++ b/rvd/rvd_ctrl.c
 @@ -56,6 +56,12 @@ static rss_wb_mode_t wb_mode_from_str(const char *s)
@@ -174,7 +174,7 @@ index 990cf9e..6af0238 100644
  /*
   * Sub-handler return convention:
   *   > 0  = handled, return value is response byte count
-@@ -1170,6 +1176,41 @@ static int handle_isp_cmd(const char *cmd, const char *cmd_json, rvd_state_t *st
+@@ -1266,6 +1272,41 @@ static int handle_isp_cmd(const char *cmd, const char *cmd_json, rvd_state_t *st
  #undef ISP_SET_N
  #undef ISP_SET
  
@@ -216,7 +216,7 @@ index 990cf9e..6af0238 100644
  	if (strcmp(cmd, "set-wb") == 0) {
  		rss_wb_config_t wb = {0};
  		RSS_HAL_CALL(st->ops, isp_get_wb, st->hal_ctx, &wb);
-@@ -1521,8 +1562,7 @@ static int extra_rebuild(rvd_state_t *st, int chn, const rvd_stream_t *want, cha
+@@ -1658,8 +1699,7 @@ static int extra_rebuild(rvd_state_t *st, int chn, const rvd_stream_t *want, cha
  					: "doesn't fit, stream now off");
  }
  
@@ -257,10 +257,10 @@ index 8b497c9..945fb3e 100644
  		 * of two silent failures: the tx-isp driver refusing the
  		 * multi-buffer schedule, and rmem too small for the buffer
 diff --git a/rvd/rvd_pipeline.c b/rvd/rvd_pipeline.c
-index f663d66..c9b6c27 100644
+index 690e5e0..dc4b964 100644
 --- a/rvd/rvd_pipeline.c
 +++ b/rvd/rvd_pipeline.c
-@@ -230,6 +230,196 @@ static const char *rc_mode_str(rss_rc_mode_t m)
+@@ -231,6 +231,196 @@ static const char *rc_mode_str(rss_rc_mode_t m)
  static void load_stream_config(rss_config_t *cfg, const char *section, rvd_stream_t *s,
  			       int default_w, int default_h, int default_fps, int default_br);
  
@@ -456,8 +456,8 @@ index f663d66..c9b6c27 100644
 +
  /* ── ISP tuning defaults from [image], shared by every backend whose
   * table carries the isp ops (the v4l2 backend inherits them). ── */
- static void rvd_apply_image_defaults(rvd_state_t *st)
-@@ -1457,6 +1647,9 @@ int rvd_pipeline_init(rvd_state_t *st)
+ 
+@@ -1560,6 +1750,9 @@ int rvd_pipeline_init(rvd_state_t *st)
  		}
  	}
  
