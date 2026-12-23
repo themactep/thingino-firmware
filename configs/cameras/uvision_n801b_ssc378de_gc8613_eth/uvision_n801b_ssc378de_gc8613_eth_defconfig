@@ -1,0 +1,53 @@
+# NAME: Uvision N801B / Anpviz IPC-XD824(N), Marquis IPC-XD824 (SSC378DE, GC8613)
+# FRAG: soc-infinity6c core-sigmastar
+BR2_ETHERNET=y
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THINGINO_PATH)/configs/cameras/uvision_n801b_ssc378de_gc8613_eth/uvision_n801b_ssc378de_gc8613_eth.kernel.config"
+BR2_PACKAGE_DROPBEAR=y
+BR2_PACKAGE_SIGMASTAR_UBOOT=y
+BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE=y
+BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_DEFCONFIG="anpviz_n801b"
+BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_OFFSET=0x10000
+BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_SIZE=0x19000
+BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES="baseline main high"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES="1000000 2000000 3000000 4000000 6000000 8000000"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_NOJPEG_RESOLUTIONS="3840x2160"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS="3840x2160 2560x1440 1920x1080"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_BITRATES="256000 512000 768000 1000000 1500000 2000000 3000000"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_RESOLUTIONS="960x540 640x360"
+BR2_PACKAGE_THINGINO_VPN_NONE=y
+BR2_PACKAGE_ZLIB=y
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_THINGINO_PATH)/board/sigmastar/post-image.sh"
+BR2_SENSOR_1_IQ_FILE="configs/cameras/uvision_n801b_ssc378de_gc8613_eth/gc8613.bin"
+BR2_SENSOR_1_NAME="gc8613"
+BR2_SIGMASTAR_SENSOR_SOURCE=y
+BR2_SIGMASTAR_SOC_MODEL="ssc378de"
+BR2_THINGINO_DEV_IPCAM=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_PREFIX="arm-thingino-linux-uclibcgnueabihf"
+BR2_TOOLCHAIN_EXTERNAL_HAS_SSP=y
+# BR2_TOOLCHAIN_EXTERNAL_INET_RPC is not set
+BR2_TOOLCHAIN_EXTERNAL_HEADERS_4_9=y
+FLASH_SIZE_MB=16
+KERNEL_PARTITION_KB=3072
+ROOTFS_PARTITION_KB=7168
+
+# Board: the Uvision N801B module (SSC378DE, 128 MB) with a GalaxyCore GC8613
+# (8MP), sold as the Anpviz IPC-XD824(N) and Marquis IPC-XD824 turrets: the
+# MC-A85's SoC, sensor and tuning on the N803's boot set. 16 MB NOR, Ethernet,
+# no microSD slot. Mainline U-Boot (anpviz_n801b) in the OEM UBOOT slot
+# (0x10000), the vendor IPL and partition table kept, and the fixed flash
+# layout. The OEM's environment, at 0x4f000, lies inside the boot partition,
+# past the slot, and is never written.
+#
+# Sensor: the GC8613 driver comes from sigmastar-sdk. The per-sensor tuning
+# raptor loads on the first frame is gc8613.bin beside this file, the OEM
+# firmware's own; without it the ISP runs on the SDK's generic tuning.
+#
+# Kernel: the command line, the flash table included, comes from U-Boot's
+# environment (board/sigmastar/post-image.sh), with a 70 MB MMA carve.
+#
+# Streams: a 2560x1440 main with JPEG and a 960x540 substream. A 4K main runs
+# only without its own JPEG, hence the NOJPEG list; its snapshots then come
+# from the substream.
+#
+# IR-cut: GPIO 80 (day) and 81 (night), pulsed for 250 ms. The IR and white LED
+# banks are on PWM 1 and PWM 9 (thingino.json).
