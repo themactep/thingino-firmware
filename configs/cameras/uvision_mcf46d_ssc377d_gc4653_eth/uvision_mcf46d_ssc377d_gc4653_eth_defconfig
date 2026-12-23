@@ -49,8 +49,8 @@ ROOTFS_PARTITION_KB=7168
 # banks are on PWM 4 and PWM 0 (thingino.json). The picture is flipped both
 # ways (raptor.config): the sensor is mounted upside down.
 #
-# Streams: a 2560x1440 main with JPEG and a 960x540 substream; about 16 MB of
-# video memory stays free with the JPEG running. The page offers 2560x1440 down
+# Streams: a 2560x1440 main with JPEG and a 960x540 substream, which the video
+# memory holds with a JPEG on each. The page offers 2560x1440 down
 # to 1280x720 for the main and 960x540 or 640x360 for the substream: a 1280x720
 # substream cascaded from the main (this board's default) asks 0x14400 of the
 # SSC377D encoder's 0x1d000 on-chip SRAM and can wedge the encoder within hours.
