@@ -1009,11 +1009,15 @@ sstar_env_hex() {
 }
 
 # SigmaStar: "offset size" of the UBOOT entry in the table after the
-# flash-chip record at 0x9000.
+# flash-chip record, at 0x9000 or (the N801B and N803) at 0x6000.
 sstar_uboot_slot() {
-	local win="$workdir/sstar-table.bin" at
-	dd if="$1" of="$win" bs=4096 skip=9 count=4 2>/dev/null || return 1
-	[ "$(head -c 16 "$win")" = "MSTARSEMIUSFDCIS" ] || return 1
+	local win="$workdir/sstar-table.bin" at sec
+	for sec in 9 6; do
+		dd if="$1" of="$win" bs=4096 skip="$sec" count=4 2>/dev/null || return 1
+		[ "$(head -c 16 "$win")" = "MSTARSEMIUSFDCIS" ] && break
+		sec=""
+	done
+	[ -n "$sec" ] || return 1
 	at=$(xxd -p -c 1 "$win" | awk '
 		{ b[NR - 1] = $0 }
 		END {
@@ -1158,7 +1162,7 @@ if [ "boot" = "$upgrade" ]; then
 	if [ "$SSTAR_IPL_MAGIC" = "$(xxd -s 4 -l 4 -p "$fw_file")" ]; then
 		bdev=$(get_mtd_dev boot)
 		sstar_slot=$(sstar_uboot_slot "/dev/$bdev") ||
-			die "No partition table at 0x9000 on /dev/$bdev, the only place read: cannot tell where this unit's U-Boot is"
+			die "No partition table at 0x9000 or 0x6000 on /dev/$bdev, the only places read: cannot tell where this unit's U-Boot is"
 		sstar_keep=${sstar_slot% *}
 		sstar_uend=$((sstar_keep + ${sstar_slot#* }))
 		[ "$sstar_uend" -gt "$boot_sz" ] && sstar_uend=$boot_sz
@@ -1431,7 +1435,7 @@ if [ -z "$mtd_dev" ]; then
 						sstar_end=$((0x50000))
 					fi
 					sstar_slot=$(sstar_uboot_slot "/dev/$mtd_dev") ||
-						die "No partition table at 0x9000 on /dev/$mtd_dev, the only place read: cannot tell where this unit's U-Boot is"
+						die "No partition table at 0x9000 or 0x6000 on /dev/$mtd_dev, the only places read: cannot tell where this unit's U-Boot is"
 					# the rest of the boot area (the vendor's KEY and ENV) stays
 					sstar_keep=${sstar_slot% *}
 					sstar_uend=$((sstar_keep + ${sstar_slot#* }))
