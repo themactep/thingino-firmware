@@ -43,6 +43,13 @@
                 <label class="col-4" for="motion_cooldown">Cooldown: <span id="motion_cooldown_value"></span> seconds</label>
                 <input class="col form-range" type="range" id="motion_cooldown" min="1" max="60" step="1">
               </p>
+              <p class="row">
+                <label class="col-4 form-label" for="motion_video_channel">Record motion clips from</label>
+                <select class="col form-select" id="motion_video_channel">
+                  <option value="0">Main stream (high quality)</option>
+                  <option value="1">Substream (low bandwidth)</option>
+                </select>
+              </p>
 
               <h4 class="mb-3">Speaker</h4>
               <p class="form-switch">
