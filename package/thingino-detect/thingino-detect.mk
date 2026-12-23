@@ -11,11 +11,10 @@ THINGINO_DETECT_LICENSE = MIT
 
 THINGINO_DETECT_DEPENDENCIES = thingino-jct
 
-# The event front end (detfront.c, detfront.h) is source that thingino-ipud
-# compiles into ipud from this package's build folder; detectd, on a camera
-# whose rvd detects, is built with it here and talks to rvd through
-# raptor-ipc's control-socket client.
-ifeq ($(BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT),y)
+# detectd is built with the event front end (detfront.c) where raptor detects
+# (rvd's IVS, or rai), and talks to it through raptor-ipc's control-socket
+# client.
+ifneq ($(BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT)$(BR2_PACKAGE_THINGINO_RAPTOR_RAI),)
 THINGINO_DETECT_DEPENDENCIES += thingino-raptor-ipc
 define THINGINO_DETECT_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -Os -s -Wall -Wextra \
