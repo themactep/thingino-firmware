@@ -268,8 +268,8 @@ scripts/qemu-dev up wyze_cam3_t31x_gc2053_atbm6031 --wifi thingino:thingino123 \
 
 The chip comes from the build's `.config`, or from the camera name for a
 release image; `--wifi-chip` overrides both. AltoBeam's ATBM60xx chips
-are emulated, on SDIO (atbm6031, atbm6041, atbm6062s, atbm6162s) and on USB
-(atbm6012b, atbm6012bx, atbm6032, atbm6132u, atbm6062u, atbm6062cu,
+are emulated, on SDIO (atbm6031, atbm6031x, atbm6041, atbm6062s,
+atbm6162s) and on USB (atbm6012b, atbm6012bx, atbm6032, atbm6132u, atbm6062u, atbm6062cu,
 atbm6132cu, atbm6132cu-6162), and Realtek's RTL8189FS, RTL8189ES and
 RTL8192FS on SDIO (rtl8189fs, rtl8189es, rtl8192fs; cameras named
 rtl8189ftv and rtl8189etv) and RTL8188FU, RTL8188EUS and RTL8733BU on
@@ -287,10 +287,13 @@ MT7601U on USB (mt7601u; cameras named mt7601, mt7601u and mt7601sta),
 WuQi's WQ9001 on USB (wq9001; its own access point is wlan1),
 HiSilicon's Hi3881 on SDIO (hi3881; its access point is ap0),
 Huge-IC's TXW901U on USB (txw901u), HiSilicon's WS73V100 on USB
-(ws73v100) and Seekwave's SWT6621S on USB (swt6621s). QEMU has the
+(ws73v100), Seekwave's SWT6621S on USB (swt6621s), Ralink's RT5370 on
+USB (rt5370, the in-tree rt2800usb driver) and ZTop's ZT9101 on USB
+(zt9101; cameras named zt9101uv20 and zt9101uv30). QEMU has the
 first of them from ingenic-0.6.16 on and the AIC8800 variants,
 RTL8188EUS, RTL8733BU, MT7601U, WQ9001, Hi3881, TXW901U, WS73V100 and
-SWT6621S from ingenic-0.6.19 on. A Hi3881 image
+SWT6621S from ingenic-0.6.19 on, and the ATBM6031X, RT5370 and ZT9101
+from ingenic-0.7.44 on. A Hi3881 image
 needs a driver that terminates split_cmd_paras' copy and registers its
 management frames without P2P: without those it reboots in a loop as a
 station and its setup portal never comes up. A WS73V100 image needs a
@@ -305,6 +308,15 @@ model for the chip, and `--qemu` picks one that has. atbm6132cu-6162 is
 the 6132CU part paired with Bluetooth, on USB id 0x6162: a build with
 `BR2_PACKAGE_WIFI_ATBM6132CU_6162` gets it, a release image of such a
 camera only with `--wifi-chip`, though its driver takes either id.
+
+atbm6031x is the ATBM6031X with its Bluetooth controller, for a build with
+Bluetooth or a release image whose name ends in `_ble`; without it such a
+camera gets atbm6031. QEMU has a phone that sets the camera up over BLE:
+`--wifi <ssid>:<passphrase> --no-wait` puts the network on the air and
+leaves the camera unconfigured, and after `--`
+`-global atbm6031x.ble-phone-ssid=<ssid>` and
+`-global atbm6031x.ble-phone-psk=<passphrase>` give the phone the network
+to hand over.
 
 The ATBM6441 and ATBM6461 of the battery cameras (atbm6441: jooan_s7u;
 atbm6461: wansview_a1, cinnado_b6) are emulated from ingenic-0.7.35 on,

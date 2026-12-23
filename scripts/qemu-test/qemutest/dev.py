@@ -94,6 +94,7 @@ WIFI_CHIPS = {
     "aic8800_usb_8800dc": "aic8800dc", "aic8800dc": "aic8800dc",
     "aic8800dw": "aic8800dw",
     "atbm6031": "atbm6031", "atbm6031x": "atbm6031",
+    "atbm6031x_ble": "atbm6031x",
     "atbm6041": "atbm6041", "atbm6441": "atbm6441", "atbm6461": "atbm6461",
     "atbm6062s": "atbm6062s", "atbm6162s": "atbm6162s",
     "atbm6012b": "atbm6012b", "atbm6012bx": "atbm6012bx",
@@ -109,6 +110,8 @@ WIFI_CHIPS = {
     "rtl8733bu": "rtl8733bu", "rtl8731bu": "rtl8733bu",
     "rtl8131bu": "rtl8733bu", "rtl8731": "rtl8733bu",
     "mt7601u": "mt7601u", "mt7601": "mt7601u", "mt7601sta": "mt7601u",
+    "rt5370": "rt5370", "rt2800usb": "rt5370",
+    "zt9101": "zt9101", "zt9101uv20": "zt9101", "zt9101uv30": "zt9101",
     "wq9001": "wq9001",
     "hi3881": "hi3881",
     "txw901u": "txw901u",
@@ -149,7 +152,7 @@ def camera_peripherals(camera):
 
 
 # SDIO Wi-Fi sits on MSC1; the rest is USB, on the OTG port
-SDIO_WIFI = {"aic8800d80-sdio", "atbm6031", "atbm6041", "atbm6441",
+SDIO_WIFI = {"aic8800d80-sdio", "atbm6031", "atbm6031x", "atbm6041", "atbm6441",
              "atbm6461", "atbm6062s", "atbm6162s",
              "rtl8189fs", "rtl8189es", "rtl8192fs", "bcm43438", "bcm43436",
              "hi3881", "ssv6158"}
@@ -477,6 +480,11 @@ def wifi_model(image, cfg, explicit, camera=""):
                    key=len, reverse=True)       # ATBM6132CU_6162 first
     names += re.split(r"[_.+-]", os.path.basename(image).lower())
     hits = [WIFI_CHIPS[n] for n in names if n in WIFI_CHIPS]
+    # the 6031X with Bluetooth: the BLE profile's package, or its name
+    if hits and hits[0] == "atbm6031" and (
+            cfg.get("BR2_PACKAGE_THINGINO_BLUETOOTH") == "y" or
+            os.path.basename(image).lower().endswith("_ble.bin")):
+        hits[0] = "atbm6031x"
     if not hits:
         die("no Wi-Fi model for this image; pass --wifi-chip ("
             + ", ".join(sorted(set(WIFI_CHIPS.values()))) + ")")
