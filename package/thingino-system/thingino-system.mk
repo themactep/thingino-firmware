@@ -72,9 +72,11 @@ define THINGINO_SYSTEM_INSTALL_TARGET_CMDS
 		fi; \
 	fi
 
-	if [ "$(BR2_THINGINO_SDCARD)" = "y" ]; then \
+	if [ "$(BR2_THINGINO_SDCARD)" = "y" ] || [ "$(BR2_THINGINO_DEV_DASHCAM)" = "y" ]; then \
 		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/formatsd \
 			$(TARGET_DIR)/usr/sbin/formatsd; \
+	fi
+	if [ "$(BR2_THINGINO_SDCARD)" = "y" ]; then \
 		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/envfromcard \
 			$(TARGET_DIR)/usr/sbin/envfromcard; \
 	fi

@@ -106,6 +106,7 @@ prompt, so they are invisible; they only gate. Passed in by
 | `RAPTOR_IVS_DETECT` | the motion model settings, 6 settings |
 | `RAPTOR_RFS` | its section |
 | `RAPTOR_DEV_WEBCAM` | several defaults (codec, fps, jpeg idle) |
+| `RAPTOR_DEV_DASHCAM` | the `[recording]` defaults: on, signed, one-minute segments, loop deletion, card writes |
 | `RAPTOR_SOC_FAMILY`, `RAPTOR_SOC_MODEL` | available for per-SoC conditional defaults |
 
 With every gated feature off, 87 settings disappear from the menu.
