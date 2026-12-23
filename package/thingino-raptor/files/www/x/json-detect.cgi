@@ -5,10 +5,14 @@ require_auth
 
 printf 'Status: 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\n\r\nretry: 15000\n\n'
 
+# with algorithm = ring rai runs the model and answers as rvd does
+detector=rvd
+[ "$(raptorctl config get motion algorithm 2>/dev/null | tr -d '\r\n"')" = ring ] && detector=rai
+
 last=
 n=0
 while :; do
-	r=$(raptorctl rvd ivs-detections 2>/dev/null) || break
+	r=$(raptorctl "$detector" ivs-detections 2>/dev/null) || break
 	case "$r" in
 		*'"detections":['*) ;;
 		*) break ;;

@@ -88,6 +88,20 @@ config BR2_PACKAGE_THINGINO_RAPTOR_RMD
 	bool "RMD (motion detection)"
 	default y if BR2_PACKAGE_THINGINO_RAPTOR_FULL
 
+config BR2_PACKAGE_THINGINO_RAPTOR_RAI
+	bool "RAI (object detection)"
+	default n
+	depends on BR2_SOC_FAMILY = "infinity6c"
+	depends on BR2_PACKAGE_THINGINO_RAPTOR_RVD
+	help
+	  Runs a detection model on the sub stream's frames, which rvd
+	  publishes with [motion] algorithm = ring. On the SigmaStar
+	  Infinity6C the model runs on the IPU and is a YOLOv5 compiled
+	  with the vendor's SDK (.img); none is shipped.
+
+	  Off in raptor.conf until [rai] enabled is set; the Detection
+	  page (BR2_PACKAGE_THINGINO_DETECT) sets it with the method.
+
 config BR2_PACKAGE_THINGINO_RAPTOR_WEBRTC
 	bool "RWD (WebRTC/WHIP server)"
 	default y if BR2_THINGINO_DEV_WEBCAM
@@ -184,6 +198,7 @@ config BR2_PACKAGE_THINGINO_RAPTOR_TLS
 menuconfig BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT
 	bool "IVS detection"
 	default n
+	depends on BR2_SOC_VENDOR_INGENIC
 	select BR2_THINGINO_LIBSTDCPP
 	help
 	  Enable IVS (Intelligent Video Surveillance) detection in RVD.

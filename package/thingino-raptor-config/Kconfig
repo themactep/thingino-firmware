@@ -24,6 +24,10 @@ config RAPTOR_ENV_IVS_DETECT
 	string
 	option env="RAPTOR_IVS_DETECT"
 
+config RAPTOR_ENV_RAI
+	string
+	option env="RAPTOR_RAI"
+
 config RAPTOR_ENV_WEBRTC
 	string
 	option env="RAPTOR_WEBRTC"
@@ -2044,7 +2048,7 @@ config RAPTOR_MOTION_ENABLED_FALSE
 endchoice
 
 config RAPTOR_MOTION_ALGORITHM
-	string "algorithm (move/base_move/persondet/yolo, default move)"
+	string "algorithm (move/base_move/persondet/yolo/ring, default move)"
 	default ""
 
 config RAPTOR_MOTION_SENSITIVITY
@@ -2112,24 +2116,58 @@ config RAPTOR_MOTION_TRIGGER_FALSE
 endchoice
 
 config RAPTOR_MOTION_MODEL
-	string "model path (yolo only, default /usr/share/models/magik_model_yolov5.bin)"
+	string "model path (yolo and ring only, default /usr/share/models/magik_model_yolov5.bin)"
 	default ""
-	depends on (RAPTOR_ENV_IVS_DETECT = "y")
+	depends on (RAPTOR_ENV_IVS_DETECT = "y" || RAPTOR_ENV_RAI = "y")
 
 config RAPTOR_MOTION_NUM_CLASSES
-	string "num_classes (yolo only, default 4)"
+	string "num_classes (yolo and ring only, default 4)"
 	default ""
-	depends on (RAPTOR_ENV_IVS_DETECT = "y")
+	depends on (RAPTOR_ENV_IVS_DETECT = "y" || RAPTOR_ENV_RAI = "y")
 
 config RAPTOR_MOTION_CONF_THRESHOLD
-	string "conf_threshold (yolo only, 0-100, default 40)"
+	string "conf_threshold (yolo and ring only, 0-100, default 40)"
 	default ""
-	depends on (RAPTOR_ENV_IVS_DETECT = "y")
+	depends on (RAPTOR_ENV_IVS_DETECT = "y" || RAPTOR_ENV_RAI = "y")
 
 config RAPTOR_MOTION_NMS_THRESHOLD
-	string "nms_threshold (yolo only, 0-100, default 50)"
+	string "nms_threshold (yolo and ring only, 0-100, default 50)"
 	default ""
-	depends on (RAPTOR_ENV_IVS_DETECT = "y")
+	depends on (RAPTOR_ENV_IVS_DETECT = "y" || RAPTOR_ENV_RAI = "y")
+
+config RAPTOR_MOTION_MODEL_SHA256
+	string "model_sha256 (ring only: the SHA-256 the model must have)"
+	default ""
+	depends on (RAPTOR_ENV_RAI = "y")
+
+config RAPTOR_MOTION_DETECT_INTERVAL_MS
+	string "detect_interval_ms (yolo and ring only, default 0 = every frame)"
+	default ""
+	depends on (RAPTOR_ENV_IVS_DETECT = "y" || RAPTOR_ENV_RAI = "y")
+
+endmenu
+
+menu "Object detection [rai]"
+depends on (RAPTOR_ENV_RAI = "y")
+
+choice
+	prompt "enabled (default false; needs [motion] algorithm = ring)"
+	default RAPTOR_RAI_ENABLED_DEFAULT
+
+config RAPTOR_RAI_ENABLED_DEFAULT
+	bool "default"
+
+config RAPTOR_RAI_ENABLED_TRUE
+	bool "true"
+
+config RAPTOR_RAI_ENABLED_FALSE
+	bool "false"
+
+endchoice
+
+config RAPTOR_RAI_MODEL_SEARCH
+	string "model_search (image/card/card-any, default image)"
+	default ""
 
 endmenu
 

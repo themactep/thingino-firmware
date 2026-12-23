@@ -118,6 +118,13 @@ endif
 ifeq ($(BR2_PACKAGE_THINGINO_RAPTOR_RMD),y)
 THINGINO_RAPTOR_TARGETS += rmd
 endif
+ifeq ($(BR2_PACKAGE_THINGINO_RAPTOR_RAI),y)
+THINGINO_RAPTOR_TARGETS += rai
+THINGINO_RAPTOR_MAKE_OPTS += \
+	IPUD=1 \
+	LIB_HAL_NN=$(STAGING_DIR)/usr/lib/libraptor_hal_nn.a \
+	LIB_HAL_NN_FILE=$(STAGING_DIR)/usr/lib/libraptor_hal_nn.a
+endif
 ifeq ($(BR2_PACKAGE_THINGINO_RAPTOR_WEBRTC),y)
 THINGINO_RAPTOR_TARGETS += rwd
 endif
@@ -220,9 +227,9 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 	# WebUI plugin (streamer pages, audio, save/restart CGIs)
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/raptor.webui.json \
 		$(TARGET_DIR)/var/www/a/plugins/raptor.webui.json
-	# Detection: its preview feed comes with rvd's IVS; the Detection page
-	# and the overlay's drawer (detect-overlay.js) are thingino-detect's.
-	if [ "$(BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT)" = "y" ] && \
+	# Detection: its preview feed comes with rvd's IVS or rai; the Detection
+	# page and the overlay's drawer (detect-overlay.js) are thingino-detect's.
+	if [ -n "$(BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT)$(BR2_PACKAGE_THINGINO_RAPTOR_RAI)" ] && \
 		[ "$(BR2_PACKAGE_THINGINO_DETECT)" = "y" ]; then \
 		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/raptor-detect.webui.json \
 			$(TARGET_DIR)/var/www/a/plugins/raptor-detect.webui.json; \
