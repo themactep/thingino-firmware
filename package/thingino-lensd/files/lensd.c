@@ -352,6 +352,8 @@ static struct {
 
 static const char *status_path = "/run/lensd.status";
 static const char zoom_to_verb[] = "zoom_to";
+#define RECALL_AGAIN_MS 300	/* the board now and then does not act on a frame; a recall it
+				 * did act on is not changed by a second one */
 #define ZT_PTS 12		/* points in zoom_to's speed table */
 enum { ZT_READ, ZT_PULSE };	/* zoom_to's phases */
 static struct {
@@ -369,6 +371,7 @@ static struct {
 	long t0;		/* when its command came (a rel's, through its zoom) */
 	int gap;		/* rel: stop frames between its legs (gap=N, default 5) */
 	int preset;		/* a recall (hold): its preset */
+	long again;		/* a recall: when its frame goes out a second time (0: sent) */
 	struct zt {		/* zoom_to; see the zoom_to section */
 		int rel;	/* zoom_to +-N: the target is the zoom plus delta, */
 		long delta;	/* read when it starts */
@@ -1215,6 +1218,10 @@ static void motion_tick(int fd)
 	long t = now_ms();
 	int i;
 
+	if (motion.hold && motion.again && t >= motion.again) {
+		motion.again = 0;
+		pelco(fd, 0x00, 0x07, 0x00, (unsigned char)motion.preset);
+	}
 	if (motion.verb == zoom_to_verb) {
 		zt_tick(fd);
 	} else if (motion.verb && motion.leg2_ms && t >= motion.until) {
@@ -1800,13 +1807,19 @@ static void command(int fd, char *line)
 						recall_key(&rm, arg);
 				/* A recall of the preset the head is at (its last recall
 				 * finished, and no frame since could have moved it): the
-				 * board has nowhere to go, so it is over at once. Frigate
+				 * board has nowhere to go, so it is over at once. The frame
+				 * still goes out: the board may have missed the last one,
+				 * and nothing reads the pan and tilt back. Frigate
 				 * sends one when a track it never moved for times out:
 				 * 7.5 s of MOVING for no travel on a JL12D2, 2026-11-08
 				 * 14:24:50, and a new object then would have been dropped. */
 				if (presets[i].c2 == 0x07 && ms > 0 && n == at_preset && !motion.verb) {
-					logm(LOG_INFO, "preset_goto %d: the head is there already (its last recall, nothing since)",
+					logm(LOG_INFO, "preset_goto %d: the head should be there already (its last recall, nothing since): no hold",
 					     n);
+					pelco(fd, 0x00, 0x07, 0x00, (unsigned char)n);
+					at_preset = n;
+					/* if it did move the head, the zoom read is wrong */
+					query_at[0] = now_ms() + 7600;
 					status_write();	/* the caller sees its id, not moving */
 					logm(LOG_DEBUG, "command %s", cmd);
 					return;
@@ -1816,6 +1829,8 @@ static void command(int fd, char *line)
 					zt_cancel(fd);
 					memset(&motion, 0, sizeof(motion));
 				}
+				if (presets[i].c2 == 0x07)
+					motion.again = 0;	/* the last recall's */
 				pelco(fd, 0x00, presets[i].c2, 0x00, (unsigned char)n);
 				/* A recall moves the head with no moving flag from the
 				 * board; ms= (the head's longest recall) stands in for it,
@@ -1831,6 +1846,7 @@ static void command(int fd, char *line)
 					motion.t0 = now_ms();
 					motion.hold = 1;
 					motion.preset = n;
+					motion.again = motion.t0 + RECALL_AGAIN_MS;
 					motion.until = now_ms() + ms;
 					zoom_moves();	/* a preset has its own zoom */
 					settle_until = 0;
