@@ -113,22 +113,37 @@ start() {
 	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- $MODE_ARGS $LENSD_ARGS
 }
 
+# lensd's processes, not this script, whose name is lensd too as raptor's hook
+lensd_pids() {
+	for p in $(pidof lensd); do
+		case "$(readlink "/proc/$p/exe")" in
+			"$DAEMON" | "$DAEMON (deleted)") echo "$p" ;;
+		esac
+	done
+}
+
+# Is any of them left? One that is exiting has no exe any more, so by pid.
+any_left() {
+	for p in "$@"; do
+		kill -0 "$p" 2>/dev/null && return 0
+	done
+	return 1
+}
+
 # Wait for the exit: raptor needs lensd gone before rvd stops.
+# shellcheck disable=SC2086 # pids is a list
 stop() {
-	pid=$(cat "$PIDFILE" 2>/dev/null)
-	[ -n "$pid" ] || pid=$(pidof lensd)
+	pids=$(lensd_pids)
 	rm -f "$PIDFILE"
-	[ -n "$pid" ] || return 0
+	[ -n "$pids" ] || return 0
 	echo "Stopping $NAME..."
-	kill "$pid" 2>/dev/null
+	kill $pids 2>/dev/null
 	i=0
-	while [ "$i" -lt 30 ] && kill -0 "$pid" 2>/dev/null; do
+	while [ "$i" -lt 30 ] && any_left $pids; do
 		usleep 100000
 		i=$((i + 1))
 	done
-	if kill -0 "$pid" 2>/dev/null; then
-		kill -9 "$pid" 2>/dev/null
-	fi
+	any_left $pids && kill -9 $pids 2>/dev/null
 	return 0
 }
 
