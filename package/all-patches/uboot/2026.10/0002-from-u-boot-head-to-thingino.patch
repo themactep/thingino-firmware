@@ -56256,10 +56256,10 @@ index 0000000000..6847b462d6
 +};
 diff --git a/drivers/clk/ingenic/clk-t32.c b/drivers/clk/ingenic/clk-t32.c
 new file mode 100644
-index 0000000000..eebad3a845
+index 0000000000..ab4dc6a3c2
 --- /dev/null
 +++ b/drivers/clk/ingenic/clk-t32.c
-@@ -0,0 +1,401 @@
+@@ -0,0 +1,416 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic T32 CGU (Clock/Power Manager) clock driver.
@@ -56321,25 +56321,42 @@ index 0000000000..eebad3a845
 +#define PLL_ON			BIT(3)
 +#define CDR_DIV_MASK		0xffu
 +
++/*
++ * MSC CDRs. The card clock is the CDR output / 4, as on the T40/T41
++ * (measured on a T32LQ: a 2.8 MB/s read at a 25 MHz CDR, 10.1 MB/s at
++ * 100 MHz), so the CDR runs at 4x the card clock like in the vendor
++ * kernel and the stock U-Boot (0x6010c011). H_FREQ (bit 20) does not
++ * divide; it is set as stock sets it. EXCLK_EN (bit 21) is kept set as
++ * the vendor kernel recommends. TX phase [16:15]: the reset value 01b
++ * makes every SD write fail; the vendor kernel sets 10b (180 degrees).
++ *
++ * Rates the MPLL cannot divide down to (the 100-400 kHz SD
++ * identification clock) come from EXCLK, CDR source 3, as in the
++ * vendor kernel; EXCLK_EN must be set for that source to take effect.
++ */
++#define MSC_CDR_SRC_EXCLK	3
++#define MSC_CDR_EXCLK_EN	BIT(21)
++#define MSC_CDR_H_FREQ		BIT(20)
++#define MSC_CDR_TX_PHASE_MASK	GENMASK(16, 15)
++#define MSC_CDR_TX_PHASE_180	(2u << 15)
++#define MSC_CARD_DIV		4
++
 +struct t32_clk_desc {
 +	u16 cdr;	/* CPM CDR register offset, 0 = no divider */
 +	u8 ce;		/* clock-change-enable bit in cdr */
 +	u8 busy;	/* divider-busy bit in cdr */
 +	u8 stop;	/* clock-stop bit in cdr */
-+	u8 h_freq;	/* extra /2 bit position (NO_HFREQ = none) */
++	u8 msc;		/* MSC CDR, see MSC_CDR_* */
 +	u16 gate_reg;	/* CLKGR0/CLKGR1 offset, NO_GATE = no gate */
 +	u8 gate_bit;	/* gate bit (set = clock disabled) */
 +	u8 exact;	/* rate must divide exactly; may retarget the source */
 +};
 +
 +#define NO_GATE  0xffff
-+#define NO_HFREQ 0xff
 +
 +/*
 + * Leaf clocks U-Boot's drivers reference by the canonical binding ID.
-+ * All T32 CDRs use ce/busy/stop = 29/28/27. MSC0 and MSC1 carry an
-+ * additional H_FREQ /2 bit at position 20 of the CDR, used to reach
-+ * the sub-MHz card clock the SDHCI core wants for SD init. Gate bits
++ * All T32 CDRs use ce/busy/stop = 29/28/27. Gate bits
 + * (set = disabled): CLKGR0 - SFC0 17, MSC0 3, MSC1 4, OTG 2, UART0
 + * 11, UART1 12, TCU 26; CLKGR1 - GMAC 0, OST 7.
 + */
@@ -56353,19 +56370,19 @@ index 0000000000..eebad3a845
 +	 * other XBurst1 parts, T32 stock parks CIM on MPLL, not VPLL.
 +	 * Parents only; rates stay the OS's business.
 +	 */
-+	[T32_CLK_VPU]  = { CPM_HELIXCDR, 29, 28, 27, NO_HFREQ, NO_GATE, 0 },
-+	[T32_CLK_ISP]  = { CPM_ISPMCDR, 29, 28, 27, NO_HFREQ, NO_GATE, 0 },
-+	[T32_CLK_CIM]  = { CPM_CIMCDR, 29, 28, 27, NO_HFREQ, NO_GATE, 0 },
-+	[T32_CLK_SFC]   = { CPM_SFC0CDR, 29, 28, 27, NO_HFREQ, CPM_CLKGR0, 17 },
-+	[T32_CLK_MSC0]  = { CPM_MSC0CDR, 29, 28, 27, 20,       CPM_CLKGR0, 3 },
-+	[T32_CLK_MSC1]  = { CPM_MSC1CDR, 29, 28, 27, 20,       CPM_CLKGR0, 4 },
++	[T32_CLK_VPU]  = { CPM_HELIXCDR, 29, 28, 27, 0, NO_GATE, 0 },
++	[T32_CLK_ISP]  = { CPM_ISPMCDR, 29, 28, 27, 0, NO_GATE, 0 },
++	[T32_CLK_CIM]  = { CPM_CIMCDR, 29, 28, 27, 0, NO_GATE, 0 },
++	[T32_CLK_SFC]   = { CPM_SFC0CDR, 29, 28, 27, 0, CPM_CLKGR0, 17 },
++	[T32_CLK_MSC0]  = { CPM_MSC0CDR, 29, 28, 27, 1, CPM_CLKGR0, 3 },
++	[T32_CLK_MSC1]  = { CPM_MSC1CDR, 29, 28, 27, 1, CPM_CLKGR0, 4 },
 +	/* GMAC feeds the RMII PHY 50 MHz ref: exact division required. */
-+	[T32_CLK_GMAC]  = { CPM_MACCDR,  29, 28, 27, NO_HFREQ, CPM_CLKGR1, 0, 1 },
-+	[T32_CLK_UART0] = { 0, 0, 0, 0, NO_HFREQ, CPM_CLKGR0, 11 },
-+	[T32_CLK_UART1] = { 0, 0, 0, 0, NO_HFREQ, CPM_CLKGR0, 12 },
-+	[T32_CLK_OTG]   = { 0, 0, 0, 0, NO_HFREQ, CPM_CLKGR0, 2 },
-+	[T32_CLK_TCU]   = { 0, 0, 0, 0, NO_HFREQ, CPM_CLKGR0, 26 },
-+	[T32_CLK_OST]   = { 0, 0, 0, 0, NO_HFREQ, CPM_CLKGR1, 7 },
++	[T32_CLK_GMAC]  = { CPM_MACCDR,  29, 28, 27, 0, CPM_CLKGR1, 0, 1 },
++	[T32_CLK_UART0] = { 0, 0, 0, 0, 0, CPM_CLKGR0, 11 },
++	[T32_CLK_UART1] = { 0, 0, 0, 0, 0, CPM_CLKGR0, 12 },
++	[T32_CLK_OTG]   = { 0, 0, 0, 0, 0, CPM_CLKGR0, 2 },
++	[T32_CLK_TCU]   = { 0, 0, 0, 0, 0, CPM_CLKGR0, 26 },
++	[T32_CLK_OST]   = { 0, 0, 0, 0, 0, CPM_CLKGR1, 7 },
 +};
 +
 +struct t32_cgu_priv {
@@ -56444,9 +56461,13 @@ index 0000000000..eebad3a845
 +		return EXT_RATE;
 +
 +	cdr_val = cpm_r(p, d->cdr);
-+	rate = t32_parent_rate(p, d->cdr) / ((cdr_val & CDR_DIV_MASK) + 1);
-+	if (d->h_freq != NO_HFREQ && (cdr_val & BIT(d->h_freq)))
-+		rate /= 2;
++	if (d->msc && (cdr_val >> CDR_SRC_SHIFT) == MSC_CDR_SRC_EXCLK)
++		rate = EXT_RATE;
++	else
++		rate = t32_parent_rate(p, d->cdr);
++	rate /= (cdr_val & CDR_DIV_MASK) + 1;
++	if (d->msc)
++		rate /= MSC_CARD_DIV;
 +	return rate;
 +}
 +
@@ -56476,7 +56497,6 @@ index 0000000000..eebad3a845
 +	const struct t32_clk_desc *d;
 +	ulong parent;
 +	u32 src, div, v;
-+	bool use_hfreq = false;
 +
 +	if (clk->id >= T32_CLK_COUNT)
 +		return -EINVAL;
@@ -56484,6 +56504,8 @@ index 0000000000..eebad3a845
 +	d = &t32_clks[clk->id];
 +	if (!d->cdr || !rate)
 +		return -ENOSYS;
++	if (d->msc)
++		rate *= MSC_CARD_DIV;
 +
 +	src = CDR_SRC_MPLL;
 +	parent = t32_src_rate(p, src);
@@ -56511,17 +56533,10 @@ index 0000000000..eebad3a845
 +	if (!div)
 +		div = 1;
 +
-+	/*
-+	 * The 8-bit CDR field tops out at 256. When the requested rate
-+	 * needs a deeper divisor and the clock supports the H_FREQ /2
-+	 * bit (MSC0/MSC1), use it to halve the effective rate after
-+	 * the divider; this extends the reachable range to 512.
-+	 */
-+	if (div > 256 && d->h_freq != NO_HFREQ) {
-+		div = DIV_ROUND_CLOSEST(parent, rate * 2);
-+		if (!div)
-+			div = 1;
-+		use_hfreq = true;
++	if (div > 256 && d->msc) {
++		src = MSC_CDR_SRC_EXCLK;
++		parent = EXT_RATE;
++		div = DIV_ROUND_CLOSEST(parent, rate);
 +	}
 +	if (div > 256)
 +		div = 256;
@@ -56532,18 +56547,18 @@ index 0000000000..eebad3a845
 +
 +	v = cpm_r(p, d->cdr);
 +	v &= ~(CDR_SRC_MASK | BIT(d->stop) | BIT(d->busy) | CDR_DIV_MASK);
-+	if (d->h_freq != NO_HFREQ)
-+		v &= ~BIT(d->h_freq);
++	if (d->msc) {
++		v &= ~MSC_CDR_TX_PHASE_MASK;
++		v |= MSC_CDR_EXCLK_EN | MSC_CDR_H_FREQ | MSC_CDR_TX_PHASE_180;
++	}
 +	v |= (src << CDR_SRC_SHIFT) | BIT(d->ce) | (div - 1);
-+	if (use_hfreq)
-+		v |= BIT(d->h_freq);
 +	cpm_w(p, d->cdr, v);
 +
 +	while (cpm_r(p, d->cdr) & BIT(d->busy))
 +		;
 +	/* CE stays set - clearing it kills the clock on real silicon. */
 +
-+	return use_hfreq ? parent / div / 2 : parent / div;
++	return parent / div / (d->msc ? MSC_CARD_DIV : 1);
 +}
 +
 +static int t32_clk_set_parent(struct clk *clk, struct clk *parent)
@@ -56663,10 +56678,10 @@ index 0000000000..eebad3a845
 +};
 diff --git a/drivers/clk/ingenic/clk-t33.c b/drivers/clk/ingenic/clk-t33.c
 new file mode 100644
-index 0000000000..7654567ac9
+index 0000000000..4511ef2b87
 --- /dev/null
 +++ b/drivers/clk/ingenic/clk-t33.c
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,301 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic T33 CGU (Clock/Power Manager) clock driver.
@@ -56718,6 +56733,27 @@ index 0000000000..7654567ac9
 +#define CDR_SRC_MASK		(3u << CDR_SRC_SHIFT)
 +#define CDR_SRC_MPLL		(1u << CDR_SRC_SHIFT)
 +#define CDR_DIV_MASK		0xffu
++
++/*
++ * MSC CDRs, programmed as on the T32 (see clk-t32.c, measured there):
++ * the card clock is the CDR output / 4, so the CDR runs at 4x the card
++ * clock as in the vendor kernel, with H_FREQ (bit 20) and EXCLK_EN
++ * (bit 21) set and the TX phase [16:15] at 10b (180 degrees); the
++ * reset value 01b breaks SD writes on the T32. Rates the MPLL cannot
++ * divide down to (the SD identification clock) come from EXCLK, CDR
++ * source 3, which needs EXCLK_EN.
++ */
++#define MSC_CDR_SRC_EXCLK	(3u << CDR_SRC_SHIFT)
++#define MSC_CDR_EXCLK_EN	BIT(21)
++#define MSC_CDR_H_FREQ		BIT(20)
++#define MSC_CDR_TX_PHASE_MASK	GENMASK(16, 15)
++#define MSC_CDR_TX_PHASE_180	(2u << 15)
++#define MSC_CARD_DIV		4
++
++static bool t33_clk_is_msc(ulong id)
++{
++	return id == T33_CLK_MSC0 || id == T33_CLK_MSC1;
++}
 +
 +struct t33_clk_desc {
 +	u16 cdr;	/* CPM CDR register offset, 0 = no divider */
@@ -56821,6 +56857,11 @@ index 0000000000..7654567ac9
 +	if (!d->cdr)
 +		return EXT_RATE;
 +
++	if (t33_clk_is_msc(clk->id))
++		return ((cpm_r(p, d->cdr) & CDR_SRC_MASK) == MSC_CDR_SRC_EXCLK ?
++			EXT_RATE : t33_parent_rate(p, d->cdr)) /
++		       ((cpm_r(p, d->cdr) & CDR_DIV_MASK) + 1) / MSC_CARD_DIV;
++
 +	return t33_parent_rate(p, d->cdr) /
 +	       ((cpm_r(p, d->cdr) & CDR_DIV_MASK) + 1);
 +}
@@ -56830,7 +56871,7 @@ index 0000000000..7654567ac9
 +	struct t33_cgu_priv *p = dev_get_priv(clk->dev);
 +	const struct t33_clk_desc *d;
 +	ulong parent;
-+	u32 div, v;
++	u32 src = CDR_SRC_MPLL, div, v;
 +
 +	if (clk->id >= T33_CLK_COUNT)
 +		return -EINVAL;
@@ -56838,6 +56879,8 @@ index 0000000000..7654567ac9
 +	d = &t33_clks[clk->id];
 +	if (!d->cdr || !rate)
 +		return -ENOSYS;
++	if (t33_clk_is_msc(clk->id))
++		rate *= MSC_CARD_DIV;
 +
 +	/* Source the leaf clock from MPLL (matches the vendor cgu table). */
 +	parent = pll_rate(p, CPM_CPMPCR);
@@ -56845,18 +56888,28 @@ index 0000000000..7654567ac9
 +	div = DIV_ROUND_CLOSEST(parent, rate);
 +	if (!div)
 +		div = 1;
++	if (div > 256 && t33_clk_is_msc(clk->id)) {
++		src = MSC_CDR_SRC_EXCLK;
++		parent = EXT_RATE;
++		div = DIV_ROUND_CLOSEST(parent, rate);
++	}
 +	if (div > 256)
 +		div = 256;
 +
 +	v = cpm_r(p, d->cdr);
 +	v &= ~(CDR_SRC_MASK | BIT(d->stop) | BIT(d->busy) | CDR_DIV_MASK);
-+	v |= CDR_SRC_MPLL | BIT(d->ce) | (div - 1);
++	v |= src | BIT(d->ce) | (div - 1);
++	if (t33_clk_is_msc(clk->id)) {
++		v &= ~MSC_CDR_TX_PHASE_MASK;
++		v |= MSC_CDR_EXCLK_EN | MSC_CDR_H_FREQ | MSC_CDR_TX_PHASE_180;
++	}
 +	cpm_w(p, d->cdr, v);
 +
 +	while (cpm_r(p, d->cdr) & BIT(d->busy))
 +		;
 +
-+	return parent / div;
++	return parent / div /
++	       (t33_clk_is_msc(clk->id) ? MSC_CARD_DIV : 1);
 +}
 +
 +static int t33_clk_gate(struct clk *clk, bool enable)
@@ -58056,18 +58109,17 @@ index 5130b46f29..17f9636877 100644
  # SDHCI
 diff --git a/drivers/mmc/ingenic_sdhci.c b/drivers/mmc/ingenic_sdhci.c
 new file mode 100644
-index 0000000000..4b8140a3c1
+index 0000000000..a3886b9456
 --- /dev/null
 +++ b/drivers/mmc/ingenic_sdhci.c
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,137 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic T-series SDHCI host glue.
 + *
 + * Standard SDHCI v4.20 core, driven entirely through drivers/mmc/sdhci.c.
-+ * Quirks below keep the controller in 3.3 V SD-legacy mode; the MSC0
-+ * bus clock is set via the clk-t32 driver (which knows about MSC's
-+ * H_FREQ /2 bit).
++ * Quirks below keep the controller in 3.3 V SD-legacy mode; the card
++ * clock is set through the SoC clock driver, which programs the MSC CDR.
 + */
 +
 +#include <clk.h>
@@ -58075,10 +58127,43 @@ index 0000000000..4b8140a3c1
 +#include <mapmem.h>
 +#include <mmc.h>
 +#include <sdhci.h>
++#include <linux/bitops.h>
++#include <linux/err.h>
 +
 +struct ingenic_sdhci_plat {
 +	struct mmc_config cfg;
 +	struct mmc mmc;
++	struct clk clk;
++};
++
++/*
++ * The SDHCI SDCLK divider is not wired on this IP: the card clock comes
++ * only from the MSC CGU divider. On SoCs whose clock driver can reach
++ * the 100-400 kHz identification rate (INGENIC_SDHCI_CLK_FOLLOWS_IOS),
++ * every clock change goes to the CGU; elsewhere the CGU stays at the
++ * operating rate set at probe, and card init runs at that rate.
++ */
++#define INGENIC_SDHCI_CLK_FOLLOWS_IOS	BIT(0)
++
++/* After sdhci_set_clock(), so the SDHCI internal clock is on again. */
++static int ingenic_sdhci_set_ios_post(struct sdhci_host *host)
++{
++	struct mmc *mmc = host->mmc;
++	struct ingenic_sdhci_plat *plat = dev_get_plat(mmc->dev);
++	ulong rate;
++
++	if (!mmc->clock || mmc->clk_disable)
++		return 0;
++
++	rate = clk_set_rate(&plat->clk, mmc->clock);
++	if (IS_ERR_VALUE(rate))
++		return rate;
++
++	return 0;
++}
++
++static const struct sdhci_ops ingenic_sdhci_clk_ops = {
++	.set_ios_post	= ingenic_sdhci_set_ios_post,
 +};
 +
 +static int ingenic_sdhci_probe(struct udevice *dev)
@@ -58086,7 +58171,7 @@ index 0000000000..4b8140a3c1
 +	struct mmc_uclass_priv *upriv = dev_get_uclass_priv(dev);
 +	struct ingenic_sdhci_plat *plat = dev_get_plat(dev);
 +	struct sdhci_host *host = dev_get_priv(dev);
-+	struct clk clk;
++	struct clk *clk = &plat->clk;
 +	int ret;
 +
 +	host->name	= dev->name;
@@ -58100,13 +58185,14 @@ index 0000000000..4b8140a3c1
 +	host->quirks	= SDHCI_QUIRK_BROKEN_HISPD_MODE |
 +			  SDHCI_QUIRK_NO_1_8_V |
 +			  SDHCI_QUIRK_BROKEN_VOLTAGE |
-+			  SDHCI_QUIRK_WAIT_SEND_CMD;
++			  SDHCI_QUIRK_WAIT_SEND_CMD |
++			  SDHCI_QUIRK_WAIT_AFTER_RESET;
 +	host->voltages	= MMC_VDD_32_33 | MMC_VDD_33_34;
 +
-+	ret = clk_get_by_name(dev, "mmc", &clk);
++	ret = clk_get_by_name(dev, "mmc", clk);
 +	if (ret)
 +		return ret;
-+	ret = clk_enable(&clk);
++	ret = clk_enable(clk);
 +	if (ret)
 +		return ret;
 +
@@ -58118,8 +58204,10 @@ index 0000000000..4b8140a3c1
 +	sdhci_writew(host, SDHCI_CLOCK_INT_EN | SDHCI_CLOCK_INT_STABLE |
 +			   SDHCI_CLOCK_CARD_EN, SDHCI_CLOCK_CONTROL);
 +
-+	clk_set_rate(&clk, 25000000);
-+	host->max_clk	= clk_get_rate(&clk);
++	clk_set_rate(clk, 25000000);
++	host->max_clk	= clk_get_rate(clk);
++	if (dev_get_driver_data(dev) & INGENIC_SDHCI_CLK_FOLLOWS_IOS)
++		host->ops = &ingenic_sdhci_clk_ops;
 +
 +	ret = mmc_of_parse(dev, &plat->cfg);
 +	if (ret)
@@ -58143,8 +58231,10 @@ index 0000000000..4b8140a3c1
 +
 +static const struct udevice_id ingenic_sdhci_ids[] = {
 +	{ .compatible = "ingenic,a1-mmc" },
-+	{ .compatible = "ingenic,t32-mmc" },
-+	{ .compatible = "ingenic,t33-mmc" },
++	{ .compatible = "ingenic,t32-mmc",
++	  .data = INGENIC_SDHCI_CLK_FOLLOWS_IOS },
++	{ .compatible = "ingenic,t33-mmc",
++	  .data = INGENIC_SDHCI_CLK_FOLLOWS_IOS },
 +	{ .compatible = "ingenic,t40-mmc" },
 +	{ .compatible = "ingenic,t41-mmc" },
 +	{ }
@@ -58545,6 +58635,19 @@ index 651d986830..b98e7946c7 100644
  	{ }
  };
  
+diff --git a/drivers/mmc/sdhci.c b/drivers/mmc/sdhci.c
+index 97de02c262..4a8d026872 100644
+--- a/drivers/mmc/sdhci.c
++++ b/drivers/mmc/sdhci.c
+@@ -357,6 +357,8 @@ static int sdhci_send_command(struct mmc *mmc, struct mmc_cmd *cmd,
+ 
+ 	sdhci_reset(host, SDHCI_RESET_CMD);
+ 	sdhci_reset(host, SDHCI_RESET_DATA);
++	if (host->quirks & SDHCI_QUIRK_WAIT_AFTER_RESET)
++		udelay(1000);
+ 	if (stat & SDHCI_INT_TIMEOUT)
+ 		return -ETIMEDOUT;
+ 	else
 diff --git a/drivers/mtd/nand/spi/fmsh.c b/drivers/mtd/nand/spi/fmsh.c
 index dc6c3fc358..fcfdf474f5 100644
 --- a/drivers/mtd/nand/spi/fmsh.c
@@ -71137,6 +71240,23 @@ index b427253b91..ab23394c3d 100644
  
  /* Status Register 3 bits. */
  #define SR3_WPS			BIT(2)
+diff --git a/include/sdhci.h b/include/sdhci.h
+index fb847821d5..4b037c401a 100644
+--- a/include/sdhci.h
++++ b/include/sdhci.h
+@@ -256,6 +256,12 @@
+ #define SDHCI_QUIRK_SUPPORT_SINGLE	(1 << 10)
+ /* Capability register bit-63 indicates HS400 support */
+ #define SDHCI_QUIRK_CAPS_BIT63_FOR_HS400	BIT(11)
++/*
++ * The CMD/DATA line reset after a command error reports completion
++ * before the controller can take the next command (seen at a slow SD
++ * identification clock); wait before going on.
++ */
++#define SDHCI_QUIRK_WAIT_AFTER_RESET	BIT(12)
+ 
+ /* to make gcc happy */
+ struct sdhci_host;
 diff --git a/include/spl.h b/include/spl.h
 index 390d18fd9d..8c4a810f05 100644
 --- a/include/spl.h
