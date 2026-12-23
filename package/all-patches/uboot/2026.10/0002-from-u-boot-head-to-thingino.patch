@@ -13040,7 +13040,7 @@ index 4949b17bd5..0c53761660 100644
 +}
 diff --git a/arch/mips/mach-xburst/Kconfig b/arch/mips/mach-xburst/Kconfig
 new file mode 100644
-index 0000000000..9105f08a10
+index 0000000000..9b5c57650f
 --- /dev/null
 +++ b/arch/mips/mach-xburst/Kconfig
 @@ -0,0 +1,528 @@
@@ -13102,7 +13102,7 @@ index 0000000000..9105f08a10
 +	select SUPPORT_LITTLE_ENDIAN
 +	select SUPPORTS_CPU_MIPS32_R1
 +	select SUPPORTS_CPU_MIPS32_R2
-+	select SYS_CACHE_SHIFT_5
++	select SYS_CACHE_SHIFT_6
 +	select SYS_MIPS_CACHE_INIT_RAM_LOAD
 +	select MIPS_L2_CACHE
 +	select BINMAN
@@ -13242,7 +13242,7 @@ index 0000000000..9105f08a10
 +	select SUPPORT_LITTLE_ENDIAN
 +	select SUPPORTS_CPU_MIPS32_R1
 +	select SUPPORTS_CPU_MIPS32_R2
-+	select SYS_CACHE_SHIFT_5
++	select SYS_CACHE_SHIFT_6
 +	select SYS_MIPS_CACHE_INIT_RAM_LOAD
 +	select MIPS_L2_CACHE
 +	select BINMAN
@@ -13258,7 +13258,7 @@ index 0000000000..9105f08a10
 +	select SUPPORT_LITTLE_ENDIAN
 +	select SUPPORTS_CPU_MIPS32_R1
 +	select SUPPORTS_CPU_MIPS32_R2
-+	select SYS_CACHE_SHIFT_5
++	select SYS_CACHE_SHIFT_6
 +	select SYS_MIPS_CACHE_INIT_RAM_LOAD
 +	select MIPS_L2_CACHE
 +	select BINMAN
@@ -14018,10 +14018,10 @@ index 0000000000..537ecfec5c
 +}
 diff --git a/arch/mips/mach-xburst/a1/soc.c b/arch/mips/mach-xburst/a1/soc.c
 new file mode 100644
-index 0000000000..b8ee8c390b
+index 0000000000..50793e9582
 --- /dev/null
 +++ b/arch/mips/mach-xburst/a1/soc.c
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,136 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic A1 SoC SPL bring-up (XBurst2)
@@ -14042,6 +14042,7 @@ index 0000000000..b8ee8c390b
 +#include <asm/sections.h>
 +#include <linux/string.h>
 +#include <mach/a1.h>
++#include <mach/a1-variant.h>
 +
 +DECLARE_GLOBAL_DATA_PTR;
 +
@@ -14115,6 +14116,11 @@ index 0000000000..b8ee8c390b
 +
 +	/* Switch printf to the DM console for the rest of SPL. */
 +	preloader_console_init();
++
++	/* The DDR driver decides this before there is a console */
++	if (!a1_ddr_804m_ok(a1_variant()))
++		printf("DDR: no 804 MHz settings for A1 variant %04x, running at 552 MHz\n",
++		       a1_variant());
 +
 +	/*
 +	 * Bring up the SFC0 clock for the SPI driver: needed by the NOR
@@ -15023,6 +15029,44 @@ index 0000000000..6aa748014d
 +	eth_env_set_enetaddr("ethaddr", mac);
 +	return 0;
 +}
+diff --git a/arch/mips/mach-xburst/include/mach/a1-variant.h b/arch/mips/mach-xburst/include/mach/a1-variant.h
+new file mode 100644
+index 0000000000..851576f0ea
+--- /dev/null
++++ b/arch/mips/mach-xburst/include/mach/a1-variant.h
+@@ -0,0 +1,32 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++/*
++ * Ingenic A1 variants, as named in the eFUSE
++ */
++
++#ifndef __MACH_A1_VARIANT_H__
++#define __MACH_A1_VARIANT_H__
++
++#include <asm/io.h>
++#include <linux/types.h>
++
++#define A1_EFUSE_VARIANT	0xb3540250
++
++#define A1_VARIANT_A1N		0x1111
++#define A1_VARIANT_A1L		0x3333
++
++/* 0 on a chip without a variant in its eFUSE */
++static inline u32 a1_variant(void)
++{
++	return readl((void __iomem *)A1_EFUSE_VARIANT) >> 16;
++}
++
++/*
++ * The DDR table is the A1N's, 804 MHz. Ingenic runs the A1L at that clock too,
++ * but the A1NT and A1X at 700 MHz.
++ */
++static inline bool a1_ddr_804m_ok(u32 variant)
++{
++	return variant == A1_VARIANT_A1N || variant == A1_VARIANT_A1L;
++}
++
++#endif /* __MACH_A1_VARIANT_H__ */
 diff --git a/arch/mips/mach-xburst/include/mach/a1.h b/arch/mips/mach-xburst/include/mach/a1.h
 new file mode 100644
 index 0000000000..2c3d96b81c
@@ -33572,10 +33616,10 @@ index b3efb3e630..261fd25278 100644
  				       src + overhead, spl_image->size);
 diff --git a/configs/isvp_a1n_msc0_defconfig b/configs/isvp_a1n_msc0_defconfig
 new file mode 100644
-index 0000000000..d6816fa544
+index 0000000000..9d3703685e
 --- /dev/null
 +++ b/configs/isvp_a1n_msc0_defconfig
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,122 @@
 +CONFIG_MIPS=y
 +CONFIG_SKIP_LOWLEVEL_INIT=y
 +CONFIG_SYS_MALLOC_LEN=0x1000000
@@ -33669,6 +33713,7 @@ index 0000000000..d6816fa544
 +CONFIG_SPI_FLASH_XMC=y
 +CONFIG_SPI_FLASH_XTX=y
 +CONFIG_SPI_FLASH_ZBIT=y
++CONFIG_PHY_TI_GENERIC=y
 +CONFIG_DWC_ETH_XGMAC_INGENIC=y
 +CONFIG_PINCTRL=y
 +CONFIG_PINCTRL_INGENIC=y
@@ -33699,10 +33744,10 @@ index 0000000000..d6816fa544
 +CONFIG_SPL_LZMA=y
 diff --git a/configs/isvp_a1n_sfcnor_defconfig b/configs/isvp_a1n_sfcnor_defconfig
 new file mode 100644
-index 0000000000..e19438d839
+index 0000000000..98bf2becae
 --- /dev/null
 +++ b/configs/isvp_a1n_sfcnor_defconfig
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,121 @@
 +CONFIG_MIPS=y
 +CONFIG_SKIP_LOWLEVEL_INIT=y
 +CONFIG_SYS_MALLOC_LEN=0x1000000
@@ -33795,6 +33840,7 @@ index 0000000000..e19438d839
 +CONFIG_SPI_FLASH_XMC=y
 +CONFIG_SPI_FLASH_XTX=y
 +CONFIG_SPI_FLASH_ZBIT=y
++CONFIG_PHY_TI_GENERIC=y
 +CONFIG_DWC_ETH_XGMAC_INGENIC=y
 +CONFIG_PINCTRL=y
 +CONFIG_PINCTRL_INGENIC=y
@@ -33825,10 +33871,10 @@ index 0000000000..e19438d839
 +CONFIG_SPL_LZMA=y
 diff --git a/configs/isvp_a1n_usbboot_defconfig b/configs/isvp_a1n_usbboot_defconfig
 new file mode 100644
-index 0000000000..f4b6ce63d4
+index 0000000000..233a8dcd56
 --- /dev/null
 +++ b/configs/isvp_a1n_usbboot_defconfig
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,117 @@
 +CONFIG_MIPS=y
 +CONFIG_SKIP_LOWLEVEL_INIT=y
 +CONFIG_SYS_MALLOC_LEN=0x1000000
@@ -33915,6 +33961,7 @@ index 0000000000..f4b6ce63d4
 +CONFIG_SPI_FLASH_ZBIT=y
 +# CONFIG_SPI_FLASH_USE_4K_SECTORS is not set
 +CONFIG_MTD_UBI_FASTMAP=y
++CONFIG_PHY_TI_GENERIC=y
 +CONFIG_DWC_ETH_XGMAC_INGENIC=y
 +CONFIG_PINCTRL=y
 +CONFIG_PINCTRL_INGENIC=y
@@ -50604,10 +50651,10 @@ index 0000000000..d024614ab1
 +CONFIG_SPL_LZMA=y
 diff --git a/configs/isvp_t41lq_msc0_defconfig b/configs/isvp_t41lq_msc0_defconfig
 new file mode 100644
-index 0000000000..b53784362a
+index 0000000000..ac014a2541
 --- /dev/null
 +++ b/configs/isvp_t41lq_msc0_defconfig
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,130 @@
 +CONFIG_MIPS=y
 +CONFIG_SKIP_LOWLEVEL_INIT=y
 +CONFIG_SYS_MALLOC_LEN=0x1000000
@@ -50707,6 +50754,7 @@ index 0000000000..b53784362a
 +CONFIG_ETH_DESIGNWARE=y
 +CONFIG_ETH_DESIGNWARE_INGENIC=y
 +CONFIG_PHY_MOTORCOMM=y
++CONFIG_PHY_TI_GENERIC=y
 +CONFIG_PHY=y
 +CONFIG_PINCTRL=y
 +CONFIG_PINCTRL_INGENIC=y
@@ -50739,10 +50787,10 @@ index 0000000000..b53784362a
 +CONFIG_SPL_LZMA=y
 diff --git a/configs/isvp_t41lq_sfcnor_defconfig b/configs/isvp_t41lq_sfcnor_defconfig
 new file mode 100644
-index 0000000000..5c9dc5788a
+index 0000000000..50b0457e40
 --- /dev/null
 +++ b/configs/isvp_t41lq_sfcnor_defconfig
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,130 @@
 +CONFIG_MIPS=y
 +CONFIG_SKIP_LOWLEVEL_INIT=y
 +CONFIG_SYS_MALLOC_LEN=0x1000000
@@ -50842,6 +50890,7 @@ index 0000000000..5c9dc5788a
 +CONFIG_ETH_DESIGNWARE=y
 +CONFIG_ETH_DESIGNWARE_INGENIC=y
 +CONFIG_PHY_MOTORCOMM=y
++CONFIG_PHY_TI_GENERIC=y
 +CONFIG_PHY=y
 +CONFIG_PINCTRL=y
 +CONFIG_PINCTRL_INGENIC=y
@@ -50874,10 +50923,10 @@ index 0000000000..5c9dc5788a
 +CONFIG_SPL_LZMA=y
 diff --git a/configs/isvp_t41lq_usbboot_defconfig b/configs/isvp_t41lq_usbboot_defconfig
 new file mode 100644
-index 0000000000..81abf5db07
+index 0000000000..a4959c2247
 --- /dev/null
 +++ b/configs/isvp_t41lq_usbboot_defconfig
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,126 @@
 +CONFIG_MIPS=y
 +CONFIG_SKIP_LOWLEVEL_INIT=y
 +CONFIG_SYS_MALLOC_LEN=0x1000000
@@ -50973,6 +51022,7 @@ index 0000000000..81abf5db07
 +CONFIG_ETH_DESIGNWARE=y
 +CONFIG_ETH_DESIGNWARE_INGENIC=y
 +CONFIG_PHY_MOTORCOMM=y
++CONFIG_PHY_TI_GENERIC=y
 +CONFIG_PHY=y
 +CONFIG_PINCTRL=y
 +CONFIG_PINCTRL_INGENIC=y
@@ -51005,10 +51055,10 @@ index 0000000000..81abf5db07
 +CONFIG_SPL_LZMA=y
 diff --git a/configs/isvp_t41nq_msc0_defconfig b/configs/isvp_t41nq_msc0_defconfig
 new file mode 100644
-index 0000000000..65f169877c
+index 0000000000..2c7231cddf
 --- /dev/null
 +++ b/configs/isvp_t41nq_msc0_defconfig
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,130 @@
 +CONFIG_MIPS=y
 +CONFIG_SKIP_LOWLEVEL_INIT=y
 +CONFIG_SYS_MALLOC_LEN=0x1000000
@@ -51108,6 +51158,7 @@ index 0000000000..65f169877c
 +CONFIG_ETH_DESIGNWARE=y
 +CONFIG_ETH_DESIGNWARE_INGENIC=y
 +CONFIG_PHY_MOTORCOMM=y
++CONFIG_PHY_TI_GENERIC=y
 +CONFIG_PHY=y
 +CONFIG_PINCTRL=y
 +CONFIG_PINCTRL_INGENIC=y
@@ -51140,10 +51191,10 @@ index 0000000000..65f169877c
 +CONFIG_SPL_LZMA=y
 diff --git a/configs/isvp_t41nq_sfc0_nand_defconfig b/configs/isvp_t41nq_sfc0_nand_defconfig
 new file mode 100644
-index 0000000000..7e0759de90
+index 0000000000..07abf281c6
 --- /dev/null
 +++ b/configs/isvp_t41nq_sfc0_nand_defconfig
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,116 @@
 +CONFIG_MIPS=y
 +CONFIG_SKIP_LOWLEVEL_INIT=y
 +CONFIG_SYS_MALLOC_LEN=0x1000000
@@ -51228,6 +51279,7 @@ index 0000000000..7e0759de90
 +CONFIG_ETH_DESIGNWARE=y
 +CONFIG_ETH_DESIGNWARE_INGENIC=y
 +CONFIG_PHY_MOTORCOMM=y
++CONFIG_PHY_TI_GENERIC=y
 +CONFIG_PHY=y
 +CONFIG_PINCTRL=y
 +CONFIG_PINCTRL_INGENIC=y
@@ -51261,10 +51313,10 @@ index 0000000000..7e0759de90
 +CONFIG_SPL_LZMA=y
 diff --git a/configs/isvp_t41nq_sfcnor_defconfig b/configs/isvp_t41nq_sfcnor_defconfig
 new file mode 100644
-index 0000000000..9c0f7902e4
+index 0000000000..f1294bddab
 --- /dev/null
 +++ b/configs/isvp_t41nq_sfcnor_defconfig
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,130 @@
 +CONFIG_MIPS=y
 +CONFIG_SKIP_LOWLEVEL_INIT=y
 +CONFIG_SYS_MALLOC_LEN=0x1000000
@@ -51364,6 +51416,7 @@ index 0000000000..9c0f7902e4
 +CONFIG_ETH_DESIGNWARE=y
 +CONFIG_ETH_DESIGNWARE_INGENIC=y
 +CONFIG_PHY_MOTORCOMM=y
++CONFIG_PHY_TI_GENERIC=y
 +CONFIG_PHY=y
 +CONFIG_PINCTRL=y
 +CONFIG_PINCTRL_INGENIC=y
@@ -51396,10 +51449,10 @@ index 0000000000..9c0f7902e4
 +CONFIG_SPL_LZMA=y
 diff --git a/configs/isvp_t41nq_usbboot_defconfig b/configs/isvp_t41nq_usbboot_defconfig
 new file mode 100644
-index 0000000000..438ba6f31f
+index 0000000000..d4d3f574af
 --- /dev/null
 +++ b/configs/isvp_t41nq_usbboot_defconfig
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,126 @@
 +CONFIG_MIPS=y
 +CONFIG_SKIP_LOWLEVEL_INIT=y
 +CONFIG_SYS_MALLOC_LEN=0x1000000
@@ -51495,6 +51548,7 @@ index 0000000000..438ba6f31f
 +CONFIG_ETH_DESIGNWARE=y
 +CONFIG_ETH_DESIGNWARE_INGENIC=y
 +CONFIG_PHY_MOTORCOMM=y
++CONFIG_PHY_TI_GENERIC=y
 +CONFIG_PHY=y
 +CONFIG_PINCTRL=y
 +CONFIG_PINCTRL_INGENIC=y
@@ -59429,10 +59483,10 @@ index 90c2e22997..e906f145fa 100644
 +extern struct xgmac_config xgmac_a1_config;
 diff --git a/drivers/net/dwc_eth_xgmac_ingenic.c b/drivers/net/dwc_eth_xgmac_ingenic.c
 new file mode 100644
-index 0000000000..4059b27f89
+index 0000000000..62216e1770
 --- /dev/null
 +++ b/drivers/net/dwc_eth_xgmac_ingenic.c
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,222 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic A1 glue for the Synopsys DWC_ether_xgmac driver.
@@ -59530,7 +59584,19 @@ index 0000000000..4059b27f89
 +	 * window so the CPU and the DMA engine always agree on memory
 +	 * contents - the vendor a1_xgmac.c does the same. virt_to_phys()
 +	 * still yields the correct physical address from a KSEG1 pointer.
++	 *
++	 * Write the KSEG0 lines back first: the heap's zero fill can still be
++	 * dirty in the L1, and its eviction would clear live descriptors. The
++	 * core's own flush does not do it, cache operations on a KSEG1 address
++	 * have no effect.
 +	 */
++	xgmac_flush_buffer_generic(xgmac->tx_descs,
++				   XGMAC_DESCRIPTORS_TX * xgmac->desc_size);
++	xgmac_flush_buffer_generic(xgmac->rx_descs,
++				   XGMAC_DESCRIPTORS_RX * xgmac->desc_size);
++	xgmac_flush_buffer_generic(xgmac->tx_dma_buf, XGMAC_MAX_PACKET_SIZE);
++	xgmac_flush_buffer_generic(xgmac->rx_dma_buf, XGMAC_RX_BUFFER_SIZE);
++
 +	xgmac->tx_descs   = (void *)CKSEG1ADDR((unsigned long)xgmac->tx_descs);
 +	xgmac->rx_descs   = (void *)CKSEG1ADDR((unsigned long)xgmac->rx_descs);
 +	xgmac->tx_dma_buf = (void *)CKSEG1ADDR((unsigned long)xgmac->tx_dma_buf);
@@ -60241,6 +60307,89 @@ index e1630e1c22..e21ab21fe5 100644
  U_BOOT_PHY_DRIVER(motorcomm8511) = {
  	.name          = "YT8511 Gigabit Ethernet",
  	.uid           = PHY_ID_YT8511,
+diff --git a/drivers/net/phy/ti_phy_init.c b/drivers/net/phy/ti_phy_init.c
+index 850c0cbec9..857695b1ca 100644
+--- a/drivers/net/phy/ti_phy_init.c
++++ b/drivers/net/phy/ti_phy_init.c
+@@ -8,11 +8,16 @@
+  */
+ 
+ #include <phy.h>
++#include <linux/delay.h>
+ #include "ti_phy_init.h"
+ 
+ #define DP83822_DEVADDR		0x1f
+ 
+ #define MII_DP83822_RCSR	0x17
++#define MII_DP83822_RESET_CTRL	0x1f
++
++/* RESET_CTRL bits */
++#define DP83822_SW_RESET	BIT(15)
+ 
+ /* RCSR bits */
+ #define DP83822_RX_CLK_SHIFT	BIT(12)
+@@ -56,6 +61,25 @@ static int dp83822_config(struct phy_device *phydev)
+ 	return genphy_config_aneg(phydev);
+ }
+ 
++/*
++ * A DP83825 can come out of power-on in a state where it never finds a link.
++ * Only the reset in RESET_CTRL clears that, the one in BMCR does not.
++ */
++static int dp83825_config(struct phy_device *phydev)
++{
++	int ret;
++
++	ret = phy_write(phydev, MDIO_DEVAD_NONE, MII_DP83822_RESET_CTRL,
++			DP83822_SW_RESET);
++	if (ret < 0)
++		return ret;
++
++	/* the registers are accessible again 2 ms after a reset */
++	mdelay(2);
++
++	return genphy_config_aneg(phydev);
++}
++
+ U_BOOT_PHY_DRIVER(dp83822) = {
+ 	.name = "TI DP83822",
+ 	.uid = 0x2000a240,
+@@ -91,7 +115,7 @@ U_BOOT_PHY_DRIVER(dp83825s) = {
+ 	.uid = 0x2000a140,
+ 	.mask = 0xfffffff0,
+ 	.features = PHY_BASIC_FEATURES,
+-	.config = &genphy_config_aneg,
++	.config = &dp83825_config,
+ 	.startup = &genphy_startup,
+ 	.shutdown = &genphy_shutdown,
+ };
+@@ -101,7 +125,7 @@ U_BOOT_PHY_DRIVER(dp83825i) = {
+ 	.uid = 0x2000a150,
+ 	.mask = 0xfffffff0,
+ 	.features = PHY_BASIC_FEATURES,
+-	.config = &genphy_config_aneg,
++	.config = &dp83825_config,
+ 	.startup = &genphy_startup,
+ 	.shutdown = &genphy_shutdown,
+ };
+@@ -111,7 +135,7 @@ U_BOOT_PHY_DRIVER(dp83825m) = {
+ 	.uid = 0x2000a160,
+ 	.mask = 0xfffffff0,
+ 	.features = PHY_BASIC_FEATURES,
+-	.config = &genphy_config_aneg,
++	.config = &dp83825_config,
+ 	.startup = &genphy_startup,
+ 	.shutdown = &genphy_shutdown,
+ };
+@@ -121,7 +145,7 @@ U_BOOT_PHY_DRIVER(dp83825cs) = {
+ 	.uid = 0x2000a170,
+ 	.mask = 0xfffffff0,
+ 	.features = PHY_BASIC_FEATURES,
+-	.config = &genphy_config_aneg,
++	.config = &dp83825_config,
+ 	.startup = &genphy_startup,
+ 	.shutdown = &genphy_shutdown,
+ };
 diff --git a/drivers/pinctrl/Kconfig b/drivers/pinctrl/Kconfig
 index 04785a927f..9cff18f19d 100644
 --- a/drivers/pinctrl/Kconfig
@@ -62424,10 +62573,10 @@ index 0000000000..f4f31636a7
 +#endif /* _DRIVERS_RAM_INGENIC_DDR_INNOPHY_H */
 diff --git a/drivers/ram/ingenic/ddr_innophy_phy_a1.c b/drivers/ram/ingenic/ddr_innophy_phy_a1.c
 new file mode 100644
-index 0000000000..d42f00eac7
+index 0000000000..441b08d7a1
 --- /dev/null
 +++ b/drivers/ram/ingenic/ddr_innophy_phy_a1.c
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,232 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic A1 (XBurst2) Innophy DDR3 PHY paths for the UCLASS_RAM driver.
@@ -62441,8 +62590,8 @@ index 0000000000..d42f00eac7
 + * ingenic_ddr_sdram_init().
 + *
 + * A1 vs T40/T41 family deltas handled here:
-+ *   - CPM DDRCDR lives at CPM+0x3c (T40/T41 use +0x2c) and A1 leaves the
-+ *     clock-source mux to the bootrom, so A1 needs its own CGU path.
++ *   - CPM DDRCDR lives at CPM+0x3c (T40/T41 use +0x2c) and the DDR clock
++ *     has to be ungated, so A1 needs its own CGU path.
 + *   - PHY PLL lock is PHY+0x180 bit2; DQ width at PHY+0x034; the drive/
 + *     ODT/DQS/DQ/VREF tuning uses the per-index ddr3_param layout in the
 + *     a1_phy sub-struct rather than the T41 efuse par[] table.
@@ -62454,6 +62603,7 @@ index 0000000000..d42f00eac7
 +
 +#include <asm/io.h>
 +#include <linux/delay.h>
++#include <mach/a1-variant.h>
 +
 +#include "ddr_innophy.h"
 +
@@ -62462,6 +62612,8 @@ index 0000000000..d42f00eac7
 +#define A1_CPM_CLKGR0		0x30u
 +#define A1_CPM_CLKGR0_DDR	(1u << 3)
 +#define A1_CPM_DDRCDR		0x3cu		/* T40/T41 use 0x2c */
++#define A1_DDRCDR_SRC_CPU_PLL	1u
++#define A1_DDRCDR_SRC_MPLL	2u
 +
 +/* ----- A1 Innophy PHY register byte offsets (from the PHY base, i.e.
 + * DDRC base + DDR_PHY_OFFSET). Mirrors vendor ddrp register indices
@@ -62507,10 +62659,10 @@ index 0000000000..d42f00eac7
 +}
 +
 +/*
-+ * A1 CGU: ungate the DDR clock (CLKGR0 bit 3) and re-latch the DDRCDR
-+ * divider off the (pll_init-reprogrammed) MPLL. A1 leaves the clock
-+ * source bits to the bootrom (no source-mux write), and its DDRCDR is
-+ * at CPM+0x3c, so it cannot share the T40/T41 ingenic_ddr_cgu_init().
++ * A1 CGU: ungate the DDR clock (CLKGR0 bit 3), select its source (bits 31:30,
++ * the bootrom leaves the CPU PLL) and latch the DDRCDR divider. DDRCDR is at
++ * CPM+0x3c, so this cannot share the T40/T41 ingenic_ddr_cgu_init().
++ * A chip the setpoint is not meant for stays on the CPU PLL, 552 MHz.
 + * Divider = MPLL/DDR - 1 (1 for the MPLL/2 setpoint all A1 SKUs use).
 + */
 +void ingenic_ddr_a1_cgu_init(const struct ingenic_ddr_params *v)
@@ -62518,11 +62670,18 @@ index 0000000000..d42f00eac7
 +	void __iomem *clkgr0 = (void __iomem *)(uintptr_t)(A1_CPM_BASE + A1_CPM_CLKGR0);
 +	void __iomem *ddrcdr = (void __iomem *)(uintptr_t)(A1_CPM_BASE + A1_CPM_DDRCDR);
 +	u32 cdr = (v->mpll_hz / v->ddr_hz) - 1;
++	u32 src = a1_ddr_804m_ok(a1_variant()) ? A1_DDRCDR_SRC_MPLL :
++						 A1_DDRCDR_SRC_CPU_PLL;
 +	u32 r;
 +
 +	r = readl(clkgr0);
 +	r &= ~A1_CPM_CLKGR0_DDR;
 +	writel(r, clkgr0);
++
++	r = readl(ddrcdr);
++	r &= ~(3u << 30);
++	r |= src << 30;
++	writel(r, ddrcdr);
 +
 +	r = readl(ddrcdr);
 +	r &= ~(0xf | (0x3fu << 24));		/* clear divider + CE/BUSY/STOP */
