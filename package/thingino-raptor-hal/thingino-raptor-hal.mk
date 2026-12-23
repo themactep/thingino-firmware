@@ -31,9 +31,20 @@ define THINGINO_RAPTOR_HAL_BUILD_CMDS
 		$(if $(BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT),\
 			CXX=$(TARGET_CROSS)g++ \
 			JZDL_INCLUDE=$(@D)/ingenic-headers/Txx/jzdl,) \
+		$(if $(BR2_PACKAGE_THINGINO_RAPTOR_RAI),IPUD=1,) \
 		$(if $(BR2_PACKAGE_THINGINO_RAPTOR_IVS_PERSONDET),PERSONDET=1,) \
 		$(if $(BR2_PACKAGE_THINGINO_RAPTOR_DEBUG),DEBUG=1,)
 endef
+
+# rai's model library
+ifeq ($(BR2_PACKAGE_THINGINO_RAPTOR_RAI),y)
+define THINGINO_RAPTOR_HAL_INSTALL_NN
+	$(INSTALL) -D -m 0644 $(@D)/libraptor_hal_nn.a \
+		$(STAGING_DIR)/usr/lib/libraptor_hal_nn.a
+	$(INSTALL) -D -m 0644 $(@D)/include/raptor_hal_nn.h \
+		$(STAGING_DIR)/usr/include/raptor_hal_nn.h
+endef
+endif
 
 define THINGINO_RAPTOR_HAL_INSTALL_STAGING_CMDS
 	$(INSTALL) -D -m 0644 $(@D)/libraptor_hal_video.a \
@@ -42,6 +53,7 @@ define THINGINO_RAPTOR_HAL_INSTALL_STAGING_CMDS
 		$(STAGING_DIR)/usr/lib/libraptor_hal_audio.a
 	$(INSTALL) -D -m 0644 $(@D)/include/raptor_hal.h \
 		$(STAGING_DIR)/usr/include/raptor_hal.h
+	$(THINGINO_RAPTOR_HAL_INSTALL_NN)
 endef
 
 $(eval $(generic-package))

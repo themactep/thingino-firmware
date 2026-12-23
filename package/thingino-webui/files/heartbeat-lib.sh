@@ -8,7 +8,7 @@ THINGINO_NETWORK_RESTART_FLAG="${THINGINO_NETWORK_RESTART_FLAG:-/tmp/network-res
 THINGINO_STREAMER_RESTART_FLAG="${THINGINO_STREAMER_RESTART_FLAG:-/tmp/streamer-restart.txt}"
 THINGINO_RSS_RUN_DIR="${THINGINO_RSS_RUN_DIR:-/var/run/rss}"
 # The daemons S31raptor and S31raptor-webcam start.
-THINGINO_RSS_DAEMONS="${THINGINO_RSS_DAEMONS:-rvd rad rtd rcd rod rsd rsd-555 rhd ric rmr rmd rwd rsp rsr rwc}"
+THINGINO_RSS_DAEMONS="${THINGINO_RSS_DAEMONS:-rvd rad rtd rcd rod rsd rsd-555 rhd ric rmr rmd rai rwd rsp rsr rwc}"
 THINGINO_PROC_DIR="${THINGINO_PROC_DIR:-/proc}"
 THINGINO_RAPTOR_CONFIG="${THINGINO_RAPTOR_CONFIG:-/etc/raptor.conf}"
 THINGINO_RAPTOR_PRIVACY_STATE="${THINGINO_RAPTOR_PRIVACY_STATE:-/run/agent/raptor-privacy}"
