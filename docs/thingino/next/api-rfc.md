@@ -149,8 +149,9 @@ keys qualify them, each present only when the streamer reports it:
   the camera's image tuning overrides it (raptor: `rvd get-isp` `caps`). A
   client takes a control's bounds from here. A control left out of a
   `ranges` object has no published range: it may still be settable (raptor's
-  page marks its eight imaging controls as not supported and keeps its own
-  bounds for the rest). Without `ranges` a client keeps its own bounds.
+  page marks brightness, contrast, sharpness and saturation as not supported,
+  hides the tone and haze rows the agent reports no value for, and keeps its
+  own bounds for the rest). Without `ranges` a client keeps its own bounds.
 - `wb`: `false` when the streamer cannot set white balance (raptor:
   `rvd get-wb` answers "not supported").
 
