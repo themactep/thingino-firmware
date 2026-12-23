@@ -117,6 +117,15 @@ static int gpio_val(int pin)
 	return r == 1 ? (c == '1') : -1;
 }
 
+/* ric's pulse is 250 ms, so whatever waits here has to read the pins often */
+static void read_pins(void)
+{
+	if (gpio_val(day_gpio) == 1)
+		night_mode = 0;
+	else if (gpio_val(night_gpio) == 1)
+		night_mode = 1;
+}
+
 static void handshake(int fd)
 {
 	unsigned char end[4] = {'E', 'N', 'D', 0}, ver[4] = {'V', 'E', 'R', 0};
@@ -128,6 +137,7 @@ static void handshake(int fd)
 	sum_tail(ver, 4);
 	for (i = 0; i < 8; i++) {
 		put(fd, end, 4);
+		read_pins();
 		usleep(60000);
 	}
 	tcflush(fd, TCIFLUSH);
@@ -137,6 +147,7 @@ static void handshake(int fd)
 
 		if (n > 0)
 			txt[strlen(txt) + n] = 0;
+		read_pins();
 		usleep(20000);
 	}
 	for (i = 0; txt[i]; i++)
@@ -344,7 +355,7 @@ int af_option(int opt, const char *arg)
 int af_start(int fd)
 {
 	unsigned int a, b;
-	int i;
+	int i, k;
 
 	if (isp_load()) {
 		logm(LOG_ERR, "MI init failed");
@@ -354,7 +365,10 @@ int af_start(int fd)
 	for (i = 0; af_values(&a, &b); i++) {
 		if (i == 10)
 			logm(LOG_WARNING, "waiting for rvd's ISP channel; no commands are taken until it is up");
-		sleep(1);
+		for (k = 0; k < 20; k++) {
+			read_pins();
+			usleep(50000);
+		}
 	}
 	af_apply();
 	handshake(fd);
@@ -370,16 +384,13 @@ void af_frame(int fd, int hz)
 	static long frames;
 	unsigned int fva, fvb;
 
+	read_pins();
 	if (af_values(&fva, &fvb))
 		return;
 	f[6] = fva >> 8;
 	f[7] = fva & 0xff;
 	f[8] = fvb >> 8;
 	f[9] = fvb & 0xff;
-	if (gpio_val(day_gpio) == 1)
-		night_mode = 0;
-	else if (gpio_val(night_gpio) == 1)
-		night_mode = 1;
 	f[11] = night_mode ? 0x01 : 0x00;	/* day/night -> IR-cut filter */
 	f[13] = night_mode ? 0x32 : 0x00;
 	sum_tail(f, sizeof(f));
