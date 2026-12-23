@@ -1196,6 +1196,109 @@ async function fetchImagingState() {
   }
 }
 
+const imageSaves = new Map();
+let imageSaving = false;
+// a field's last change, by number
+const imageChanges = new Map();
+let imageChange = 0;
+
+function imageAgentKey(id) {
+  return id.replace(/^image_/, "");
+}
+
+function imageFieldValue(input) {
+  return input.type === "checkbox" ? input.checked : input.value;
+}
+
+function markImageSaving(id, busy) {
+  [$(`#${id}`), $(`#${id}-slider`)].forEach((el) => {
+    if (!el) return;
+    el.toggleAttribute("data-busy", busy);
+    el.classList.toggle("opacity-75", busy);
+  });
+}
+
+// keepalive: the browser finishes the save when the page is left
+function patchImageField(id, value) {
+  const key = imageAgentKey(id);
+  const leaf =
+    id === "temporal_noise_reduction" ? "temporal-nr" : key.replace(/_/g, "-");
+  return window.thinginoStreamer.agentRequest(
+    "/api/v1/settings/image/" + leaf,
+    {
+      method: "PATCH",
+      body: { [key]: value },
+      cache: "no-store",
+      keepalive: true,
+      signal: AbortSignal.timeout(20000),
+    },
+  );
+}
+
+// Show what the camera holds in each field, unless the user has moved it since
+// it read `shown`.
+async function showCameraValues(fields) {
+  const asOf = imageChange;
+  let image;
+  try {
+    const cfg = await window.thinginoStreamer.agentRequest("/api/v1/config");
+    image = (cfg && cfg.image) || {};
+  } catch (err) {
+    console.warn("Unable to read back the image settings", err);
+    return;
+  }
+  fields.forEach((shown, id) => {
+    const input = $(`#${id}`);
+    const value = image[imageAgentKey(id)];
+    if (!input || input.disabled || value === undefined || value === null)
+      return;
+    if (imageChanges.get(id) > asOf) return;
+    if (imageFieldValue(input) !== shown) return;
+    if (input.type === "checkbox") input.checked = value === true;
+    else updateImagingLabel(id, value);
+  });
+}
+
+// One save at a time, and only a field's newest value: the agent runs requests
+// side by side, so of two sent together the older could be applied last.
+async function queueImageSave(id, value) {
+  if (Number.isNaN(value)) return;
+  if (typeof value !== "boolean") updateImagingLabel(id, value);
+  imageChanges.set(id, ++imageChange);
+  imageSaves.delete(id);
+  imageSaves.set(id, { value });
+  markImageSaving(id, true);
+  if (imageSaving) return;
+  imageSaving = true;
+  const reread = new Map();
+  while (imageSaves.size) {
+    const [next, save] = imageSaves.entries().next().value;
+    imageSaves.delete(next);
+    try {
+      await patchImageField(next, save.value);
+    } catch (err) {
+      console.error("Failed to save " + next, err);
+      const sent = save.value;
+      reread.set(next, typeof sent === "boolean" ? sent : String(sent));
+    }
+    if (!imageSaves.has(next)) markImageSaving(next, false);
+    if (!imageSaves.size && reread.size) {
+      showCameraValues(new Map(reread)); // a new change does not wait for it
+      reread.clear();
+    }
+  }
+  imageSaving = false;
+}
+window.queueImageSave = queueImageSave;
+
+// what is still waiting when the page is left
+window.addEventListener("pagehide", () => {
+  imageSaves.forEach((save, id) => {
+    patchImageField(id, save.value).catch(() => {});
+  });
+  imageSaves.clear();
+});
+
 async function persistImagingSetting(field, value) {
   const configKey = imageConfigKeyMap[field];
   if (!configKey) return;
@@ -1209,15 +1312,14 @@ async function persistImagingSetting(field, value) {
 }
 
 async function sendImagingUpdate(field, value, element) {
+  if (preferStreamerAgent()) {
+    // Agent-backed streamers (raptor) have no json-imaging.cgi
+    queueImageSave(field, value);
+    return;
+  }
   element?.setAttribute("data-busy", "1");
   element?.classList.add("opacity-75");
   try {
-    if (preferStreamerAgent()) {
-      // Agent-backed streamers (raptor) have no json-imaging.cgi — PATCH leaves directly.
-      await persistImagingSetting(field, value);
-      updateImagingLabel(field, value);
-      return;
-    }
     const params = new URLSearchParams({ cmd: "set" });
     params.append(field, value);
     const res = await fetch("/x/json-imaging.cgi", {
@@ -1443,8 +1545,12 @@ function saveImageValue(param) {
     value = parseInt(el.value);
   }
 
-  const payload = { image: { [param]: value } };
   console.log(ts(), "Sending image param:", param, "=", value);
+  if (preferStreamerAgent()) {
+    queueImageSave("image_" + param, value);
+    return;
+  }
+  const payload = { image: { [param]: value } };
   sendToEndpoint(payload);
 }
 

@@ -8,10 +8,10 @@
  * settings from the agent and re-enables/populates those fields.
  *
  * The two noise-reduction fields belong to this module alone: it shows them,
- * fills them and saves them through the agent settings endpoints
- * (image/noise-reduction, image/temporal-nr), which map to the sinter/temper
- * tuning controls. Those controls exist only on T20-T31; elsewhere the agent
- * reports null and the fields stay hidden.
+ * fills them and saves them through preview.js's queueImageSave() to the agent
+ * settings image/noise-reduction and image/temporal-nr, which map to the
+ * sinter/temper tuning controls. Those controls exist only on T20-T31;
+ * elsewhere the agent reports null and the fields stay hidden.
  */
 (function () {
   "use strict";
@@ -26,11 +26,8 @@
     image_vflip: "vflip",
   };
 
-  // noise-reduction field id -> [agent config key, settings endpoint]
-  var NR_FIELDS = {
-    noise_reduction: ["noise_reduction", "image/noise-reduction"],
-    temporal_noise_reduction: ["temporal_noise_reduction", "image/temporal-nr"],
-  };
+  // noise-reduction fields, named as the agent's config keys are
+  var NR_FIELDS = ["noise_reduction", "temporal_noise_reduction"];
 
   // preview.js wires the other sliders
   var SLIDER_FIELDS = [
@@ -142,19 +139,9 @@
   }
 
   function saveNr(id) {
-    var helper = window.thinginoStreamer;
     var node = el(id);
-    if (!helper || !node) return;
-    var body = {};
-    body[NR_FIELDS[id][0]] = Number(node.value);
-    helper
-      .agentRequest("/api/v1/settings/" + NR_FIELDS[id][1], {
-        method: "PATCH",
-        body: body,
-      })
-      .catch(function (err) {
-        console.warn("Failed to save " + id, err);
-      });
+    if (!node || node.value === "") return;
+    window.queueImageSave(id, Number(node.value));
   }
 
   function resetNr(id) {
@@ -194,8 +181,8 @@
     Object.keys(FIELD_MAP).forEach(function (id) {
       populate(id, image[FIELD_MAP[id]]);
     });
-    Object.keys(NR_FIELDS).forEach(function (id) {
-      var value = image[NR_FIELDS[id][0]];
+    NR_FIELDS.forEach(function (id) {
+      var value = image[id];
       if (value === null || value === undefined) {
         hide(id);
         return;
@@ -222,7 +209,7 @@
     Object.keys(FIELD_MAP).forEach(enable);
     // The noise-reduction fields stay disabled until the agent reports a
     // value for them.
-    Object.keys(NR_FIELDS).forEach(function (id) {
+    NR_FIELDS.forEach(function (id) {
       var node = el(id);
       if (!node) return;
       node.disabled = true;
