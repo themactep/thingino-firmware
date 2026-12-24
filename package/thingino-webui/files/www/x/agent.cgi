@@ -6,103 +6,99 @@ require_auth
 
 THINGINO_CONFIG="${THINGINO_CONFIG:-/etc/thingino.json}"
 
-read_agent_config() {
-	key=$1
+# One read of the "agent" object, which jct prints with one key per line.
+load_agent_config() {
+	agent_port=
+	agent_tls=
+	agent_token=
 	if command -v jct >/dev/null 2>&1 && [ -f "$THINGINO_CONFIG" ]; then
-		jct "$THINGINO_CONFIG" get "$key" 2>/dev/null | tr -d '\n'
+		while IFS= read -r line; do
+			value=${line#*: }
+			value=${value%,}
+			value=${value#\"}
+			value=${value%\"}
+			case "$line" in
+				'  "port": '*) agent_port=$value ;;
+				'  "tls": '*) agent_tls=$value ;;
+				'  "token": '*\\*)
+					# Escaped here, plain from a read of the key alone.
+					agent_token=$(jct "$THINGINO_CONFIG" get agent.token 2>/dev/null | tr -d '\n"')
+					;;
+				'  "token": '*) agent_token=$value ;;
+			esac
+		done <<EOF
+$(jct "$THINGINO_CONFIG" get agent 2>/dev/null)
+EOF
 	fi
-}
-
-read_agent_config_text() {
-	read_agent_config "$1" | tr -d '"'
-}
-
-agent_listener_port() {
-	port=$(read_agent_config_text agent.port)
-	case "$port" in
-		'' | *[!0-9]*) port=1998 ;;
-		0) port=1998 ;;
+	case "$agent_port" in
+		'' | *[!0-9]* | 0) agent_port=1998 ;;
 	esac
-	printf '%s' "$port"
-}
 
-agent_backend_port() {
-	port=$(agent_listener_port)
-	if [ "$port" -le 64535 ]; then
-		printf '%s' $((port + 1000))
-	else
-		printf '%s' $((port - 1))
-	fi
-}
-
-agent_base_url() {
-	configured=${AGENT_BASE_URL:-}
-	if [ -n "$configured" ]; then
-		printf '%s' "$configured"
-		return 0
-	fi
-	if [ "true" = "$(read_agent_config agent.tls)" ]; then
-		printf 'http://127.0.0.1:%s' "$(agent_backend_port)"
-	else
-		printf 'http://127.0.0.1:%s' "$(agent_listener_port)"
-	fi
-}
-
-agent_request_urls() {
-	if [ "true" = "$(read_agent_config agent.tls)" ]; then
-		printf 'http://127.0.0.1:%s\n' "$(agent_backend_port)"
-		printf 'https://127.0.0.1:%s\n' "$(agent_listener_port)"
-	else
-		printf 'http://127.0.0.1:%s\n' "$(agent_listener_port)"
-	fi
-}
-
-agent_auth_header() {
-	token=$(read_agent_config_text agent.token)
-	[ -n "$token" ] || return 1
-	printf 'Authorization: Bearer %s' "$token"
-}
-
-url_decode() {
-	value="$(echo "$1" | sed 's/+/ /g')"
-	printf '%b' "$(echo "$value" | sed 's/%/\\x/g')"
-}
-
-extract_query_param() {
-	key=$1
-	query=$2
-	old_ifs=$IFS
-	IFS='&'
-	for pair in $query; do
-		name=${pair%%=*}
-		value=${pair#*=}
-		[ "$name" = "$key" ] || continue
-		url_decode "$value"
-		IFS=$old_ifs
-		return 0
-	done
-	IFS=$old_ifs
-	return 1
-}
-
-strip_query_param() {
-	key=$1
-	query=$2
-	result=
-	old_ifs=$IFS
-	IFS='&'
-	for pair in $query; do
-		name=${pair%%=*}
-		[ -n "$name" ] || continue
-		[ "$name" = "$key" ] && continue
-		if [ -n "$result" ]; then
-			result="$result&$pair"
+	agent_urls=http://127.0.0.1:$agent_port
+	if [ "$agent_tls" = true ]; then
+		if [ "$agent_port" -le 64535 ]; then
+			backend_port=$((agent_port + 1000))
 		else
-			result=$pair
+			backend_port=$((agent_port - 1))
+		fi
+		agent_urls="http://127.0.0.1:$backend_port https://127.0.0.1:$agent_port"
+	fi
+	auth_header=
+	[ -z "$agent_token" ] || auth_header="Authorization: Bearer $agent_token"
+}
+
+# Set $value to the decoded <text>.
+url_decode() {
+	rest=$1
+	value=
+	while :; do
+		case "$rest" in
+			*+*)
+				value="$value${rest%%+*} "
+				rest=${rest#*+}
+				;;
+			*) break ;;
+		esac
+	done
+	rest=$value$rest
+	value=
+	while :; do
+		case "$rest" in
+			*%*)
+				value="$value${rest%%\%*}\\x"
+				rest=${rest#*%}
+				;;
+			*) break ;;
+		esac
+	done
+	value=$value$rest
+	case "$value" in
+		*\\*) value=$(printf '%b' "$value") ;;
+	esac
+}
+
+# Split <query> into $value, the decoded parameter <key>, and $other_params.
+split_query_param() {
+	key=$1
+	query=$2
+	found=
+	param=
+	other_params=
+	old_ifs=$IFS
+	IFS='&'
+	set -f
+	for pair in $query; do
+		name=${pair%%=*}
+		if [ "$name" = "$key" ]; then
+			[ -n "$found" ] || param=${pair#*=}
+			found=1
+		elif [ -n "$name" ]; then
+			other_params=$other_params${other_params:+&}$pair
 		fi
 	done
+	set +f
 	IFS=$old_ifs
-	printf '%s' "$result"
+	url_decode "$param"
 }
 
 extract_request_uri_path() {
@@ -150,7 +146,9 @@ case "$TARGET_PATH" in
 	/api/v1 | /api/v1/*) ;;
 	*) TARGET_PATH= ;;
 esac
-[ -n "$TARGET_PATH" ] || TARGET_PATH=$(extract_query_param agent_path "${QUERY_STRING:-}")
+split_query_param agent_path "${QUERY_STRING:-}"
+FORWARD_QUERY=$other_params
+[ -n "$TARGET_PATH" ] || TARGET_PATH=$value
 [ -n "$TARGET_PATH" ] || TARGET_PATH=$(extract_request_uri_path "${REQUEST_URI:-}")
 [ -n "$TARGET_PATH" ] || json_error '400 Bad Request' 'Missing agent path.'
 # The proxy only ever targets the local listener, so the path must stay within
@@ -161,15 +159,12 @@ case "$TARGET_PATH" in
 	*) json_error '400 Bad Request' 'Invalid agent path.' ;;
 esac
 
-TARGET_URL="$(agent_base_url)$TARGET_PATH"
-FORWARD_QUERY=$(strip_query_param agent_path "${QUERY_STRING:-}")
-if [ -n "$FORWARD_QUERY" ]; then
-	TARGET_URL="$TARGET_URL?$FORWARD_QUERY"
-fi
+load_agent_config
+REQUEST_PATH=$TARGET_PATH${FORWARD_QUERY:+?$FORWARD_QUERY}
 
 if [ "${REQUEST_METHOD:-GET}" = GET ] && is_event_stream_request; then
 	send_status '200 OK' 'text/event-stream'
-	auth_header=$(agent_auth_header || true)
+	TARGET_URL="${AGENT_BASE_URL:-${agent_urls%% *}}$REQUEST_PATH"
 	if [ -n "$HTTP_ACCEPT" ]; then
 		if [ -n "$auth_header" ]; then
 			exec curl -sS -N -H "$auth_header" -H "Accept: $HTTP_ACCEPT" "$TARGET_URL"
@@ -194,23 +189,18 @@ if [ -n "$CONTENT_LENGTH" ] && [ "$CONTENT_LENGTH" -gt 0 ] 2>/dev/null; then
 	}
 fi
 
-HEADERS_FILE=$(mktemp /tmp/agent-cgi-headers.XXXXXX) || {
+RESPONSE_FILE=$(mktemp /tmp/agent-cgi-out.XXXXXX) || {
 	rm -f "$BODY_FILE"
-	json_error '500 Internal Server Error' 'Unable to create temporary header file.'
-}
-BODY_OUT=$(mktemp /tmp/agent-cgi-out.XXXXXX) || {
-	rm -f "$BODY_FILE" "$HEADERS_FILE"
 	json_error '500 Internal Server Error' 'Unable to create temporary response file.'
 }
 
-set -- -sS -D "$HEADERS_FILE" -o "$BODY_OUT" -X "${REQUEST_METHOD:-GET}"
+set -- -sS -i -o "$RESPONSE_FILE" -X "${REQUEST_METHOD:-GET}"
 if [ -n "$CONTENT_TYPE" ]; then
 	set -- "$@" -H "Content-Type:$CONTENT_TYPE"
 fi
 if [ -n "$HTTP_ACCEPT" ]; then
 	set -- "$@" -H "Accept:$HTTP_ACCEPT"
 fi
-auth_header=$(agent_auth_header || true)
 if [ -n "$auth_header" ]; then
 	set -- "$@" -H "$auth_header"
 fi
@@ -219,37 +209,37 @@ if [ -n "$BODY_FILE" ]; then
 fi
 
 curl_failed=1
-for candidate in $(agent_request_urls); do
-	TARGET_URL="$candidate$TARGET_PATH"
-	if [ -n "$FORWARD_QUERY" ]; then
-		TARGET_URL="$TARGET_URL?$FORWARD_QUERY"
-	fi
-	insecure_flag=""
+for candidate in $agent_urls; do
 	case "$candidate" in
 		https://*) insecure_flag='-k' ;;
+		*) insecure_flag= ;;
 	esac
-	if [ -n "$insecure_flag" ]; then
-		if curl "$@" "$insecure_flag" "$TARGET_URL"; then
-			curl_failed=0
-			break
-		fi
-	else
-		if curl "$@" "$TARGET_URL"; then
-			curl_failed=0
-			break
-		fi
+	if curl "$@" ${insecure_flag:+"$insecure_flag"} "$candidate$REQUEST_PATH"; then
+		curl_failed=0
+		break
 	fi
 done
 if [ "$curl_failed" -ne 0 ]; then
-	rm -f "$BODY_FILE" "$HEADERS_FILE" "$BODY_OUT"
+	rm -f "$BODY_FILE" "$RESPONSE_FILE"
 	json_error '502 Bad Gateway' 'Camera agent request failed.'
 fi
 
-STATUS_LINE=$(awk 'toupper($1) ~ /^HTTP\// { code=$2; text=$3; for (i = 4; i <= NF; i++) text = text " " $i } END { if (code == "") code=502; if (text == "") text="Bad Gateway"; sub(/\r$/, "", text); printf "%s %s", code, text }' "$HEADERS_FILE")
-CONTENT_TYPE=$(awk 'BEGIN { IGNORECASE=1 } /^Content-Type:/ { sub(/^Content-Type:[[:space:]]*/, "", $0); sub(/\r$/, "", $0); print; exit }' "$HEADERS_FILE")
-[ -n "$CONTENT_TYPE" ] || CONTENT_TYPE='application/json'
+# The shell reads the headers byte by byte, so cat continues at the body.
+CR=$(printf '\r')
+STATUS_LINE='502 Bad Gateway'
+CONTENT_TYPE='application/json'
+{
+	while IFS= read -r line; do
+		line=${line%"$CR"}
+		case "$line" in
+			'') break ;;
+			HTTP/*' '*' '*) STATUS_LINE=${line#* } ;;
+			HTTP/*' '*) STATUS_LINE="${line#* } Bad Gateway" ;;
+			'Content-Type: '?*) CONTENT_TYPE=${line#*: } ;;
+		esac
+	done
+	send_status "$STATUS_LINE" "$CONTENT_TYPE"
+	cat
+} <"$RESPONSE_FILE"
 
-send_status "$STATUS_LINE" "$CONTENT_TYPE"
-cat "$BODY_OUT"
-
-rm -f "$BODY_FILE" "$HEADERS_FILE" "$BODY_OUT"
+rm -f "$BODY_FILE" "$RESPONSE_FILE"
