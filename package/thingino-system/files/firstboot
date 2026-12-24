@@ -23,13 +23,9 @@ while getopts "efh" opt; do
 	esac
 done
 
-# Erasing the env bricks: the next fw_setenv saves its built-in bootcmd=bootp.
+# Never erase the env: only the copy on flash has the mtdparts flash-ota writes.
 clear_env_settings() {
 	command -v fw_setenv >/dev/null || return 0
-	if fw_printenv 2>&1 >/dev/null | grep -q "Bad CRC"; then
-		echo "U-Boot ENV is not valid, leaving it as is." >&2
-		return 0
-	fi
 	script=""
 	for name in $ENV_SETTINGS; do
 		fw_printenv -n "$name" >/dev/null 2>&1 && script="$script$name
