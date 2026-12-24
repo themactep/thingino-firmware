@@ -42,14 +42,14 @@ precedence() {
 }
 
 # resolve_base <tzdb-name> -> POSIX TZ string from the read-only table
-# Separate sed invocations so each stage re-reads the stream line-by-line;
-# combining them with ';' would apply the later substitutions to the whole
-# (still single-line) pattern space and only convert the first entry.
 resolve_base() {
-	sed 's/},{/\n/g' "$TZJSON_FILE" |
-		sed 's/^\[{//;s/}\]$//' |
-		sed 's/"n":"\([^"]*\)","v":"\([^"]*\)"/\1:\2/' |
-		grep -F "$1:" | head -1 | cut -d: -f2-
+	awk -v RS='}' -v key="$1\",\"v\":\"" '
+		(i = index($0, key)) {
+			tz = substr($0, i + length(key))
+			sub(/".*/, "", tz)
+			print tz
+			exit
+		}' "$TZJSON_FILE"
 }
 
 # resolve <tzdb-name> -> POSIX TZ string. /etc/tz.user.json is a partial
@@ -202,10 +202,9 @@ cmd_status() {
 cmd_refresh() {
 	# One-time migration: the retired dhcp.ignore_timezone flag maps to a
 	# pinned (user-sourced) timezone, and the dead key is then removed.
-	if [ ! -f "$TZ_SOURCE_FILE" ]; then
-		if [ "true" = "$(jct /etc/thingino.json get dhcp.ignore_timezone 2>/dev/null)" ]; then
-			echo "user" >"$TZ_SOURCE_FILE"
-		fi
+	if [ ! -f "$TZ_SOURCE_FILE" ] &&
+		ignore=$(jct /etc/thingino.json get dhcp.ignore_timezone 2>/dev/null); then
+		[ "true" = "$ignore" ] && echo "user" >"$TZ_SOURCE_FILE"
 		jct /etc/thingino.json del dhcp.ignore_timezone 2>/dev/null
 	fi
 
