@@ -109,9 +109,8 @@ pending "no flag" false
 
 # The config model's value of a start-only key: the file's, else the daemon's.
 {
-	sed -n '/^agent_config_file_value() {/,/^}/p' "$ADAPTER"
 	sed -n '/^agent_config_file_preload() {/,/^}/p' "$ADAPTER"
-	sed -n '/^agent_config_staged_get() {/,/^}/p' "$ADAPTER"
+	sed -n '/^agent_conf_staged() {/,/^}/p' "$ADAPTER"
 } >"$T/adapter.sh"
 # shellcheck disable=SC2034  # read by the extracted functions
 AGENT_NL='
@@ -119,7 +118,11 @@ AGENT_NL='
 
 # shellcheck source=/dev/null  # extracted above
 . "$T/adapter.sh"
-agent_config_get() { printf 'daemon-%s-%s' "$1" "$2"; }
+agent_conf() { value=daemon-$1-$2; }
+staged() {
+	agent_conf_staged "$1" "$2"
+	printf '%s' "$value"
+}
 AGENT_CONFIG=$T/raptor.conf
 cat >"$AGENT_CONFIG" <<'EOF'
 [stream0]
@@ -129,17 +132,17 @@ endpoint_main = "front"
 [osd.logo]
 enabled = false
 EOF
-result "a key saved in the file" "$(agent_config_staged_get stream0 nr_vbs)" 3
-result "a quoted value" "$(agent_config_staged_get rtsp endpoint_main)" front
-result "a key not in the file" "$(agent_config_staged_get motion cooldown_sec)" daemon-motion-cooldown_sec
-result "a key of another section" "$(agent_config_staged_get stream1 nr_vbs)" daemon-stream1-nr_vbs
+result "a key saved in the file" "$(staged stream0 nr_vbs)" 3
+result "a quoted value" "$(staged rtsp endpoint_main)" front
+result "a key not in the file" "$(staged motion cooldown_sec)" daemon-motion-cooldown_sec
+result "a key of another section" "$(staged stream1 nr_vbs)" daemon-stream1-nr_vbs
 agent_config_file_preload
 for k in "stream0 nr_vbs 3" "rtsp endpoint_main front" "motion cooldown_sec daemon-motion-cooldown_sec" \
 	"stream1 nr_vbs daemon-stream1-nr_vbs" "rtsp endpoint daemon-rtsp-endpoint" \
 	"osd.logo enabled daemon-osd.logo-enabled"; do
 	# shellcheck disable=SC2086  # split into section, key and the expected value
 	set -- $k
-	result "preloaded: [$1] $2" "$(agent_config_staged_get "$1" "$2")" "$3"
+	result "preloaded: [$1] $2" "$(staged "$1" "$2")" "$3"
 done
 
 echo "pass=$PASS fail=$FAIL"
