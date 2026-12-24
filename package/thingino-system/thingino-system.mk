@@ -103,6 +103,8 @@ define THINGINO_SYSTEM_INSTALL_TARGET_CMDS
 	if [ "$(KERNEL_VERSION_7)" = "y" ]; then \
 		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/S10modalias \
 			$(TARGET_DIR)/etc/init.d/S10modalias; \
+		$(INSTALL) -D -m 0644 $(THINGINO_SYSTEM_PKGDIR)/files/sysctl.vm \
+			$(TARGET_DIR)/etc/sysctl.d/10-vm.conf; \
 	fi
 
 	# The A1 keeps USB and its disk filesystems out of the kernel image -

@@ -1,0 +1,4 @@
+# When an allocation takes pages from a block of another type, the kernel
+# raises its free memory reserve by 4 MB. A small camera has only a few
+# blocks, so this never stops and evicts the running programs' pages.
+vm.watermark_boost_factor = 0
