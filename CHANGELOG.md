@@ -4,6 +4,12 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- fw_ota.sh: on kernel 7 the copy over /sbin/sysupgrade-stage2 can fail
+  (overlay copy-up to the jffs2 upper, EIO) and the OTA died before
+  writing. Only when that copy fails, the script is now staged in /tmp and
+  bind-mounted over the old one; if that fails too, the OTA stops as
+  before.
+
 - wyze cam4: describe the red/blue status LEDs in the device tree so the
   stock `led` tool finds them, and drive the white flood enable (GPIO 47)
   with `gpio.white` (48) from `light`.

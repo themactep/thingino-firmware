@@ -347,8 +347,19 @@ upload_sysupgrade() {
 
 	remote_run "touch /sbin/.ota-write-test && rm -f /sbin/.ota-write-test" >/dev/null 2>&1 ||
 		die "/sbin is not writable on the device; reboot the camera and retry."
-	remote_copy "$LOCAL_SCRIPT2" "$REMOTE_HOST:/sbin/$(basename "$LOCAL_SCRIPT2")" ||
-		die "Failed to transfer sysupgrade-stage2 utility"
+	local remote_stage2
+	remote_stage2="/sbin/$(basename "$LOCAL_SCRIPT2")"
+	if ! remote_copy "$LOCAL_SCRIPT2" "$REMOTE_HOST:$remote_stage2"; then
+		# Kernel 7: the overlay cannot always copy a lower-layer file up to
+		# the jffs2 upper, so replacing /sbin/sysupgrade-stage2 fails with
+		# EIO. Stage the new script in /tmp and bind-mount it over the old
+		# one (gone after the reboot).
+		echo "Replacing $remote_stage2 failed, bind-mounting a /tmp copy instead."
+		if ! remote_copy "$LOCAL_SCRIPT2" "$REMOTE_HOST:/tmp/sysupgrade-stage2.new" ||
+			! remote_run "chmod +x /tmp/sysupgrade-stage2.new && mount --bind /tmp/sysupgrade-stage2.new $remote_stage2"; then
+			die "Failed to transfer sysupgrade-stage2 utility"
+		fi
+	fi
 	remote_run "chmod +x $REMOTE_SCRIPT" ||
 		die "Failed to set execute permissions on sysupgrade utility"
 	echo "Sysupgrade utility installed successfully."
