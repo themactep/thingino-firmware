@@ -117,9 +117,12 @@
     var urls = [null, null];
     if (typeof window.agentJsonRequest === "function") {
       try {
-        var runtime = await window.agentJsonRequest("/api/v1/runtime/all", {
-          cache: "no-store",
-        });
+        var runtime = await window.agentJsonRequest(
+          "/api/v1/runtime/endpoints",
+          {
+            cache: "no-store",
+          },
+        );
         var streams = runtime && runtime.streams;
         if (Array.isArray(streams)) {
           if (streams[0] && streams[0].rtsp_url) urls[0] = streams[0].rtsp_url;
