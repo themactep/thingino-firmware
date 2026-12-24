@@ -4,6 +4,12 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- S03mac (Ingenic): a Wi-Fi-only board has no eth.mac, so S03mac ran on
+  its first boot and replaced a wlan.mac from the user json layer with the
+  serial-derived address (wlan0 came up on another MAC and got another DHCP
+  lease). S03mac now keeps a wlan.mac that is already set and only derives
+  one when it is missing.
+
 - wyze cam4: describe the red/blue status LEDs in the device tree so the
   stock `led` tool finds them, and drive the white flood enable (GPIO 47)
   with `gpio.white` (48) from `light`.
