@@ -1,15 +1,17 @@
 #!/bin/sh
 # shellcheck disable=SC1091
 
-# Slow heartbeat proxied from Thingino agent
+# Slow heartbeat: one-shot JSON of the payload S99heartbeat keeps.
 
 . /var/www/x/auth.sh
 require_auth
 
-. /usr/libexec/thingino-webui/heartbeat-lib.sh
+. /usr/libexec/thingino-webui/heartbeat-client.sh
 
 printf 'Content-Type: application/json\r\n'
 printf 'Cache-Control: no-cache\r\n'
 printf 'Connection: close\r\n\r\n'
 
-thingino_heartbeat_payload_shared
+heartbeat_data=
+heartbeat_fetch
+printf '%s\n' "$heartbeat_data"

@@ -54,13 +54,15 @@ define THINGINO_WEBUI_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/etc/init.d/S48webui-config
 	$(INSTALL) -D -m 0755 $(THINGINO_WEBUI_PKGDIR)/files/S91mqttsub \
 		$(TARGET_DIR)/etc/init.d/S91mqttsub
-#	$(INSTALL) -D -m 0755 $(THINGINO_WEBUI_PKGDIR)/files/S99heartbeat \
-#		$(TARGET_DIR)/etc/init.d/S99heartbeat
+	$(INSTALL) -D -m 0755 $(THINGINO_WEBUI_PKGDIR)/files/S99heartbeat \
+		$(TARGET_DIR)/etc/init.d/S99heartbeat
 
 	$(INSTALL) -D -m 0755 $(THINGINO_WEBUI_PKGDIR)/files/mqtt-sub-dispatcher \
 		$(TARGET_DIR)/usr/sbin/mqtt-sub-dispatcher
 	$(INSTALL) -D -m 0644 $(THINGINO_WEBUI_PKGDIR)/files/heartbeat-lib.sh \
 		$(TARGET_DIR)/usr/libexec/thingino-webui/heartbeat-lib.sh
+	$(INSTALL) -D -m 0644 $(THINGINO_WEBUI_PKGDIR)/files/heartbeat-client.sh \
+		$(TARGET_DIR)/usr/libexec/thingino-webui/heartbeat-client.sh
 
 	# camera-only services
 	if [ "$(BR2_THINGINO_DEV_IPCAM)$(BR2_THINGINO_DEV_DASHCAM)" = "y" ]; then \

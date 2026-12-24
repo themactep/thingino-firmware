@@ -65,13 +65,12 @@ needs a decision before moving, so they're tracked here for future sessions.
 ## 5. `heartbeat-lib.sh` / `S99heartbeat` — prudynt probing
 
 - **Files**: `package/thingino-webui/files/heartbeat-lib.sh`, `S99heartbeat`
-- **Problem**: `heartbeat-lib.sh` probes prudynt (prudyntctl mic/spk/image,
-  `/run/prudynt/privacy.active`) with raptor fallbacks. `S99heartbeat` is
-  **not installed** (commented out in the .mk) — verify it's still wanted at
-  all before touching the lib.
-- **Options**: if heartbeat stays, route all probing through the agent
-  (`thingino-agent` exposes the same data on every streamer) and delete the
-  prudynt branches; if heartbeat is dead, remove both files.
+- **Problem**: without raptor, `heartbeat-lib.sh` reads prudynt's state files
+  under `/run/prudynt`. `S99heartbeat` is installed on every image and runs
+  the lib for all open tabs.
+- **Options**: route the probing through the agent (`thingino-agent` exposes
+  the same data on every streamer) and delete the prudynt branch; that costs
+  more processes for each payload.
 - **Acceptance**: no prudynt-specific paths in shared heartbeat code.
 
 ## 6. `info.cgi` prudynt tab — leave as-is (recorded for completeness)
