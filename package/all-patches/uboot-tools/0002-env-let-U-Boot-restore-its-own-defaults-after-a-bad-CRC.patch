@@ -1,0 +1,60 @@
+diff --git a/tools/env/fw_env.c b/tools/env/fw_env.c
+index 49a068d..a800ac7 100644
+--- a/tools/env/fw_env.c
++++ b/tools/env/fw_env.c
+@@ -123,8 +123,24 @@ static struct environment environment = {
+ 
+ static int have_redund_env;
+ 
++#ifdef __mips__
++/*
++ * Used when the stored environment has a bad CRC. The generic defaults cannot
++ * boot a camera; the U-Boot in its flash has the right ones compiled in, so
++ * have it restore those, keep what was set from Linux meanwhile, and save.
++ * No "if" and no "&&": U-Boot 2013.07 lacks the hush parser. No "reset": a
++ * failed save must not end in a restart loop.
++ */
++#define RECOVER_CMD	"setenv bootcmd;"			\
++			"env export -c 0x80600000;"		\
++			"env default -f -a;"			\
++			"env import -c 0x80600000 %lx;"		\
++			"saveenv;run bootcmd"
++static char default_environment[256];
++#else
+ #define DEFAULT_ENV_INSTANCE_STATIC
+ #include <env_default.h>
++#endif
+ 
+ #define UBI_DEV_START "/dev/ubi"
+ #define UBI_SYSFS "/sys/class/ubi"
+@@ -563,6 +579,18 @@ int fw_env_write(char *name, char *value)
+ 	overwriting = (oldval && (value && strlen(value) &&
+ 				  strcmp(oldval, value)));
+ 
++#ifdef __mips__
++	/* U-Boot has to run the recovery command once before it can go */
++	if ((deleting || overwriting) && !strcmp(name, "bootcmd") &&
++	    !strcmp(oldval, fw_getdefenv(name))) {
++		fprintf(stderr,
++			"U-Boot restores its environment on the next boot, set \"%s\" after that\n",
++			name);
++		errno = EROFS;
++		return -1;
++	}
++#endif
++
+ 	/* check for permission */
+ 	if (deleting) {
+ 		if (env_flags_validate_varaccess(name,
+@@ -1416,6 +1444,11 @@ int fw_env_open(struct env_opts *opts)
+ 	if (parse_config(opts))	/* should fill envdevices */
+ 		return -EINVAL;
+ 
++#ifdef __mips__
++	snprintf(default_environment, sizeof(default_environment),
++		 "bootcmd=" RECOVER_CMD, CUR_ENVSIZE);
++#endif
++
+ 	buf0 = calloc(1, CUR_ENVSIZE);
+ 	if (buf0 == NULL) {
+ 		fprintf(stderr,
