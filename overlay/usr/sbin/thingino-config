@@ -11,19 +11,34 @@ user=${THINGINO_USER_CONFIG:-/etc/thingino.user.json}
 working=${THINGINO_CONFIG_WORKING:-/run/thingino.json}
 merged=${THINGINO_CONFIG_MERGED:-/etc/thingino.json}
 marker=${THINGINO_CONFIG_MARKER:-/run/.thingino.merged}
+seen=${THINGINO_CONFIG_SEEN:-/run/.thingino.user}
 
 is_mounted() {
 	grep -Fqs " $merged " /proc/mounts
+}
+
+hash_of() {
+	if [ -s "$1" ]; then
+		md5sum "$1" | awk '{print $1}'
+	else
+		echo -
+	fi
 }
 
 merge() {
 	[ -f "$rom" ] || return 0
 	[ -x "$real" ] || return 0
 
-	rom_hash=$(md5sum "$rom" | awk '{print $1}')
-	user_hash=-
-	[ -s "$user" ] && user_hash=$(md5sum "$user" | awk '{print $1}')
-	signature="$rom_hash $user_hash"
+	# Work on one copy: another jct may replace the user file meanwhile.
+	snap="$seen.$$"
+	rm -f "$snap"
+	if [ -e "$user" ] && ! cp "$user" "$snap"; then
+		rm -f "$snap"
+		return 1
+	fi
+
+	user_hash=$(hash_of "$snap")
+	signature="$(hash_of "$rom") $user_hash"
 
 	# The bind mount holds the old inode if the working file disappears.
 	if [ ! -f "$working" ] && is_mounted; then
@@ -33,24 +48,38 @@ merge() {
 		[ "$signature" != "$(cat "$marker" 2>/dev/null)" ]; then
 		tmp="$working.$$"
 		cp "$rom" "$tmp" || {
-			rm -f "$tmp"
+			rm -f "$tmp" "$snap"
 			return 1
 		}
-		if [ -s "$user" ] &&
-			! "$real" "$tmp" import "$user" >/dev/null 2>&1; then
-			rm -f "$tmp"
+		if [ -s "$snap" ] &&
+			! "$real" "$tmp" import "$snap" >/dev/null 2>&1; then
+			rm -f "$tmp" "$snap"
 			return 1
 		fi
 		# Keep the tmpfs inode stable; the bind mount points at it.
 		cat "$tmp" >"$working" || {
-			rm -f "$tmp"
+			rm -f "$tmp" "$snap"
 			return 1
 		}
 		rm -f "$tmp"
-		printf '%s\n' "$signature" >"$marker" || return 1
+		printf '%s\n' "$signature" >"$marker" || {
+			rm -f "$snap"
+			return 1
+		}
 	fi
 
-	is_mounted || mount -o bind "$working" "$merged" || return 1
+	is_mounted || mount -o bind "$working" "$merged" || {
+		rm -f "$snap"
+		return 1
+	}
+
+	# jct skips this script while the user file still equals this copy.
+	if [ -e "$snap" ]; then
+		mv -f "$snap" "$seen" || return 1
+	else
+		rm -f "$seen"
+	fi
+	[ "$(hash_of "$user")" = "$user_hash" ] || merge
 }
 
 migrate() {
