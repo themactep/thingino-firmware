@@ -12,4 +12,5 @@ printf 'Content-Type: application/json\r\n'
 printf 'Cache-Control: no-cache\r\n'
 printf 'Connection: close\r\n\r\n'
 
-thingino_heartbeat_payload_shared
+thingino_heartbeat_load
+[ -z "$heartbeat_data" ] || printf '%s\n' "$heartbeat_data"

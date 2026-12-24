@@ -25,9 +25,9 @@ while true; do
 	# An open page sends no other request: keep its session in use.
 	[ -z "${SESSION_ID:-}" ] || validate_session "$SESSION_ID"
 	printf 'retry: %d\n' "$HEARTBEAT_RETRY_MS" || exit 0
-	data=$(thingino_heartbeat_payload_shared)
-	if [ -n "$data" ]; then
-		printf 'data: %s\n\n' "$data" || exit 0
+	thingino_heartbeat_load
+	if [ -n "$heartbeat_data" ]; then
+		printf 'data: %s\n\n' "$heartbeat_data" || exit 0
 	else
 		printf 'data: {"error":"Heartbeat daemon not running"}\n\n' || exit 0
 	fi
