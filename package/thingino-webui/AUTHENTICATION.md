@@ -77,7 +77,7 @@ The Thingino web UI uses a hybrid authentication system that provides:
 ### Session Properties
 
 - **Storage**: `/tmp/sessions/{session_id}`
-- **Timeout**: 1 hour (3600 seconds)
+- **Timeout**: none while in use; a login deletes the sessions idle for 24 hours, and the longest unused ones beyond 64
 - **Cookie**: `thingino_session` (HttpOnly, SameSite=Strict)
 - **Security**: Session files mode 600 (root only)
 
@@ -108,7 +108,7 @@ fetch('/x/login.cgi', {
 # Create session
 session_id=$(create_session "$username" "$is_default")
 # Set cookie
-printf "Set-Cookie: thingino_session=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=3600\r\n" "$session_id"
+printf "Set-Cookie: thingino_session=%s; Path=/; HttpOnly; SameSite=Strict\r\n" "$session_id"
 ```
 
 ### Logout Process
@@ -273,8 +273,7 @@ test_hash=$(mkpasswd -m sha512 "$password" -S "$salt")
 - **HttpOnly cookies**: Not accessible via JavaScript
 - **SameSite=Strict**: CSRF protection
 - **Secure storage**: Files mode 600 in `/tmp/sessions/`
-- **Automatic cleanup**: Expired sessions removed
-- **Session timeout**: 1 hour of inactivity
+- **Automatic cleanup**: Every login deletes the sessions idle for 24 hours and the longest unused ones beyond 64; an open page keeps its session in use
 
 ### Protected Endpoints
 
@@ -571,7 +570,7 @@ curl -H "X-API-Key: YOUR_KEY" \
 **Problem**: "Session expired too quickly"
 
 **Solution**:
-- Check `SESSION_TIMEOUT` in `/var/www/x/session.sh` (default: 3600s)
+- Check `SESSION_IDLE_MIN` in `/var/www/x/session.sh` (default: 1440 minutes) and `SESSION_MAX` (default: 64)
 - Verify session file exists in `/tmp/sessions/`
 - Check system load (session cleanup may be failing)
 
@@ -748,7 +747,7 @@ ssh root@CAMERA_IP "cat /etc/thingino-api.key"
 - [x] Session IDs cryptographically random (32 bytes)
 - [x] HttpOnly cookies (no JS access)
 - [x] SameSite=Strict (CSRF protection)
-- [x] Session timeout (1 hour)
+- [x] Idle sessions deleted at login (24 hours)
 - [x] Secure file permissions (600)
 - [x] API keys 256-bit random
 - [x] Constant-time string comparison

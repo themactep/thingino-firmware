@@ -5,6 +5,8 @@
 # Provides session creation, validation, and cleanup
 
 SESSION_DIR="/tmp/sessions"
+SESSION_IDLE_MIN=1440
+SESSION_MAX=64
 COOKIE_NAME="thingino_session"
 
 # Ensure session directory exists
@@ -50,6 +52,7 @@ is_default_password=$is_default
 EOF
 
 	chmod 600 "$session_file"
+	cleanup_sessions "$session_file"
 	echo "$session_id"
 }
 
@@ -74,7 +77,9 @@ validate_session() {
 	# Refresh last_access at most once per minute. Rewriting the file with
 	# sed -i on every request forked an extra process per hit for a
 	# timestamp nobody reads with more precision than that.
-	now=$(date +%s)
+	# BusyBox ash has the time as a variable.
+	# shellcheck disable=SC3028
+	now=${EPOCHSECONDS:-$(date +%s)}
 	if [ $((now - ${last_access:-0})) -ge 60 ]; then
 		printf 'username=%s\ncreated=%s\nlast_access=%s\nis_default_password=%s\n' \
 			"$username" "$created" "$now" "$is_default_password" >"$session_file"
@@ -108,10 +113,23 @@ delete_session() {
 	rm -f "$SESSION_DIR/$session_id"
 }
 
-# Clean up expired sessions
-# Usage: cleanup_sessions
+# Delete the sessions not used for SESSION_IDLE_MIN minutes, and the longest
+# unused ones beyond SESSION_MAX.
+# Usage: cleanup_sessions <file written just now>
+# validate_session rewrites a file in use, so its mtime is the last access.
+# BusyBox -mmin takes a time in the future (clock set back) for an old one.
 cleanup_sessions() {
-	ensure_session_dir
+	local count=0 name excess=
+
+	find "$SESSION_DIR" -type f -mmin "+$SESSION_IDLE_MIN" ! -newer "$1" -delete 2>/dev/null
+	# shellcheck disable=SC2045  # names of hex digits
+	for name in $(ls -t "$SESSION_DIR"); do
+		count=$((count + 1))
+		[ "$count" -le "$SESSION_MAX" ] || [ "$SESSION_DIR/$name" = "$1" ] ||
+			excess="$excess $SESSION_DIR/$name"
+	done
+	# shellcheck disable=SC2086  # a list
+	[ -z "$excess" ] || rm -f $excess
 }
 
 # Extract session ID from Cookie header
