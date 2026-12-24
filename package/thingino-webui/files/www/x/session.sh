@@ -81,8 +81,10 @@ validate_session() {
 	# shellcheck disable=SC3028
 	now=${EPOCHSECONDS:-$(date +%s)}
 	if [ $((now - ${last_access:-0})) -ge 60 ]; then
+		# Over the old text, not after emptying the file: a parallel request
+		# must never read it empty. Only the digits of last_access change.
 		printf 'username=%s\ncreated=%s\nlast_access=%s\nis_default_password=%s\n' \
-			"$username" "$created" "$now" "$is_default_password" >"$session_file"
+			"$username" "$created" "$now" "$is_default_password" 1<>"$session_file"
 	fi
 
 	return 0
