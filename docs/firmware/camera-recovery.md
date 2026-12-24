@@ -44,6 +44,24 @@ reset
 ```
 
 
+with a serial console
+---------------------
+
+A camera that starts U-Boot but then tries `BOOTP` instead of loading the kernel
+has lost its U-Boot environment. This could happen on firmware up to December
+2026 when the power was cut during the first boot after flashing. Nothing else
+is damaged. Interrupt the boot on the serial console, restore the defaults
+built into the bootloader and restart:
+```
+env default -f -a
+saveenv
+reset
+```
+Without a serial console, use the boot from an SD card with `BOOT_SEL`, or the
+USB method above. A card with `autoupdate-full.bin` alone does not help here,
+because the lost environment also held the command that looks for it.
+
+
 [cloner]: https://thingino.com/cloner
 [snander]: https://github.com/themactep/snander
 [uboot-msc0]: https://github.com/gtxaspec/ingenic-u-boot-xburst1/releases
