@@ -2256,6 +2256,20 @@ agent_get_runtime_live() {
 			agent_print_runtime_streaming_service
 			printf '\n'
 			;;
+		endpoints)
+			# The streams' RTSP URLs alone, for the preview's link list.
+			agent_config_preload rtsp
+			AGENT_MEMO_IP=$(agent_network_ip)
+			printf '{"streams":['
+			for _ep_id in 0 1; do
+				[ "$_ep_id" = 0 ] || printf ','
+				printf '{"id":%s,"rtsp_endpoint":%s,"rtsp_url":%s}' "$_ep_id" \
+					"$(agent_json_string_or_null "$(agent_rtsp_endpoint "$_ep_id")")" \
+					"$(agent_json_string_or_null "$(agent_stream_rtsp_url "$_ep_id")")"
+			done
+			printf ']}\n'
+			unset AGENT_MEMO_IP
+			;;
 		streams/0)
 			agent_print_stream_runtime 0
 			printf '\n'

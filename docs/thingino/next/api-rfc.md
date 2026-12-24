@@ -149,6 +149,7 @@ Examples:
 
 - `GET /runtime/motion`
 - `GET /runtime/daynight`
+- `GET /runtime/endpoints`
 - `GET /runtime/streams/0`
 
 `GET /state` may exist during migration, but it should be treated as a legacy
