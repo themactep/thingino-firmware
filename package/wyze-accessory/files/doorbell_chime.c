@@ -19,10 +19,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <termios.h>
 #include <sys/select.h>
+#include <sys/wait.h>
 #include <time.h>
 
 #ifndef CRTSCTS
@@ -115,21 +117,62 @@ static void mac8_to_id(const unsigned char *mac8, char *id)
 
 /* ──────────────────────────── jct helpers ──────────────────────── */
 
+/*
+ * Run a program with its arguments as they are, no shell.  Its output goes
+ * to out (cut at out_size - 1), or to our stdout when out is NULL.
+ * Returns the exit status, -1 if it did not run or was killed.
+ */
+static int run(char *const argv[], char *out, size_t out_size)
+{
+    int fds[2], status, null_fd;
+    size_t len = 0;
+    ssize_t n;
+    pid_t pid;
+
+    if (out) {
+        out[0] = '\0';
+        if (pipe(fds) < 0) return -1;
+    }
+    pid = fork();
+    if (pid == 0) {
+        if (out) {
+            dup2(fds[1], STDOUT_FILENO);
+            close(fds[0]);
+            close(fds[1]);
+        }
+        null_fd = open("/dev/null", O_WRONLY);
+        if (null_fd >= 0) dup2(null_fd, STDERR_FILENO);
+        execvp(argv[0], argv);
+        _exit(127);
+    }
+    if (out) {
+        close(fds[1]);
+        while (pid > 0 && len < out_size - 1) {
+            n = read(fds[0], out + len, out_size - 1 - len);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) break;
+            len += (size_t)n;
+        }
+        out[len] = '\0';
+        close(fds[0]);
+    }
+    if (pid < 0) return -1;
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR) return -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+#define RUN(out, size, ...) run((char *const[]){ __VA_ARGS__, NULL }, out, size)
+
 static int jct_config_read(const char *key, char *out, size_t out_size)
 {
-    char cmd[256];
-    FILE *pipe;
     size_t len;
 
-    snprintf(cmd, sizeof(cmd), "jct %s get %s 2>/dev/null", CONFIG_FILE, key);
-    pipe = popen(cmd, "r");
-    if (!pipe) return -1;
-    if (!fgets(out, (int)out_size, pipe)) { pclose(pipe); return -1; }
-    pclose(pipe);
+    RUN(out, out_size, "jct", CONFIG_FILE, "get", (char *)key);
+    if (!out[0]) return -1;
 
+    out[strcspn(out, "\r\n")] = '\0';
     len = strlen(out);
-    while (len > 0 && (out[len-1] == '\n' || out[len-1] == '\r'))
-        out[--len] = '\0';
     if (len >= 2 && out[0] == '"' && out[len-1] == '"') {
         memmove(out, out + 1, len - 2);
         out[len - 2] = '\0';
@@ -139,19 +182,13 @@ static int jct_config_read(const char *key, char *out, size_t out_size)
 
 static int jct_config_set(const char *key, const char *value)
 {
-    char cmd[512];
-    snprintf(cmd, sizeof(cmd), "jct %s set %s '%s' 2>/dev/null",
-             CONFIG_FILE, key, value);
-    return system(cmd) == 0 ? 0 : -1;
+    return RUN(NULL, 0, "jct", CONFIG_FILE, "set", (char *)key, (char *)value) ? -1 : 0;
 }
 
 /* Remove a key using jct del. */
 static int jct_config_remove(const char *key)
 {
-    char cmd[512];
-    snprintf(cmd, sizeof(cmd), "jct %s del %s 2>/dev/null",
-             CONFIG_FILE, key);
-    return system(cmd) == 0 ? 0 : -1;
+    return RUN(NULL, 0, "jct", CONFIG_FILE, "del", (char *)key) ? -1 : 0;
 }
 
 static int jct_val_is_empty(const char *val)
@@ -165,19 +202,10 @@ static int jct_val_is_empty(const char *val)
  */
 static int jct_list_chime_ids(char **ids, int max_ids)
 {
-    char cmd[256], buf[4096], *p, *end;
-    FILE *pipe;
+    char buf[4096], *p, *end;
     int count = 0;
 
-    snprintf(cmd, sizeof(cmd),
-             "jct %s path '$.chime.units.*~' --mode paths 2>/dev/null",
-             CONFIG_FILE);
-    pipe = popen(cmd, "r");
-    if (!pipe) return 0;
-
-    buf[0] = '\0';
-    (void)!fread(buf, 1, sizeof(buf) - 1, pipe);
-    pclose(pipe);
+    RUN(buf, sizeof(buf), "jct", CONFIG_FILE, "path", "$.chime.units.*~", "--mode", "paths");
 
     p = buf;
     while (*p && count < max_ids) {
@@ -294,19 +322,11 @@ static const char *chime_id_by_name(const char *name)
 static int chime_group_members_list(const char *group_name,
                                     char **ids, int max_ids)
 {
-    char cmd[256], buf[4096], *p, *end;
-    FILE *pipe;
+    char path[256], buf[4096], *p, *end;
     int count = 0;
 
-    snprintf(cmd, sizeof(cmd),
-             "jct %s path '$.chime.groups.%s[*]' --mode values 2>/dev/null",
-             CONFIG_FILE, group_name);
-    pipe = popen(cmd, "r");
-    if (!pipe) return 0;
-
-    buf[0] = '\0';
-    (void)!fread(buf, 1, sizeof(buf) - 1, pipe);
-    pclose(pipe);
+    snprintf(path, sizeof(path), "$.chime.groups.%s[*]", group_name);
+    RUN(buf, sizeof(buf), "jct", CONFIG_FILE, "path", path, "--mode", "values");
 
     p = buf;
     while (*p && count < max_ids) {
@@ -328,7 +348,6 @@ static void chime_group_write(const char *group_name,
                               char **ids, int count)
 {
     char patch_path[] = "/tmp/jct_grp.XXXXXX";
-    char cmd[512];
     int fd, i;
     FILE *f;
 
@@ -345,9 +364,7 @@ static void chime_group_write(const char *group_name,
     fprintf(f, "]}}}\n");
     fclose(f);
 
-    snprintf(cmd, sizeof(cmd), "jct %s import %s 2>/dev/null",
-             CONFIG_FILE, patch_path);
-    system(cmd);
+    RUN(NULL, 0, "jct", CONFIG_FILE, "import", patch_path);
     unlink(patch_path);
 }
 
@@ -386,19 +403,10 @@ static void chime_group_remove(const char *group_name, const char *id)
 
 static int list_group_names(char **names, int max_names)
 {
-    char cmd[256], buf[4096], *p, *end;
-    FILE *pipe;
+    char buf[4096], *p, *end;
     int gcount = 0;
 
-    snprintf(cmd, sizeof(cmd),
-             "jct %s path '$.chime.groups.*~' --mode paths 2>/dev/null",
-             CONFIG_FILE);
-    pipe = popen(cmd, "r");
-    if (!pipe) return 0;
-
-    buf[0] = '\0';
-    (void)!fread(buf, 1, sizeof(buf) - 1, pipe);
-    pclose(pipe);
+    RUN(buf, sizeof(buf), "jct", CONFIG_FILE, "path", "$.chime.groups.*~", "--mode", "paths");
     p = buf;
     while (*p && gcount < max_names) {
         p = strstr(p, "$.chime.groups");
@@ -673,7 +681,7 @@ static void chime_store(const char *name, const unsigned char *mac8)
             fclose(pf);
             unlink("/run/doorbell_alarm.pid");
         }
-        system("led off 2>/dev/null");
+        RUN(NULL, 0, "led", "off");
     }
 }
 
@@ -718,7 +726,16 @@ static void cmd_pair(int fd, const char *name, const unsigned char *mac8_hint)
     printf("Waiting for chime (45 s)... LED should be slowly flashing blue.\n");
     if (wait_for(fd, 0x20, 45, body, &body_len, "CHIME_ANNOUNCE")) {
         if (body_len >= 9) {
+            int i;
+
             memcpy(mac8, body + 1, 8);
+            for (i = 0; i < 8; i++) {
+                if (!isxdigit(mac8[i])) {
+                    fprintf(stderr, "Error: the announced chime ID is not hex.\n");
+                    do_stop_pairing(fd);
+                    return;
+                }
+            }
             got_mac = 1;
             dbg("[+] MAC from 0x20: %.8s\n", mac8);
         }
