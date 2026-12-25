@@ -375,14 +375,14 @@ do_provisioning() {
 	echo "Trying provisioning config: ${config_url}"
 
 	# Download configuration file
-	if $CURL_CMD -o "$config_file" "$config_url" 2>/dev/null; then
+	if $CURL_CMD -o "$config_file" --url "$config_url" 2>/dev/null; then
 		echo "Provisioning config downloaded successfully (lowercase MAC)"
 	else
 		# Try uppercase
 		config_url="${PROVISIONING_SERVER}/thingino-${mac_upper}.conf"
 		echo "Trying provisioning config: ${config_url}"
 
-		if $CURL_CMD -o "$config_file" "$config_url" 2>/dev/null; then
+		if $CURL_CMD -o "$config_file" --url "$config_url" 2>/dev/null; then
 			echo "Provisioning config downloaded successfully (uppercase MAC)"
 		else
 			echo "No provisioning config found for MAC ${mac_address}"
@@ -418,7 +418,7 @@ do_provisioning() {
 		common_url="${PROVISIONING_SERVER}/thingino-common.conf"
 		common_file="${TEMP_DIR}/common.conf"
 
-		if $CURL_CMD -o "$common_file" "$common_url" 2>/dev/null; then
+		if $CURL_CMD -o "$common_file" --url "$common_url" 2>/dev/null; then
 			# Verify common config has the required marker
 			if grep -q "^${CONFIG_MARKER}$" "$common_file"; then
 				echo "Common config downloaded, applying base settings"

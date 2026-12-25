@@ -66,17 +66,32 @@ case "$1" in
 			backup
 			sed -i "/^$2=/d" "$CONFIG_FILE"
 		else
+			case "$3" in
+				*[[:cntrl:]]*)
+					echo "Value of $2 has a control character" >&2
+					exit 1
+					;;
+			esac
 			backup
-			value="$(echo "$3" | sed 's/"/\"/g')"
+			tmpfile=$(mktemp "$CONFIG_FILE.XXXXXX") || exit 1
+			cp -p "$CONFIG_FILE" "$tmpfile"
 			if grep -q "^$2=" "$CONFIG_FILE"; then
-				sed -i "/^$2=/c$2=\"$value\"" "$CONFIG_FILE"
+				# from the environment: awk -v expands backslashes
+				CONF_KEY="$2=" CONF_VALUE="$3" awk '
+				index($0, ENVIRON["CONF_KEY"]) == 1 {
+					$0 = ENVIRON["CONF_KEY"] "\"" ENVIRON["CONF_VALUE"] "\""
+				}
+				{ print }' "$CONFIG_FILE" >"$tmpfile"
 			else
-				tmpfile=$(mktemp)
-				cat "$CONFIG_FILE" >"$tmpfile"
-				echo "$2=\"$value\"" >>"$tmpfile"
-				sed -i "/^\s*$/d" "$tmpfile"
-				sort -u <"$tmpfile" >"$CONFIG_FILE"
-			fi
+				{
+					cat "$CONFIG_FILE"
+					printf '%s="%s"\n' "$2" "$3"
+				} | sed '/^\s*$/d' | sort -u >"$tmpfile"
+			fi || {
+				rm -f "$tmpfile"
+				exit 1
+			}
+			mv "$tmpfile" "$CONFIG_FILE"
 		fi
 		;;
 	d*)
