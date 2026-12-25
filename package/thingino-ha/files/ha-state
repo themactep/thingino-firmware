@@ -312,7 +312,6 @@ else
 fi
 
 if [ "$ota_due" = "1" ]; then
-	mpub=$(ha_mpub_cmd state)
 	installed=""
 	build_date=""
 	ota_check_interval=$(ha_cfg ota_check_interval)

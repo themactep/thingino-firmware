@@ -81,7 +81,7 @@ ha-discovery || {
 # disconnect does not get here: mosquitto_sub reconnects in place. This
 # covers fatal subscriber failures (auth, malformed broker replies).
 run_commands() {
-	local mpub delay=5 started ran
+	local delay=5 started ran
 	while true; do
 		started=$(date +%s)
 		ha-commands
@@ -94,8 +94,7 @@ run_commands() {
 		fi
 		echo "ha-daemon: ha-commands exited after ${ran}s, restarting in ${delay}s..."
 		sleep "$delay"
-		mpub=$(ha_mpub_cmd daemon)
-		eval "$mpub -r -t '${HA_AVAIL_TOPIC}' -m 'online'" 2>/dev/null
+		ha_mpub daemon -r -t "$HA_AVAIL_TOPIC" -m online 2>/dev/null
 	done
 }
 run_commands &
@@ -126,9 +125,7 @@ if ha_entity_enabled live_view; then
 	[ "$CAMERA_INTERVAL" -lt 5 ] && CAMERA_INTERVAL=5
 
 	run_camera_snapshot() {
-		local mpub snap b64 first=1
-		# The publish command is invariant — build it once, not per iteration
-		mpub=$(ha_mpub_cmd camera)
+		local snap b64 first=1
 		while true; do
 			if [ "$first" = "1" ]; then
 				first=0
@@ -140,7 +137,7 @@ if ha_entity_enabled live_view; then
 			if [ -s "$snap" ]; then
 				b64="${snap}.b64"
 				base64 "$snap" | tr -d '\n' >"$b64"
-				eval "$mpub -t 'cameras/${HA_CAMERA_ID}/live_view/image' -f $(_sq "$b64")" 2>/dev/null
+				ha_mpub camera -t "cameras/${HA_CAMERA_ID}/live_view/image" -f "$b64" 2>/dev/null
 				rm -f "$b64"
 			fi
 			rm -f "$snap"
@@ -167,9 +164,7 @@ cleanup() {
 	# retained offline itself after reaping this daemon (#2458), so this
 	# only fires on other shutdown paths. Bounded so an unreachable broker
 	# (e.g. network down during shutdown) cannot stall us.
-	local mpub
-	mpub=$(ha_mpub_cmd daemon)
-	timeout 3 sh -c "$mpub -r -q 1 -t '${HA_AVAIL_TOPIC}' -m 'offline'" 2>/dev/null
+	ha_mpub_timeout 3 daemon -r -q 1 -t "$HA_AVAIL_TOPIC" -m offline 2>/dev/null
 
 	rm -rf "$HA_LOCK_DIR"
 }

@@ -60,13 +60,19 @@ redact_json() {
 }
 
 # Redact the MQTT broker host, username and password from a ps listing.
-# thingino-ha quotes each broker value with _sq, so an embedded single quote
-# is emitted as '\'' and the value may hold spaces inside its quotes. Match
-# the whole shell word, escapes included, so no fragment is left behind.
+# ps shows the arguments unquoted, so a value may look like options itself:
+# from -u or -P cut everything up to the client id, which thingino-ha puts
+# behind them, or else to the end of the line.
 # Invoked indirectly via eval in inforun, so shellcheck cannot see the call.
 # shellcheck disable=SC2329,SC2317
 redact_ps() {
-	ps | sed -E "/mosquitto_/s/ -(h|u|P) (('[^']*'|\\\\')+|[^ ]+)/ -\1 REDACTED/g"
+	ps | sed -E '/mosquitto_/{
+		s/ -(u|P) .* (-i [^ ]+ -[qrtv]( .*)?)$/ -\1 REDACTED \2/
+		t host
+		s/ -(u|P) .*/ -\1 REDACTED/
+		:host
+		s/ -h ([^ ]| +[^ -])+/ -h REDACTED/
+	}'
 }
 
 # Per-command watchdog. Commands that talk to the IMP/ISP layer

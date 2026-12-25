@@ -154,15 +154,6 @@ fi
 # Prevents burst-flooding the broker when many entities are published at once.
 HA_PUB_DELAY_US="${HA_PUB_DELAY_US:-80000}"
 
-# Single-quote a value for use in an eval'd command line.
-# Fast path: values without single quotes need no sed fork.
-_sq() {
-	case "$1" in
-		*\'*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
-		*) printf "'%s'" "$1" ;;
-	esac
-}
-
 # ---------------------------------------------------------------------------
 # MQTT broker settings + memoized environment
 #
@@ -187,18 +178,6 @@ if [ -z "$HA_ENV_READY" ]; then
 	export HA_MQTT_HOST HA_MQTT_PORT HA_MQTT_USER HA_MQTT_PASS
 	export HA_MQTT_SSL HA_MQTT_TLS_SKIP_VERIFY HA_MQTT_CLIENT_PREFIX
 
-	# Common broker arguments for mosquitto_pub/mosquitto_sub, quoted for eval
-	_ha_args="-h $(_sq "$HA_MQTT_HOST") -p $(_sq "$HA_MQTT_PORT")"
-	[ -n "$HA_MQTT_USER" ] && _ha_args="$_ha_args -u $(_sq "$HA_MQTT_USER")"
-	[ -n "$HA_MQTT_PASS" ] && _ha_args="$_ha_args -P $(_sq "$HA_MQTT_PASS")"
-	if [ "$HA_MQTT_SSL" = "true" ]; then
-		_ha_args="$_ha_args --tls-use-os-certs"
-		[ "$HA_MQTT_TLS_SKIP_VERIFY" = "true" ] && _ha_args="$_ha_args --insecure"
-	fi
-	HA_MQTT_BASE_ARGS="$_ha_args"
-	export HA_MQTT_BASE_ARGS
-	unset _ha_args
-
 	HA_DISC_PREFIX=$(ha_cfg discovery_prefix)
 	HA_DISC_PREFIX="${HA_DISC_PREFIX:-homeassistant}"
 	export HA_DISC_PREFIX
@@ -219,16 +198,39 @@ if [ -z "$HA_ENV_READY" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# MQTT command builders
+# MQTT clients: <client id suffix> <arguments>
+#
+# Broker settings and topics are passed as arguments, never pasted into a
+# command string. The command itself is a fixed word list.
 # ---------------------------------------------------------------------------
-ha_mpub_cmd() {
-	printf 'mosquitto_pub %s -i %s' "$HA_MQTT_BASE_ARGS" \
-		"$(_sq "${HA_MQTT_CLIENT_PREFIX}-${1:-pub}-${HA_CAMERA_ID}")"
+_ha_mqtt() {
+	local cmd="$1" id="${HA_MQTT_CLIENT_PREFIX}-$2-${HA_CAMERA_ID}"
+	shift 2
+	set -- -i "$id" "$@"
+	if [ "$HA_MQTT_SSL" = "true" ]; then
+		[ "$HA_MQTT_TLS_SKIP_VERIFY" = "true" ] && set -- --insecure "$@"
+		set -- --tls-use-os-certs "$@"
+	fi
+	[ -n "$HA_MQTT_PASS" ] && set -- -P "$HA_MQTT_PASS" "$@"
+	[ -n "$HA_MQTT_USER" ] && set -- -u "$HA_MQTT_USER" "$@"
+	# shellcheck disable=SC2086
+	$cmd -h "$HA_MQTT_HOST" -p "$HA_MQTT_PORT" "$@"
 }
 
-ha_msub_cmd() {
-	printf 'mosquitto_sub %s -i %s' "$HA_MQTT_BASE_ARGS" \
-		"$(_sq "${HA_MQTT_CLIENT_PREFIX}-${1:-sub}-${HA_CAMERA_ID}")"
+ha_mpub() {
+	_ha_mqtt mosquitto_pub "$@"
+}
+
+# ha_mpub_timeout <seconds> <client id suffix> <arguments>
+ha_mpub_timeout() {
+	local limit="$1"
+	shift
+	_ha_mqtt "timeout $limit mosquitto_pub" "$@"
+}
+
+# Replaces the calling (sub)shell, so $! of a background call is the client.
+ha_msub_exec() {
+	_ha_mqtt "exec mosquitto_sub" "$@"
 }
 
 # ---------------------------------------------------------------------------
@@ -299,7 +301,7 @@ ha_pub_begin() {
 
 _ha_pub_exec() {
 	local retain="$1" suffix="$2" topic="$3" tmpfile="$4"
-	local mpub rc
+	local rc
 	[ -f "$tmpfile" ] || return 1
 
 	# Feed the persistent publisher daemon instead of forking a fresh
@@ -313,11 +315,10 @@ _ha_pub_exec() {
 
 	# FIFO not available (ha-daemon not running) — publish directly so
 	# standalone callers such as ha-event still work.
-	mpub=$(ha_mpub_cmd "$suffix")
 	if [ "$retain" = "1" ]; then
-		eval "$mpub -r -t $(_sq "$topic") -f $(_sq "$tmpfile")" 2>/dev/null
+		ha_mpub "$suffix" -r -t "$topic" -f "$tmpfile" 2>/dev/null
 	else
-		eval "$mpub -t $(_sq "$topic") -f $(_sq "$tmpfile")" 2>/dev/null
+		ha_mpub "$suffix" -t "$topic" -f "$tmpfile" 2>/dev/null
 	fi
 	rc=$?
 	rm -f "$tmpfile"
