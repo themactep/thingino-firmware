@@ -103,12 +103,12 @@ case "$1" in
 		need_broker || exit 1
 		[ "$HA_MQTT_SSL" = "true" ] &&
 			echo "ipud-ha: the broker uses TLS, which ipud's MQTT client does not support yet" >&2
-		echo "IPUD_MQTT_HOST=$(_sq "$HA_MQTT_HOST")"
-		echo "IPUD_MQTT_PORT=$(_sq "$HA_MQTT_PORT")"
-		echo "IPUD_MQTT_USER=$(_sq "$HA_MQTT_USER")"
-		echo "IPUD_MQTT_PASS=$(_sq "$HA_MQTT_PASS")"
-		echo "IPUD_MQTT_CLIENT_ID=$(_sq "${HA_MQTT_CLIENT_PREFIX}-ipud-${HA_CAMERA_ID}")"
-		echo "IPUD_HA_TOPIC=$(_sq "$T")"
+		printf '%s\n' "IPUD_MQTT_HOST=$HA_MQTT_HOST"
+		printf '%s\n' "IPUD_MQTT_PORT=$HA_MQTT_PORT"
+		printf '%s\n' "IPUD_MQTT_USER=$HA_MQTT_USER"
+		printf '%s\n' "IPUD_MQTT_PASS=$HA_MQTT_PASS"
+		printf '%s\n' "IPUD_MQTT_CLIENT_ID=${HA_MQTT_CLIENT_PREFIX}-ipud-${HA_CAMERA_ID}"
+		printf '%s\n' "IPUD_HA_TOPIC=$T"
 		;;
 	*)
 		echo "usage: $0 on REPORT LABELS | off | env" >&2
