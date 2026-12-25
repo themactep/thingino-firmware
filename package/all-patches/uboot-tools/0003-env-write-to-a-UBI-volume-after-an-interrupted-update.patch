@@ -1,0 +1,14 @@
+diff --git a/tools/env/fw_env.c b/tools/env/fw_env.c
+index eac5182..a1daafa 100644
+--- a/tools/env/fw_env.c
++++ b/tools/env/fw_env.c
+@@ -1648,6 +1648,9 @@ static int check_device_config(int dev)
+ 
+ 	if (IS_UBI(dev)) {
+ 		rc = ioctl(fd, UBI_IOCEBISMAP, &lnum);
++		/* Set after an interrupted update, the next write clears it */
++		if (rc < 0 && errno == EBADF)
++			rc = 0;
+ 		if (rc < 0) {
+ 			fprintf(stderr, "Cannot get UBI information for %s\n",
+ 				DEVNAME(dev));
