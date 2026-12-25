@@ -61,7 +61,7 @@ import time
 from .config import REPO_ROOT, SCRIPT_DIR, SOC_MACHINES, SSH_OPTS
 from .fdt import msc0_card_detect
 from .qmp import Qmp
-from .serial import QemuSerial
+from .serial import QemuSerial, Scan
 
 PROG = sys.argv[0] or "qemu-dev"
 
@@ -181,6 +181,7 @@ PORTAL_IP = PORTAL_NET + ".1"
 PORTAL_PHONE = PORTAL_NET + ".250"
 PORTAL_PSK = "thingino"
 BANNER = re.compile(r"U-Boot SPL|Starting kernel|Restarting system")
+RESET_BANNER = re.compile(r"U-Boot SPL|Restarting system")
 ANSI = re.compile(r"\x1b(?:\[[0-9;?]*[A-Za-z]|[78])")
 PROMPT = re.compile(r"root@[\w.-]+ \S*# ")
 UBOOT_PROMPT = re.compile(r"(?:^|\n)([\w.-]+# |=> )$")
@@ -772,7 +773,9 @@ class Console(QemuSerial):
             # swallows it (IXON), so a silent wait sends one. Only while a
             # command is in flight (see kicking): in U-Boot any byte aborts
             # the autoboot countdown.
-            wait = min(max(end - now, 0), max(self._kick_at - now, 0))
+            wait = max(end - now, 0)
+            if self.kick and timeout:
+                wait = min(wait, max(self._kick_at - now, 0))
             if select.select([self.fd], [], [], wait)[0]:
                 break
             now = time.time()
@@ -817,34 +820,6 @@ class Console(QemuSerial):
         """Take whatever has already arrived, without waiting for more."""
         while self._take(0):
             pass
-
-    def read(self, timeout=2.0):
-        buf = ""
-        while True:
-            chunk = self._take(timeout)
-            if not chunk:
-                return buf
-            buf += chunk
-            timeout = 0.3
-
-    def wait_for_re(self, pattern, timeout=30):
-        """As QemuSerial's, but it returns as soon as pattern arrives."""
-        rx = re.compile(pattern)
-        buf, pos = "", 0
-        deadline = time.time() + timeout
-        while True:
-            m = rx.search(buf, pos)
-            if m:
-                return m, buf
-            pos = max(0, len(buf) - 256)
-            left = deadline - time.time()
-            if left <= 0:
-                return None, buf
-            buf += self._take(min(left, 1.0))
-
-    def wait_for(self, pattern, timeout=120):
-        m, buf = self.wait_for_re(re.escape(pattern), timeout)
-        return bool(m), buf
 
     def write(self, s):
         data = s.encode()
@@ -1035,11 +1010,16 @@ def follow_kernel(s, con, timeout):
     Linux on the other, so the relay moves to whichever the kernel's banner
     reaches. Returns the console to use."""
     deadline = time.time() + timeout
+    seen = [0, 0]
     while time.time() < deadline:
         for k in (0, 1):
             with contextlib.suppress(OSError):
+                # Each log is read from where it was left, a little before
                 with open(s.path(f"uart{k}.log"), "rb") as f:
-                    if b"Linux version" not in f.read():
+                    f.seek(seen[k])
+                    data = f.read()
+                    seen[k] = max(seen[k], seen[k] + len(data) - 12)
+                    if b"Linux version" not in data:
                         continue
                 if k == s.info["uart"]:
                     return con
@@ -1446,19 +1426,20 @@ def stop_in_uboot(s, con, timeout, gated):
     is on its way, so nothing is sent before its banner (a Ctrl-C into
     the shell that is running reboot could stop the reboot)."""
     deadline = time.time() + timeout
-    buf = ""
+    scan = Scan()
     while time.time() < deadline:
         if not gated:
             con.write("\x03")
-        buf += con.read(0.1)
-        text = clean(buf)
+        scan.feed(con.read(0.1))
         if gated:
-            if re.search(r"U-Boot SPL|Restarting system", text):
-                gated, buf = False, ""
+            m = scan.search(RESET_BANNER)
+            if m:
+                gated = False
+                scan.skip(m)
             continue
-        if "Starting kernel" in text:
+        if "Starting kernel" in scan.win:
             return False
-        m = UBOOT_PROMPT.search(text)
+        m = uboot_prompt_at_end(scan)
         if m:
             con.read(0.5)               # the last Ctrl-Cs' own prompts
             s.info.update(state="uboot", uboot_prompt=m.group(1),
@@ -1466,6 +1447,36 @@ def stop_in_uboot(s, con, timeout, gated):
             s.save()
             return True
     return False
+
+
+def uboot_prompt_at_end(scan):
+    """UBOOT_PROMPT at the end of a bounded scan, unless its first line
+    may have lost its start."""
+    m = UBOOT_PROMPT.search(scan.win)
+    return None if m and m.start() == 0 and scan.cut else m
+
+
+class LogTail:
+    """The last reset banner and the U-Boot prompt at the end of the
+    console log, read as the log grows."""
+
+    def __init__(self, s):
+        self.s = s
+        self.pos = 0
+        self.last = None
+        self.scan = Scan()
+        self._utf8 = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+    def update(self):
+        more = self.s.log_bytes(self.pos)
+        self.pos += len(more)
+        self.scan.feed(self._utf8.decode(more))
+        for m in BANNER.finditer(self.scan.win):
+            self.last = m.group(0)
+
+    def uboot_prompt(self):
+        m = uboot_prompt_at_end(self.scan)
+        return m.group(1) if m and self.last == "U-Boot SPL" else None
 
 
 def console_text(s):
@@ -1492,11 +1503,12 @@ def settle(s, con, timeout):
     """Bring a session back to a logged-in shell after a boot it did not
     drive: up --no-wait, a crash, a watchdog, reboot run over sh."""
     deadline = time.time() + timeout
+    log = LogTail(s)
     while True:
-        text, last = console_text(s)
-        if last and last.group(0) == "Starting kernel":
+        log.update()
+        if log.last == "Starting kernel":
             break
-        prompt = uboot_prompt(text, last)
+        prompt = log.uboot_prompt()
         if prompt:
             s.info.update(state="uboot", uboot_prompt=prompt,
                           mark=s.log_size(), ssh=False)
@@ -1505,8 +1517,9 @@ def settle(s, con, timeout):
                 f"{s.name} -- boot` or `{PROG} reboot {s.name}`")
         if time.time() > deadline:
             die(f"{s.name}: still booting after {timeout} s", 124)
-        con.read(1.0)
+        con._take(1.0)
     # A prompt that went by before we attached will not come again
+    text, last = console_text(s)
     tail = text[last.end():]
     if PROMPT.search(tail) or re.search(r"login: *$", tail, re.M):
         con.write("\n")
@@ -2219,10 +2232,12 @@ def cmd_uboot(args, cmd):
         t0 = deadline = time.time()
         deadline += args.timeout
         buf = ""
+        scan = Scan()
         while time.time() < deadline:
-            buf += con.read(0.5)
-            text = clean(buf)
-            if "Starting kernel" in text:
+            more = con.read(0.5)
+            buf += more
+            scan.feed(more)
+            if "Starting kernel" in scan.win:
                 print(f"{PROG}: {s.name} is booting Linux", file=sys.stderr)
                 con.state = "boot"
                 s.info["state"] = "booting"
@@ -2231,7 +2246,8 @@ def cmd_uboot(args, cmd):
                     die(f"{s.name}: no shell after the boot", 2)
                 print(f"{s.name}: shell in {time.time() - t0:.0f} s")
                 return 0
-            if text.endswith(prompt) and "\n" in text:
+            if scan.win.endswith(prompt) and "\n" in buf:
+                text = clean(buf)
                 out = text[:-len(prompt)].split("\n", 1)[1]
                 m = re.search(rf"^QD{tag} (\S*)\n?", out, re.M)
                 rc = int(m.group(1)) if m and m.group(1).isdigit() else 0
@@ -2263,6 +2279,8 @@ def cmd_send(args, words):
             if not m:
                 missed = args.after
         due, sent = 0, len(buf)
+        scan = Scan(keep=True, raw=args.raw)
+        expect = re.compile(args.expect) if args.expect else None
         while not missed:
             now = time.time()
             if text and now >= due and (due == 0 or args.repeat):
@@ -2271,12 +2289,14 @@ def cmd_send(args, words):
             if not args.expect:
                 buf += con.read(1.5)
                 break
-            if re.search(args.expect, show(buf[sent:])):
+            if scan.search(expect):
                 break
             if now > deadline:
                 missed = args.expect
                 break
-            buf += con._take(min(deadline - now, args.repeat or 1.0))
+            more = con._take(min(deadline - now, args.repeat or 1.0))
+            buf += more
+            scan.feed(more)
         # A reset or a logout ends the shell the session knew
         if (BANNER.search(clean(s.log_since(start)))
                 or re.search(r"login: *$", clean(buf))):
