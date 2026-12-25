@@ -2661,13 +2661,11 @@ def cmd_console(args):
 
 
 def set_guest_sensor(s, model, timeout):
-    """Tell the guest which sensor it has: the U-Boot env's sensor, then
-    raptor, restarted to pick it up when the image runs one."""
-    q = shlex.quote(model)
-    rc, out, _ = guest_run(
-        s, timeout,
-        f"fw_setenv sensor {q} || exit 1; r=/etc/init.d/S31raptor; "
-        f"if [ -x $r ]; then $r restart; else echo 'no raptor'; fi")
+    """Name the sensor in the guest's U-Boot env. raptor stays as the boot
+    started it: the image loads its own sensor's module, and a restart now
+    can meet an rvd that still holds the ISP."""
+    rc, out, _ = guest_run(s, timeout,
+                           f"fw_setenv sensor {shlex.quote(model)}")
     if rc:
         print(f"{PROG}: {s.name}: telling the guest its sensor failed "
               f"(exit {rc}): {out.strip()}", file=sys.stderr)
@@ -2872,9 +2870,8 @@ def main(argv=None):
     sp.add_argument("--sensor", metavar="MODEL[,OPT=V...]",
                     help="wire an image sensor (id=sens) on the SoC's "
                     "sensor I2C bus (i2c1 on the T40, else i2c0), then "
-                    "fw_setenv sensor MODEL and restart raptor; options "
-                    "after the model go to the device (address=0x36, "
-                    "fps=15, bus=i2c3)")
+                    "fw_setenv sensor MODEL; options after the model go "
+                    "to the device (address=0x36, fps=15, bus=i2c3)")
     sp.add_argument("--password", help="root password (default: the "
                     "build's, else root)")
     sp.add_argument("--json", action="store_true")

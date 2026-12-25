@@ -55,7 +55,8 @@ camera's image gets its own Wi-Fi chip (`--wifi`) and an SD card
 ingenic-0.7.36 on); the suites here put no card in.
 
 `python3 -m unittest test_serial` (in this directory) replays console
-logins, split at every byte, against the serial waits `qemu-dev` uses.
+logins, split at every byte, against the serial waits `qemu-dev` uses;
+`test_dev` checks what `up --sensor` does to the guest.
 
 `make-pin-tables.py INGENIC_DOCS_DIR [SOC ...]` writes
 `qemutest/pins/<soc>.json`, the pin function names `qemu-dev gpio`

@@ -568,8 +568,9 @@ stripe crosses every two seconds.
 model=MODEL,id=sens` on the SoC's sensor bus (`i2c1` on the T40, `i2c0`
 elsewhere; options after the model, as in `--sensor imx327,address=0x36`,
 go to the device), and once the shell is up runs `fw_setenv sensor MODEL`
-and restarts raptor when the image has it. `light` then changes the scene
-as the sensor sees it, and `ae` shows what the guest's AE made of it:
+(raptor already runs on it since the boot: the image loads the module of
+the sensor it was built for). `light` then changes the scene as the sensor
+sees it, and `ae` shows what the guest's AE made of it:
 
 ```bash
 scripts/qemu-dev up qemu_t31x --sensor gc2053
