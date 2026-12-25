@@ -167,7 +167,7 @@ handle_post() {
 			[ -z "$gpio_tilt_1" ] || [ -z "$gpio_tilt_2" ] || [ -z "$gpio_tilt_3" ] || [ -z "$gpio_tilt_4" ]; then
 			json_error "All motor GPIO pins are required"
 		fi
-		# S59motor evaluates each pin (set_motor_phases): a number, or -1
+		# S59motor passes each pin on to modprobe unquoted: a number, or -1
 		# for a phase with no motor
 		for pin in "$gpio_pan_1" "$gpio_pan_2" "$gpio_pan_3" "$gpio_pan_4" \
 			"$gpio_tilt_1" "$gpio_tilt_2" "$gpio_tilt_3" "$gpio_tilt_4"; do
