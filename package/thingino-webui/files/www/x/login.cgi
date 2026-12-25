@@ -64,6 +64,25 @@ verify_password() {
 	return 1
 }
 
+# The landing page asks for runtime/all and then config at once. Build them
+# now, detached: its requests then share this build (agent_cached waits for a
+# build in progress) instead of each starting one after the redirect.
+warm_agent_cache() {
+	local dir=/tmp/agent-cache now=$(date +%s)
+
+	command -v agentctl >/dev/null 2>&1 || return 0
+	# Answers this young are still served at once when the page asks.
+	# shellcheck disable=SC2046
+	set -- $(stat -c %Y "$dir/runtime-all.json" "$dir/config.json" 2>/dev/null)
+	if [ $# -eq 2 ] && [ $((now - $1)) -ge 0 ] && [ $((now - $1)) -lt 20 ] &&
+		[ $((now - $2)) -ge 0 ] && [ $((now - $2)) -lt 20 ]; then
+		return 0
+	fi
+	# One at a time; the lock ends with the processes that hold it.
+	setsid flock -n /run/agent-warm.lock sh -c 'agentctl runtime all; agentctl config' \
+		</dev/null >/dev/null 2>&1 &
+}
+
 case "$REQUEST_METHOD" in
 	POST)
 		# Read JSON POST data
@@ -103,14 +122,7 @@ case "$REQUEST_METHOD" in
 			printf "Cache-Control: no-store\r\n"
 			printf "\r\n"
 			printf '{"success":true,"is_default_password":%s}\n' "$is_default"
-			# The landing page asks for runtime/all and then config at once.
-			# Build them now, detached: its requests then share this build
-			# (agent_cached waits for a build in progress) instead of each
-			# starting one after the redirect.
-			if command -v agentctl >/dev/null 2>&1; then
-				setsid sh -c 'agentctl runtime all; agentctl config' \
-					</dev/null >/dev/null 2>&1 &
-			fi
+			warm_agent_cache
 			exit 0
 		else
 			json_error 401 "Invalid credentials" "401 Unauthorized"
