@@ -67,6 +67,22 @@ send_privacy_fifo() {
 	esac
 }
 
+# The values come from prudynt.json: assigned, never sourced.
+read_values() {
+	local key value
+	while IFS='=' read -r key value; do
+		case "$key" in
+			CH0_ACTIVE) CH0_ACTIVE=$value ;;
+			CH1_ACTIVE) CH1_ACTIVE=$value ;;
+			BITRATE_0) BITRATE_0=$value ;;
+			BITRATE_1) BITRATE_1=$value ;;
+			FPS_0) FPS_0=$value ;;
+			FPS_1) FPS_1=$value ;;
+			MIC_ENABLED) MIC_ENABLED=$value ;;
+		esac
+	done <"$1"
+}
+
 write_active_state() {
 	cat >"$ACTIVE_FILE" <<EOF
 CH0_ACTIVE=$CH0_ACTIVE
@@ -77,10 +93,7 @@ EOF
 load_active_state() {
 	CH0_ACTIVE=0
 	CH1_ACTIVE=0
-	if [ -f "$ACTIVE_FILE" ]; then
-		# shellcheck disable=SC1090
-		. "$ACTIVE_FILE"
-	fi
+	[ ! -f "$ACTIVE_FILE" ] || read_values "$ACTIVE_FILE"
 }
 
 backup_runtime_state() {
@@ -121,8 +134,7 @@ restore_channel() {
 		exit 1
 	fi
 
-	# shellcheck disable=SC1090
-	. "$STATE_FILE"
+	read_values "$STATE_FILE"
 
 	case "$channel" in
 		0)
@@ -155,8 +167,7 @@ restore_mic_state() {
 		exit 1
 	fi
 
-	# shellcheck disable=SC1090
-	. "$STATE_FILE"
+	read_values "$STATE_FILE"
 
 	set_mic_enabled "$MIC_ENABLED"
 }
