@@ -233,8 +233,9 @@ start() {
 	# FIXME: motors may have different speeds for pan and tilt
 	set_motors_speed $speed_pan
 
-	# Privacy mode switched on meanwhile parks the lens after homing.
-	touch /run/motors-homing
+	# Privacy mode switched on meanwhile parks the lens after homing. The PID
+	# lets motors-privacy ignore the marker if this script dies before the rm.
+	echo $$ >/run/motors-homing
 	if [ "false" = "$homing" ]; then
 		echo "Homing disabled"
 	elif home_motors; then
