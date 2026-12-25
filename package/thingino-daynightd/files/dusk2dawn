@@ -41,13 +41,34 @@ time_for_cron() {
 	printf "%02d %02d" $((t % 60)) $((t / 60))
 }
 
+# An offset as typed (+30, -05) as a number for the shell: a leading zero
+# would mean octal
+minutes() {
+	local n sign=
+	n=${1# }
+	n=${n% }
+	case "$n" in
+		-*) sign=- ;;
+	esac
+	n=${n#[+-]}
+	case "$n" in
+		'' | *[!0-9]* | ?????????*)
+			logger -s -t dusk2dawn "offset '$1' is not a number of minutes, using 0"
+			echo 0
+			return
+			;;
+	esac
+	while [ "${n#0?}" != "$n" ]; do n=${n#0}; done
+	echo "$sign$n"
+}
+
 time_with_offset() {
 	local h m raw
 	raw=$(jct "$API_DATA_FILE" get "results.$1" 2>/dev/null | tr -d '"')
 	h=$(printf '%s' "$raw" | awk -F[T:] '{print $2}' | sed 's/^0*//')
 	m=$(printf '%s' "$raw" | awk -F[T:] '{print $3}' | sed 's/^0*//')
-	[ -z "$h" ] && h=0
-	[ -z "$m" ] && m=0
+	case "$h" in '' | *[!0-9]*) h=0 ;; esac
+	case "$m" in '' | *[!0-9]*) m=0 ;; esac
 	echo $(((1440 + h * 60 + m + $2) % 1440))
 }
 
@@ -73,6 +94,9 @@ while getopts d:r:s:x:y:vh flag; do
 		h | *) show_help ;;
 	esac
 done
+
+offset_sr=$(minutes "$offset_sr")
+offset_ss=$(minutes "$offset_ss")
 
 [ -z "$date_arg" ] && date_arg="today"
 
