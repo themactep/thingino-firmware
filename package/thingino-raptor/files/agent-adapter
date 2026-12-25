@@ -350,7 +350,8 @@ agent_cache_drop() {
 	rm -f "$AGENT_CACHE_DIR"/*.json
 }
 
-# mkdir is atomic; a lock left by a killed builder expires after 60 s.
+# mkdir is atomic. The builder's pid lies beside the lock, so waiting requests
+# see when it was killed; without a pid the lock expires after 60 s.
 agent_cache_lock() {
 	_acl_dir="$AGENT_CACHE_DIR/$1.lock"
 	[ -d "$AGENT_CACHE_DIR" ] || mkdir -p "$AGENT_CACHE_DIR" 2>/dev/null
@@ -361,12 +362,30 @@ agent_cache_lock() {
 	mkdir "$_acl_dir" 2>/dev/null
 }
 
-# Wait up to 10 s for another builder to release <name>'s lock.
+agent_cache_unlock() {
+	: >"$AGENT_CACHE_DIR/$1.pid"
+	rmdir "$AGENT_CACHE_DIR/$1.lock" 2>/dev/null
+}
+
+# Set $value to the time; BusyBox ash has it as a variable.
+agent_now() {
+	# shellcheck disable=SC3028
+	value=${EPOCHSECONDS:-$(date +%s)}
+}
+
+# agent_cache_wait <name> <end>: wait until another builder releases <name>'s
+# lock or is dead, at most until the time <end>.
 agent_cache_wait() {
-	_acw_end=$(($(date +%s) + 10))
 	while [ -d "$AGENT_CACHE_DIR/$1.lock" ]; do
-		[ "$(date +%s)" -lt "$_acw_end" ] || return 1
-		sleep 0.2
+		value=
+		[ ! -r "$AGENT_CACHE_DIR/$1.pid" ] || read -r value <"$AGENT_CACHE_DIR/$1.pid"
+		if [ -n "$value" ] && [ ! -d "/proc/$value" ]; then
+			agent_cache_unlock "$1"
+			return 0
+		fi
+		agent_now
+		[ "$value" -lt "$2" ] || return 1
+		sleep 0.5
 	done
 }
 
@@ -385,6 +404,9 @@ agent_cache_valid() {
 agent_cache_build() {
 	_acb_f="$AGENT_CACHE_DIR/$2.json"
 	_acb_tmp="$_acb_f.$AGENT_TMP_ID"
+	# Not $$: that is the parent in a background refresh.
+	read -r value _ </proc/self/stat
+	echo "$value" >"$AGENT_CACHE_DIR/$2.pid"
 	agent_read _acb_gen agent_cache_gen
 	(
 		shift 2
@@ -401,7 +423,7 @@ agent_cache_build() {
 	else
 		rm -f "$_acb_tmp"
 	fi
-	rmdir "$AGENT_CACHE_DIR/$2.lock" 2>/dev/null
+	agent_cache_unlock "$2"
 	return "$_acb_rc"
 }
 
@@ -427,13 +449,24 @@ agent_cached() {
 		fi
 		return 0
 	fi
-	if agent_cache_lock "$_ac_name"; then
-		agent_cache_build print "$_ac_name" "$@" && return 0
-	elif agent_cache_wait "$_ac_name" && agent_cache_valid "$_ac_name" "$_ac_max" &&
-		cat "$AGENT_CACHE_DIR/$_ac_name.json" 2>/dev/null; then
-		# Another request was building it; share its answer.
-		return 0
-	fi
+	# One build at a time: share the answer of a running one, or take its
+	# place if it left none. The listener kills a request after 30 s.
+	agent_now
+	_ac_end=$((value + 25))
+	while :; do
+		if agent_cache_lock "$_ac_name"; then
+			if agent_cache_valid "$_ac_name" "$_ac_max" &&
+				cat "$AGENT_CACHE_DIR/$_ac_name.json" 2>/dev/null; then
+				agent_cache_unlock "$_ac_name"
+				return 0
+			fi
+			agent_cache_build print "$_ac_name" "$@" && return 0
+			break
+		fi
+		agent_cache_wait "$_ac_name" "$_ac_end" || break
+		agent_cache_valid "$_ac_name" "$_ac_max" &&
+			cat "$AGENT_CACHE_DIR/$_ac_name.json" 2>/dev/null && return 0
+	done
 	"$@"
 }
 
