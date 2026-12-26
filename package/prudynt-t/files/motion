@@ -14,7 +14,19 @@ MOTION_ALARM_DIR=$(dirname "$MOTION_ALARM")
 
 MOTOR_ACTIVE_FLAG="/run/motors-active"
 
-MOTION_VIDEO_CHANNEL=0
+# Channel for motion clips: 0 = main stream, 1 = substream.
+# Read from config or default to 0 (main stream).
+MOTION_VIDEO_CHANNEL=$(jct /etc/prudynt.json get motion.video_channel 2>/dev/null | tr -d '"')
+case "$MOTION_VIDEO_CHANNEL" in
+	0 | 1) ;;
+	*) MOTION_VIDEO_CHANNEL=0 ;;
+esac
+# Snapshots always come from channel 0 (jpeg0, the default-enabled JPEG
+# stream). This is deliberately NOT tied to MOTION_VIDEO_CHANNEL: JPEG
+# channel 1 (jpeg1) maps to stream3, which is disabled in the default
+# prudynt.json, so a snapshot request there fails with
+# "ERR jpeg_unavailable" — and that error text would be attached as the
+# motion photo.
 # Duration for motion clips (seconds). Read from config or default to 10.
 MOTION_VIDEO_LENGTH=$(jct /etc/prudynt.json get motion.video_length 2>/dev/null)
 [ -z "$MOTION_VIDEO_LENGTH" ] && MOTION_VIDEO_LENGTH=$(jct /etc/prudynt.json get recorder.duration 2>/dev/null)
@@ -65,7 +77,7 @@ start() {
 	# Capture snapshot only if needed
 	if [ "$need_photo" = "true" ]; then
 		echo_info "Capture snapshot $MOTION_PHOTO_FILE"
-		prudyntctl snapshot -c $MOTION_VIDEO_CHANNEL >"$MOTION_PHOTO_FILE"
+		prudyntctl snapshot -c 0 >"$MOTION_PHOTO_FILE"
 		export MOTION_PHOTO_FILE
 	else
 		echo_info "Skipping snapshot (not needed by any send2 service)"
