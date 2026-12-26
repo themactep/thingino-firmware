@@ -397,6 +397,13 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_PWM
 	$(foreach o,$(patsubst +%,%,$(filter +%,$(THINGINO_KOPT_T41_PWM))),$(call KCONFIG_ENABLE_OPT,$(o))$(sep))
 	$(foreach o,$(patsubst -%,%,$(filter -%,$(THINGINO_KOPT_T41_PWM))),$(call KCONFIG_DISABLE_OPT,$(o))$(sep))
 endef
+else ifeq ($(BR2_PACKAGE_THINGINO_KOPT_PWM)$(KERNEL_VERSION_4)$(if $(filter t32 t33,$(SOC_FAMILY)),y),yyy)
+# The T32's and T33's PWM block; channel 0 comes out on PB30 by default.
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_PWM
+	$(call KCONFIG_ENABLE_OPT,CONFIG_PWM)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_PWM_INGENIC)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_PWM_CHANNEL0_ENABLE)
+endef
 else ifeq ($(BR2_PACKAGE_THINGINO_KOPT_PWM),y)
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_PWM
 	$(call KCONFIG_ENABLE_OPT,CONFIG_MFD_CORE)
