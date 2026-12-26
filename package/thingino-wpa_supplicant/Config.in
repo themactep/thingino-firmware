@@ -12,11 +12,67 @@ if BR2_PACKAGE_THINGINO_WPA_SUPPLICANT
 
 config BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_ROAMING
 	bool "Enable wpa_supplicant roaming (disable driver roaming)"
-	select BR2_PACKAGE_WPA_SUPPLICANT_AUTOSCAN
+	select BR2_PACKAGE_WPA_SUPPLICANT_AUTOSCAN if !BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT
 	help
 	  Enable wpa_supplicant-based roaming and disable internal
 	  driver roaming. This allows wpa_supplicant to manage roaming
 	  decisions using bgscan, which is generally more reliable than
-	  driver-based roaming. Automatically enables autoscan support.
+	  driver-based roaming. Automatically enables autoscan support,
+	  except in the light build, which keeps bgscan only.
+
+config BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT
+	bool "Light wpa_supplicant for small flash"
+	depends on BR2_PACKAGE_WPA_SUPPLICANT_NL80211
+	depends on BR2_PACKAGE_WPA_SUPPLICANT_CTRL_IFACE
+	depends on !BR2_PACKAGE_WPA_SUPPLICANT_EAP
+	depends on !BR2_PACKAGE_WPA_SUPPLICANT_WPS
+	depends on !BR2_PACKAGE_WPA_SUPPLICANT_WPA3
+	depends on !BR2_PACKAGE_WPA_SUPPLICANT_MESH_NETWORKING
+	depends on !BR2_PACKAGE_WPA_SUPPLICANT_DBUS
+	help
+	  Build wpa_supplicant from a short, fixed feature list
+	  (package/thingino-wpa_supplicant/wpa_supplicant-light.config)
+	  instead of the Buildroot defconfig, for 8 MB flash images.
+
+	  Kept: nl80211 (plus WEXT when a Wi-Fi driver selects it),
+	  station mode with WPA2-PSK, AP mode (setup portal and Wi-Fi AP
+	  mode), bgscan "simple" roaming, the control interface for
+	  wpa_cli, and SAE (WPA3-Personal) with the mbedtls backend.
+
+	  Dropped: P2P, WPS, Hotspot 2.0/Interworking, DPP, OWE, FILS,
+	  Suite B, Wi-Fi Display, autoscan, syslog and stdout debug
+	  messages (CONFIG_NO_STDOUT_DEBUG: -d/-dd print nothing, -s is
+	  not accepted) and writing the configuration back
+	  (CONFIG_NO_CONFIG_WRITE: "wpa_cli save_config" fails; Thingino
+	  writes /etc/wpa_supplicant.conf from its own scripts).
+
+	  The image keeps only libnl-3 and libnl-genl-3; the other libnl
+	  libraries are removed from the target unless an installed
+	  program needs them.
+
+if BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT
+
+choice
+	prompt "TLS/crypto backend"
+	default BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT_TLS_MBEDTLS
+
+config BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT_TLS_MBEDTLS
+	bool "mbedtls (WPA2-PSK and SAE)"
+	select BR2_PACKAGE_MBEDTLS
+	help
+	  Use mbedtls for crypto, with the OpenWrt hostapd mbedtls
+	  patches (package/thingino-wpa_supplicant/mbedtls-patches).
+	  Enables SAE (WPA3-Personal). mbedtls is shared with other
+	  packages (libcurl, ...) on most images.
+
+config BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT_TLS_INTERNAL
+	bool "internal (WPA2-PSK only, smallest)"
+	help
+	  Use the wpa_supplicant internal crypto. It has no elliptic
+	  curve code, so SAE (WPA3-Personal) is not available.
+
+endchoice
+
+endif # BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT
 
 endif
