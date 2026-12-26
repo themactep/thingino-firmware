@@ -264,6 +264,14 @@ NexHT
 - [T21Z, JXF37, RTL8188FTV](https://github.com/themactep/thingino-firmware/releases/latest/download/thingino-nexht_86336_t21z_jxf37_rtl8188ftv.bin)
 
 
+Nivian
+------
+
+### Nivian NVS-IPC-I5
+
+- [T23N, SC2336, ATBM6012BX](https://github.com/themactep/thingino-firmware/releases/latest/download/thingino-nivian_nvsipci5_t23n_sc2336_atbm6012bx.bin)
+
+
 Noname
 ------
 
