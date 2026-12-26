@@ -184,10 +184,19 @@ config BR2_PACKAGE_THINGINO_RAPTOR_TLS
 menuconfig BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT
 	bool "IVS detection"
 	default n
+	# ingenic-lib's JZDL for the T40 and T41 is its 7.2.0 build, which
+	# uses MSA. The T41's core has none (Config3.MSAP = 0), and the
+	# T40's kernel is built without CONFIG_CPU_HAS_MSA.
+	depends on !BR2_SOC_FAMILY = "t40" && !BR2_SOC_FAMILY = "t41"
 	select BR2_THINGINO_LIBSTDCPP
 	help
 	  Enable IVS (Intelligent Video Surveillance) detection in RVD.
 	  Select which detection backends to install below.
+
+	  Not on the T40 or T41: the only libjzdl.m.so for them uses
+	  MSA instructions, which the T41 does not have and the T40's
+	  kernel does not enable, so rvd stops with SIGILL loading the
+	  model.
 
 if BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT
 
