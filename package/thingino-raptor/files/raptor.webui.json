@@ -12,6 +12,10 @@
           "href": "/config-audio.html"
         },
         {
+          "label": "RTSP/ONVIF access",
+          "href": "/config-rtsp.html"
+        },
+        {
           "label": "Privacy",
           "href": "/config-privacy.html"
         }
@@ -91,6 +95,7 @@
     "raptor": true
   },
   "cgi": [
+    "/x/json-config-rtsp.cgi",
     "/x/json-config-save.cgi",
     "/x/json-webtorrent.cgi",
     "/x/restart-streamer.cgi",
@@ -112,6 +117,7 @@
     "/streamer-osd.html",
     "/streamer-sensor.html",
     "/config-audio.html",
+    "/config-rtsp.html",
     "/streamer-webtorrent.html"
   ]
 }
