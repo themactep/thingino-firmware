@@ -1,0 +1,47 @@
+config BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE
+	bool "sigmastar-uboot-mainline"
+	depends on BR2_SOC_VENDOR_SIGMASTAR
+	select BR2_PACKAGE_SIGMASTAR_UBOOT
+	help
+	  Mainline U-Boot for the SigmaStar Infinity6C, in place of
+	  OpenIPC's in the boot container. sigmastar-uboot still builds
+	  the container (IPL, flash-chip record, partition table,
+	  IPL_CUST); this package puts mainline U-Boot in its UBOOT slot.
+
+	  The board then uses the flash layout of the Ingenic boards:
+	  boot, env, backup, kernel, rootfs, data, all. Its profile sets
+	  KERNEL_PARTITION_KB and ROOTFS_PARTITION_KB to the sizes in the
+	  U-Boot defconfig's bootcmd, 3072 and 7168, and its kernel
+	  fragment must not force a command line: the partition table
+	  comes from U-Boot's bootargs.
+
+	  https://github.com/thingino/thingino-uboot
+
+if BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE
+
+config BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_DEFCONFIG
+	string "U-Boot defconfig"
+	help
+	  The board's defconfig in the U-Boot tree, without _defconfig,
+	  for example tapo_c120.
+
+config BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_OFFSET
+	hex "UBOOT slot offset"
+	default 0x20000
+	help
+	  Where the board's IPL partition table puts UBOOT: 0x20000 in
+	  the container sigmastar-uboot builds, 0x12000 on the UVision
+	  MC-A85 and MC-F46D modules.
+
+	  With any offset but 0x20000, the bytes before the slot in the
+	  built images are not the board's. Never write those to its
+	  flash: it would not boot.
+
+config BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_SIZE
+	hex "UBOOT slot size"
+	default 0x20000
+	help
+	  The size of the UBOOT entry in the same table. The build stops
+	  if U-Boot does not fit.
+
+endif

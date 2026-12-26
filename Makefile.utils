@@ -47,7 +47,8 @@ $(OUTPUT_DIR)/.config:
 
 ifeq ($(SOC_VENDOR),sigmastar)
 # board/sigmastar/post-image.sh owns this vendor's NOR layout end to end: it
-# sizes the kernel and rootfs partitions to the images actually built, writes
+# sizes the kernel and rootfs partitions (to the images actually built, or to
+# the profile's fixed sizes with sigmastar-uboot-mainline), writes
 # the environment describing them, and assembles the firmware image.
 #
 # BR2_ROOTFS_POST_IMAGE_SCRIPT names it, but Buildroot runs post-image scripts
@@ -61,7 +62,7 @@ ifeq ($(SOC_VENDOR),sigmastar)
 $(FIRMWARE_BIN_FULL): $(U_BOOT_BIN) $(KERNEL_BIN) $(ROOTFS_BIN)
 	@$(TEAL) "$@"
 	CAMERA=$(CAMERA) SOC_MODEL=$(SOC_MODEL) \
-	HOST_DIR=$(HOST_DIR) \
+	HOST_DIR=$(HOST_DIR) BR2_CONFIG=$(OUTPUT_DIR)/.config \
 	$(BR2_EXTERNAL)/board/sigmastar/post-image.sh $(OUTPUT_DIR)/images
 
 else ifeq ($(SOC_VENDOR),novatek)
@@ -542,7 +543,7 @@ dfu:
 		-w $(FIRMWARE_BIN_FULL) \
 		--firmware-dir $(HOST_DIR)/share/thingino-dfu/firmware --reboot
 
-scriba:
+scriba: check-own-ipl
 	@$(TEAL) "$@"
 	@test -f $(FIRMWARE_BIN_FULL) || { echo "ERROR: $(FIRMWARE_BIN_FULL) not found. Run \`make\` first to build firmware."; exit 1; }
 	@if [ ! -x $(HOST_DIR)/bin/scriba ]; then \

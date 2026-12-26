@@ -8,6 +8,9 @@
 # CONFIG_MTD_OF_PARTS unset), U-Boot builds the cmdline from ${bootargs}, and
 # this script writes ${bootargs}. Nothing reads a device tree for it.
 #
+# This is the table of a board without sigmastar-uboot-mainline; for one with it,
+# see THE FIXED LAYOUT below.
+#
 #   mtd0  "boot"     256KB   fixed -- mask-ROM container, see sigmastar-uboot.mk
 #   mtd1  "env"       64KB   fixed -- must match the bootloader's CONFIG_ENV_*
 #   mtd2  "kernel"           sized to uImage, 64KB-aligned
@@ -15,7 +18,7 @@
 #   mtd4  "data"             the remainder; jffs2 overlay upperdir
 #   mtd5  "all"       16MB   whole chip at offset 0, overlapping the rest
 #
-# The two fixed sizes are not free choices. The bootloader is compiled with
+# The two fixed sizes are not free choices. OpenIPC's U-Boot is compiled with
 # CONFIG_ENV_OFFSET 0x40000 and CONFIG_ENV_SIZE 0x10000, so "boot" must be
 # exactly 256KB and "env" exactly 64KB or the environment is read from the
 # wrong place. Changing either means changing sstar-common.h to match.
@@ -23,7 +26,9 @@
 # "all" is what thingino-sysupgrade requires: check_upgrade_partitions() hard
 # fails without a partition named "all", and a full image is flashed to it --
 # which is to say a full sysupgrade rewrites the bootloader, and is only
-# meaningful because the bootloader in that image is one we build.
+# meaningful because the bootloader in that image is one we build. That holds
+# only where the image's IPL and partition table are the board's, see the
+# warning at the end.
 #
 # ("upgrade", which sysupgrade also looks for, is deliberately absent. It is a
 # real partition, but a historical one: the compiled default table in the
@@ -39,12 +44,12 @@
 # format_overlay, so under the OEM name the format-on-corruption recovery path
 # resolves to an empty device and fails.
 #
-# SIZING THE KERNEL AND ROOTFS PARTITIONS TO THE IMAGES MOVES THE OFFSET OF
-# EVERY PARTITION AFTER THEM. The environment written here describes one exact
-# set of images. Flashing a kernel that crosses a 64KB boundary without
-# reflashing the environment leaves the table describing the previous image,
-# and the rootfs offset then points into the middle of nothing. Kernel, rootfs
-# and environment are flashed together or not at all.
+# WITHOUT THE FIXED LAYOUT, SIZING THE KERNEL AND ROOTFS PARTITIONS TO THE
+# IMAGES MOVES THE OFFSET OF EVERY PARTITION AFTER THEM. The environment written
+# here describes one exact set of images. Flashing a kernel that crosses a 64KB
+# boundary without reflashing the environment leaves the table describing the
+# previous image, and the rootfs offset then points into the middle of nothing.
+# Kernel, rootfs and environment are flashed together or not at all.
 #
 # LX_MEM/mma_heap/cma are the SigmaStar memory carveout, and without them the
 # MI drivers get no contiguous memory and nothing streams. They are written as
@@ -53,21 +58,28 @@
 # every DRAM population of this SoC.
 #
 # WHICH TABLE WINS. The partition table Linux uses is the one in the kernel's
-# command line, and every camera's kernel config fragment (the profile PRs) sets
-# CONFIG_CMDLINE with CONFIG_CMDLINE_FORCE=y: the bootloader's ${bootargs}, this
-# table included, never reaches the kernel on any board. So:
+# command line.
 #
-#   - MC-A85, JL12D2, N803, YMF46D keep their OEM U-Boot. Their builds also make
-#     u-boot-env.bin (every profile builds sigmastar-uboot), but it is never
-#     flashed to them. Linux's table is the fixed one in the fragment, and the
-#     table computed here is informational: it is not written to a board.
-#   - The Tapo C120 runs this tree's U-Boot (sigmastar-uboot) with the
-#     environment written here. U-Boot reads the kernel at kernaddr/kernsize
-#     from it, and the full firmware image is laid out by it; Linux still takes
-#     its table from the fragment. The two name the same five partitions at the
-#     same offsets today (the computed one adds "all", which sysupgrade needs
-#     and the fragment's table lacks); a uImage that outgrew the fragment's
-#     2 MiB kernel partition would move the rootfs offset here and not there.
+#   - A board on its OEM U-Boot: its kernel config fragment sets CONFIG_CMDLINE
+#     with CONFIG_CMDLINE_FORCE=y, so ${bootargs}, this table included, never
+#     reaches the kernel. The build still makes u-boot-env.bin, but it is never
+#     flashed to the board, and the table computed here is informational.
+#   - A board on mainline U-Boot (sigmastar-uboot-mainline): its fragment
+#     forces nothing, and the table written here is the one Linux uses.
+#
+# THE FIXED LAYOUT. A board on mainline U-Boot takes the layout of the Ingenic
+# boards instead of the table above:
+#
+#   boot     U_BOOT_SIZE_KB        the boot container
+#   env      UB_ENV_SIZE_KB
+#   backup   BACKUP_SIZE_KB        cfg-backup's copy across a sysupgrade
+#   kernel   KERNEL_PARTITION_KB   from the profile
+#   rootfs   ROOTFS_PARTITION_KB   from the profile
+#   data     the remainder
+#   all      the whole chip
+#
+# No offset depends on an image's size, so the kernel or the rootfs can be
+# flashed alone without the environment.
 
 set -eu
 
@@ -92,6 +104,19 @@ esac
 FLASH_KB=$((FLASH_LAYOUT_MB * 1024))
 BOOT_KB=256
 ENV_KB=64
+
+# The fixed layout, see above.
+MAINLINE=
+if grep -q '^BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE=y' "${BR2_CONFIG:?}"; then
+	MAINLINE=y
+	BOOT_KB=${U_BOOT_SIZE_KB:-320}
+	ENV_KB=${UB_ENV_SIZE_KB:-64}
+	BACKUP_KB=${BACKUP_SIZE_KB:-64}
+	if [ -z "${KERNEL_PARTITION_KB:-}" ] || [ -z "${ROOTFS_PARTITION_KB:-}" ]; then
+		echo "ERROR: $IMAGE_NAME mainline U-Boot needs KERNEL_PARTITION_KB and ROOTFS_PARTITION_KB in the profile." >&2
+		exit 1
+	fi
+fi
 
 rc=0
 
@@ -150,17 +175,25 @@ for f in "$KERNEL_BIN" "$ROOTFS_BIN"; do
 	fi
 done
 
-KERNEL_PART=$(align_up "$(wc -c <"$KERNEL_BIN")")
-ROOTFS_PART=$(align_up "$(wc -c <"$ROOTFS_BIN")")
+if [ -n "$MAINLINE" ]; then
+	KERNEL_PART=$((KERNEL_PARTITION_KB * 1024))
+	ROOTFS_PART=$((ROOTFS_PARTITION_KB * 1024))
+	check_fixed "uImage" "$KERNEL_BIN" "$KERNEL_PART" || exit 1
+	check_fixed "rootfs.squashfs" "$ROOTFS_BIN" "$ROOTFS_PART" || exit 1
+else
+	BACKUP_KB=0
+	KERNEL_PART=$(align_up "$(wc -c <"$KERNEL_BIN")")
+	ROOTFS_PART=$(align_up "$(wc -c <"$ROOTFS_BIN")")
+fi
 
 KERNEL_KB=$((KERNEL_PART / 1024))
 ROOTFS_KB=$((ROOTFS_PART / 1024))
-DATA_KB=$((FLASH_KB - BOOT_KB - ENV_KB - KERNEL_KB - ROOTFS_KB))
+DATA_KB=$((FLASH_KB - BOOT_KB - ENV_KB - BACKUP_KB - KERNEL_KB - ROOTFS_KB))
 
-# The bootloader is compiled before the kernel size is known, so its built-in
+# OpenIPC's U-Boot is compiled before the kernel size is known, so its built-in
 # kernaddr/rootaddr are only correct while the kernel partition happens to be
 # 2048KB. The values written below are authoritative and replace them.
-KERN_ADDR=$(((BOOT_KB + ENV_KB) * 1024))
+KERN_ADDR=$(((BOOT_KB + ENV_KB + BACKUP_KB) * 1024))
 ROOT_ADDR=$((KERN_ADDR + KERNEL_PART))
 DATA_ADDR=$((ROOT_ADDR + ROOTFS_PART))
 
@@ -169,8 +202,10 @@ if [ "$DATA_KB" -le 0 ]; then
 	exit 1
 fi
 
-report_sized "uImage" "$(wc -c <"$KERNEL_BIN")" "$KERNEL_PART"
-report_sized "rootfs.squashfs" "$(wc -c <"$ROOTFS_BIN")" "$ROOTFS_PART"
+if [ -z "$MAINLINE" ]; then
+	report_sized "uImage" "$(wc -c <"$KERNEL_BIN")" "$KERNEL_PART"
+	report_sized "rootfs.squashfs" "$(wc -c <"$ROOTFS_BIN")" "$ROOTFS_PART"
+fi
 
 # Built only when sigmastar-uboot is selected, and building it is not flashing
 # it -- the board boots whatever is already in mtd0. Checked because it has the
@@ -184,11 +219,33 @@ for boot_bin in "$BINARIES_DIR"/u-boot-*-nor.bin; do
 	BOOT_BIN="$boot_bin"
 done
 
-MTDPARTS="NOR_FLASH:${BOOT_KB}k(boot),${ENV_KB}k(env),${KERNEL_KB}k(kernel),${ROOTFS_KB}k(rootfs),${DATA_KB}k(data),${FLASH_KB}k@0(all)"
+# A build tree that changed the package or its slot still has the container of
+# the old setting until the package is rebuilt.
+UBOOT_NAME="U-Boot mainline i6c"
+if [ -n "$MAINLINE" ]; then
+	SLOT=$(sed -n 's/^BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_OFFSET=//p' "$BR2_CONFIG")
+	if [ -z "$BOOT_BIN" ] ||
+		[ "$(dd if="$BOOT_BIN" bs=1 skip=$((SLOT + 32)) count=${#UBOOT_NAME} status=none | tr -d '\000')" != "$UBOOT_NAME" ]; then
+		echo "ERROR: $IMAGE_NAME has no mainline U-Boot at $SLOT of its boot container; rebuild sigmastar-uboot-mainline." >&2
+		exit 1
+	fi
+elif [ -n "$BOOT_BIN" ] && grep -q "$UBOOT_NAME" "$BOOT_BIN"; then
+	echo "ERROR: $IMAGE_NAME has mainline U-Boot in its boot container without the package; rebuild sigmastar-uboot." >&2
+	exit 1
+fi
 
-BOOTARGS="console=ttyS0,115200 panic=20 root=/dev/mtdblock3 rootfstype=squashfs init=/init"
-BOOTARGS="$BOOTARGS mtdparts=$MTDPARTS"
-BOOTARGS="$BOOTARGS LX_MEM=\${memlx} mma_heap=mma_heap_name0,miu=0,sz=\${memsz} cma=2M"
+if [ -n "$MAINLINE" ]; then
+	MTDPARTS="NOR_FLASH:${BOOT_KB}k(boot),${ENV_KB}k(env),${BACKUP_KB}k(backup),${KERNEL_KB}k(kernel),${ROOTFS_KB}k(rootfs),${DATA_KB}k(data),${FLASH_KB}k@0(all)"
+	# mma_memblock_remove=1 takes the MMA memory out of the kernel's.
+	BOOTARGS="console=ttyS0,115200 panic=20 root=/dev/mtdblock4 rootfstype=squashfs ro init=/init"
+	BOOTARGS="$BOOTARGS mtdparts=\${mtdparts}"
+	BOOTARGS="$BOOTARGS LX_MEM=\${memlx} mma_heap=mma_heap_name0,miu=0,sz=\${memsz} mma_memblock_remove=1 cma=2M"
+else
+	MTDPARTS="NOR_FLASH:${BOOT_KB}k(boot),${ENV_KB}k(env),${KERNEL_KB}k(kernel),${ROOTFS_KB}k(rootfs),${DATA_KB}k(data),${FLASH_KB}k@0(all)"
+	BOOTARGS="console=ttyS0,115200 panic=20 root=/dev/mtdblock3 rootfstype=squashfs init=/init"
+	BOOTARGS="$BOOTARGS mtdparts=$MTDPARTS"
+	BOOTARGS="$BOOTARGS LX_MEM=\${memlx} mma_heap=mma_heap_name0,miu=0,sz=\${memsz} cma=2M"
+fi
 
 UENV_TXT="$BINARIES_DIR/uenv.txt"
 
@@ -253,7 +310,8 @@ fi
 # It is this flash laid out exactly as the table above describes it, so writing
 # it to the "all" partition reproduces this build byte for byte -- bootloader
 # included. That is the whole reason a full sysupgrade is only meaningful once
-# the bootloader inside it is one we build.
+# the bootloader inside it is one we build. Not so on a board whose UBOOT slot
+# is not at 0x20000: see the warning at the end.
 #
 # It stops at the end of the rootfs rather than padding out to the full 16MB.
 # sysupgrade erases the partition before writing, so the overlay area is
@@ -302,6 +360,13 @@ printf '%s %-24s %dKB (%d%% of flash)\n' \
 # overlay, so this budget is for /etc and user data, not for updates.
 if [ "$DATA_KB" -lt 1024 ]; then
 	echo "WARNING: overlay is down to ${DATA_KB}KB -- kernel and rootfs growth comes out of it." >&2
+fi
+
+# The IPL and partition table in the image are the ones of the container
+# sigmastar-uboot builds, with UBOOT at 0x20000. A board whose table puts it
+# elsewhere has to keep its own.
+if [ -n "$MAINLINE" ] && [ "$((SLOT))" -ne $((0x20000)) ]; then
+	echo "WARNING: $IMAGE_NAME never write the first $SLOT bytes of the full image or of u-boot-*-nor.bin to this board: they are not its IPL and partition table, and it would not boot." >&2
 fi
 
 exit $rc
