@@ -6,9 +6,6 @@ THINGINO_RAPTOR_LICENSE = GPL-3.0
 THINGINO_RAPTOR_LICENSE_FILES = COPYING
 
 THINGINO_RAPTOR_DEPENDENCIES += compy libschrift
-ifneq ($(BR2_SOC_VENDOR_NOVATEK),y)
-THINGINO_RAPTOR_DEPENDENCIES += ingenic-lib
-endif
 THINGINO_RAPTOR_DEPENDENCIES += thingino-raptor-hal thingino-raptor-ipc thingino-raptor-common
 THINGINO_RAPTOR_DEPENDENCIES += thingino-webui thingino-agent
 ifeq ($(BR2_PACKAGE_OPENIMP),y)
@@ -24,7 +21,12 @@ ifeq ($(BR2_PACKAGE_LIBAUDIOPROCESS_NEO),y)
 THINGINO_RAPTOR_DEPENDENCIES += libaudioprocess-neo
 endif
 
-ifneq ($(BR2_SOC_VENDOR_NOVATEK),y)
+# Ingenic's libraries and libc shims. Novatek's come through
+# thingino-raptor-hal; the SigmaStar backend dlopens the MI libraries and
+# links none.
+ifeq ($(BR2_SOC_VENDOR_INGENIC),y)
+THINGINO_RAPTOR_DEPENDENCIES += ingenic-lib
+
 ifeq ($(BR2_TOOLCHAIN_USES_MUSL),y)
 THINGINO_RAPTOR_DEPENDENCIES += ingenic-musl
 endif
