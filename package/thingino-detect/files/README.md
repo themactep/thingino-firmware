@@ -4,16 +4,16 @@ The common part of on-camera object detection, whichever detector a camera
 has: one event front end (a status file, a socket, MQTT, ONVIF events, Home
 Assistant entities, Frigate events) and the Detection page of the web UI.
 
-Two detectors use it:
+raptor runs the detector, and `detectd` (this package) publishes what it
+finds:
 
-| Detector | Platform | Settings block | Init script | Page back end |
-|---|---|---|---|---|
-| `ipud` (package `thingino-ipud`) | SigmaStar, the IPU | `ipud` in `/etc/thingino.json` | `S35ipud` | `/x/json-ipud.cgi` |
-| `detectd` (this package) | Ingenic, raptor's IVS detection in `rvd` | `detect` in `/etc/thingino.json` | `S36detectd` | `/x/json-detectd.cgi` |
+| Platform | Detector | Select with |
+|---|---|---|
+| Ingenic | raptor's IVS detection in `rvd` (`[motion] algorithm` `persondet` or `yolo`) | `BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT` |
+| SigmaStar | raptor's `rai`, a model on the IPU (`algorithm` `ring`) | `BR2_PACKAGE_THINGINO_RAPTOR_RAI` |
 
-Nothing selects this package on its own. `thingino-ipud` selects it on
-SigmaStar. On Ingenic it is selected by hand, with
-`BR2_PACKAGE_THINGINO_RAPTOR_IVS_DETECT`; `detectd` is built only then.
+Nothing selects this package on its own; `detectd` is built only with one of
+the two.
 
 ## Files
 
@@ -21,24 +21,22 @@ SigmaStar. On Ingenic it is selected by hand, with
 |---|---|---|
 | `/usr/libexec/detect-events` | `detect-events` | always (sourced, not run) |
 | `/usr/libexec/ipud-onvif`, `ipud-ha`, `ipud-frigate` | the same | always |
-| `/usr/sbin/detectd`, `/etc/init.d/S36detectd` | `detectd.c`, `detfront.c`, `S36detectd` | raptor's IVS detection |
-| `/etc/raptor.d/detectd` | `raptor-hook` | raptor's IVS detection |
-| `/usr/share/thingino-defaults/46-detect.json` | `detect.json` | raptor's IVS detection |
-| `/var/www/x/json-detectd.cgi` | `www/x/json-detectd.cgi` | raptor's IVS detection and the web UI |
+| `/usr/sbin/detectd`, `/etc/init.d/S36detectd` | `detectd.c`, `detfront.c`, `S36detectd` | raptor's detection |
+| `/etc/raptor.d/detectd` | `raptor-hook` | raptor's detection |
+| `/usr/share/thingino-defaults/46-detect.json` | `detect.json` | raptor's detection |
+| `/var/www/x/json-detectd.cgi` | `www/x/json-detectd.cgi` | raptor's detection and the web UI |
 | `/var/www/config-detect.html`, `/var/www/a/config-detect.js`, `/var/www/a/detect-overlay.js`, `/var/www/a/plugins/detect.webui.json` | `www/`, `detect.webui.json` | the web UI |
 
-`detfront.c` and `detfront.h` are not installed: `thingino-ipud` compiles them
-into `ipud` from this package's build folder.
+`detfront.c` and `detfront.h` are not installed: they are built into `detectd`.
 
 ## Settings
 
-The `detect` block (`detectd`) and the `ipud` block (`ipud`) take the same
-event keys. The `detect` defaults are in `46-detect.json`; a key that is
-missing or empty takes its default.
+The `detect` block of `/etc/thingino.json`. Its defaults are in
+`46-detect.json`; a key that is missing or empty takes its default.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `report` | `person,car` | the classes to report, comma-separated; a name the model lacks is skipped with a warning, and when none matches every class is reported. Empty takes the default, as for every key (`detectd -k ''`, which `S36detectd` never passes, reports every class) |
+| `report` | `person,car` | the classes to report, comma-separated; a name the model lacks is skipped with a warning, and when none matches every class is reported. `car` also takes a model's single class `vehicle`. Empty takes the default, as for every key (`detectd -k ''`, which `S36detectd` never passes, reports every class) |
 | `hold_ms` | `3000` | how long a class stays present after its last detection |
 | `mqtt` | `false` | publish to the broker of `/etc/send2.json` (`mqtt.host`, `port`, `username`, `password`, `client_id`) |
 | `mqtt_topic` | empty | the MQTT base topic; empty is `thingino/<hostname>/ipud` |
@@ -49,8 +47,8 @@ missing or empty takes its default.
 | `frigate_url` | empty | Frigate's internal API, `http://<frigate-host>:5000` |
 | `frigate_camera` | empty | this camera's name in Frigate's config |
 
-`detectd` runs only when `rvd` detects objects (`[motion] enabled = true` in
-`/etc/raptor.conf`, with `algorithm` `persondet` or `yolo`) and at least one of
+`detectd` runs only when raptor detects objects (`[motion] enabled = true` in
+`/etc/raptor.conf`, with `algorithm` `persondet`, `yolo` or `ring`) and at least one of
 `mqtt`, `onvif`, `ha` or `frigate` is on. Otherwise `S36detectd` writes the
 reason to `/run/detectd/status.json` and starts nothing. The class names are
 `person` for `persondet`, else the agent's `motion/labels`. A name is at most
@@ -75,14 +73,37 @@ class, with the hold, so a missed frame does not end a detection, and feeds:
 The broker comes from `IPUD_MQTT_HOST`, `IPUD_MQTT_PORT`, `IPUD_MQTT_USER`,
 `IPUD_MQTT_PASS` and `IPUD_MQTT_CLIENT_ID`.
 
-`detectd` reads `rvd`'s control socket (`/var/run/rss/rvd.sock`: `status` for
-the sub stream's size, `ivs-detections` every 250 ms). `detectd -h` lists its
-options.
+`detectd` asks `ivs-detections` every 250 ms on the detector's control socket:
+`/var/run/rss/rvd.sock`, or `/var/run/rss/rai.sock` with `algorithm = ring`.
+`detectd -h` lists its options.
+
+## The model on SigmaStar
+
+`rai` runs a YOLOv5 compiled with the vendor's SDK (`.img`); none is shipped.
+The Detection page lists the model files in `/usr/share/models` and in a
+`models` folder at the top of a card. A card's model loads only while its
+SHA-256 is the one it had when it was saved on the page (`[motion]
+model_sha256`, `[rai] model_search = card`); turning detection on saves it again.
+A path on a card written into `raptor.conf` by hand, without `model_sha256`, is
+loaded unchecked.
+
+The class count, names and thresholds come from `/etc/raptor.conf`, else from
+the model's own conf beside it, `<name>.img.conf`:
+
+```ini
+[motion]
+num_classes = 2
+class_names = person,vehicle
+conf_threshold = 45
+```
+
+Drawing the boxes into the sub stream takes a region of its whole frame from
+the media memory the model needs too, so the page turns that off when this method is
+chosen for the first time.
 
 ## detect-events
 
-Sourced by `S35ipud` and `S36detectd`, which define `get KEY` for their own
-block.
+Sourced by `S36detectd`, which defines `get KEY` for its block.
 
 - `detect_events NAME REPORT LABELS` turns each output on or off from the
   block. It sets `DE_DIR` (the ONVIF event folder), `DE_TOPIC` (the MQTT base
@@ -139,16 +160,15 @@ meantime is left open. It reads `IPUD_FRIGATE_URL` and `IPUD_FRIGATE_CAMERA`.
 `S31raptor` runs every executable in `/etc/raptor.d` with `stop` before any
 raptor daemon goes down and with `start` once they are back.
 `/etc/raptor.d/detectd` runs `S36detectd` with the same argument, so
-`detectd` follows the restarted `rvd`'s method and class names.
+`detectd` follows the restarted detector's method and class names.
 
 ## The web UI
 
 The Detection page (Settings, Detection) shows the detector's status and
 settings, the model, the preview boxes and the event outputs. The web UI's
-feature flags say which detector the camera has: `ipud` (from
-`thingino-ipud`'s manifest) or `detect` (from `thingino-raptor`'s
-`raptor-detect.webui.json`, installed with raptor's IVS detection and
-this package). With neither, the page says "This camera has no on-camera
+feature flags say whether the camera has one: `detect` (from
+`thingino-raptor`'s `raptor-detect.webui.json`, installed with raptor's
+detection and this package). Without it, the page says "This camera has no on-camera
 detection."
 
 `json-detectd.cgi`, signed in:
@@ -159,10 +179,10 @@ detection."
 | `GET ?a=status` | the status alone |
 | `POST {"detect":{...}}` | merges the block into `/etc/thingino.json`, restarts `detectd` in the background, answers as `GET` |
 
-On Ingenic the detection itself (method, model, thresholds) is raptor's
+The detection itself (method, model, thresholds) is raptor's
 `[motion]`, which the page saves through the agent's `settings/motion`. The
 page's `rvd` back end also reads the preview feed `/x/json-detect.cgi`, which
-`thingino-raptor` installs with IVS detection, beside the overlay's feeder
+`thingino-raptor` installs with raptor's detection, beside the overlay's feeder
 `preview-detect.js`. `detectd` works without them.
 
 `detect-overlay.js` draws the boxes on the preview page. A detector's own

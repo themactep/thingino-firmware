@@ -2,6 +2,7 @@ config BR2_PACKAGE_THINGINO_RAPTOR_HAL
 	bool
 	select BR2_PACKAGE_THINGINO_RAPTOR_HAL_INGENIC if BR2_SOC_VENDOR_INGENIC
 	select BR2_PACKAGE_THINGINO_RAPTOR_HAL_NOVATEK if BR2_SOC_VENDOR_NOVATEK
+	select BR2_PACKAGE_THINGINO_RAPTOR_HAL_SIGMASTAR if BR2_SOC_VENDOR_SIGMASTAR
 
 # One backend symbol per vendor. A new vendor costs one select above and one
 # block here, not a guard on every library line.
@@ -23,3 +24,9 @@ config BR2_PACKAGE_THINGINO_RAPTOR_HAL_INGENIC
 config BR2_PACKAGE_THINGINO_RAPTOR_HAL_NOVATEK
 	bool
 	select BR2_PACKAGE_NOVATEK_SDK
+
+# The backend dlopens the MI libraries, so no link line names them. On a camera
+# build sigmastar-sdk selects them too; this states the HAL's own need.
+config BR2_PACKAGE_THINGINO_RAPTOR_HAL_SIGMASTAR
+	bool
+	select BR2_PACKAGE_SIGMASTAR_LIB

@@ -53,7 +53,7 @@ start() {
 	fi
 	algo=$(raptor_get motion algorithm)
 	case "$algo" in
-		yolo | persondet) ;;
+		yolo | persondet | ring) ;;
 		*)
 			detect_events_off
 			not_running "the method (${algo:-move}) finds motion, not objects"
@@ -74,6 +74,8 @@ start() {
 	lab=$(labels "$algo")
 	set -- -H "$(num "$(get hold_ms)" 3000)" -M "$(num "$(get mqtt_interval_ms)" 500)"
 	[ -n "$lab" ] && set -- "$@" -L "$lab"
+	# rai runs the model on rvd's frames and answers for it
+	[ "$algo" = ring ] && set -- "$@" -R /var/run/rss/rai.sock
 	report=$(get report)
 	[ -n "$report" ] && set -- "$@" -k "$report"
 

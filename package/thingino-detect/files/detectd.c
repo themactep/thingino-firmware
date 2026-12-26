@@ -1,16 +1,17 @@
-/* detectd.c - the events of raptor's detection (rvd's IVS on Ingenic).
+/* detectd.c - the events of raptor's detection.
  *
- * rvd runs the detector (the vendor's person detector, a JZDL or NNA model);
- * detectd reads what it sees over rvd's control socket (the ivs-detections
- * command, the same snapshot the preview overlay draws) and hands it to the
+ * rvd runs the detector (the vendor's person detector, a JZDL or NNA model),
+ * or rai does ([motion] algorithm = ring, the IPU on SigmaStar); detectd reads
+ * what it sees over that daemon's control socket (the ivs-detections command,
+ * the same snapshot the preview overlay draws) and hands it to the
  * detection front end shared with ipud (detfront.c): the status file, the
  * socket (/run/detectd.sock), MQTT, the ONVIF event files and the presence
  * hook (Frigate). Motion boxes (class -1) are not objects and are left to
  * raptor's own motion events.
  *
- * rvd gives the boxes in the sub stream's pixels; they are divided by the
- * sub stream's size (rvd's status), which is the whole picture scaled, so
- * the fractions map onto every stream as ipud's do.
+ * The boxes come in the sub stream's pixels, with its size; they are divided
+ * by that size, which is the whole picture scaled, so the fractions map onto
+ * every stream as ipud's do.
  *
  * MQTT broker settings come from the environment, as for ipud:
  * IPUD_MQTT_HOST, _PORT, _USER, _PASS, _CLIENT_ID.
@@ -49,38 +50,20 @@ static double num_after(const char *s, const char *end, const char *key, double 
     return def;
 }
 
-/* The sub stream's size from rvd's status: {"chn":1,"w":W,"h":H,...}. */
-static int sub_size(const char *sock, int *w, int *h)
-{
-    char *r = NULL;
-    int n = rss_ctrl_send_command_alloc(sock, "{\"cmd\":\"status\"}", &r, 1000);
-    int ok = 0;
-    if (n > 0 && r) {
-        const char *end = r + n;
-        for (const char *p = r; (p = strstr(p, "\"chn\"")); p++) {
-            const char *close = memchr(p, '}', (size_t)(end - p));
-            if (!close) break;
-            if ((int)num_after(p, close, "chn", -1) == 1) {
-                *w = (int)num_after(p, close, "w", 0);
-                *h = (int)num_after(p, close, "h", 0);
-                ok = *w > 0 && *h > 0;
-                break;
-            }
-        }
-    }
-    free(r);
-    return ok;
-}
-
-/* rvd's detections: -1 when rvd does not answer or does not detect, else
- * how many reported objects went into out. */
-static int read_dets(const char *sock, const df_cfg *c, int w, int h, df_obj *out, int max)
+/* The detections, and the size of the picture they are on: -1 when the
+ * detector does not answer or does not detect, else how many reported objects
+ * went into out. */
+static int read_dets(const char *sock, const df_cfg *c, int *pw, int *ph, df_obj *out, int max)
 {
     char r[8192];
     int n = rss_ctrl_send_command(sock, "{\"cmd\":\"ivs-detections\"}", r, sizeof r, 1000);
     if (n <= 0) return -1;
     const char *p = strstr(r, "\"detections\"");
     if (!p || !strstr(r, "\"ok\"")) return -1;
+    int w = (int)num_after(r, p, "width", 0), h = (int)num_after(r, p, "height", 0);
+    if (w <= 0 || h <= 0) return -1;
+    *pw = w;
+    *ph = h;
     p = strchr(p, '[');
     if (!p) return -1;
     int nr = 0;
@@ -110,8 +93,8 @@ static void usage(const char *a0)
         "usage: %s [options]\n"
         "  -L labels   class names in the model's order (person,bicycle,car,motorcycle,bus,truck)\n"
         "  -k labels   report only these (" DF_REPORT_DEFAULT "); -k '' reports every class\n"
-        "  -P ms       how often rvd is asked (250)\n"
-        "  -R path     rvd's control socket (/var/run/rss/rvd.sock)\n"
+        "  -P ms       how often the detector is asked (250)\n"
+        "  -R path     the detector's control socket (/var/run/rss/rvd.sock)\n"
         "  -s path     status JSON (/run/detectd/status.json)  -S path  socket (/run/detectd.sock)\n"
         "  -I ms       status rewrite interval (1000)\n"
         "  -q topic    MQTT base topic (broker from IPUD_MQTT_*)\n"
@@ -125,7 +108,7 @@ static void usage(const char *a0)
 int main(int argc, char **argv)
 {
     df_cfg c;
-    const char *keep = DF_REPORT_DEFAULT, *rvd = "/var/run/rss/rvd.sock";
+    const char *keep = DF_REPORT_DEFAULT, *sock = "/var/run/rss/rvd.sock";
     int opt, poll_ms = 250, max_reads = 0;
 
     df_defaults(&c, "detectd");
@@ -136,7 +119,7 @@ int main(int argc, char **argv)
         case 'L': df_parse_labels(&c, optarg); break;
         case 'k': keep = optarg; break;
         case 'P': poll_ms = atoi(optarg) < 50 ? 50 : atoi(optarg); break;
-        case 'R': rvd = optarg; break;
+        case 'R': sock = optarg; break;
         case 's': c.status_path = optarg; break;
         case 'S': c.sock_path = optarg; break;
         case 'I': c.status_ms = atoi(optarg); break;
@@ -159,7 +142,7 @@ int main(int argc, char **argv)
 
     df_t *fe = df_open(&c);
     if (!fe) return df_fail(&c, "out of memory");
-    lg(LOG_INFO, "reading %s every %d ms, %d classes", rvd, poll_ms, c.nlabels);
+    lg(LOG_INFO, "reading %s every %d ms, %d classes", sock, poll_ms, c.nlabels);
 
     df_obj objs[DF_MAX_OBJS];
     int w = 0, h = 0, up = -1;
@@ -170,15 +153,14 @@ int main(int argc, char **argv)
     while (!g_stop) {
         double t0 = df_now_ms();
         df_service(fe, t0);
-        if (w <= 0 && !sub_size(rvd, &w, &h)) w = 0;
-        int n = w > 0 ? read_dets(rvd, &c, w, h, objs, DF_MAX_OBJS) : -1;
+        int n = read_dets(sock, &c, &w, &h, objs, DF_MAX_OBJS);
         double t1 = df_now_ms();
         int now_up = n >= 0;
         if (now_up != up) {
-            lg(LOG_INFO, now_up ? "rvd detects (sub stream %dx%d)" : "rvd does not detect, or does not answer", w, h);
+            lg(LOG_INFO, now_up ? "%s detects (sub stream %dx%d)" : "%s does not detect, or does not answer", sock, w, h);
             up = now_up;
         }
-        if (!now_up) w = h = 0;         /* ask the size again: rvd may have restarted with another */
+        if (!now_up) w = h = 0;
         else n_up++;
         df_update(fe, t1, objs, n < 0 ? 0 : n, (unsigned long long)(t1 * 1000), t1 - t0);
         reads++; win_n++;
@@ -189,8 +171,8 @@ int main(int argc, char **argv)
         }
         if (df_status_due(fe, t1)) {
             char m[256];
-            snprintf(m, sizeof m, "\"source\":\"rvd\",\"rvd\":%s,\"input\":[%d,%d],\"fps\":%.1f,\"reads\":%ld,\"detecting\":%ld",
-                     now_up ? "true" : "false", w, h, rate, reads, n_up);
+            snprintf(m, sizeof m, "\"source\":\"%s\",\"answers\":%s,\"input\":[%d,%d],\"fps\":%.1f,\"reads\":%ld,\"detecting\":%ld",
+                     strstr(sock, "rai") ? "rai" : "rvd", now_up ? "true" : "false", w, h, rate, reads, n_up);
             df_status(fe, m);
         }
         if (max_reads && reads >= max_reads) break;

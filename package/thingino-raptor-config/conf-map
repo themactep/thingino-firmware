@@ -313,6 +313,10 @@ str motion model RAPTOR_MOTION_MODEL
 str motion num_classes RAPTOR_MOTION_NUM_CLASSES
 str motion conf_threshold RAPTOR_MOTION_CONF_THRESHOLD
 str motion nms_threshold RAPTOR_MOTION_NMS_THRESHOLD
+str motion model_sha256 RAPTOR_MOTION_MODEL_SHA256
+str motion detect_interval_ms RAPTOR_MOTION_DETECT_INTERVAL_MS
+bool rai enabled RAPTOR_RAI_ENABLED
+str rai model_search RAPTOR_RAI_MODEL_SEARCH
 bool push enabled RAPTOR_PUSH_ENABLED
 str push url RAPTOR_PUSH_URL
 str push stream RAPTOR_PUSH_STREAM

@@ -130,14 +130,14 @@
               <div class="col-sm-6 col-lg-4" data-only="rvd">
                 <label class="form-label mb-0" for="det_model">Model file</label>
                 <select id="det_model" class="form-select"></select>
-                <small class="text-secondary">The files in /usr/share/models, and in a models folder at the top of the SD card (with a .txt of class names beside each). A saved model that is not where it was is looked for by its name in those folders.</small>
+                <small class="text-secondary" id="det-model-note"></small>
                 <small class="text-danger d-block d-none" id="det-no-model">
-                  There is no model file on this camera, so this method cannot run. Copy a model (and its .txt) into a
-                  folder named models at the top of the SD card, then restart the video.
+                  There is no model file on this camera, so this method cannot run.
+                  <span id="det-no-model-hint"></span>
                 </small>
                 <small class="text-danger d-block d-none" id="det-model-missing">
-                  This model is not on the camera, so detection stays off: put it back in the SD card's models folder,
-                  or pick another.
+                  This model is not on the camera, so detection stays off: put it back where it was
+                  and restart the video, or pick another.
                 </small>
               </div>
               <div class="col-sm-6 col-lg-4" data-only="rvd">

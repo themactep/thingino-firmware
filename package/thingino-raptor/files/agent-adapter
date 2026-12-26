@@ -140,6 +140,18 @@ agent_config_file_value() {
 		END { print v }' "$AGENT_CONFIG" 2>/dev/null
 }
 
+# One key of an ini file, its inner spaces kept
+agent_ini_value() {
+	awk -v s="[$2]" -v k="$3" '
+		{ line = $0; sub(/#.*/, "", line); gsub(/^[ \t]+|[ \t\r]+$/, "", line) }
+		substr(line, 1, 1) == "[" { in_s = (line == s); next }
+		in_s && (i = index(line, "=")) > 1 {
+			n = substr(line, 1, i - 1); gsub(/[ \t]/, "", n)
+			if (n == k) { v = substr(line, i + 1); gsub(/^[ \t"]+|[ \t"]+$/, "", v) }
+		}
+		END { print v }' "$1" 2>/dev/null
+}
+
 agent_config_file_bool() {
 	value=$(agent_config_file_value "$1" "$2" | tr 'A-Z' 'a-z')
 	case "$value" in
@@ -774,6 +786,10 @@ agent_motion_set_enabled() {
 	if [ "$1" = false ]; then
 		agent_ctl rmd stop >/dev/null 2>&1
 	fi
+	# a method written by hand may lack the daemon that runs it
+	if [ "$1" = true ] && [ -x "$AGENT_RAI" ] && [ "$(agent_config_file_value motion algorithm)" = ring ]; then
+		agent_config_set rai enabled true || return 1
+	fi
 	if ! agent_config_set motion enabled "$1"; then
 		# Put detection back if the write failed after stopping rmd.
 		[ "$1" = false ] && agent_ctl rmd start >/dev/null 2>&1
@@ -793,8 +809,15 @@ agent_ivs_running() {
 	return 1
 }
 
+# raptor's NN daemon runs a model on rvd's frames ([motion] algorithm = ring)
+AGENT_RAI=${AGENT_RAI:-/usr/bin/rai}
+
 agent_motion_algorithms() {
 	_ma='"move","base_move"'
+	if [ -x "$AGENT_RAI" ]; then
+		# without Ingenic's SDK rvd has no motion methods of its own
+		[ -e /usr/lib/libimp.so ] && _ma="$_ma,\"ring\"" || _ma='"ring"'
+	fi
 	[ -e /usr/lib/libpersonDet_inf.so ] && _ma="$_ma,\"persondet\""
 	[ -e /usr/lib/libjzdl.m.so ] && _ma="$_ma,\"yolo\""
 	printf '[%s]' "$_ma"
@@ -805,20 +828,88 @@ AGENT_MOTION_MODEL_DEFAULT=/usr/share/models/magik_model_yolov5.bin
 
 agent_motion_models() {
 	_mm=
-	for _mf in "$AGENT_MOTION_MODEL_DIR"/*.bin; do
+	set -- "$AGENT_MOTION_MODEL_DIR"/*.bin
+	[ -x "$AGENT_RAI" ] && set -- "$@" "$AGENT_MOTION_MODEL_DIR"/*.img /mnt/*/models/*.bin /mnt/*/models/*.img
+	for _mf in "$@"; do
 		case "$_mf" in *[!A-Za-z0-9_./-]*) continue ;; esac
 		[ -f "$_mf" ] || continue
+		# rai takes no symlink from a card and no file over 64 MiB, and it
+		# starts before a network folder is mounted
+		case "$_mf" in
+			/mnt/nfs/*) continue ;;
+			/mnt/*)
+				[ ! -L "$_mf" ] && [ "$(stat -c %s "$_mf")" -le 67108864 ] || continue
+				;;
+		esac
 		_mm="$_mm${_mm:+,}\"$_mf\""
 	done
 	printf '[%s]' "$_mm"
 }
 
+# The file of a card's model saved with its hash, as rai checks it
+agent_motion_model_pinned() {
+	[ -f "$1" ] && [ ! -L "$1" ] || return 1
+	[ "$2" = any ] && return 0
+	_mps=$(sha256sum "$1" 2>/dev/null)
+	[ -n "$2" ] && [ "${_mps%% *}" = "$2" ]
+}
+
 agent_motion_model_found() {
+	[ -z "${_mfound+x}" ] || {
+		printf '%s' "$_mfound"
+		return 0
+	}
 	_mp=$(agent_motion_conf model)
 	_mp=${_mp:-$AGENT_MOTION_MODEL_DEFAULT}
+	if [ -x "$AGENT_RAI" ]; then
+		# as rai finds it: a name alone is the image's, and one that is not
+		# there may be on a card, where the config lets it and the hash is its
+		case "$_mp" in */*) ;; *) _mp=$AGENT_MOTION_MODEL_DIR/$_mp ;; esac
+		if [ ! -f "$_mp" ]; then
+			_mpin=
+			case "$(agent_config_file_value rai model_search)" in
+				card) _mpin=$(agent_motion_conf model_sha256 | tr 'A-F' 'a-f') ;;
+				card-any) _mpin=any ;;
+			esac
+			for _mf in /mnt/*/models/"${_mp##*/}"; do
+				agent_motion_model_pinned "$_mf" "$_mpin" && _mp=$_mf && break
+			done
+		fi
+	fi
 	[ -f "$_mp" ] && printf '%s' "$_mp"
 	return 0
 }
+
+# rai reads the model keys raptor.conf leaves out from the model's own conf:
+# X.conf or X.bin.conf beside X.bin, X.img.conf beside X.img
+agent_motion_model_key() {
+	[ -x "$AGENT_RAI" ] || return 0
+	_mk=$(agent_ini_value "$AGENT_CONFIG" motion "$1")
+	if [ -z "$_mk" ]; then
+		_mf=$(agent_motion_model_found)
+		_mkc=$_mf.conf
+		case "$_mf" in *.bin) [ -f "${_mf%.bin}.conf" ] && _mkc=${_mf%.bin}.conf ;; esac
+		[ -n "$_mf" ] && [ -f "$_mkc" ] && _mk=$(agent_ini_value "$_mkc" motion "$1")
+	fi
+	printf '%s' "$_mk"
+}
+
+# rai parses a model as root: a card's ($2, its SHA-256) loads only while it is
+# the file chosen here. The three keys are three writes, so a card's path is
+# never in the file without a hash: that would load whatever is there. One save
+# at a time, or two would mix theirs.
+agent_motion_save_model() (
+	flock 9
+	if [ -n "$2" ]; then
+		agent_config_set motion model_sha256 "$2" &&
+			agent_config_set rai model_search card &&
+			agent_config_set motion model "$1"
+	else
+		agent_config_set motion model "$1" &&
+			agent_config_set motion model_sha256 "" &&
+			agent_config_set rai model_search image
+	fi
+) 9>/tmp/agent-motion-model.lock
 
 agent_set_motion_int() {
 	value=$(agent_setting_value "$2" "$3") || return 1
@@ -853,16 +944,33 @@ agent_motion_set_draw_boxes() {
 	fi
 }
 
-# <model>.txt beside the model, else the COCO names of the public models
+# class_names of raptor.conf or the model's conf (rai), else <model>.txt beside
+# the model, else the COCO names of the public models
 AGENT_MOTION_COCO='person,bicycle,car,motorcycle,airplane,bus,train,truck,boat,traffic light,fire hydrant,stop sign,parking meter,bench,bird,cat,dog,horse,sheep,cow,elephant,bear,zebra,giraffe,backpack,umbrella,handbag,tie,suitcase,frisbee,skis,snowboard,sports ball,kite,baseball bat,baseball glove,skateboard,surfboard,tennis racket,bottle,wine glass,cup,fork,knife,spoon,bowl,banana,apple,sandwich,orange,broccoli,carrot,hot dog,pizza,donut,cake,chair,couch,potted plant,bed,dining table,toilet,tv,laptop,mouse,remote,keyboard,cell phone,microwave,oven,toaster,sink,refrigerator,book,clock,vase,scissors,teddy bear,hair drier,toothbrush'
 
 agent_motion_labels() {
-	_ml=$(agent_motion_conf model)
+	_ml=
+	[ -x "$AGENT_RAI" ] && _ml=$(agent_motion_model_found)
+	_ml=${_ml:-$(agent_motion_conf model)}
 	_ml=${_ml:-$AGENT_MOTION_MODEL_DEFAULT}
-	_ml=${_ml%.bin}.txt
+	_ml=${_ml%.*}.txt
 	_mo=
 	_mn=0
-	if [ -f "$_ml" ]; then
+	_mnames=$(agent_motion_model_key class_names | tr '\t' ' ' | tr -cd 'A-Za-z0-9 _,-')
+	if [ -n "$_mnames" ]; then
+		_mold=$IFS
+		IFS=,
+		for _mline in $_mnames; do
+			_mline=${_mline#"${_mline%%[! ]*}"}
+			_mline=${_mline%"${_mline##*[! ]}"}
+			# an empty name keeps its place: the class is its position
+			[ "$_mn" -gt 0 ] && _mo="$_mo,"
+			_mo="$_mo\"$_mline\""
+			_mn=$((_mn + 1))
+			[ "$_mn" -ge 80 ] && break
+		done
+		IFS=$_mold
+	elif [ -f "$_ml" ]; then
 		while IFS= read -r _mline || [ -n "$_mline" ]; do
 			_mline=$(printf '%s' "$_mline" | tr -cd 'A-Za-z0-9 _-')
 			[ -n "$_mline" ] || continue
@@ -908,14 +1016,33 @@ agent_motion_conf() {
 
 agent_motion_int() {
 	_mi=$(agent_motion_conf "$1")
-	case "$_mi" in
-		'' | *[!0-9]*) printf '%s' "$2" ;;
-		*) printf '%s' "$_mi" ;;
+	case "$1" in
+		num_classes | conf_threshold | nms_threshold)
+			[ -n "$_mi" ] || _mi=$(agent_motion_model_key "$1")
+			_mi=${_mi%%.*}
+			;;
 	esac
+	case "$_mi" in
+		'' | *[!0-9]*)
+			printf '%s' "$2"
+			return 0
+			;;
+	esac
+	# JSON has no leading zeros
+	_mi=${_mi#"${_mi%%[!0]*}"}
+	[ ${#_mi} -le 9 ] || _mi=$2
+	_mi=${_mi:-0}
+	# what rai does not take, it replaces with the default
+	[ -x "$AGENT_RAI" ] && case "$1" in
+		num_classes) [ "$_mi" -ge 1 ] && [ "$_mi" -le 255 ] || _mi=$2 ;;
+		conf_threshold | nms_threshold) [ "$_mi" -le 100 ] || _mi=$2 ;;
+	esac
+	printf '%s' "$_mi"
 }
 
 agent_print_motion_settings() {
 	agent_motion_conf_load
+	_mfound=$(agent_motion_model_found)
 	case "$(agent_motion_conf enabled)" in
 		1 | [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn]) printf '{"enabled":true,' ;;
 		*) printf '{"enabled":false,' ;;
@@ -3554,7 +3681,20 @@ agent_set_setting() {
 					return 1
 					;;
 			esac
-			agent_config_set motion algorithm "$value" || return 1
+			# the method last: cut short, a save leaves the old one, and saving
+			# again completes it
+			_malgo=$value # agent_config_set overwrites value
+			if [ -x "$AGENT_RAI" ]; then
+				# boxes in the video take a whole frame of the memory the
+				# model needs: off until they are asked for
+				if [ "$_malgo" = ring ] && [ -z "$(agent_config_file_value osd.detect type)" ]; then
+					agent_motion_set_draw_boxes false || return 1
+				fi
+				[ "$_malgo" = ring ] && _rai=true || _rai=false
+				agent_config_set rai enabled "$_rai" || return 1
+			fi
+			agent_config_set motion algorithm "$_malgo" || return 1
+			value=$_malgo
 			agent_config_save
 			agent_print_setting_restart "$path" algorithm "$(agent_json_string "$value")"
 			;;
@@ -3563,11 +3703,13 @@ agent_set_setting() {
 			value=$(agent_unquote_string "$value")
 			case "$value" in
 				/*.bin) ;;
-				*)
-					echo "model must be the absolute path of a .bin file" >&2
-					return 1
-					;;
+				/*.img) [ -x "$AGENT_RAI" ] || value= ;;
+				*) value= ;;
 			esac
+			[ -n "$value" ] || {
+				echo "model must be the absolute path of a model file" >&2
+				return 1
+			}
 			case "$value" in
 				*[!A-Za-z0-9_./-]*)
 					echo "model path has characters that are not allowed" >&2
@@ -3578,7 +3720,33 @@ agent_set_setting() {
 				echo "no such model file" >&2
 				return 1
 			}
-			agent_config_set motion model "$value" || return 1
+			if [ -x "$AGENT_RAI" ]; then
+				# only a file the list offers: a card's path written another way
+				# would be saved without its hash
+				case "$(agent_motion_models)" in
+					*"\"$value\""*) ;;
+					*)
+						echo "model is not one of the listed files" >&2
+						return 1
+						;;
+				esac
+				_mpath=$value # agent_config_set overwrites value
+				_msum=
+				case "$value" in
+					/mnt/*)
+						[ ! -L "$value" ] && _msum=$(sha256sum "$value" 2>/dev/null) || _msum=
+						_msum=${_msum%% *}
+						[ ${#_msum} = 64 ] || {
+							echo "the model file cannot be read" >&2
+							return 1
+						}
+						;;
+				esac
+				agent_motion_save_model "$_mpath" "$_msum" || return 1
+				value=$_mpath
+			else
+				agent_config_set motion model "$value" || return 1
+			fi
 			agent_config_save
 			agent_print_setting_restart "$path" model "$(agent_json_string "$value")"
 			;;
