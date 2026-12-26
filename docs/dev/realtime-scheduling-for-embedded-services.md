@@ -76,7 +76,8 @@ proxy sat in the run queue for 2–3 seconds before getting a turn.
 The heartbeat init script ran `prudyntctl json -` once per second to check streamer status.
 Each invocation was a `fork`+`exec`+`fork`+`exec` chain (shell → prudyntctl → streamer socket).
 At 1 Hz on a loaded single-core system this consumed measurable scheduler budget and added
-jitter to everything else. It was disabled as part of this investigation.
+jitter to everything else. It was disabled as part of this investigation. The daemon of that name
+installed now starts nothing while no web UI page is open.
 
 **Lesson**: Do not poll from init scripts at high frequency on embedded systems. Use inotify,
 signals, sockets, or long-poll instead.

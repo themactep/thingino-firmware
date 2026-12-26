@@ -119,4 +119,9 @@ else
 	is_wg_up && run_wireguard_action stop
 fi
 
+# The heartbeat daemon reads the state again.
+if command -v agentctl >/dev/null 2>&1; then
+	agentctl invalidate >/dev/null 2>&1 || true
+fi
+
 json_ok "{\"status\":$(wg_status),\"message\":\"WireGuard is $(is_wg_up && echo 'up' || echo 'down')\"}"
