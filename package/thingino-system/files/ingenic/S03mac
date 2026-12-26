@@ -36,11 +36,17 @@ if [ "$w5" -eq 0 ]; then
 fi
 
 wlan_mac=$(printf "02:%02x:%02x:%02x:%02x:%02x" $w1 $w2 $w3 $w4 $w5)
-echo -c 240 -e "- Generated WLAN MAC: $wlan_mac"
 
-# Persist to thingino.json
+# Persist to thingino.json. A wlan.mac that is already set (user json layer,
+# web UI) wins: a Wi-Fi-only board has no eth.mac, so this runs on its first
+# boot and must not replace the user's (DHCP-reserved) Wi-Fi address.
 jct "$CONFIG_JSON" set eth.mac "$eth_mac"
-jct "$CONFIG_JSON" set wlan.mac "$wlan_mac"
+if jct "$CONFIG_JSON" get wlan.mac >/dev/null 2>&1; then
+	echo -c 240 -e "- WLAN MAC already set, kept"
+else
+	echo -c 240 -e "- Generated WLAN MAC: $wlan_mac"
+	jct "$CONFIG_JSON" set wlan.mac "$wlan_mac"
+fi
 
 # Persist eth MAC to U-Boot environment for network operations (tftp, etc.)
 fw_setenv ethaddr "$eth_mac" 2>/dev/null
