@@ -41,6 +41,16 @@ else
   CONTAINER_VOLUME_LABEL_DESC := none (SELinux not enforcing or unavailable)
 endif
 
+# Owner to give the unpacked download cache, in the chown container's namespace.
+# Docker runs the build as --user $(USER_ID):$(GROUP_ID) on the host mapping,
+# so the cache must be owned by those ids. Podman builds use --userns=keep-id,
+# where the container's root is already the host user.
+ifeq ($(findstring podman,$(CONTAINER_ENGINE)),podman)
+	DL_CACHE_OWNER := 0:0
+else
+	DL_CACHE_OWNER := $(USER_ID):$(GROUP_ID)
+endif
+
 # Container run command
 ifeq ($(findstring podman,$(CONTAINER_ENGINE)),podman)
 	CONTAINER_RUN := $(CONTAINER_ENGINE) run --rm --userns=keep-id
@@ -112,6 +122,10 @@ dl-container: dl-pull
 	else \
 		echo "dl cache helper container already exists"; \
 	fi
+	@# The image ships /dl as root:root and the extraction keeps that, so a build
+	@# container running as the host user cannot write the packages it downloads.
+	@echo "Aligning dl cache ownership to $(DL_CACHE_OWNER)..."
+	@$(CONTAINER_ENGINE) run --rm --user 0:0 --volumes-from $(DL_CONTAINER) $(DL_IMAGE):latest chown -R $(DL_CACHE_OWNER) /dl
 
 .PHONY: dl-clean
 dl-clean:
