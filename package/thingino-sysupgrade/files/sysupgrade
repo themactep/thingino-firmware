@@ -23,7 +23,7 @@ SD_CARD_ROOT="/mnt/mmcblk0p1"
 
 self=$(realpath $0)
 selfupdate="true"
-bbapplets="date dd echo flash_eraseall flashcp killall pidof reboot rm sh sleep sync tail watchdog wc"
+bbapplets="date dd echo flash_eraseall flashcp killall md5sum mount pidof reboot rm sh sleep sync tail watchdog wc"
 upgrade=""
 gestalt_app="/sbin/gestalt"
 
@@ -183,10 +183,48 @@ partial_upgrade_partition_size() {
 	echo $(($(awk '/"upgrade"$/{print "0x" $2}' /proc/mtd)))
 }
 
+# --- helper functions for partial upgrades ---
+# Compute byte offset of a named partition within the full firmware image
+# by walking /proc/mtd in order and accumulating partition sizes.
+# Skips virtual partitions (all, upgrade) that overlap real ones.
+get_image_offset() {
+	local target="$1" offset=0 name sz
+	while read -r _ sz _ name; do
+		name="${name#\"}"
+		name="${name%\"}"
+		[ "$name" = "all" ] && continue
+		[ "$name" = "upgrade" ] && continue
+		[ "$name" = "$target" ] && {
+			echo $offset
+			return 0
+		}
+		offset=$((offset + 0x$sz))
+	done <<PARTLIST
+$(tail -n +2 /proc/mtd)
+PARTLIST
+	die "Unknown partition: $target"
+}
+
+get_mtd_size() {
+	local sz
+	sz=$(awk "/\"$1\"$/{print \$2}" /proc/mtd)
+	[ -n "$sz" ] && echo $((0x$sz))
+}
+get_mtd_dev() { awk -F: "/\"$1\"$/{print \$1}" /proc/mtd; }
+
 cleanup() {
 	echo "Clean up temporary files."
-	rm -rf "$workdir"
+	workdir_remove
 	exit ${1:-0}
+}
+
+# rm -rf would follow the binds of a RAM root left in $workdir.
+workdir_remove() {
+	if mountpoint -q "$workdir/root" && ! ram_root_undo "$workdir/root"; then
+		echo_c 160 "Warning: $workdir/root is still mounted, $workdir not removed"
+		return 1
+	fi
+	rm -rf "$workdir"
 }
 
 clone_app() {
@@ -201,6 +239,131 @@ clone_app() {
 		die "Error: Failed to copy $1 to $workdir/$target"
 	fi
 	chmod +x "$workdir/$target"
+}
+
+# Whether free memory holds a copy of the loader and C library, 2 MiB to spare.
+mem_room() {
+	local lib kb=2048 avail
+	for lib in $LOADER_LIBS; do
+		[ -e "$lib" ] && kb=$((kb + $(wc -c <"$(readlink -f "$lib")") / 1024 + 1))
+	done
+	avail=$(awk '/^MemAvailable:/ {a = $2; h = 1} /^MemFree:/ {f = $2} END {print h ? a : f}' /proc/meminfo)
+	[ "${avail:-0}" -ge "$kb" ] && return 0
+	echo_c 160 "Not enough free memory for a copy of the C library: it is read from the rootfs"
+	return 1
+}
+
+LOADER_LIBS="/lib/ld-uClibc.so.0 /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib/ld.so.1 /lib/libc.so.0 /lib/libc.so /lib/libc.so.6"
+
+# Copy the loader and C library to tmpfs and bind the copies over the rootfs's.
+# Returns 1 if nothing was pinned.
+pin_libs() {
+	local lib real pinned=
+	mem_room || return 1
+	mkdir -p "$workdir/lib"
+	for lib in $LOADER_LIBS; do
+		[ -e "$lib" ] || continue
+		real=$(readlink -f "$lib")
+		[ -f "$workdir/lib/${real##*/}" ] && continue
+		if cp "$real" "$workdir/lib/${real##*/}" &&
+			mount --bind "$workdir/lib/${real##*/}" "$real"; then
+			echo "Pinned $real in RAM"
+			pinned=1
+		else
+			rm -f "$workdir/lib/${real##*/}"
+			echo_c 160 "Warning: could not pin $real in RAM"
+		fi
+	done
+	[ -n "$pinned" ]
+}
+
+# Run stage 2 from a tmpfs root, off the rootfs being written.
+# Returns 1, with the mounts undone, if a step fails.
+ram_root() {
+	local r="$workdir/root" s
+	# cleanup's rm -rf would follow the binds under $workdir until the pivot.
+	# PIPE stays ignored into stage 2.
+	trap '' HUP INT ABRT PIPE TERM
+	for s in S31raptor S31prudynt; do
+		[ -x "/etc/init.d/$s" ] && "/etc/init.d/$s" stop
+	done
+	if ! mem_room; then
+		trap - HUP PIPE
+		trap cleanup 2 6 15
+		return 2
+	fi
+	if ! mkdir -p "$r" || ! mount -t tmpfs -o size=4m none "$r"; then
+		trap - HUP PIPE
+		trap cleanup 2 6 15
+		return 1
+	fi
+	if ! ram_root_fill "$r"; then
+		ram_root_undo "$r" || die "Cannot unmount $r: nothing written"
+		trap - HUP PIPE
+		trap cleanup 2 6 15
+		return 1
+	fi
+	if ! cd "$r" || ! "$workdir/busybox" pivot_root . old; then
+		cd /
+		ram_root_undo "$r" || die "Cannot unmount $r: nothing written"
+		trap - HUP PIPE
+		trap cleanup 2 6 15
+		return 1
+	fi
+	cd /
+	# The binds are the root's now: INT, ABRT, TERM and HUP as on master.
+	trap - HUP
+	trap cleanup 2 6 15
+	echo "Stage 2 runs from a root in RAM (the old root is at /old)"
+	# Only /tmp is bound into the RAM root.
+	case "$fw_file" in
+		/tmp/*) ;;
+		/*) fw_file="/old$fw_file" ;;
+	esac
+}
+
+# The busybox's libraries, /bin/sh, and /tmp, /dev, /proc and /sys.
+ram_root_fill() {
+	local r="$1" name path ld=""
+	mkdir -p "$r/bin" "$r/dev" "$r/proc" "$r/sys" "$r/tmp" "$r/old" || return 1
+	LD_TRACE_LOADED_OBJECTS=1 "$workdir/busybox" >"$r/libs.txt" 2>/dev/null
+	while read -r name _ path _; do
+		case "$path" in
+			/*) ;;
+			*) case "$name" in
+				/*) path=$name ;;
+				*) continue ;;
+			esac ;;
+		esac
+		mkdir -p "$r${path%/*}" && cp -L "$path" "$r$path" || return 1
+		case "$name" in
+			/*) ;;
+			"${path##*/}") ;;
+			*) ln -sf "${path##*/}" "$r${path%/*}/$name" || return 1 ;;
+		esac
+		case "${path##*/}" in
+			ld-* | ld.so*) ld=1 ;;
+		esac
+	done <"$r/libs.txt"
+	[ -n "$ld" ] || return 1
+	# Every applet, so services left running still find their commands.
+	for name in $("$workdir/busybox" --list); do
+		ln -s "$workdir/busybox" "$r/bin/$name" || return 1
+	done
+	[ -e "$r/bin/sh" ] &&
+		mount --bind /tmp "$r/tmp" &&
+		mount --bind /dev "$r/dev" &&
+		mount -t proc proc "$r/proc" &&
+		mount -t sysfs sysfs "$r/sys"
+}
+
+ram_root_undo() {
+	local m
+	for m in sys proc dev tmp; do
+		mountpoint -q "$1/$m" && { umount "$1/$m" || umount -l "$1/$m"; }
+	done
+	umount "$1" || umount -l "$1" || return 1
+	! mountpoint -q "$1"
 }
 
 # url file options
@@ -264,24 +427,31 @@ handle_payload() {
 		profile="${profile%-3.10}"
 		profile="${profile%-4.4}"
 
-		gh_url="$GITHUB_URL/themactep/thingino-firmware/releases"
-		if [ -n "$release_date" ]; then
-			gh_url="$gh_url/download/$RELEASE_PREFIX-$release_date"
-			echo "Requested release from $release_date"
-		elif [ "$RELEASE_PREFIX" = firmware ]; then
-			gh_url="$gh_url/latest/download"
+		if [ "$url" != "$GITHUB_URL" ]; then
+			# a URL given with -r or -k: that image, not the release
+			echo "Image: $url"
+			gh_url="${url%/*}"
+			bin_url="$url"
 		else
-			release_tag=$(latest_release_tag "$RELEASE_PREFIX" "$profile")
-			if [ -n "$release_tag" ]; then
-				gh_url="$gh_url/download/$release_tag"
-				echo "Latest release of current channel: $release_tag"
-			else
+			gh_url="$GITHUB_URL/themactep/thingino-firmware/releases"
+			if [ -n "$release_date" ]; then
+				gh_url="$gh_url/download/$RELEASE_PREFIX-$release_date"
+				echo "Requested release from $release_date"
+			elif [ "$RELEASE_PREFIX" = firmware ]; then
 				gh_url="$gh_url/latest/download"
-				echo "No $RELEASE_PREFIX release with firmware assets, falling back to /latest"
+			else
+				release_tag=$(latest_release_tag "$RELEASE_PREFIX" "$profile")
+				if [ -n "$release_tag" ]; then
+					gh_url="$gh_url/download/$release_tag"
+					echo "Latest release of current channel: $release_tag"
+				else
+					gh_url="$gh_url/latest/download"
+					echo "No $RELEASE_PREFIX release with firmware assets, falling back to /latest"
+				fi
 			fi
-		fi
 
-		bin_url="$gh_url/thingino-$profile.bin"
+			bin_url="$gh_url/thingino-$profile.bin"
+		fi
 
 		# Compute byte range to download (0 = full file)
 		if [ "rootfs" = "$upgrade" ]; then
@@ -301,9 +471,15 @@ handle_payload() {
 			curl_range="-r $offset-$range_end"
 			skip_sha256=1
 		elif [ "boot" = "$upgrade" ]; then
-			# Download only the first 320 KB (boot partition)
+			# Download the boot partition; on SigmaStar, on to the kernel's header
 			offset=0
 			range_end=$((320 * 1024 - 1))
+			if [ "$SSTAR_IPL_MAGIC" = "$(xxd -s 4 -l 4 -p "/dev/$(get_mtd_dev boot)" 2>/dev/null)" ] &&
+				grep -q '"kernel"$' /proc/mtd; then
+				kernel_off=$(get_image_offset kernel)
+				[ $((kernel_off + 64)) -gt $((range_end + 1)) ] &&
+					range_end=$((kernel_off + 63))
+			fi
 			curl_range="-r 0-$range_end"
 			skip_sha256=1
 		elif [ "part" = "$upgrade" ]; then
@@ -603,7 +779,7 @@ fi
 # work in $workdir
 if [ -d "$workdir" ] && [ "$(dirname "$self")" != "$workdir" ]; then
 	echo_c 112 "\nRemove stale $workdir from a previous run"
-	rm -rf "$workdir"
+	workdir_remove || die "Cannot clear $workdir"
 fi
 if [ ! -d "$workdir" ]; then
 	echo_c 112 "\nCreate $workdir directory"
@@ -749,22 +925,184 @@ read_le32() {
 	echo $((0x$hex))
 }
 
-# Shared helper: parse squashfs superblock and split rootfs + data from a
-# file that starts with ROOTFS_MAGIC.  Sets $workdir/rootfs.bin (and
-# optionally $workdir/data.bin).  $rsz and $dsz are the target rootfs and
-# data partition sizes; all parsing and fit checks run before any write.
-extract_rootfs_data() {
-	local src="$1"
-	local sqfs_size sqfs_hi sqfs_aligned src_size data_size
-	sqfs_size=$(read_le32 "$src" 40) || die "Cannot parse squashfs size in $src"
-	sqfs_hi=$(read_le32 "$src" 44) || sqfs_hi=1
+# The offset of partition $1, summing /proc/mtd (a map without gaps).
+mtd_offset_of() {
+	local off=0 sz name
+	while read -r _ sz _ name; do
+		name="${name#\"}"
+		name="${name%\"}"
+		[ "$name" = "all" ] && continue
+		[ "$name" = "upgrade" ] && continue
+		[ "$name" = "$1" ] && {
+			echo "$off"
+			return 0
+		}
+		off=$((off + 0x$sz))
+	done <<EOF
+$(tail -n +2 /proc/mtd)
+EOF
+	return 1
+}
+
+# SigmaStar: "env" (a Thingino map), "none" (a vendor map), or fails.
+sstar_map() {
+	if mtd_offset_of env >/dev/null; then
+		echo env
+	elif mtd_offset_of ENV >/dev/null; then
+		return 1
+	else
+		echo none
+	fi
+}
+
+# SigmaStar: a whole uImage at $2 within $3 bytes, a whole squashfs at $4 within $5.
+sstar_fits() {
+	local fsz n
+	fsz=$(stat -c%s "$1")
+	[ "$(xxd -s "$2" -l 4 -p "$1")" = "27051956" ] || return 1
+	n=$(xxd -s $(($2 + 12)) -l 4 -p "$1")
+	[ -n "$n" ] && [ $((64 + 0x$n)) -le "$3" ] &&
+		[ $(($2 + 64 + 0x$n)) -le "$fsz" ] || return 1
+	[ "$(xxd -s "$4" -l 4 -p "$1")" = "68737173" ] || return 1
+	n=$(read_le32 "$1" $(($4 + 40))) || return 1
+	[ "$(read_le32 "$1" $(($4 + 44)))" = 0 ] &&
+		[ "$n" -le "$5" ] && [ $(($4 + n)) -le "$fsz" ]
+}
+
+# SigmaStar: whether image $1 is laid out as the running map.
+sstar_same_layout() {
+	local d fsz
+	sstar_fits "$1" "$(mtd_offset_of kernel)" "$(get_mtd_size kernel)" \
+		"$(mtd_offset_of rootfs)" "$(get_mtd_size rootfs)" || return 1
+	d=$(mtd_offset_of data) || return 0
+	fsz=$(stat -c%s "$1")
+	[ "$fsz" -le "$d" ] || [ "$fsz" -ge $((d + $(get_mtd_size data))) ]
+}
+
+# SigmaStar: a whole U-Boot uImage at $2 ending by $3.
+sstar_uboot_whole() {
+	local sz end
+	[ "$(xxd -s "$2" -l 4 -p "$1")" = "27051956" ] || return 1
+	sz=$(xxd -s $(($2 + 12)) -l 4 -p "$1")
+	[ -n "$sz" ] || return 1
+	end=$(($2 + 64 + 0x$sz))
+	[ "$(stat -c%s "$1")" -ge "$end" ] && [ "$end" -le "$3" ]
+}
+
+# SigmaStar: variable $2 of the env an image carries at 0x50000 (past its
+# 4-byte CRC), and the same as a number, for a 0x-prefixed hex value only.
+sstar_env_get() {
+	dd if="$1" bs=65536 iflag=skip_bytes skip=$((0x50004)) count=1 2>/dev/null |
+		tr '\0' '\n' | sed -n "s/^$2=//p" | head -n 1
+}
+sstar_env_hex() {
+	local v
+	v=$(sstar_env_get "$1" "$2")
+	case "$v" in
+		0x[0-9a-fA-F]*) ;;
+		*) return 1 ;;
+	esac
+	case "${v#0x}" in
+		*[!0-9a-fA-F]*) return 1 ;;
+	esac
+	echo $((v))
+}
+
+# SigmaStar: "offset size" of the UBOOT entry in the table after the
+# flash-chip record, at 0x9000 or (the N801B and N803) at 0x6000.
+sstar_uboot_slot() {
+	local win="$workdir/sstar-table.bin" at sec
+	for sec in 9 6; do
+		dd if="$1" of="$win" bs=4096 skip="$sec" count=4 2>/dev/null || return 1
+		[ "$(head -c 16 "$win")" = "MSTARSEMIUSFDCIS" ] && break
+		sec=""
+	done
+	[ -n "$sec" ] || return 1
+	at=$(xxd -p -c 1 "$win" | awk '
+		{ b[NR - 1] = $0 }
+		END {
+			for (i = 0; i + 32 <= NR; i++) {
+				if (b[i] b[i + 1] b[i + 2] b[i + 3] b[i + 4] != "55424f4f54")
+					continue
+				z = 1
+				for (j = 5; j < 16; j++)
+					if (b[i + j] != "00")
+						z = 0
+				if (z) {
+					print i
+					exit
+				}
+			}
+		}')
+	[ -n "$at" ] || return 1
+	echo "$(read_le32 "$win" $((at + 20))) $(read_le32 "$win" $((at + 24)))"
+}
+
+# The end of the partition that holds flash offset $1, from /proc/mtd.
+sstar_part_end() {
+	local off=0 sz name
+	while read -r _ sz _ name; do
+		name="${name#\"}"
+		name="${name%\"}"
+		[ "$name" = "all" ] && continue
+		[ "$name" = "upgrade" ] && continue
+		off=$((off + 0x$sz))
+		[ "$off" -gt "$1" ] && {
+			echo "$off"
+			return 0
+		}
+	done <<PARTLIST
+$(tail -n +2 /proc/mtd)
+PARTLIST
+	return 1
+}
+
+# Whether this unit's flash starts with the SigmaStar IPL.
+sstar_unit() {
+	[ "$SSTAR_IPL_MAGIC" = "$(xxd -s 4 -l 4 -p /dev/mtd0 2>/dev/null)" ]
+}
+
+# Write bytes $3..$4 of $2 to mtdblock $1 unless the flash holds them; verify.
+sstar_write_range() {
+	local want got
+	want=$(dd if="$2" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$3" count=$(($4 - $3)) 2>/dev/null | md5sum)
+	got=$(dd if="/dev/mtd${1#/dev/mtdblock}" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$3" count=$(($4 - $3)) 2>/dev/null | md5sum)
+	if [ "${want%% *}" = "${got%% *}" ]; then
+		echo "$(printf '0x%x-0x%x' "$3" "$4") unchanged, not written"
+		return 0
+	fi
+	dd if="$2" of="$1" bs=4096 iflag=skip_bytes,count_bytes oflag=seek_bytes \
+		skip="$3" seek="$3" count=$(($4 - $3)) conv=notrunc,fsync 2>/dev/null || return 1
+	sync
+	got=$(dd if="/dev/mtd${1#/dev/mtdblock}" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$3" count=$(($4 - $3)) 2>/dev/null | md5sum)
+	[ "${want%% *}" = "${got%% *}" ] || {
+		echo_c 160 "Verify failed at $(printf '0x%x' "$3"): ${got%% *}, expected ${want%% *}"
+		return 1
+	}
+	echo "$(printf '0x%x-0x%x' "$3" "$4") verified ${got%% *}"
+	return 0
+}
+
+# squashfs + data at byte <base> of <file>, for partitions of $rsz and $dsz:
+# the check reads it in place, the split copies it to $workdir
+rootfs_image_check() {
+	local src="$1" base="$2"
+	local sqfs_size sqfs_hi src_size
+	sqfs_size=$(read_le32 "$src" $((base + 40))) || die "Cannot parse squashfs size in $src"
+	sqfs_hi=$(read_le32 "$src" $((base + 44))) || sqfs_hi=1
 	[ "$sqfs_hi" -eq 0 ] || die "Implausible squashfs size in $src"
 	[ "$sqfs_size" -gt 0 ] || die "Invalid squashfs size in $src"
 	sqfs_aligned=$(((sqfs_size + 65535) / 65536 * 65536))
 	echo "Image rootfs: $sqfs_size bytes -> $sqfs_aligned aligned"
 	[ "$sqfs_aligned" -gt "$rsz" ] &&
 		die "Image rootfs ($sqfs_aligned) larger than partition ($rsz). Use -f."
-	src_size=$(stat -c%s "$src")
+	src_size=$(($(stat -c%s "$src") - base))
+	[ "$src_size" -lt "$sqfs_size" ] && die "Image rootfs truncated ($src_size of $sqfs_size bytes)"
+	rootfs_len=$sqfs_aligned
+	[ "$src_size" -lt "$rootfs_len" ] && rootfs_len=$src_size
 	data_size=0
 	if [ "$sqfs_aligned" -lt "$src_size" ]; then
 		data_size=$((src_size - sqfs_aligned))
@@ -772,42 +1110,21 @@ extract_rootfs_data() {
 		[ "$data_size" -gt "$dsz" ] &&
 			die "Appended data ($data_size) larger than partition ($dsz). Use -f."
 	fi
-	dd if="$src" of="$workdir/rootfs.bin" bs=1 count=$sqfs_aligned 2>/dev/null
+	return 0
+}
+
+rootfs_image_split() {
+	local src="$1" base="$2"
+	dd if="$src" of="$workdir/rootfs.bin" bs=1 skip="$base" count=$sqfs_aligned 2>/dev/null &&
+		[ "$(stat -c%s "$workdir/rootfs.bin")" = "$rootfs_len" ] || return 1
 	if [ "$data_size" -gt 0 ]; then
-		dd if="$src" of="$workdir/data.bin" bs=1 skip=$sqfs_aligned 2>/dev/null
+		dd if="$src" of="$workdir/data.bin" bs=1 skip=$((base + sqfs_aligned)) 2>/dev/null &&
+			[ "$(stat -c%s "$workdir/data.bin")" = "$data_size" ] || return 1
 	else
 		echo "No appended data - data partition unchanged"
 	fi
+	return 0
 }
-
-# --- helper functions for partial upgrades ---
-# Compute byte offset of a named partition within the full firmware image
-# by walking /proc/mtd in order and accumulating partition sizes.
-# Skips virtual partitions (all, upgrade) that overlap real ones.
-get_image_offset() {
-	local target="$1" offset=0 name sz
-	while read -r _ sz _ name; do
-		name="${name#\"}"
-		name="${name%\"}"
-		[ "$name" = "all" ] && continue
-		[ "$name" = "upgrade" ] && continue
-		[ "$name" = "$target" ] && {
-			echo $offset
-			return 0
-		}
-		offset=$((offset + 0x$sz))
-	done <<PARTLIST
-$(tail -n +2 /proc/mtd)
-PARTLIST
-	die "Unknown partition: $target"
-}
-
-get_mtd_size() {
-	local sz
-	sz=$(awk "/\"$1\"$/{print \$2}" /proc/mtd)
-	[ -n "$sz" ] && echo $((0x$sz))
-}
-get_mtd_dev() { awk -F: "/\"$1\"$/{print \$1}" /proc/mtd; }
 
 # Snapshot config files to the backup MTD partition before flashing.
 # cfg-backup is installed by this package (scripts/cfg-backup.sh).
@@ -835,6 +1152,55 @@ if [ "boot" = "$upgrade" ]; then
 	# Extract boot partition; size from mtd0 (skip "all" if present)
 	boot_sz=$(get_mtd_size boot)
 	[ -z "$boot_sz" ] && die "Boot partition not found in /proc/mtd"
+
+	# a SigmaStar unit's flash starts with its IPL, which this image's
+	# boot partition would replace
+	[ "$SSTAR_IPL_MAGIC" = "$(xxd -s 4 -l 4 -p "$fw_file")" ] || ! sstar_unit ||
+		die "$fw_file has no SigmaStar IPL: not a bootloader image for this unit"
+
+	# SigmaStar: write only the table's UBOOT entry.
+	if [ "$SSTAR_IPL_MAGIC" = "$(xxd -s 4 -l 4 -p "$fw_file")" ]; then
+		bdev=$(get_mtd_dev boot)
+		sstar_slot=$(sstar_uboot_slot "/dev/$bdev") ||
+			die "No partition table at 0x9000 or 0x6000 on /dev/$bdev, the only places read: cannot tell where this unit's U-Boot is"
+		sstar_keep=${sstar_slot% *}
+		sstar_uend=$((sstar_keep + ${sstar_slot#* }))
+		[ "$sstar_uend" -gt "$boot_sz" ] && sstar_uend=$boot_sz
+		[ "$(sstar_map)" = "env" ] ||
+			die "This unit's flash has no env partition of Thingino's: the new U-Boot would not find its env; move a vendor map with a full image first"
+		# The image must be laid out as this unit, as far as the file reaches.
+		fw_sz=$(stat -c%s "$fw_file")
+		sstar_koff=$(mtd_offset_of kernel)
+		if [ "$fw_sz" -gt "$(mtd_offset_of rootfs)" ]; then
+			sstar_same_layout "$fw_file"
+		else
+			[ "$fw_sz" -ge $((sstar_koff + 64)) ] &&
+				[ "$(xxd -s "$sstar_koff" -l 4 -p "$fw_file")" = "27051956" ]
+		fi ||
+			die "$fw_file is not laid out as this unit's flash (no uImage at $(printf '0x%x' "$sstar_koff"), or the file stops before it): the new U-Boot would not find its env or kernel"
+		sstar_uboot_whole "$fw_file" "$sstar_keep" "$sstar_uend" ||
+			die "No whole U-Boot in $fw_file at $(printf '0x%x' "$sstar_keep"), where this unit's IPL loads it, ending before $(printf '0x%x' "$sstar_uend") (the end of the table's UBOOT entry)"
+		sstar_es=$(awk -v d="$bdev:" '$1 == d { print $3 }' /proc/mtd)
+		[ -n "$sstar_es" ] && [ $((sstar_keep % 0x$sstar_es)) -eq 0 ] &&
+			[ $((sstar_uend % 0x$sstar_es)) -eq 0 ] ||
+			die "U-Boot slot $(printf '0x%x' "$sstar_keep")-$(printf '0x%x' "$sstar_uend") is not on erase blocks of /dev/$bdev"
+		boot_end=$sstar_uend
+		[ "$fw_sz" -lt "$boot_end" ] && boot_end=$fw_sz
+		echo "Keeping the unit's IPL and partition table: writing from $(printf '0x%x' "$sstar_keep")"
+		# The writer's tools and their libraries from RAM, not the flash it writes.
+		clone_app /bin/busybox
+		for a in $bbapplets; do expand_bb $a; done
+		export PATH="$workdir:$PATH"
+		pin_libs
+		# A dropped session or Ctrl-C must not stop the writer half way, as on -r.
+		trap '' HUP INT PIPE QUIT ABRT TERM TSTP
+		sstar_write_range "/dev/mtdblock${bdev#mtd}" "$fw_file" "$sstar_keep" "$boot_end" ||
+			die "boot flash failed"
+		echo_c 46 "Bootloader upgrade complete (env kept). Rebooting..."
+		sync
+		reboot -f || die "Reboot failed: the new U-Boot is written and verified; reboot by hand"
+		exit 0
+	fi
 	boot_kb=$((boot_sz / 1024))
 	dd if="$fw_file" of="$workdir/boot.bin" bs=1024 count=$boot_kb 2>/dev/null
 	truncate -s ${boot_sz} "$workdir/boot.bin"
@@ -887,7 +1253,50 @@ fi
 
 # rootfs-only: extract rootfs + data from full image, or flash pre-trimmed / standalone squashfs
 if [ "rootfs" = "$upgrade" ]; then
+	echo_c 112 "\nUpgrading rootfs + data"
+	rdev=$(get_mtd_dev rootfs)
+	[ -z "$rdev" ] && die "Rootfs partition not found in /proc/mtd"
+	rsz=$(get_mtd_size rootfs)
+	ddev=$(get_mtd_dev data)
+	[ -z "$ddev" ] && die "Data partition not found in /proc/mtd"
+	dsz=$(get_mtd_size data)
+
+	if [ "$U_BOOT_MAGIC" = "$img_magic" ]; then
+		rbase=$(get_image_offset rootfs)
+		[ "$ROOTFS_MAGIC" != "$(xxd -s "$rbase" -l 4 -p "$fw_file")" ] &&
+			die "No squashfs found at rootfs offset"
+	elif [ "$ROOTFS_MAGIC" = "$img_magic" ]; then
+		# Pre-trimmed rootfs+data or standalone squashfs
+		rbase=0
+	else
+		die "Unknown image magic $img_magic (expected full image or squashfs)"
+	fi
+	rootfs_image_check "$fw_file" "$rbase"
 	clone_app /bin/busybox
+	tmp_size=$(df -k "$workdir" | awk 'NR==2 {print $2}')
+	tmp_free=$(df -k "$workdir" | awk 'NR==2 {print $4}')
+	[ "${tmp_size:-0}" -gt 0 ] && [ $((${tmp_free:-0} * 1024)) -lt $((sqfs_aligned + data_size)) ] &&
+		die "Not enough space in $workdir for the rootfs and data ($((sqfs_aligned + data_size)) bytes)"
+
+	create_config_backup
+	# no exec from the rootfs once it is overwritten: use the RAM busybox
+	for app in sync flashcp flash_eraseall killall sleep; do
+		eval "$app() { \"\$workdir/busybox\" $app \"\$@\"; }"
+	done
+	wd_pid=
+	flash_failed() {
+		[ -z "$wd_pid" ] && die "$1"
+		kill -STOP "$wd_pid" 2>/dev/null
+		echo_c 160 "$1"
+		echo "Resetting through the hardware watchdog"
+		# A feeder that is gone stopped the timer on a driver without
+		# WDIOF_MAGICCLOSE: open the device again, which arms it.
+		{ while :; do :; done; } 2>/dev/null >/dev/watchdog
+		# busy: the stopped feeder holds it, unless that is a zombie
+		[ -e "/proc/$wd_pid/exe" ] && while :; do :; done
+		die "Cannot open /dev/watchdog: restart the camera by hand"
+	}
+	trap '' HUP INT PIPE QUIT ABRT TERM TSTP
 	if [ -c /dev/watchdog ]; then
 		if pidof watchdog >/dev/null 2>&1; then
 			killall watchdog 2>/dev/null
@@ -898,52 +1307,49 @@ if [ "rootfs" = "$upgrade" ]; then
 				sleep 1
 			done
 		fi
-		ln -sf "$workdir/busybox" "$workdir/watchdog"
-		watchdog -T 30 -t 10 -F /dev/watchdog &
+		"$workdir/busybox" setsid "$workdir/busybox" watchdog -T 30 -t 10 -F /dev/watchdog &
+		wd_pid=$!
 		echo "Hardware watchdog taken over (30s timeout)"
 	fi
-	stop_services
-	echo_c 112 "\nUpgrading rootfs + data"
-	rdev=$(get_mtd_dev rootfs)
-	[ -z "$rdev" ] && die "Rootfs partition not found in /proc/mtd"
-	rsz=$(get_mtd_size rootfs)
-	ddev=$(get_mtd_dev data)
-	[ -z "$ddev" ] && die "Data partition not found in /proc/mtd"
-	dsz=$(get_mtd_size data)
-
-	if [ "$U_BOOT_MAGIC" = "$img_magic" ]; then
-		# Full image: extract rootfs + data using /proc/mtd partition offsets
-		roff=$(get_image_offset rootfs)
-		image_size=$(stat -c%s "$fw_file")
-		dd if="$fw_file" of="$workdir/rest.bin" bs=1 skip=$roff \
-			count=$((image_size - roff)) 2>/dev/null
-		[ "$ROOTFS_MAGIC" != "$(xxd -l 4 -p "$workdir/rest.bin")" ] &&
-			die "No squashfs found at rootfs offset"
-		extract_rootfs_data "$workdir/rest.bin"
-		rm -f "$workdir/rest.bin"
-	elif [ "$ROOTFS_MAGIC" = "$img_magic" ]; then
-		# Pre-trimmed rootfs+data or standalone squashfs
-		extract_rootfs_data "$fw_file"
-	else
-		die "Unknown image magic $img_magic (expected full image or squashfs)"
+	(
+		# A signal still stops it; a session gone before it (PIPE, a hung-up
+		# tty) only fails its messages, which must not count as one.
+		trap - HUP INT QUIT ABRT TERM
+		stop_services
+		true
+	) || flash_failed "Interrupted while stopping services"
+	rootfs_image_split "$fw_file" "$rbase" || flash_failed "Cannot extract the image to $workdir (out of space?)"
+	# The RAM busybox loads its libraries from this rootfs: pin them.
+	[ "$fw_file" = "$workdir/fw.bin" ] && rm -f "$fw_file"
+	# Restart the feeder on the copies.
+	if pin_libs && [ -n "$wd_pid" ] && kill -0 "$wd_pid" 2>/dev/null; then
+		kill -KILL "$wd_pid"
+		wait "$wd_pid" 2>/dev/null
+		"$workdir/busybox" setsid "$workdir/busybox" watchdog -T 30 -t 10 -F /dev/watchdog &
+		wd_pid=$!
+		# a busybox that cannot start fails the sleep too
+		if ! "$workdir/busybox" sleep 1 || ! kill -0 "$wd_pid" 2>/dev/null; then
+			flash_failed "Cannot restart the watchdog feeder: nothing written"
+		fi
+		echo "Hardware watchdog fed from RAM"
 	fi
 
 	echo_c 112 "\nFlashing rootfs to /dev/$rdev"
 	sync
-	flash_partition "/dev/$rdev" "$workdir/rootfs.bin" || die "rootfs flash failed"
+	flash_partition "/dev/$rdev" "$workdir/rootfs.bin" || flash_failed "rootfs flash failed"
 
 	if [ -f "$workdir/data.bin" ]; then
 		echo_c 112 "\nFlashing data to /dev/$ddev"
 		sync
-		flash_partition "/dev/$ddev" "$workdir/data.bin" || die "data flash failed"
+		flash_partition "/dev/$ddev" "$workdir/data.bin" || flash_failed "data flash failed"
 	else
 		echo "No data partition in image - data unchanged"
 	fi
 
 	echo_c 46 "\nRootfs upgrade complete. Rebooting..."
 	sync
-	killall watchdog 2>/dev/null && sleep 1
-	$workdir/busybox reboot -f
+	[ -n "$wd_pid" ] && kill -STOP "$wd_pid"
+	"$workdir/busybox" reboot -f || flash_failed "Reboot failed"
 	exit 0
 fi
 
@@ -951,6 +1357,10 @@ fi
 if [ -z "$mtd_dev" ]; then
 	case "$(xxd -l 4 -p "$fw_file")" in
 		"$U_BOOT_MAGIC")
+			# a SigmaStar unit's flash starts with its IPL, which this
+			# image would replace
+			sstar_unit &&
+				die "$fw_file is a full image without the SigmaStar IPL: not an image for this unit"
 			# Full upgrade: flash each partition individually from a
 			# detached tmpfs process so overwriting rootfs cannot kill
 			# the flash loop or the SSH session.
@@ -960,10 +1370,11 @@ if [ -z "$mtd_dev" ]; then
 			clone_app /bin/busybox
 			clone_app /sbin/$stage2app
 			for a in $bbapplets; do expand_bb $a; done
-			export PATH="$workdir:$PATH"
 			watchdog_device=$(jct /etc/thingino.json get watchdog.device 2>/dev/null)
 			[ -n "$watchdog_device" ] || watchdog_device=$(fw_printenv -n watchdog_device 2>/dev/null)
 			[ -n "$watchdog_device" ] || watchdog_device="/dev/watchdog"
+			ram_root || [ $? -eq 2 ] || pin_libs
+			export PATH="$workdir:$PATH"
 			if ! DO_BACKUP="$do_backup" WATCHDOG_DEV="$watchdog_device" \
 				exec "$workdir/busybox" sh "$workdir/$stage2app" full "$fw_file"; then
 				die "Error: Failed to execute $workdir/$stage2app"
@@ -984,6 +1395,88 @@ if [ -z "$mtd_dev" ]; then
 				echo "Bootloader detected"
 				mtd_dev=$(full_upgrade_partition_name)
 				part_size=$(full_upgrade_partition_size)
+				# SigmaStar: the unit's IPL and partition table, before
+				# its U-Boot slot, stay as they are: write from the slot.
+				if [ "$SSTAR_IPL_MAGIC" = "$(xxd -s 4 -l 4 -p "$fw_file")" ]; then
+					# stage 2 writes at flash offsets through this
+					# device: it must span the whole flash
+					[ "$(awk -v d="$mtd_dev:" '$1 == d { print $4 }' /proc/mtd)" = '"all"' ] ||
+						die "No \"all\" partition on this build (0x1000000@0(all) in mtdparts): a full image cannot be written through /dev/$mtd_dev"
+					sstar_kind=$(sstar_map) ||
+						die "This unit's vendor map keeps its own env partition (ENV): no image is laid out for it"
+					if [ "$sstar_kind" = "env" ]; then
+						sstar_same_layout "$fw_file" ||
+							die "$fw_file is not laid out as this unit's flash: its kernel and rootfs must be whole and fit the unit's partitions, and it must not end inside the data partition"
+						sstar_end=$(mtd_offset_of env)
+					else
+						# the move: the layout the image's env gives
+						if ! sstar_ka=$(sstar_env_hex "$fw_file" kernaddr) ||
+							! sstar_ks=$(sstar_env_hex "$fw_file" kernsize) ||
+							! sstar_ra=$(sstar_env_hex "$fw_file" rootaddr) ||
+							! sstar_rs=$(sstar_env_hex "$fw_file" rootsize) ||
+							! sstar_da=$(sstar_env_hex "$fw_file" dataaddr); then
+							die "The image's env (at 0x50000) does not give kernaddr, kernsize, rootaddr, rootsize and dataaddr: not an image for the move"
+						fi
+						sstar_fits "$fw_file" "$sstar_ka" "$sstar_ks" "$sstar_ra" "$sstar_rs" ||
+							die "$fw_file does not hold its kernel and rootfs whole where its env puts them: a cut or damaged image"
+						fw_sz=$(stat -c%s "$fw_file")
+						[ "$fw_sz" -eq "$sstar_da" ] || [ "$fw_sz" -ge "$part_size" ] ||
+							die "$fw_file ends at $(printf '0x%x' "$fw_sz"), not at its data partition ($(printf '0x%x' "$sstar_da")): a cut image, or one that ends inside the old overlay"
+						# the env's CRC (zlib's, the gzip trailer's)
+						[ "$(dd if="$fw_file" bs=4096 iflag=skip_bytes,count_bytes \
+							skip=$((0x50004)) count=$((0x10000 - 4)) 2>/dev/null |
+							gzip -c | tail -c 8 | head -c 4 | xxd -p)" = \
+							"$(xxd -s $((0x50000)) -l 4 -p "$fw_file")" ] ||
+							die "The image's env at 0x50000 fails its CRC: its U-Boot would take a default env, without this unit's MAC"
+						# stage 2 finds the old map's partitions past
+						# the image by their sysfs offsets
+						[ -f /sys/class/mtd/mtd0/offset ] ||
+							die "No partition offsets in sysfs (/sys/class/mtd/mtd0/offset): the old map's partitions past the image could not be erased"
+						sstar_end=$((0x50000))
+					fi
+					sstar_slot=$(sstar_uboot_slot "/dev/$mtd_dev") ||
+						die "No partition table at 0x9000 or 0x6000 on /dev/$mtd_dev, the only places read: cannot tell where this unit's U-Boot is"
+					# the rest of the boot area (the vendor's KEY and ENV) stays
+					sstar_keep=${sstar_slot% *}
+					sstar_uend=$((sstar_keep + ${sstar_slot#* }))
+					sstar_pend=$(sstar_part_end "$sstar_keep") || sstar_pend=$sstar_end
+					[ "$sstar_pend" -gt "$sstar_end" ] && sstar_pend=$sstar_end
+					[ "$sstar_uend" -lt "$sstar_end" ] && sstar_end=$sstar_uend
+					sstar_uboot_whole "$fw_file" "$sstar_keep" "$sstar_end" ||
+						die "No whole U-Boot in $fw_file at $(printf '0x%x' "$sstar_keep"), where this unit's IPL loads it, ending before $(printf '0x%x' "$sstar_end") (the end of the table's UBOOT entry, or the env): an image for another board, a cut file, or from before this check"
+					sstar_es=$(awk -v d="$mtd_dev:" '$1 == d { print $3 }' /proc/mtd)
+					[ -n "$sstar_es" ] && [ $((sstar_keep % 0x$sstar_es)) -eq 0 ] &&
+						[ $((sstar_uend % 0x$sstar_es)) -eq 0 ] ||
+						die "U-Boot slot $(printf '0x%x' "$sstar_keep")-$(printf '0x%x' "$sstar_uend") is not on erase blocks of /dev/$mtd_dev"
+					echo "Keeping the unit's IPL and partition table: writing from $(printf '0x%x' "$sstar_keep")"
+					# the env (the unit's MAC) stays, or the image brings the unit's
+					sstar_hold=""
+					if [ "$sstar_uend" -lt "$sstar_pend" ]; then
+						sstar_hold="$sstar_uend:$sstar_pend"
+						echo "Keeping $(printf '0x%x-0x%x' "$sstar_uend" "$sstar_pend"), past the UBOOT entry of the unit's table"
+					fi
+					if [ "$sstar_kind" = "env" ]; then
+						sstar_at=$(mtd_offset_of env)
+						sstar_hold="$sstar_hold $sstar_at:$((sstar_at + $(get_mtd_size env)))"
+						echo "Keeping the unit's env (its MAC) at $(printf '0x%x' "$sstar_at")"
+					else
+						sstar_mac=$(sstar_env_get "$fw_file" ethaddr | tr 'A-F' 'a-f')
+						[ -n "$sstar_mac" ] ||
+							die "The image's env has no ethaddr: this unit's MAC would be lost; use an image made for this unit"
+						[ ! -r /sys/class/net/eth0/address ] ||
+							[ "$sstar_mac" = "$(cat /sys/class/net/eth0/address)" ] ||
+							die "The image's env gives MAC $sstar_mac, and this unit's eth0 is $(cat /sys/class/net/eth0/address): use the image made for this unit"
+						# the move: stage 2 erases the old map's
+						# partitions past the image (its overlay)
+						sstar_move=1
+					fi
+					# --backup writes the config to the backup partition
+					# before stage 2: that partition must not be written.
+					if [ "$do_backup" = "true" ] && sstar_at=$(mtd_offset_of backup); then
+						sstar_hold="$sstar_hold $sstar_at:$((sstar_at + $(get_mtd_size backup)))"
+						echo "Keeping the config backup at $(printf '0x%x' "$sstar_at")"
+					fi
+				fi
 			else
 				die "Unknown file"
 			fi
@@ -1025,7 +1518,9 @@ echo_c 208 "Switch to Stage 2.\n"
 watchdog_device=$(jct /etc/thingino.json get watchdog.device 2>/dev/null)
 [ -n "$watchdog_device" ] || watchdog_device=$(fw_printenv -n watchdog_device 2>/dev/null)
 [ -n "$watchdog_device" ] || watchdog_device="/dev/watchdog"
-if ! WATCHDOG_DEV="$watchdog_device" PATH="/tmp/sysupgrade" exec "$workdir/busybox" sh "$workdir/$stage2app" "$fw_file" "$mtd_dev"; then
+# Only a rootfs or full image write needs stage 2 off the rootfs.
+[ "$mtd_dev" = "$(get_mtd_dev kernel)" ] || ram_root || [ $? -eq 2 ] || pin_libs
+if ! WATCHDOG_DEV="$watchdog_device" SSTAR_KEEP="${sstar_keep:-0}" SSTAR_HOLD="${sstar_hold:-}" SSTAR_MOVE="${sstar_move:-}" PATH="/tmp/sysupgrade" exec "$workdir/busybox" sh "$workdir/$stage2app" "$fw_file" "$mtd_dev"; then
 	die "Error: Failed to execute $workdir/$stage2app"
 fi
 

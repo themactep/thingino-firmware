@@ -1,6 +1,6 @@
 #!/tmp/busybox sh
 # shellcheck disable=SC2329
-# SC2329: flash_firmware and flash_full are invoked through $flash_fn (:175).
+# SC2329: flash_firmware and flash_full are invoked through $flash_fn.
 
 export PATH="/tmp/sysupgrade"
 echo "stage 2 PATH is $PATH"
@@ -14,7 +14,198 @@ die() {
 	exit 1
 }
 
+# SigmaStar full image: write from $SSTAR_KEEP on, past $SSTAR_HOLD's
+# START:END ranges.
+flash_from_slot() {
+	local len
+	len=$(wc -c <"$fw_file")
+	echo_c 112 "\nFlashing firmware from $(printf '0x%x' "$SSTAR_KEEP") (IPL and partition table kept)"
+	[ -n "${SSTAR_MOVE:-}" ] && {
+		flash_move "$len"
+		return
+	}
+	write_held "$SSTAR_KEEP" "$len" || return 1
+	echo "Verified"
+	return 0
+}
+
+# Write bytes $1..$2 of the image (write_span), but not the ranges in
+# $SSTAR_HOLD.
+write_held() {
+	local at=$1 hold s e
+	for hold in $SSTAR_HOLD; do
+		s=${hold%:*}
+		e=${hold#*:}
+		[ "$e" -gt "$at" ] || continue
+		[ "$s" -lt "$2" ] || break
+		echo "Keeping $(printf '0x%x-0x%x' "$s" "$e")"
+		if [ "$s" -gt "$at" ]; then
+			write_span "$at" "$s" || return 1
+		fi
+		at=$e
+	done
+	if [ "$at" -lt "$2" ]; then
+		write_span "$at" "$2" || return 1
+	fi
+}
+
+# The move: the old overlay read-only, the rest written, the tail erased,
+# the U-Boot slot last.
+flash_move() {
+	local ps pe dev end=""
+	while read -r ps pe dev; do
+		[ -n "$ps" ] || continue
+		[ "$ps" -le "$SSTAR_KEEP" ] && [ "$pe" -gt "$SSTAR_KEEP" ] && end=$pe
+	done <<EOF
+$(part_table)
+EOF
+	[ -n "$end" ] && [ "$end" -lt "$1" ] || end=$1
+	while read -r ps pe dev; do
+		[ -n "$ps" ] && [ "$pe" -gt "$end" ] || continue
+		if ! ro_mounts "$dev"; then
+			echo_c 160 "Cannot make $dev read-only: nothing written"
+			return 1
+		fi
+	done <<EOF
+$(part_table)
+EOF
+	if [ "$end" -lt "$1" ]; then
+		write_held "$end" "$1" || return 1
+	fi
+	erase_tail "$1" || return 1
+	write_held "$SSTAR_KEEP" "$end" || return 1
+	echo "Verified"
+	return 0
+}
+
+# The move: erase the old map's partitions past the image (its overlay).
+erase_tail() {
+	local table ps pe dev
+	table=$(part_table)
+	[ -n "$table" ] || {
+		echo_c 160 "No partition offsets in sysfs: cannot find the old map's overlay"
+		return 1
+	}
+	while read -r ps pe dev; do
+		[ "$ps" -ge "$1" ] || continue
+		ro_mounts "$dev" || return 1
+		if ! flash_eraseall "/dev/$dev" >/dev/null 2>&1; then
+			echo_c 160 "Could not erase $dev"
+			return 1
+		fi
+		echo "$(printf '0x%x-0x%x' "$ps" "$pe") ($dev, past the image) erased"
+	done <<EOF
+$table
+EOF
+	return 0
+}
+
+# Write bytes $1..$2 through mtdblock unless the flash holds them; verify.
+write_range() {
+	local blk="/dev/mtdblock${mtd_dev#/dev/mtd}" want got
+	want=$(dd if="$fw_file" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$1" count=$(($2 - $1)) 2>/dev/null | md5sum)
+	got=$(dd if="$mtd_dev" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$1" count=$(($2 - $1)) 2>/dev/null | md5sum)
+	if [ "${want%% *}" = "${got%% *}" ]; then
+		echo "$(printf '0x%x-0x%x' "$1" "$2") unchanged, not written"
+		return 0
+	fi
+	dd if="$fw_file" of="$blk" bs=4096 iflag=skip_bytes,count_bytes oflag=seek_bytes \
+		skip="$1" seek="$1" count=$(($2 - $1)) conv=notrunc,fsync 2>/dev/null || return 1
+	sync
+	got=$(dd if="$mtd_dev" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$1" count=$(($2 - $1)) 2>/dev/null | md5sum)
+	if [ "${want%% *}" != "${got%% *}" ]; then
+		echo_c 160 "Verify failed at $(printf '0x%x' "$1"): ${got%% *}, expected ${want%% *}"
+		return 1
+	fi
+	echo "$(printf '0x%x-0x%x' "$1" "$2") verified ${got%% *}"
+	return 0
+}
+
+# "START END DEV" per partition, from sysfs.
+part_table() {
+	local m name off sz
+	for m in /sys/class/mtd/mtd*/offset; do
+		[ -f "$m" ] || continue
+		m=${m%/offset}
+		read -r name <"$m/name"
+		[ "$name" = "all" ] && continue
+		[ "$name" = "upgrade" ] && continue
+		read -r off <"$m/offset"
+		read -r sz <"$m/size"
+		echo "$off $((off + sz)) ${m##*/}"
+	done
+}
+
+# Write bytes $1..$2, a partition at a time: whole ones through /dev/mtdN.
+write_span() {
+	local ps pe dev s e table
+	table=$(part_table)
+	[ -n "$table" ] || {
+		write_range "$1" "$2"
+		return
+	}
+	while read -r ps pe dev; do
+		{ [ "$pe" -le "$1" ] || [ "$ps" -ge "$2" ]; } && continue
+		s=$1
+		[ "$ps" -gt "$s" ] && s=$ps
+		e=$2
+		[ "$pe" -lt "$e" ] && e=$pe
+		if [ "$s" -eq "$ps" ]; then
+			write_part "$dev" "$s" "$e" || return 1
+		else
+			write_range "$s" "$e" || return 1
+		fi
+	done <<EOF
+$table
+EOF
+}
+
+# Remount read-only the old root's mounts of partition $1.
+ro_mounts() {
+	local src mnt _ r=0
+	while read -r src mnt _; do
+		[ "$src" = "/dev/mtdblock${1#mtd}" ] || continue
+		mount -o remount,ro "$mnt" 2>/dev/null || {
+			echo "$mnt stays read-write"
+			r=1
+		}
+	done </proc/mounts
+	return "$r"
+}
+
+# Write bytes $2..$3 to partition $1, erased whole, unless it holds them.
+write_part() {
+	local want got
+	want=$(dd if="$fw_file" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$2" count=$(($3 - $2)) 2>/dev/null | md5sum)
+	got=$(dd if="/dev/$1" bs=4096 iflag=count_bytes \
+		count=$(($3 - $2)) 2>/dev/null | md5sum)
+	if [ "${want%% *}" = "${got%% *}" ]; then
+		echo "$(printf '0x%x-0x%x' "$2" "$3") ($1) unchanged, not written"
+		return 0
+	fi
+	ro_mounts "$1" || echo "Writing $1 all the same"
+	flash_eraseall "/dev/$1" >/dev/null 2>&1 || return 1
+	dd if="$fw_file" of="/dev/$1" bs=4096 iflag=skip_bytes,count_bytes \
+		skip="$2" count=$(($3 - $2)) 2>/dev/null || return 1
+	got=$(dd if="/dev/$1" bs=4096 iflag=count_bytes \
+		count=$(($3 - $2)) 2>/dev/null | md5sum)
+	if [ "${want%% *}" != "${got%% *}" ]; then
+		echo_c 160 "Verify failed on $1: ${got%% *}, expected ${want%% *}"
+		return 1
+	fi
+	echo "$(printf '0x%x-0x%x' "$2" "$3") ($1) verified ${got%% *}"
+	return 0
+}
+
 flash_firmware() {
+	[ "${SSTAR_KEEP:-0}" -gt 0 ] && {
+		flash_from_slot
+		return
+	}
 	echo_c 112 "\nFlashing firmware to $mtd_dev"
 	local test_output
 	test_output=$(flashcp -A 2>&1) || true
@@ -101,6 +292,20 @@ takeover_watchdog() {
 	watchdog -T 10 -t 5 -F "$WATCHDOG_DEV" &
 	wd_active="true"
 	echo "Hardware watchdog is now fed from tmpfs (10s timeout)."
+}
+
+# After a failed flash: back to the old root, the RAM root detached.
+ram_root_leave() {
+	[ -d /old/proc ] || return 0
+	if cd /old && /tmp/sysupgrade/busybox pivot_root . tmp/sysupgrade/root; then
+		cd /
+		/tmp/sysupgrade/busybox umount -l /tmp/sysupgrade/root ||
+			echo "The root in RAM stays mounted at /tmp/sysupgrade/root, with /dev and /tmp bound in it: unmount it (umount -l) before removing /tmp/sysupgrade."
+		echo "Back on the old root: logins and the web UI can start again."
+		return 0
+	fi
+	cd /
+	echo "The system still runs from a root in RAM, the old one at /old: no new login (SSH, web UI or serial console) can start until the camera restarts. The tools are in /tmp/sysupgrade (PATH=/tmp/sysupgrade)."
 }
 
 disarm_watchdog() {
@@ -192,6 +397,7 @@ detach_and_flash() {
 		echo "Flashing failed after $MAX_TRIES attempts!"
 		echo "WARNING: You may need to perform a recovery flash restore before rebooting the camera!"
 		disarm_watchdog
+		ram_root_leave
 		exit 1
 	) </dev/null &
 
