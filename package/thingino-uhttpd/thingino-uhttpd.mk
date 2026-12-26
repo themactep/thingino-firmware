@@ -77,6 +77,12 @@ define THINGINO_UHTTPD_INSTALL_CONFIG
 		$(TARGET_DIR)/etc/init.d/S60uhttpd
 	$(INSTALL) -D -m 0644 $(THINGINO_UHTTPD_PKGDIR)/files/uhttpd \
 		$(TARGET_DIR)/etc/default/uhttpd
+	$(if $(BR2_PACKAGE_THINGINO_UHTTPD_GZIP_STATIC), \
+		grep -q '^EXTRA_ARGS="' $(TARGET_DIR)/etc/default/uhttpd || { \
+			echo "thingino-uhttpd: no EXTRA_ARGS line to add -z to" >&2; \
+			exit 1; }; \
+		$(SED) 's/^EXTRA_ARGS="/EXTRA_ARGS="-z /' \
+			$(TARGET_DIR)/etc/default/uhttpd)
 endef
 
 THINGINO_UHTTPD_POST_INSTALL_TARGET_HOOKS += THINGINO_UHTTPD_INSTALL_CONFIG
