@@ -56,6 +56,32 @@ if BR2_PACKAGE_WIFI_AIC8800
 				  be enabled when the target hardware is known to use the
 				  H variant exclusively.
 		endif
+
+		if BR2_PACKAGE_WIFI_AIC8800_USB_8800DC
+			choice
+				prompt "AIC8800DC firmware set"
+				default BR2_PACKAGE_WIFI_AIC8800_USB_8800DC_FW_H_U02
+				help
+				  Firmware files to install. The module reports its
+				  chip_sub_id in dmesg; a wrong set fails with
+				  "Load fmacfw_..._8800dc_*u02.bin fail" and no wlan0.
+
+				config BR2_PACKAGE_WIFI_AIC8800_USB_8800DC_FW_H_U02
+					bool "_h_u02 set (chip_sub_id 2)"
+					help
+					  Firmware for chip_sub_id 2 modules
+
+				config BR2_PACKAGE_WIFI_AIC8800_USB_8800DC_FW_U02
+					bool "_u02 set (chip_sub_id 1)"
+					help
+					  Firmware for chip_sub_id 1 modules
+
+				config BR2_PACKAGE_WIFI_AIC8800_USB_8800DC_FW_ALL
+					bool "All sets"
+					help
+					  Both sets, for an image that must run on either module
+			endchoice
+		endif
 	endif
 
 	if BR2_PACKAGE_WIFI_AIC8800_SDIO

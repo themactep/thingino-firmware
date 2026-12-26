@@ -117,20 +117,32 @@ WIFI_AIC8800_USB_8800D80X2_FW_FILES = \
 	lmacfw_rf_8800d80x2.bin
 
 WIFI_AIC8800_USB_8800DC_FW_DIR = USB/driver_fw/fw/aic8800DC
-WIFI_AIC8800_USB_8800DC_FW_FILES = \
-	aic_userconfig_8800dc.txt \
+WIFI_AIC8800_USB_8800DC_FW_H_U02_FILES = \
 	fmacfw_calib_8800dc_h_u02.bin \
 	fmacfw_patch_8800dc_h_u02.bin \
 	fmacfw_patch_tbl_8800dc_h_u02.bin
+WIFI_AIC8800_USB_8800DC_FW_U02_FILES = \
+	fmacfw_calib_8800dc_u02.bin \
+	fmacfw_patch_8800dc_u02.bin \
+	fmacfw_patch_tbl_8800dc_u02.bin
+# firmware set from the BR2_PACKAGE_WIFI_AIC8800_USB_8800DC_FW_* choice in
+# Config.in; aic_userconfig_8800dc.txt is loaded for every chip_sub_id
+WIFI_AIC8800_USB_8800DC_FW_FILES = aic_userconfig_8800dc.txt
+ifeq ($(BR2_PACKAGE_WIFI_AIC8800_USB_8800DC_FW_H_U02),y)
+WIFI_AIC8800_USB_8800DC_FW_FILES += $(WIFI_AIC8800_USB_8800DC_FW_H_U02_FILES)
+endif
+ifeq ($(BR2_PACKAGE_WIFI_AIC8800_USB_8800DC_FW_U02),y)
+WIFI_AIC8800_USB_8800DC_FW_FILES += $(WIFI_AIC8800_USB_8800DC_FW_U02_FILES)
+endif
+ifeq ($(BR2_PACKAGE_WIFI_AIC8800_USB_8800DC_FW_ALL),y)
+WIFI_AIC8800_USB_8800DC_FW_FILES += $(WIFI_AIC8800_USB_8800DC_FW_H_U02_FILES) $(WIFI_AIC8800_USB_8800DC_FW_U02_FILES)
+endif
 
 #	aic_powerlimit_8800dc.txt \
 #	aic_powerlimit_8800dw.txt \
 #	aic_userconfig_8800dw.txt \
-#	fmacfw_calib_8800dc_u02.bin \
 #	fmacfw_patch_8800dc_ipc_u02.bin \
-#	fmacfw_patch_8800dc_u02.bin \
 #	fmacfw_patch_tbl_8800dc_ipc_u02.bin \
-#	fmacfw_patch_tbl_8800dc_u02.bin \
 #	fw_adid_8800dc_u02.bin \
 #	fw_adid_8800dc_u02h.bin \
 #	fw_patch_8800dc_u02.bin \
