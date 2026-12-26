@@ -195,14 +195,9 @@
   function hideUnsupportedControls(root) {
     const doc = root || document;
     const unsupportedStream = ["max_gop"];
-    const unsupportedImage = [
-      "max_gop",
-      "backlight",
-      "wide_dynamic_range",
-      "tone",
-      "defog",
-      "noise_reduction",
-    ];
+    // Backlight, WDR, Highlights and Defog are the Raptor image module's: it
+    // shows each one the agent reports a value for.
+    const unsupportedImage = ["max_gop", "noise_reduction"];
     [0, 1].forEach((id) => {
       unsupportedStream.forEach((param) => {
         const el = doc.querySelector("#stream" + id + "_" + param);
