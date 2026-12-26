@@ -147,6 +147,13 @@ refresh_onvif_commands() {
 	done
 }
 
+# Park the lens if privacy mode came on before the motors were ready;
+# motors-privacy waits for the calibration run to end.
+resume_privacy() {
+	[ -x /usr/sbin/motors-privacy ] || return 0
+	/usr/sbin/motors-privacy resume </dev/null >/dev/null 2>&1 &
+}
+
 start() {
 	echo -c 15 "Setting up motors"
 	ensure_command motors
@@ -170,6 +177,7 @@ start() {
 		echo "Calibrate motors"
 		motors calibrate || echo "Calibration request failed" >&2
 	fi
+	resume_privacy
 }
 
 stop() {

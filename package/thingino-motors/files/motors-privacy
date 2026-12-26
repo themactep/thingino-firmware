@@ -1,0 +1,173 @@
+#!/bin/sh
+# Park the lens while privacy mode is on.
+#
+# Pan/tilt cameras such as the Wyze Cam Pan v3 can turn the lens into their
+# base, so the sensor sees nothing even if the stream were not covered. The
+# park position is a property of the camera profile:
+#   motors.privacy_x / motors.privacy_y   -1 or unset = keep that axis
+# and the user switch is privacy.park (default true where a park position
+# exists). Cameras without a park position are left alone.
+#
+#   motors-privacy on       save the current position, move to the park position
+#   motors-privacy off      move back to the saved position (stay if none)
+#   motors-privacy resume   re-park after S59motor homed (privacy on at boot;
+#                           S59motor holds /run/motors-homing meanwhile)
+#
+# The streamer's privacy cover is separate: this only moves the motors.
+
+CONFIG=/etc/thingino.json
+SAVED=/run/motors-privacy.pos
+WANTED=/run/motors-privacy.wanted
+HOMING=/run/motors-homing
+
+log() {
+	logger -t motors-privacy "$*"
+}
+
+cfg() {
+	jct "$CONFIG" get "$1" 2>/dev/null
+}
+
+axis() {
+	case "$1" in
+		'' | null | -1) printf '%s' - ;;
+		*[!0-9]*) printf '%s' - ;;
+		*) printf '%s' "$1" ;;
+	esac
+}
+
+park_x=$(axis "$(cfg motors.privacy_x)")
+park_y=$(axis "$(cfg motors.privacy_y)")
+
+enabled() {
+	[ "$park_x$park_y" != "--" ] || return 1
+	[ "$(cfg privacy.park)" != "false" ]
+}
+
+# thingino-motors v2 has subcommands; the legacy CLI takes single letters.
+# Only v2 answers --version with "motors <version>", daemon up or not; the
+# WebSocket fork of the legacy CLI prints a bare version, the original an error.
+is_v2() {
+	case "$(motors --version 2>/dev/null)" in
+		"motors "*) return 0 ;;
+	esac
+	return 1
+}
+
+is_position() {
+	case "$1" in
+		*[0-9],*[0-9]*) return 0 ;;
+	esac
+	return 1
+}
+
+# The marker holds the PID of the S59motor that is homing; one left behind by
+# a killed script does not count.
+homing() {
+	[ -f "$HOMING" ] || return 1
+	pid=$(cat "$HOMING" 2>/dev/null)
+	[ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+position() {
+	if is_v2; then
+		motors position 2>/dev/null
+	else
+		motors -p 2>/dev/null
+	fi
+}
+
+busy() {
+	if is_v2; then
+		[ "$(motors busy 2>/dev/null)" = 1 ]
+	else
+		[ "$(motors -b 2>/dev/null)" = 1 ]
+	fi
+}
+
+wait_idle() {
+	i=0
+	while [ "$i" -lt "${1:-60}" ]; do
+		busy || return 0
+		sleep 1
+		i=$((i + 1))
+	done
+	return 1
+}
+
+# goto <x|-> <y|->: '-' keeps that axis
+goto() {
+	if is_v2; then
+		motors goto "$1" "$2" >/dev/null
+		return
+	fi
+	pos=$(position)
+	is_position "$pos" || return 1
+	x=$1
+	y=$2
+	[ "$x" = - ] && x=${pos%,*}
+	[ "$y" = - ] && y=${pos#*,}
+	motors -d h -x "$x" -y "$y" >/dev/null
+}
+
+daemon_up() {
+	command -v motors >/dev/null 2>&1 || return 1
+	is_position "$(position)"
+}
+
+park() {
+	if homing || ! daemon_up; then
+		# Boot: privacy came on before S59motor; it calls "resume".
+		: >"$WANTED"
+		log "motors not ready, parking after homing"
+		return 0
+	fi
+	wait_idle 60
+	if [ ! -f "$SAVED" ]; then
+		pos=$(position)
+		# Without a way back, leave the lens where it is; the cover is on.
+		is_position "$pos" || {
+			log "no position from motors, not parking"
+			return 1
+		}
+		echo "$pos" >"$SAVED"
+	fi
+	rm -f "$WANTED"
+	goto "$park_x" "$park_y" && log "parked at $park_x,$park_y"
+}
+
+unpark() {
+	rm -f "$WANTED"
+	[ -f "$SAVED" ] || return 0
+	saved=$(cat "$SAVED")
+	rm -f "$SAVED"
+	daemon_up || return 0
+	is_position "$saved" || return 0
+	wait_idle 60
+	goto "${saved%,*}" "${saved#*,}" && log "back at $saved"
+}
+
+case "$1" in
+	on)
+		enabled || exit 0
+		park
+		;;
+	off)
+		unpark
+		;;
+	resume)
+		[ -f "$WANTED" ] || exit 0
+		enabled || {
+			rm -f "$WANTED"
+			exit 0
+		}
+		# Homing ends with a move to preset 0; park after it.
+		sleep 2
+		wait_idle 120
+		park
+		;;
+	*)
+		echo "Usage: $0 <on|off|resume>" >&2
+		exit 1
+		;;
+esac

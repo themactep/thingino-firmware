@@ -21,6 +21,6 @@ command -v raptorctl >/dev/null 2>&1 || {
 	exit 1
 }
 
-# raptorctl takes a numeric channel and reads "all" as 0; no channel means all.
-[ "$channel" = all ] && exec raptorctl rod privacy "$state"
-exec raptorctl rod privacy "$state" "$channel"
+# Through the agent, so the state it reports (web UI, Home Assistant, API) follows
+# this command too, and pan/tilt cameras park the lens (motors-privacy).
+exec agentctl privacy "$state" "$channel"

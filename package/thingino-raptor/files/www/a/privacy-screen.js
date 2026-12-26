@@ -3,6 +3,7 @@
 
   const OSD = "/api/v1/settings/streams/0/osd/privacy/";
   const ON_BOOT = "/api/v1/settings/privacy/on-boot";
+  const PARK = "/api/v1/settings/privacy/park";
   const HEX8 = /^#?[0-9a-fA-F]{8}$/;
 
   // field id -> [agent leaf, response key, raptor default shown when unset]
@@ -34,6 +35,8 @@
   const saveBtn = $id("save-privacy");
   const loaded = {};
   let loadedOnBoot = null;
+  const park = $id("privacy_park");
+  let loadedPark = null;
 
   function notify(type, message) {
     if (window.showAlert) window.showAlert(type, message, 6000);
@@ -139,6 +142,17 @@
       console.warn("Failed to load privacy startup setting", err);
       loadedOnBoot = onBoot.checked;
     }
+    // Only pan/tilt cameras whose profile has a park position show the switch.
+    try {
+      const p = await agentJsonRequest(PARK, { cache: "no-store" });
+      if (p && p.available === true) {
+        loadedPark = p.park === true;
+        park.checked = loadedPark;
+        $id("privacy_park_row").classList.remove("d-none");
+      }
+    } catch (err) {
+      console.warn("Failed to load privacy park setting", err);
+    }
     for (const [id, [leaf, key, fallback]] of Object.entries(FIELDS)) {
       try {
         const res = await agentJsonRequest(OSD + leaf, { cache: "no-store" });
@@ -163,6 +177,10 @@
       if (onBoot.checked !== loadedOnBoot) {
         await patch(ON_BOOT, { on_boot: onBoot.checked });
         loadedOnBoot = onBoot.checked;
+      }
+      if (loadedPark !== null && park.checked !== loadedPark) {
+        await patch(PARK, { park: park.checked });
+        loadedPark = park.checked;
       }
       for (const [id, [leaf, key]] of Object.entries(FIELDS)) {
         const raw = $id(id).value.trim();
