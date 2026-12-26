@@ -410,6 +410,7 @@ cmd_set_time() {
 	fi
 
 	hwclock -w >/dev/null 2>&1
+	[ -x /usr/sbin/rtc-offset ] && rtc-offset save
 	# A manual set is a hint: reconcile with NTP so a wrong client value is
 	# corrected instead of persisting in the system clock.
 	ntpd -q -N >/dev/null 2>&1 &

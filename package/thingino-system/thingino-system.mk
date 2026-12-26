@@ -62,6 +62,11 @@ define THINGINO_SYSTEM_INSTALL_TARGET_CMDS
 			$(TARGET_DIR)/etc/init.d/S01entropy; \
 	fi
 
+	if [ "$(BR2_PACKAGE_THINGINO_SYSTEM_RTC_OFFSET)" = "y" ]; then \
+		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/rtc-offset \
+			$(TARGET_DIR)/usr/sbin/rtc-offset; \
+	fi
+
 	if [ "$(BR2_PACKAGE_THINGINO_SYSTEM_AUTOMOUNT)" = "y" ]; then \
 		mkdir -p $(TARGET_DIR)/usr/lib/mdev; \
 		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/automount \

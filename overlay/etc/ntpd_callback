@@ -13,3 +13,7 @@ env |
 	sort >/run/sync_status
 
 [ "$action" = "step" ] || [ "$action" = "stratum" ] && touch /run/sync_success
+
+if [ -x /usr/sbin/rtc-offset ] && [ -f /run/sync_success ]; then
+	rtc-offset save
+fi
