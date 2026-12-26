@@ -181,65 +181,70 @@ if [ "${REQUEST_METHOD:-GET}" = GET ] && is_event_stream_request; then
 fi
 
 BODY_FILE=
-if [ -n "$CONTENT_LENGTH" ] && [ "$CONTENT_LENGTH" -gt 0 ] 2>/dev/null; then
-	BODY_FILE=$(mktemp /tmp/agent-cgi-body.XXXXXX) || json_error '500 Internal Server Error' 'Unable to create temporary body file.'
-	dd bs=1 count="$CONTENT_LENGTH" of="$BODY_FILE" 2>/dev/null || {
-		rm -f "$BODY_FILE"
-		json_error '500 Internal Server Error' 'Unable to read request body.'
-	}
-fi
-
-RESPONSE_FILE=$(mktemp /tmp/agent-cgi-out.XXXXXX) || {
-	rm -f "$BODY_FILE"
-	json_error '500 Internal Server Error' 'Unable to create temporary response file.'
+RESPONSE_FILE=
+# uhttpd SIGKILLs this CGI when the client disconnects, so cleanup cannot rely
+# on the main script's exit paths alone: the relay runs in a subshell whose
+# trap removes the temporary files even after that kill (issue #2612).
+relay_cleanup() {
+	rm -f "$BODY_FILE" "$RESPONSE_FILE" 2>/dev/null
 }
+(
+	BODY_FILE=
+	RESPONSE_FILE=
+	trap relay_cleanup EXIT
+	trap 'exit 1' HUP INT TERM PIPE
 
-set -- -sS -i -o "$RESPONSE_FILE" -X "${REQUEST_METHOD:-GET}"
-if [ -n "$CONTENT_TYPE" ]; then
-	set -- "$@" -H "Content-Type:$CONTENT_TYPE"
-fi
-if [ -n "$HTTP_ACCEPT" ]; then
-	set -- "$@" -H "Accept:$HTTP_ACCEPT"
-fi
-if [ -n "$auth_header" ]; then
-	set -- "$@" -H "$auth_header"
-fi
-if [ -n "$BODY_FILE" ]; then
-	set -- "$@" --data-binary "@$BODY_FILE"
-fi
-
-curl_failed=1
-for candidate in $agent_urls; do
-	case "$candidate" in
-		https://*) insecure_flag='-k' ;;
-		*) insecure_flag= ;;
-	esac
-	if curl "$@" ${insecure_flag:+"$insecure_flag"} "$candidate$REQUEST_PATH"; then
-		curl_failed=0
-		break
+	if [ -n "$CONTENT_LENGTH" ] && [ "$CONTENT_LENGTH" -gt 0 ] 2>/dev/null; then
+		BODY_FILE=$(mktemp /tmp/agent-cgi-body.XXXXXX) || json_error '500 Internal Server Error' 'Unable to create temporary body file.'
+		dd bs=1 count="$CONTENT_LENGTH" of="$BODY_FILE" 2>/dev/null || json_error '500 Internal Server Error' 'Unable to read request body.'
 	fi
-done
-if [ "$curl_failed" -ne 0 ]; then
-	rm -f "$BODY_FILE" "$RESPONSE_FILE"
-	json_error '502 Bad Gateway' 'Camera agent request failed.'
-fi
 
-# The shell reads the headers byte by byte, so cat continues at the body.
-CR=$(printf '\r')
-STATUS_LINE='502 Bad Gateway'
-CONTENT_TYPE='application/json'
-{
-	while IFS= read -r line; do
-		line=${line%"$CR"}
-		case "$line" in
-			'') break ;;
-			HTTP/*' '*' '*) STATUS_LINE=${line#* } ;;
-			HTTP/*' '*) STATUS_LINE="${line#* } Bad Gateway" ;;
-			'Content-Type: '?*) CONTENT_TYPE=${line#*: } ;;
+	RESPONSE_FILE=$(mktemp /tmp/agent-cgi-out.XXXXXX) || json_error '500 Internal Server Error' 'Unable to create temporary response file.'
+
+	set -- -sS -i -o "$RESPONSE_FILE" -X "${REQUEST_METHOD:-GET}"
+	if [ -n "$CONTENT_TYPE" ]; then
+		set -- "$@" -H "Content-Type:$CONTENT_TYPE"
+	fi
+	if [ -n "$HTTP_ACCEPT" ]; then
+		set -- "$@" -H "Accept:$HTTP_ACCEPT"
+	fi
+	if [ -n "$auth_header" ]; then
+		set -- "$@" -H "$auth_header"
+	fi
+	if [ -n "$BODY_FILE" ]; then
+		set -- "$@" --data-binary "@$BODY_FILE"
+	fi
+
+	curl_failed=1
+	for candidate in $agent_urls; do
+		case "$candidate" in
+			https://*) insecure_flag='-k' ;;
+			*) insecure_flag= ;;
 		esac
+		if curl "$@" ${insecure_flag:+"$insecure_flag"} "$candidate$REQUEST_PATH"; then
+			curl_failed=0
+			break
+		fi
 	done
-	send_status "$STATUS_LINE" "$CONTENT_TYPE"
-	cat
-} <"$RESPONSE_FILE"
+	if [ "$curl_failed" -ne 0 ]; then
+		json_error '502 Bad Gateway' 'Camera agent request failed.'
+	fi
 
-rm -f "$BODY_FILE" "$RESPONSE_FILE"
+	# The shell reads the headers byte by byte, so cat continues at the body.
+	CR=$(printf '\r')
+	STATUS_LINE='502 Bad Gateway'
+	CONTENT_TYPE='application/json'
+	{
+		while IFS= read -r line; do
+			line=${line%"$CR"}
+			case "$line" in
+				'') break ;;
+				HTTP/*' '*' '*) STATUS_LINE=${line#* } ;;
+				HTTP/*' '*) STATUS_LINE="${line#* } Bad Gateway" ;;
+				'Content-Type: '?*) CONTENT_TYPE=${line#*: } ;;
+			esac
+		done
+		send_status "$STATUS_LINE" "$CONTENT_TYPE"
+		cat
+	} <"$RESPONSE_FILE"
+)
