@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>thingino · Recording</title>
+  <script src="/a/theme-init.js"></script>
+  <link rel="icon" type="image/svg+xml" href="/a/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css"
+    integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
+  <link rel="stylesheet" href="/a/main.css">
+  <style>
+    #page-tool-recording #button-bar > .btn-group { flex: 0 0 auto !important; }
+    #rec-timeline { position: relative; height: 46px; border-radius: 4px; cursor: pointer; touch-action: none;
+      background: var(--bs-tertiary-bg); overflow: hidden; user-select: none; }
+    #rec-timeline .rec-seg { position: absolute; top: 14px; height: 18px; background: var(--bs-primary); opacity: 0.75; }
+    #rec-timeline .rec-seg.rec-open { background: var(--bs-danger); }
+    #rec-timeline .rec-tick { position: absolute; top: 4px; height: 38px; min-width: 2px; background: var(--bs-warning); opacity: .9; }
+    #rec-timeline .rec-hour { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--bs-border-color); }
+    #rec-timeline .rec-hour span { position: absolute; top: 0; left: 3px; font-size: .65rem; color: var(--bs-secondary-color); }
+    #rec-timeline .rec-head { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--bs-body-color); pointer-events: none; }
+    #rec-events { display: flex; gap: .5rem; overflow-x: auto; padding: .5rem 0; }
+    #rec-events .rec-event { flex: 0 0 auto; }
+    #rec-events .rec-event.active { background: var(--bs-warning); color: var(--bs-dark); }
+    #rec-video { background: #000; max-height: 62vh; }
+  </style>
+</head>
+
+<body id="page-tool-recording">
+<nav data-app-nav></nav>
+
+<main class="pb-4">
+  <div class="container" style="min-height:80vh;max-width:1140px">
+    <div data-app-controls></div>
+
+    <div class="card mb-3">
+      <div class="card-header">
+        <h2 class="card-title">Recording</h2>
+        <small>The recorder writes MP4 files to the camera's storage: continuous segments, motion clips, or both.</small>
+        <button type="button" class="btn btn-outline-secondary" id="rec-reload" title="Reload from the camera">
+          <i class="bi bi-arrow-clockwise"></i> Reload
+        </button>
+      </div>
+      <div class="card-body">
+        <div class="row row-cols-1 row-cols-md-3">
+          <div class="col">
+            <h4>Recorder</h4>
+            <p class="mb-1" id="rec-state">&nbsp;</p>
+            <p class="small text-secondary mb-0" id="rec-state-detail"></p>
+          </div>
+          <div class="col">
+            <h4>Storage</h4>
+            <p class="mb-1" id="rec-storage">&nbsp;</p>
+            <p class="small text-secondary mb-0" id="rec-storage-detail"></p>
+          </div>
+          <div class="col">
+            <h4>Used</h4>
+            <p class="mb-1" id="rec-usage">&nbsp;</p>
+            <p class="small text-secondary mb-0" id="rec-usage-detail"></p>
+          </div>
+        </div>
+        <div id="rec-notes" class="mt-2"></div>
+      </div>
+    </div>
+
+    <ul class="nav nav-tabs mb-3" role="tablist">
+      <li class="nav-item" role="presentation">
+        <button type="button" class="nav-link active" id="rec-tab-files" data-bs-toggle="tab" data-bs-target="#rec-pane-files"
+          role="tab" aria-controls="rec-pane-files" aria-selected="true">Recordings</button>
+      </li>
+      <li class="nav-item" role="presentation">
+        <button type="button" class="nav-link" id="rec-tab-settings" data-bs-toggle="tab" data-bs-target="#rec-pane-settings"
+          role="tab" aria-controls="rec-pane-settings" aria-selected="false">Settings</button>
+      </li>
+    </ul>
+
+    <div class="tab-content">
+    <section class="tab-pane show active" id="rec-pane-files" role="tabpanel" aria-labelledby="rec-tab-files">
+      <div class="row g-2 align-items-end mb-2">
+        <div class="col-auto">
+          <label for="rec-day" class="form-label mb-0">Day</label>
+          <select class="form-select form-select-sm" id="rec-day"></select>
+        </div>
+        <div class="col-auto">
+          <label for="rec-speed" class="form-label mb-0">Speed</label>
+          <select class="form-select form-select-sm" id="rec-speed">
+            <option value="0.5">0.5x</option>
+            <option value="1" selected>1x</option>
+            <option value="2">2x</option>
+            <option value="4">4x</option>
+            <option value="8">8x</option>
+            <option value="16">16x</option>
+          </select>
+        </div>
+        <div class="col-auto">
+          <div class="btn-group btn-group-sm" role="group" aria-label="Timeline span">
+            <button type="button" class="btn btn-outline-secondary active" data-rec-span="86400">24 h</button>
+            <button type="button" class="btn btn-outline-secondary" data-rec-span="21600">6 h</button>
+            <button type="button" class="btn btn-outline-secondary" data-rec-span="3600">1 h</button>
+            <button type="button" class="btn btn-outline-secondary" data-rec-span="600">10 min</button>
+          </div>
+        </div>
+        <div class="col-auto">
+          <div class="btn-group btn-group-sm" role="group" aria-label="Motion events">
+            <button type="button" class="btn btn-outline-secondary" id="rec-prev-event" title="Previous motion event">
+              <i class="bi bi-skip-backward-fill"></i></button>
+            <button type="button" class="btn btn-outline-secondary" id="rec-next-event" title="Next motion event">
+              <i class="bi bi-skip-forward-fill"></i></button>
+          </div>
+        </div>
+        <div class="col">
+          <span class="text-secondary small" id="rec-now"></span>
+        </div>
+      </div>
+
+      <video id="rec-video" class="w-100 mb-2" controls preload="metadata"></video>
+      <p class="small text-secondary" id="rec-video-note" hidden>This browser cannot play the file (H.265 video
+        is the usual cause). Download it and play it with a desktop player.</p>
+
+      <div id="rec-timeline" title="Click or drag to move through the day"></div>
+      <p class="small text-secondary mb-1" id="rec-timeline-info">&nbsp;</p>
+
+      <div id="rec-events"></div>
+
+      <div class="row g-2 align-items-end mb-2 mt-1">
+        <div class="col-auto">
+          <label for="rec-kind" class="form-label mb-0">Files of the day</label>
+          <select class="form-select form-select-sm" id="rec-kind">
+            <option value="continuous">Continuous</option>
+            <option value="clips">Motion clips</option>
+            <option value="timelapse">Timelapse</option>
+          </select>
+        </div>
+        <div class="col-auto">
+          <span class="text-secondary small" id="rec-list-info"></span>
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm align-middle">
+          <thead><tr><th>Started</th><th class="text-end">Length</th><th class="text-end">Size</th><th class="text-end">Actions</th></tr></thead>
+          <tbody id="rec-list"><tr><td colspan="4" class="text-secondary">Loading…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="small text-secondary mb-0">Segments are in a folder per day, and by default per hour, clips under clips/ and the
+        timelapse under timelapse/, each in a folder per day. A second or third stream named in the config's
+        <code>streams</code> key records a file beside each segment and clip, named with its tag. A file the recorder
+        is writing cannot be deleted.</p>
+    </section>
+
+    <section class="tab-pane" id="rec-pane-settings" role="tabpanel" aria-labelledby="rec-tab-settings">
+      <form id="recForm" class="needs-validation" novalidate autocomplete="off">
+        <div class="card mb-3">
+          <div class="card-body">
+            <div class="row">
+
+              <div class="col-12 col-md-6 col-lg-4">
+                <h4>Recorder</h4>
+                <small>what is recorded</small>
+                <p class="form-switch">
+                  <input class="form-check-input" type="checkbox" role="switch" id="rec_enabled">
+                  <label class="form-check-label" for="rec_enabled">Record to storage (also at boot)</label>
+                </p>
+                <p>
+                  <label for="rec_mode">Mode</label>
+                  <select class="form-select" id="rec_mode">
+                    <option value="continuous">Continuous</option>
+                    <option value="motion">Motion clips only</option>
+                    <option value="both">Continuous and motion clips</option>
+                  </select>
+                </p>
+                <p>
+                  <label for="rec_stream">Stream</label>
+                  <select class="form-select" id="rec_stream">
+                    <option value="0">Main stream</option>
+                    <option value="1">Substream</option>
+                  </select>
+                  <small class="text-secondary" id="rec-streams-note" hidden>The config's
+                    <code>streams</code> key names the streams recorded, so this one is not used.</small>
+                </p>
+                <p class="form-switch">
+                  <input class="form-check-input" type="checkbox" role="switch" id="rec_audio">
+                  <label class="form-check-label" for="rec_audio">Record audio</label>
+                </p>
+                <p>
+                  <label for="rec_segment_minutes">Segment length, minutes</label>
+                  <input type="number" class="form-control" id="rec_segment_minutes" min="1" max="60" step="1"
+                    data-help="A new file starts on the clock every N minutes (1-60)">
+                  <small class="text-secondary" id="rec-segment-note" hidden></small>
+                </p>
+              </div>
+
+              <div class="col-12 col-md-6 col-lg-4">
+                <h4>Storage</h4>
+                <small>where, and how much</small>
+                <p>
+                  <label for="rec_storage_path">Storage path</label>
+                  <a href="/tool-file-manager.html" class="small text-decoration-none">
+                    <i class="bi bi-folder2-open ms-2 me-1"></i> File manager
+                  </a>
+                  <input type="text" class="form-control" id="rec_storage_path"
+                    data-help="A folder on mounted media, under /mnt/. Empty: the recorder picks raptor/ on the largest card partition. Segments go into a folder per day, and by default per hour, clips under clips/, the timelapse under timelapse/">
+                </p>
+                <p>
+                  <label for="rec_max_storage_mb">Size cap for continuous segments,&nbsp;MB</label>
+                  <input type="number" class="form-control" id="rec_max_storage_mb" min="0" max="4000000" step="1"
+                    data-help="When the segments pass this size the oldest ones are deleted. 0 = no cap: recording runs until only the free space below is left, then the oldest go">
+                  <button type="button" class="btn btn-sm btn-outline-secondary mt-1" id="rec-cap-suggest" hidden></button>
+                </p>
+                <p>
+                  <label for="rec_min_free_mb">Free space to keep,&nbsp;MB</label>
+                  <input type="number" class="form-control" id="rec_min_free_mb" min="0" max="100000" step="1"
+                    data-help="The recorder deletes its oldest continuous segments to keep this much free. 0 = none: a full storage stops recording">
+                </p>
+                <p>
+                  <label for="rec_clip_max_mb">Size cap for motion clips,&nbsp;MB</label>
+                  <input type="number" class="form-control" id="rec_clip_max_mb" min="0" max="4000000" step="1"
+                    data-help="A cap on what the motion clips take (0 = no cap). The timelapse has its own quota on its page">
+                </p>
+              </div>
+
+              <div class="col-12 col-lg-4" id="rec-motion-col">
+                <h4>Motion clips</h4>
+                <small>for the modes with motion clips</small>
+                <p class="small text-warning" id="rec-motion-locked" hidden>This image has no motion detection,
+                  so motion clips are not available here.</p>
+                <p>
+                  <label for="rec_prebuffer_sec">Pre-buffer, seconds</label>
+                  <input type="number" class="form-control" id="rec_prebuffer_sec" min="0" max="5" step="1"
+                    data-help="Video from before the trigger kept in each clip (0-5)">
+                </p>
+                <p>
+                  <label for="rec_clip_length_sec">Clip length, seconds</label>
+                  <input type="number" class="form-control" id="rec_clip_length_sec" min="5" max="3600" step="1"
+                    data-help="A longer event continues in a new clip">
+                </p>
+              </div>
+
+            </div>
+            <p class="small text-secondary mb-0">A save that changes a setting restarts the recorder alone: the file in progress is
+              closed and a new one starts. The streams keep running.</p>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary" id="rec-save">
+          <i class="bi bi-save me-1"></i> Save changes
+        </button>
+      </form>
+    </section>
+    </div>
+  </div>
+</main>
+
+<footer data-app-footer></footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"
+  integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
+<script src="/a/main.js"></script>
+<script src="/a/runtime-config.js"></script>
+<script src="/a/navigation.js"></script>
+<script src="/a/footer.js"></script>
+<script src="/a/tool-recording.js"></script>
+</body>
+</html>
