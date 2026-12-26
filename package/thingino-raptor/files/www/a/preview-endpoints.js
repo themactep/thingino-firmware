@@ -24,6 +24,36 @@
     );
   }
 
+  // The agent builds rtsp_url from the camera's own first non-loopback address,
+  // which is not the address the client reached the UI on. Rebind it to the
+  // host the browser used so every link points at the same address.
+  function rebindRtspHost(rawUrl) {
+    var host = window.location.hostname;
+    if (!rawUrl || !host) return rawUrl;
+    var schemeEnd = rawUrl.indexOf("://");
+    if (schemeEnd < 0) return rawUrl;
+    var rest = rawUrl.slice(schemeEnd + 3);
+    var pathStart = rest.search(/[/?#]/);
+    var authority = pathStart < 0 ? rest : rest.slice(0, pathStart);
+    var tail = pathStart < 0 ? "" : rest.slice(pathStart);
+    var at = authority.lastIndexOf("@");
+    var userinfo = at >= 0 ? authority.slice(0, at + 1) : "";
+    var hostport = at >= 0 ? authority.slice(at + 1) : authority;
+    var port = "";
+    if (hostport.charAt(0) === "[") {
+      var bracket = hostport.indexOf("]");
+      if (bracket >= 0 && hostport.charAt(bracket + 1) === ":") {
+        port = hostport.slice(bracket + 1);
+      }
+    } else {
+      var colon = hostport.lastIndexOf(":");
+      if (colon >= 0) port = hostport.slice(colon);
+    }
+    var newHost =
+      host.indexOf(":") >= 0 && host.charAt(0) !== "[" ? "[" + host + "]" : host;
+    return rawUrl.slice(0, schemeEnd + 3) + userinfo + newHost + port + tail;
+  }
+
   function markCopied(link) {
     link.classList.add("copied");
     if (link._copyTimer) clearTimeout(link._copyTimer);
@@ -91,8 +121,16 @@
 
   function render(rtspUrls) {
     var entries = [];
-    if (rtspUrls[0]) entries.push({ label: "RTSP Ch0", url: rtspUrls[0] });
-    if (rtspUrls[1]) entries.push({ label: "RTSP Ch1", url: rtspUrls[1] });
+    if (rtspUrls[0])
+      entries.push({
+        label: "RTSP Ch0",
+        url: rebindRtspHost(rtspUrls[0]),
+      });
+    if (rtspUrls[1])
+      entries.push({
+        label: "RTSP Ch1",
+        url: rebindRtspHost(rtspUrls[1]),
+      });
     entries.push(
       { label: "MJPEG Ch0", url: withToken(origin() + "/x/ch0.mjpg") },
       { label: "MJPEG Ch1", url: withToken(origin() + "/x/ch1.mjpg") },
