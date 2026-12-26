@@ -1,0 +1,18 @@
+{
+  "name": "lensd",
+  "label": "PTZ (lens board)",
+  "apiVersion": 1,
+  "styles": [],
+  "preview": {
+    "scripts": [
+      "/a/preview-lensd.js"
+    ],
+    "html": "<div class=\"position-absolute top-50 start-50 translate-middle\" id=\"motor-overlay\" style=\"display:none\">\n  <div id=\"motor\">\n    <div class=\"jst\">\n      <a class=\"s\" data-dir=\"uc\"></a>\n      <a class=\"s\" data-dir=\"ur\"></a>\n      <a class=\"s\" data-dir=\"cr\"></a>\n      <a class=\"s\" data-dir=\"dr\"></a>\n      <a class=\"s\" data-dir=\"dc\"></a>\n      <a class=\"s\" data-dir=\"dl\"></a>\n      <a class=\"s\" data-dir=\"cl\"></a>\n      <a class=\"s\" data-dir=\"ul\"></a>\n      <a class=\"b\" data-dir=\"h\"></a>\n    </div>\n  </div>\n</div>\n<div class=\"position-absolute top-50 end-0 translate-middle-y me-3 btn-group-vertical\" id=\"lens-overlay\" style=\"display:none;opacity:.75\">\n  <button type=\"button\" class=\"btn btn-dark\" data-lens=\"zoom_in\" title=\"Zoom in\"><i class=\"bi bi-zoom-in\"></i></button>\n  <button type=\"button\" class=\"btn btn-dark\" data-lens=\"zoom_out\" title=\"Zoom out\"><i class=\"bi bi-zoom-out\"></i></button>\n  <button type=\"button\" class=\"btn btn-dark\" data-lens=\"focus_near\" title=\"Focus near\"><i class=\"bi bi-dash-circle\"></i></button>\n  <button type=\"button\" class=\"btn btn-dark\" data-lens=\"focus_far\" title=\"Focus far\"><i class=\"bi bi-plus-circle\"></i></button>\n</div>"
+  },
+  "featureFlags": {
+    "ptz": true
+  },
+  "cgi": [
+    "/x/json-lensd.cgi"
+  ]
+}
