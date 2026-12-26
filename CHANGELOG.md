@@ -4,6 +4,12 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- ONVIF init scripts: master ships no `/etc/init.d/lib-log` and no `log`
+  helper. timps' S96onvif_discovery sourced it unconditionally, so the
+  script stopped at that line and WS-Discovery never started; it now falls
+  back to plain `echo` (like S93ha). S97onvif_notify printed
+  "log: not found" twice; it uses `echo -c` like the rest of the script.
+
 - wyze cam4: describe the red/blue status LEDs in the device tree so the
   stock `led` tool finds them, and drive the white flood enable (GPIO 47)
   with `gpio.white` (48) from `light`.
