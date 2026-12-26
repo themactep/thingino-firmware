@@ -2913,8 +2913,10 @@ function initPasswordRevealToggles(root = document) {
         showPasswordWarningModal();
       } else {
         isDefaultPassword = false;
+        // Set by a page with a live view, so that its video starts first.
+        await window.thinginoVideoStarted;
         passwordCheckComplete = true;
-        heartbeat();
+        if (!document.hidden) heartbeat();
       }
     } catch (err) {
       console.error("Session check failed:", err);

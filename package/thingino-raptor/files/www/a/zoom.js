@@ -70,7 +70,10 @@
 
   function init() {
     if (!select || select.options.length) return;
-    fetch("/x/zoom.cgi?info=1", { cache: "no-store" })
+    Promise.resolve(window.thinginoVideoStarted)
+      .then(function () {
+        return fetch("/x/zoom.cgi?info=1", { cache: "no-store" });
+      })
       .then(function (r) {
         return r.json();
       })
