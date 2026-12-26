@@ -4,16 +4,24 @@
 MODE_FILE="/tmp/colormode.txt"
 [ -f "$MODE_FILE" ] || touch "$MODE_FILE"
 
-# NB! ISP mode is set backwards: 0 - color, 1 - monochrome
+# Prefer rvd (always present on raptor builds). Fall back to ric for older
+# stacks. ISP running mode values are inverted vs common sense:
+# day = color, night = monochrome.
 
 switch_to_color() {
-	raptorctl ric isp-mode day
-	echo "1" >"$MODE_FILE"
+	if raptorctl rvd set-running-mode day; then
+		echo "1" >"$MODE_FILE"
+	else
+		raptorctl ric isp-mode day && echo "1" >"$MODE_FILE"
+	fi
 }
 
 switch_to_monochrome() {
-	raptorctl ric isp-mode night
-	echo "0" >"$MODE_FILE"
+	if raptorctl rvd set-running-mode night; then
+		echo "0" >"$MODE_FILE"
+	else
+		raptorctl ric isp-mode night && echo "0" >"$MODE_FILE"
+	fi
 }
 
 case "$1" in
