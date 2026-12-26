@@ -2,11 +2,22 @@
 
 PORTAL_MODE_FLAG="/run/portal_mode"
 
+# fw_setenv on a damaged environment saves its own defaults (bootcmd=bootp), and
+# U-Boot then no longer falls back to its built-in one.
+env_damaged() {
+	grep -q "^/dev/" /etc/fw_env.config && fw_printenv 2>&1 >/dev/null | grep -q "Bad CRC"
+}
+
 start() {
 	# No U-Boot env to mark (SoCs without fw_env.config)
 	[ -f /etc/fw_env.config ] || return 0
 
 	echo -c 15 "Checking sysupgrade"
+
+	if env_damaged; then
+		echo -c 160 "- U-Boot ENV is not valid, leaving it as is"
+		return 0
+	fi
 
 	if [ "true" != "$(fw_printenv -n sysupgrade_complete)" ]; then
 		echo -c 240 -e "- Mark sysupgrade complete"
