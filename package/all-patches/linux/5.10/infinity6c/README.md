@@ -15,7 +15,8 @@ it from its camera's kernel config fragment
 (`BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES`).
 
 - `0001-ARM-dts-infinity6c-add-the-UVision-MC-A85-module.patch`:
-  `infinity6c-ssc378de-mca85`, for `yma85_ssc378_gc8613`.
+  `infinity6c-ssc378de-mca85`, for `yma85_ssc378_gc8613`
+  and `uvision_n801b_ssc378de_gc8613_eth`.
 - `0002-ARM-dts-infinity6c-add-the-JL12D2-module.patch`:
   `infinity6c-ssc377d-jl12d2`, for `mcl12d2_ssc377d_imx335`, and
   `infinity6c-ssc377d-anjvision.dtsi`, the board wiring it shares with the
@@ -26,10 +27,8 @@ it from its camera's kernel config fragment
   `infinity6c-ssc377d-ymf46d`, for `ymf46d_ssc377d_gc4653`: the shared
   include plus its own model string and lights.
 - `0005-ARM-dts-infinity6c-add-the-tapoc120-module.patch`:
-  `infinity6c-ssc377-tapoc120`, for `tapoc120_ssc377_sc438hai`. It is the one
-  board that runs this tree's U-Boot (`sigmastar-uboot`) with the environment
-  `post-image.sh` writes to `u-boot-env.bin`; the other boards keep their OEM
-  U-Boot.
+  `infinity6c-ssc377-tapoc120`, for
+  `tplink_tapo_c120_ssc377_sc438hai_rtl8188ftv`.
 
 Two boards that share an include each keep their own `.dts`, so a change to
 one board's lights or model cannot reach the other.
