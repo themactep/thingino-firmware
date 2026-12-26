@@ -1071,7 +1071,7 @@
 	mmc1_pwrseq {
 		compatible = "mmc-pwrseq-simple";
 		power-off-delay-us = <0x186a0>;
-		reset-gpios = <0x06 0x08 0x01 0x00>;
+		reset-gpios = <0x06 0x08 0x00 0x00>;
 		linux,phandle = <0x17>;
 		phandle = <0x17>;
 	};
