@@ -1,0 +1,413 @@
+#!/bin/sh
+# Ring the wired (in-house) chime on the Wyze Video Doorbell v2.
+# Pin sequence and its source: docs/wyze-vdb2-wired-chime.md
+
+CONFIG_FILE="${CONFIG_FILE:-/etc/thingino.json}"
+GPIO_DIR="${GPIO_DIR:-/sys/class/gpio}"
+RUN_DIR="${RUN_DIR:-/run/wired_chime}"
+UPTIME_FILE="${UPTIME_FILE:-/proc/uptime}"
+STATUS_FILE="$RUN_DIR/status.json"
+LOCK_FILE="$RUN_DIR/lock"
+TAG="wired-chime"
+
+# Upper bounds; the chime switch must never stay closed for long.
+MAX_PULSE_MS=2000
+MAX_DIGITAL_MS=10000
+MAX_STEP_MS=500
+MAX_RECOVER_MS=5000
+MAX_DELAY_MS=5000
+MAX_COOLDOWN_MS=60000
+
+VERBOSE=0
+
+usage() {
+	cat >&2 <<-EOF
+		usage: $0 [-v] <command>
+
+		  ring [source]   ring once if wired_chime.enabled (used by the button)
+		  test [ms]       ring once even when disabled; ms overrides the hold time
+		  status          print pin levels and the last ring as JSON
+		  safe            drive every chime output low (used at boot and stop)
+		  watch           log power-ok changes and outputs left high (daemon)
+	EOF
+}
+
+log() {
+	logger -t "$TAG" "$1"
+	[ "$VERBOSE" -eq 1 ] && echo "$1" >&2
+}
+
+# Top-level scalars of a config object as "key value" lines. One jct call
+# per object: on the camera each call takes a noticeable time.
+cfg_object() {
+	jct "$CONFIG_FILE" get "$1" 2>/dev/null |
+		sed -n 's/^  "\([a-z0-9_]*\)": *"\{0,1\}\([^",]*\)"\{0,1\},\{0,1\}$/\1 \2/p'
+}
+
+# clamp <value> <default> <max>: a whole number 0..max in R
+clamp() {
+	R=$1
+	case "$R" in
+		"" | *[!0-9]*) R=$2 ;;
+	esac
+	# No leading zeros: shell arithmetic would read them as octal.
+	R=${R#"${R%%[!0]*}"}
+	R=${R:-0}
+	[ "${#R}" -gt 6 ] || [ "$R" -gt "$3" ] && R=$3
+}
+
+load_pins() {
+	power="" SWITCH_PIN="" OK_PIN=""
+	while read -r k v; do
+		case "$k" in
+			wired_chime_power) power=$v ;;
+			wired_chime_switch) SWITCH_PIN=$v ;;
+			wired_chime_power_ok) OK_PIN=$v ;;
+		esac
+	done <<-EOF
+		$(cfg_object gpio)
+	EOF
+	POWER_PINS=""
+	for p in $power; do
+		case "$p" in
+			*[!0-9]*) ;;
+			*) POWER_PINS="$POWER_PINS $p" ;;
+		esac
+	done
+	POWER_PINS="${POWER_PINS# }"
+	case "$SWITCH_PIN" in
+		"" | *[!0-9]*) SWITCH_PIN="" ;;
+	esac
+	case "$OK_PIN" in
+		"" | *[!0-9]*) OK_PIN="" ;;
+	esac
+	REVERSE_PINS=""
+	for p in $POWER_PINS; do
+		REVERSE_PINS="$p $REVERSE_PINS"
+	done
+	REVERSE_PINS="${REVERSE_PINS% }"
+}
+
+require_pins() {
+	load_pins
+	if [ -z "$SWITCH_PIN" ]; then
+		log "gpio.wired_chime_switch is not set in $CONFIG_FILE"
+		exit 1
+	fi
+}
+
+load_settings() {
+	ENABLED="" TYPE="" REQUIRE_OK=""
+	pulse="" digital="" step="" recover="" delay="" cooldown=""
+	while read -r k v; do
+		case "$k" in
+			enabled) ENABLED=$v ;;
+			type) TYPE=$v ;;
+			require_ok) REQUIRE_OK=$v ;;
+			pulse_ms) pulse=$v ;;
+			digital_ms) digital=$v ;;
+			step_ms) step=$v ;;
+			recover_ms) recover=$v ;;
+			delay_ms) delay=$v ;;
+			cooldown_ms) cooldown=$v ;;
+		esac
+	done <<-EOF
+		$(cfg_object wired_chime)
+	EOF
+	[ "$ENABLED" = "true" ] || ENABLED=false
+	[ "$REQUIRE_OK" = "false" ] || REQUIRE_OK=true
+	case "$TYPE" in
+		mechanical | digital) ;;
+		*) TYPE=mechanical ;;
+	esac
+	clamp "$pulse" 200 $MAX_PULSE_MS
+	PULSE_MS=$R
+	clamp "$digital" 1000 $MAX_DIGITAL_MS
+	DIGITAL_MS=$R
+	clamp "$step" 30 $MAX_STEP_MS
+	STEP_MS=$R
+	clamp "$recover" 1000 $MAX_RECOVER_MS
+	RECOVER_MS=$R
+	clamp "$delay" 0 $MAX_DELAY_MS
+	DELAY_MS=$R
+	clamp "$cooldown" 2000 $MAX_COOLDOWN_MS
+	COOLDOWN_MS=$R
+	if [ "$TYPE" = "digital" ]; then
+		HOLD_MS=$DIGITAL_MS
+	else
+		HOLD_MS=$PULSE_MS
+	fi
+}
+
+sleep_ms() {
+	[ "$1" -gt 0 ] && usleep $(($1 * 1000))
+}
+
+# /proc/uptime has two decimals: "1234.56" -> 1234560
+now_ms() {
+	read -r up _ <"$UPTIME_FILE"
+	cs=${up#*.}
+	echo $((${up%.*} * 1000 + ${cs#0} * 10))
+}
+
+pin_export() {
+	[ -d "$GPIO_DIR/gpio$1" ] || echo "$1" >"$GPIO_DIR/export" 2>/dev/null
+}
+
+# "low" sets the direction and level together, so the pin never glitches high.
+pin_output_low() {
+	pin_export "$1"
+	echo low >"$GPIO_DIR/gpio$1/direction" 2>/dev/null
+}
+
+pin_write() {
+	echo "$2" >"$GPIO_DIR/gpio$1/value"
+}
+
+pin_read() {
+	v=""
+	read -r v 2>/dev/null <"$GPIO_DIR/gpio$1/value"
+	echo "$v"
+}
+
+pin_input() {
+	pin_export "$1"
+	echo in >"$GPIO_DIR/gpio$1/direction" 2>/dev/null
+}
+
+power_ok() {
+	[ -n "$OK_PIN" ] || return 0
+	[ "$(pin_read "$OK_PIN")" = "1" ]
+}
+
+# Release in the stock order: switch off, wait, power path back, one step apart.
+release() {
+	[ "$RAISED" -eq 1 ] || return 0
+	RAISED=0
+	pin_write "$SWITCH_PIN" 0
+	sleep_ms "$RECOVER_MS"
+	first=1
+	for p in $REVERSE_PINS; do
+		[ $first -eq 1 ] || sleep_ms "$STEP_MS"
+		first=0
+		pin_write "$p" 0
+	done
+}
+
+# Waits up to 25 s for a running ring to finish its release first.
+all_low() {
+	load_pins
+	exec 9>>"$LOCK_FILE"
+	i=0
+	while ! flock -n 9; do
+		if [ $i -ge 250 ]; then
+			log "a ring is still running, forcing outputs low"
+			break
+		fi
+		i=$((i + 1))
+		usleep 100000
+	done
+	[ -n "$SWITCH_PIN" ] && pin_output_low "$SWITCH_PIN"
+	for p in $REVERSE_PINS; do
+		pin_output_low "$p"
+	done
+	[ -n "$OK_PIN" ] && pin_input "$OK_PIN"
+	exec 9>&-
+}
+
+json_status() {
+	result=$1
+	cat >"$STATUS_FILE.tmp" <<-EOF
+		{"result":"$result","source":"$SOURCE","hold_ms":$HOLD_MS,"time":$(date +%s),"count":$COUNT}
+	EOF
+	mv "$STATUS_FILE.tmp" "$STATUS_FILE"
+}
+
+ring_count() {
+	c=$(sed -n 's/.*"count":\([0-9]*\).*/\1/p' "$STATUS_FILE" 2>/dev/null)
+	echo "${c:-0}"
+}
+
+# ring <source> <force>
+ring() {
+	SOURCE=$(printf '%s' "$1" | tr -cd 'A-Za-z0-9_-')
+	force=$2
+	load_settings
+	[ "$force" -eq 0 ] && [ "$ENABLED" != "true" ] && return 0
+	require_pins
+	[ -n "$TEST_MS" ] && HOLD_MS=$TEST_MS
+
+	exec 9>"$LOCK_FILE"
+	if ! flock -n 9; then
+		log "busy, $SOURCE press ignored"
+		return 0
+	fi
+	COUNT=$(ring_count)
+
+	if [ "$force" -eq 0 ] && [ "$COOLDOWN_MS" -gt 0 ] && [ -f "$RUN_DIR/last_ms" ]; then
+		last=$(cat "$RUN_DIR/last_ms")
+		since=$(($(now_ms) - ${last:-0}))
+		if [ "$since" -ge 0 ] && [ "$since" -lt "$COOLDOWN_MS" ]; then
+			log "cooldown, $SOURCE press ignored (${since} ms since last ring)"
+			json_status cooldown
+			return 0
+		fi
+	fi
+
+	sleep_ms "$DELAY_MS"
+
+	# Stock firmware reads the power-ok input twice, 100 ms apart, before ringing.
+	if [ "$REQUIRE_OK" = "true" ] && ! power_ok; then
+		sleep_ms 100
+		if ! power_ok; then
+			log "backup power not ready (gpio $OK_PIN low), not ringing"
+			json_status power_low
+			return 1
+		fi
+	fi
+
+	RAISED=1
+	trap 'release' EXIT
+	trap 'release; exit 1' INT TERM
+	first=1
+	for p in $POWER_PINS; do
+		[ $first -eq 1 ] || sleep_ms "$STEP_MS"
+		first=0
+		pin_output_low "$p"
+		pin_write "$p" 1
+	done
+	for p in $POWER_PINS; do
+		if [ "$(pin_read "$p")" != "1" ]; then
+			log "power path gpio $p did not go high, not ringing"
+			release
+			json_status error
+			return 1
+		fi
+	done
+	[ -n "$POWER_PINS" ] && sleep_ms "$STEP_MS"
+	pin_output_low "$SWITCH_PIN"
+	pin_write "$SWITCH_PIN" 1
+	sleep_ms "$HOLD_MS"
+	release
+	trap - EXIT INT TERM
+
+	now_ms >"$RUN_DIR/last_ms"
+	COUNT=$((COUNT + 1))
+	json_status rang
+	log "rang ($SOURCE, $TYPE, ${HOLD_MS} ms)"
+	return 0
+}
+
+show_status() {
+	load_pins
+	load_settings
+	levels=""
+	for p in $POWER_PINS $SWITCH_PIN $OK_PIN; do
+		v=$(pin_read "$p")
+		levels="$levels,\"$p\":${v:-null}"
+	done
+	if [ -n "$OK_PIN" ]; then
+		ok=$(pin_read "$OK_PIN")
+		case "$ok" in
+			1) ok=true ;;
+			0) ok=false ;;
+			*) ok=null ;;
+		esac
+	else
+		ok=null
+	fi
+	busy=false
+	if [ -f "$LOCK_FILE" ]; then
+		exec 8>>"$LOCK_FILE"
+		flock -n 8 || busy=true
+		exec 8>&-
+	fi
+	last=$(cat "$STATUS_FILE" 2>/dev/null)
+	cat <<-EOF
+		{"enabled":$ENABLED,"configured":$([ -n "$SWITCH_PIN" ] && echo true || echo false),"type":"$TYPE","hold_ms":$HOLD_MS,"power_pins":"$POWER_PINS","switch_pin":"$SWITCH_PIN","power_ok_pin":"$OK_PIN","power_ok":$ok,"busy":$busy,"levels":{${levels#,}},"last":${last:-null}}
+	EOF
+}
+
+# Poll once a second: log power-ok edges, and drop outputs found high while
+# no ring holds the lock (a crashed or killed ring).
+watch() {
+	require_pins
+	prev=""
+	while :; do
+		if [ -n "$OK_PIN" ]; then
+			ok=$(pin_read "$OK_PIN")
+			if [ -n "$prev" ] && [ "$ok" != "$prev" ]; then
+				log "backup power ok changed $prev -> $ok"
+			fi
+			prev=$ok
+		fi
+		stuck=""
+		for p in $POWER_PINS $SWITCH_PIN; do
+			[ "$(pin_read "$p")" = "1" ] && stuck="$stuck $p"
+		done
+		if [ -n "$stuck" ]; then
+			exec 9>>"$LOCK_FILE"
+			if flock -n 9; then
+				log "outputs high with no ring running:$stuck, releasing"
+				RAISED=1
+				release
+			fi
+			exec 9>&-
+		fi
+		sleep 1
+	done
+}
+
+while getopts "vh" flag; do
+	case "$flag" in
+		v) VERBOSE=1 ;;
+		*)
+			usage
+			exit 1
+			;;
+	esac
+done
+shift "$((OPTIND - 1))"
+
+[ $# -eq 0 ] && {
+	usage
+	exit 1
+}
+
+mkdir -p "$RUN_DIR"
+RAISED=0
+TEST_MS=""
+
+case "$1" in
+	ring)
+		ring "${2:-cli}" 0
+		;;
+	test)
+		if [ -n "$2" ]; then
+			case "$2" in
+				*[!0-9]*)
+					usage
+					exit 1
+					;;
+			esac
+			TEST_MS=${2#"${2%%[!0]*}"}
+			TEST_MS=${TEST_MS:-0}
+			[ "${#TEST_MS}" -gt 6 ] || [ "$TEST_MS" -gt $MAX_DIGITAL_MS ] && TEST_MS=$MAX_DIGITAL_MS
+		fi
+		VERBOSE=1
+		ring test 1
+		;;
+	status)
+		show_status
+		;;
+	safe)
+		all_low
+		;;
+	watch)
+		watch
+		;;
+	*)
+		usage
+		exit 1
+		;;
+esac

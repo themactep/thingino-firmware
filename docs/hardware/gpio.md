@@ -156,3 +156,27 @@ running device:
   so U-Boot never drives a pin the board uses for something else;
 - a boot-window `gpio-hog` holding the amp at its muted level, so it is not
   left floating between power-on and the first playback.
+
+### Wired doorbell chime
+
+Doorbells that ring an existing wired chime (the Wyze Video Doorbell v2) list
+their chime pins under three keys:
+
+```json
+"gpio": {
+  "wired_chime_power": "59 52",
+  "wired_chime_switch": 53,
+  "wired_chime_power_ok": 51
+}
+```
+
+- `wired_chime_power`: the pins that move the doorbell onto its backup supply.
+  They are raised in the listed order and dropped in reverse.
+- `wired_chime_switch`: the switch across the chime line.
+- `wired_chime_power_ok`: an optional input that reads 1 when the backup supply
+  can carry the doorbell.
+
+All the outputs are active high. U-Boot holds them low through the boot
+window, as gpio-hogs from `inject-uboot-gpio-dt.sh`. The keys are read at
+runtime by `wired_chime_ctl`, which documents the sequence in
+[wyze-vdb2-wired-chime.md](../wyze-vdb2-wired-chime.md).

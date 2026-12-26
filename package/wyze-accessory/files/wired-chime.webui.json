@@ -1,0 +1,32 @@
+{
+  "name": "wired-chime",
+  "label": "Wired Chime",
+  "apiVersion": 1,
+  "nav": [
+    {
+      "section": "ddSettings",
+      "position": "after:GPIO pins",
+      "items": [
+        {
+          "label": "Wired Chime",
+          "href": "/config-wired-chime.html"
+        }
+      ]
+    }
+  ],
+  "scripts": [],
+  "styles": [],
+  "preview": {
+    "scripts": [],
+    "html": null
+  },
+  "featureFlags": {
+    "wiredChime": true
+  },
+  "cgi": [
+    "/x/json-wired-chime.cgi"
+  ],
+  "pages": [
+    "/config-wired-chime.html"
+  ]
+}
