@@ -97,76 +97,117 @@
     return select;
   }
 
-  // Offer only the listed values that go with the other setting's value; the
-  // value the camera has stays offered.
-  function allow(select, values) {
-    Array.from(select.options).forEach((option) => {
-      if (option.value === "") return;
-      option.disabled =
-        !!values &&
-        !values.includes(option.value) &&
-        option.value !== select.value;
-    });
+  function sizeLabel(value) {
+    return String(value).replace(/[xX]/, " \u00d7 ");
   }
 
-  function sizeSelects(id, resolutions) {
-    const pairs = (resolutions || [])
-      .map((r) => String(r).match(/^(\d+)[xX](\d+)$/))
-      .filter(Boolean)
-      .map((m) => [m[1], m[2]]);
-    if (!pairs.length) return;
+  // Width and height become one Resolution pulldown of the listed sizes, and a
+  // change sends both in one request: sent apart, the first half is tried with
+  // the other's old value, a size the encoder may refuse (2560x1440 to
+  // 3840x2160 asked for 3840x1440 first). The two boxes stay in the page,
+  // hidden, as preview.js's place for the camera's values.
+  function sizeSelect(id, resolutions) {
+    const sizes = unique(
+      (resolutions || [])
+        .map((r) => String(r).match(/^(\d+)[xX](\d+)$/))
+        .filter(Boolean)
+        .map((m) => m[1] + "x" + m[2]),
+    );
+    const width = document.getElementById("stream" + id + "_width");
+    const height = document.getElementById("stream" + id + "_height");
+    if (!sizes.length || !width || !height) return;
+    if (width.tagName !== "INPUT" || height.tagName !== "INPUT") return;
 
-    // Width and height are two controls, and each change is its own request, so
-    // after one of them changes the other offers only the sizes listed with it.
-    // The one just changed keeps its whole list, so there is always a way on.
-    let last = null;
-    let width = null;
-    let height = null;
-    function refilter() {
-      if (!width || !height) return;
-      if (last === "height") {
-        allow(
-          width,
-          pairs.filter((p) => p[1] === height.value).map((p) => p[0]),
-        );
-        allow(height, null);
-      } else {
-        allow(
-          height,
-          pairs.filter((p) => p[0] === width.value).map((p) => p[1]),
-        );
-        allow(width, null);
+    const select = document.createElement("select");
+    select.id = "stream" + id + "_resolution";
+    select.className = "form-select";
+    select.disabled = true;
+    const placeholder = addOption(select, "", () => "- Select -");
+    placeholder.disabled = true;
+    sizes.forEach((size) => addOption(select, size, sizeLabel));
+
+    const inputValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    );
+    function show() {
+      const w = inputValue.get.call(width);
+      const h = inputValue.get.call(height);
+      if (!w || !h) return;
+      const size = w + "x" + h;
+      if (!Array.from(select.options).some((o) => o.value === size)) {
+        addOption(select, size, sizeLabel);
       }
+      selectValue.set.call(select, size);
+      select.disabled = width.disabled || height.disabled;
     }
+    // The page sets width, then height: show the pair once both are in, so a
+    // moved size does not add the new width with the old height as an option.
+    let pending = false;
+    function showLater() {
+      if (pending) return;
+      pending = true;
+      Promise.resolve().then(() => {
+        pending = false;
+        show();
+      });
+    }
+    [width, height].forEach((input) => {
+      Object.defineProperty(input, "value", {
+        configurable: true,
+        get() {
+          return inputValue.get.call(this);
+        },
+        set(value) {
+          inputValue.set.call(this, value);
+          showLater();
+        },
+      });
+    });
 
-    width = toSelect(
-      "stream" + id + "_width",
-      unique(pairs.map((p) => p[0])),
-      null,
-      refilter,
-    );
-    height = toSelect(
-      "stream" + id + "_height",
-      unique(pairs.map((p) => p[1])),
-      null,
-      refilter,
-    );
-    if (width && height) {
-      width.addEventListener("change", () => {
-        last = "width";
-        refilter();
-      });
-      height.addEventListener("change", () => {
-        last = "height";
-        refilter();
-      });
+    select.addEventListener("change", () => {
+      const m = select.value.match(/^(\d+)x(\d+)$/);
+      if (!m) return;
+      inputValue.set.call(width, m[1]);
+      inputValue.set.call(height, m[2]);
+      const send = window.sendToEndpoint;
+      if (typeof send !== "function") return;
+      const restart =
+        typeof ThreadRtsp !== "undefined" && typeof ThreadVideo !== "undefined"
+          ? ThreadRtsp | ThreadVideo
+          : undefined;
+      const payload = {
+        ["stream" + id]: { width: Number(m[1]), height: Number(m[2]) },
+      };
+      if (restart !== undefined) payload.action = { restart_thread: restart };
+      send(payload);
+    });
+
+    // The Width box's place takes the pulldown; the Height box's is hidden.
+    const widthLabel = document.querySelector('label[for="' + width.id + '"]');
+    if (widthLabel) {
+      widthLabel.htmlFor = select.id;
+      widthLabel.textContent = "Resolution";
     }
+    width.type = "hidden";
+    height.type = "hidden";
+    width.after(select);
+    const heightBox = height.closest("p");
+    const heightLabel = document.querySelector(
+      'label[for="' + height.id + '"]',
+    );
+    if (heightBox && !heightBox.contains(width)) {
+      heightBox.classList.add("d-none");
+    } else if (heightLabel) {
+      heightLabel.classList.add("d-none");
+    }
+    show();
   }
 
   [0, 1].forEach((id) => {
     const c = choices["stream" + id];
     if (!c) return;
-    sizeSelects(id, c.resolutions);
+    sizeSelect(id, c.resolutions);
     toSelect("stream" + id + "_bitrate", c.bitrates, bitrateLabel);
     toSelect("stream" + id + "_profile", c.profiles);
   });
