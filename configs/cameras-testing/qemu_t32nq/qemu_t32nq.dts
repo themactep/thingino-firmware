@@ -3,6 +3,7 @@
 #include <dt-bindings/input/input.h>
 #include "PRJ007.dtsi"
 #include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/clock/ingenic-PRJ007.h>
 
 / {
 	compatible = "ingenic,isvp", "ingenic,PRJ007";
@@ -191,12 +192,21 @@
 	ingenic,allow_cs_same = <1>;
 	ingenic,bus_num = <0>;
 	ingenic,has_dma_support = <1>;
+
+	/* chip select 0 is left to the SDK's motor samples */
+	spidev@1 {
+		compatible = "ingenic,spidev";
+		reg = <1>;
+		spi-max-frequency = <10000000>;
+	};
 };
 
 &ssi_slv {
 	status = "okay";
 	pinctrl-names = "default";
 	pinctrl-0 = <&ssi_slv_pc>;
+	clocks = <&clock CLK_GATE_SLV>;
+	clock-names = "gate_ssi_slv"; /* the name the SDK's spi_slv asks for */
 	ingenic,has_dma_support = <0>;
 };
 
@@ -301,4 +311,17 @@
 		};
 	};
 
+};
+
+/ {
+	gpio_keys: gpio_keys {
+		compatible = "gpio-keys";
+
+		power {
+			label = "Power";
+			linux,code = <KEY_POWER>;
+			gpios = <&gpa 31 GPIO_ACTIVE_LOW INGENIC_GPIO_NOBIAS>;
+			gpio-key,wakeup;
+		};
+	};
 };
