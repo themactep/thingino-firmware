@@ -6,9 +6,6 @@ THINGINO_RAPTOR_LICENSE = GPL-3.0
 THINGINO_RAPTOR_LICENSE_FILES = COPYING
 
 THINGINO_RAPTOR_DEPENDENCIES += compy libschrift
-ifneq ($(BR2_SOC_VENDOR_NOVATEK),y)
-THINGINO_RAPTOR_DEPENDENCIES += ingenic-lib
-endif
 THINGINO_RAPTOR_DEPENDENCIES += thingino-raptor-hal thingino-raptor-ipc thingino-raptor-common
 THINGINO_RAPTOR_DEPENDENCIES += thingino-webui thingino-agent
 ifeq ($(BR2_PACKAGE_OPENIMP),y)
@@ -24,7 +21,12 @@ ifeq ($(BR2_PACKAGE_LIBAUDIOPROCESS_NEO),y)
 THINGINO_RAPTOR_DEPENDENCIES += libaudioprocess-neo
 endif
 
-ifneq ($(BR2_SOC_VENDOR_NOVATEK),y)
+# Ingenic's libraries and libc shims. Novatek's come through
+# thingino-raptor-hal; the SigmaStar backend dlopens the MI libraries and
+# links none.
+ifeq ($(BR2_SOC_VENDOR_INGENIC),y)
+THINGINO_RAPTOR_DEPENDENCIES += ingenic-lib
+
 ifeq ($(BR2_TOOLCHAIN_USES_MUSL),y)
 THINGINO_RAPTOR_DEPENDENCIES += ingenic-musl
 endif
@@ -184,6 +186,22 @@ define THINGINO_RAPTOR_INSTALL_STREAM_CHOICES
 		echo '};'; \
 	} > $(TARGET_DIR)/var/www/a/stream-choices.js
 endef
+
+# The Infinity6C HAL's per-camera options, as the environment S31raptor
+# exports to the daemons from /etc/default/raptor. Unset options are left out.
+# At finalize, in the final tree: the merge of the per-package trees deletes
+# nothing, so a file from the last build would outlive its options.
+THINGINO_RAPTOR_HAL_ENV = SCL_RING_DIV AE_MAX_SHUTTER_US ORIENT_AT SUB_SOURCE
+
+define THINGINO_RAPTOR_INSTALL_HAL_ENV
+	rm -f $(TARGET_DIR)/etc/default/raptor
+	$(foreach v,$(THINGINO_RAPTOR_HAL_ENV),\
+		$(if $(call qstrip,$(BR2_PACKAGE_THINGINO_RAPTOR_$(v))),\
+			$(INSTALL) -d $(TARGET_DIR)/etc/default; \
+			echo "RSS_I6C_$(v)='$(call qstrip,$(BR2_PACKAGE_THINGINO_RAPTOR_$(v)))'" \
+				>> $(TARGET_DIR)/etc/default/raptor$(sep)))
+endef
+THINGINO_RAPTOR_TARGET_FINALIZE_HOOKS += THINGINO_RAPTOR_INSTALL_HAL_ENV
 
 define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 	# Install the thingino-agent backend adapter at the fixed path, overwriting
