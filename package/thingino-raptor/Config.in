@@ -245,14 +245,33 @@ config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS
 	string "Main stream resolutions (WIDTHxHEIGHT)"
 	help
 	  Sizes the Main stream page offers, e.g. "2560x1440 1920x1080".
-	  The Width and Height boxes become pulldowns of the widths and
-	  heights in the list. A size the camera already has is kept and
-	  shown even when it is not listed.
+	  The Width and Height boxes become one Resolution pulldown of
+	  the sizes in the list. A size the camera already has is kept
+	  and shown even when it is not listed. A listed size the
+	  streamer cannot apply while running is kept for its next
+	  start, with a restart notice; any other such size is refused.
 
 config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_RESOLUTIONS
 	string "Substream resolutions (WIDTHxHEIGHT)"
 	help
 	  Sizes the Substream page offers, e.g. "1280x720 640x360".
+	  As above, for the Substream page.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_NOJPEG_RESOLUTIONS
+	string "Main stream sizes that run without its JPEG (WIDTHxHEIGHT)"
+	help
+	  Sizes of the Main stream list that the board's video memory
+	  holds only without the stream's own JPEG encoder, e.g.
+	  "3840x2160" on a 128 MB part: a JPEG at that size needs whole
+	  frames the heap does not have. The page marks them, and
+	  choosing one turns the stream's JPEG off, so snapshots and
+	  MJPEG come from the substream; choosing a size not listed
+	  turns it back on.
+
+config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_NOJPEG_RESOLUTIONS
+	string "Substream sizes that run without its JPEG (WIDTHxHEIGHT)"
+	help
+	  As above, for the Substream list.
 
 config BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES
 	string "Main stream bitrates (bit/s)"
