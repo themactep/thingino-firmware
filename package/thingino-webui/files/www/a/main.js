@@ -999,8 +999,55 @@ function updateStreamerRestartNotice(pending, force) {
 }
 window.updateStreamerRestartNotice = updateStreamerRestartNotice;
 
+// The last heartbeat state this tab saw, so a page load paints the buttons at
+// once instead of after the first heartbeat, a second or two later.
+const HeartbeatCacheKey = "thingino-heartbeat-last";
+const HeartbeatCacheMaxAge = 60000;
+let heartbeatCacheReplayed = false;
+// Set while the cache is painted, so the paint is not saved back: a flag, not
+// an argument, since a streamer's page may wrap window.updateHeartbeatUi.
+let heartbeatCacheReplaying = false;
+
+function heartbeatCacheSave(json) {
+  try {
+    const raw = sessionStorage.getItem(HeartbeatCacheKey);
+    const cached = raw ? JSON.parse(raw) : null;
+    const state = Object.assign({}, cached && cached.state, json);
+    // Only a heartbeat from the camera (it carries time_now) renews the copy;
+    // a click's own update joins it at the copy's time.
+    const at =
+      typeof json.time_now !== "undefined" || !cached ? Date.now() : cached.at;
+    // The restart notices follow only the camera's own answer.
+    delete state.network_restart_pending;
+    delete state.streamer_restart_pending;
+    sessionStorage.setItem(
+      HeartbeatCacheKey,
+      JSON.stringify({ at: at, state: state }),
+    );
+  } catch (err) {
+    /* ignore unavailable sessionStorage */
+  }
+}
+
+function heartbeatCacheReplay() {
+  if (heartbeatCacheReplayed) return;
+  heartbeatCacheReplayed = true;
+  try {
+    const cached = JSON.parse(sessionStorage.getItem(HeartbeatCacheKey));
+    if (!cached || !cached.state) return;
+    if (!(Date.now() - cached.at < HeartbeatCacheMaxAge)) return;
+    heartbeatCacheReplaying = true;
+    updateHeartbeatUi(cached.state);
+  } catch (err) {
+    /* ignore unavailable sessionStorage */
+  } finally {
+    heartbeatCacheReplaying = false;
+  }
+}
+
 function updateHeartbeatUi(json) {
   if (!json) return;
+  if (!heartbeatCacheReplaying) heartbeatCacheSave(json);
 
   if (typeof json.network_restart_pending !== "undefined") {
     updateNetworkRestartNotice(json.network_restart_pending === true);
@@ -1328,6 +1375,7 @@ function heartbeat() {
     console.log("Heartbeat disabled: default password in use");
     return;
   }
+  heartbeatCacheReplay();
   startHeartbeatSse();
   startSlowHeartbeatStatus();
 }
