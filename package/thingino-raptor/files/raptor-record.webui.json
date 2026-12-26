@@ -1,0 +1,28 @@
+{
+  "name": "raptor-record",
+  "label": "Raptor recording (rmr)",
+  "apiVersion": 1,
+  "nav": [
+    {
+      "section": "ddServices",
+      "position": "before:Timelapse Recorder",
+      "items": [
+        {
+          "label": "Recording",
+          "href": "/tool-recording.html"
+        }
+      ]
+    }
+  ],
+  "scripts": [],
+  "styles": [],
+  "preview": {
+    "scripts": [],
+    "html": null
+  },
+  "featureFlags": {
+    "recorder": true
+  },
+  "pages": ["/tool-recording.html"],
+  "cgi": ["/x/json-recording.cgi"]
+}
