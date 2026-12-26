@@ -68,7 +68,11 @@
     showTriggerCards();
   }
 
+  let livePending = false;
+
   async function refreshLive() {
+    if (livePending) return;
+    livePending = true;
     try {
       const st = await agentJsonRequest(BASE + "status", { cache: "no-store" });
       const exp = st.exposure || {};
@@ -79,6 +83,8 @@
       $id("live_ev").textContent = exp.ev ?? "-";
     } catch (err) {
       console.warn("Failed to read ric status", err);
+    } finally {
+      livePending = false;
     }
   }
 

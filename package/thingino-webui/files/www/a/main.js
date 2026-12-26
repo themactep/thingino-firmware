@@ -164,6 +164,25 @@ function isPreviewBootPending() {
   );
 }
 
+// One agent read at a time. A read that hangs gives its turn up after 15 s.
+const AgentQueueSlotMs = 15000;
+let agentQueueTail = Promise.resolve();
+
+function agentQueue(task) {
+  const result = agentQueueTail.then(task);
+  const settled = result.then(
+    () => {},
+    () => {},
+  );
+  agentQueueTail = agentQueueTail.then(() =>
+    Promise.race([
+      settled,
+      new Promise((resolve) => setTimeout(resolve, AgentQueueSlotMs)),
+    ]),
+  );
+  return result;
+}
+
 async function agentJsonRequest(path, options = {}) {
   const requestOptions = { ...options };
   const headers = new Headers(requestOptions.headers || {});
@@ -176,8 +195,13 @@ async function agentJsonRequest(path, options = {}) {
 
   requestOptions.headers = headers;
 
-  const response = await fetch(agentApiUrl(path), requestOptions);
-  const text = await response.text();
+  const send = async () => {
+    const answer = await fetch(agentApiUrl(path), requestOptions);
+    return { response: answer, text: await answer.text() };
+  };
+  // A write is the user's action: it does not wait behind the page's reads.
+  const isRead = (requestOptions.method || "GET").toUpperCase() === "GET";
+  const { response, text } = await (isRead ? agentQueue(send) : send());
   const trimmedText = text ? text.trim() : "";
   let payload = null;
 

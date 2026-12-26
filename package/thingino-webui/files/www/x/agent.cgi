@@ -6,85 +6,100 @@ require_auth
 
 THINGINO_CONFIG="${THINGINO_CONFIG:-/etc/thingino.json}"
 
+# Every agent request of the web UI runs this proxy, so it starts as few
+# processes as it can: one jct read, shell builtins, and curl's answer relayed.
+_agent=
+if command -v jct >/dev/null 2>&1 && [ -f "$THINGINO_CONFIG" ]; then
+	_agent=$(jct "$THINGINO_CONFIG" get agent 2>/dev/null)
+fi
+
+# Sets _cfg to the value of key $1 of the agent object: a string without its
+# quotes, or a number or true/false as written; empty when it is not there.
 read_agent_config() {
-	key=$1
-	if command -v jct >/dev/null 2>&1 && [ -f "$THINGINO_CONFIG" ]; then
-		jct "$THINGINO_CONFIG" get "$key" 2>/dev/null | tr -d '\n'
-	fi
-}
-
-read_agent_config_text() {
-	read_agent_config "$1" | tr -d '"'
-}
-
-agent_listener_port() {
-	port=$(read_agent_config_text agent.port)
-	case "$port" in
-		'' | *[!0-9]*) port=1998 ;;
-		0) port=1998 ;;
+	_cfg=
+	case "$_agent" in
+		*"\"$1\":"*) ;;
+		*) return 0 ;;
 	esac
-	printf '%s' "$port"
+	_cfg=${_agent#*\""$1"\":}
+	while :; do
+		case "$_cfg" in
+			[' 	']*) _cfg=${_cfg#?} ;;
+			*) break ;;
+		esac
+	done
+	case "$_cfg" in
+		\"*)
+			_cfg=${_cfg#\"}
+			_cfg=${_cfg%%\"*}
+			;;
+		*)
+			_cfg=${_cfg%%[,\}
+]*}
+			_cfg=${_cfg%%[' 	']*}
+			;;
+	esac
 }
 
-agent_backend_port() {
-	port=$(agent_listener_port)
-	if [ "$port" -le 64535 ]; then
-		printf '%s' $((port + 1000))
+read_agent_config port
+AGENT_PORT=$_cfg
+case "$AGENT_PORT" in
+	'' | *[!0-9]* | 0) AGENT_PORT=1998 ;;
+esac
+read_agent_config tls
+if [ "$_cfg" = true ]; then
+	if [ "$AGENT_PORT" -le 64535 ]; then
+		AGENT_BACKEND_PORT=$((AGENT_PORT + 1000))
 	else
-		printf '%s' $((port - 1))
+		AGENT_BACKEND_PORT=$((AGENT_PORT - 1))
 	fi
-}
-
-agent_base_url() {
-	configured=${AGENT_BASE_URL:-}
-	if [ -n "$configured" ]; then
-		printf '%s' "$configured"
-		return 0
-	fi
-	if [ "true" = "$(read_agent_config agent.tls)" ]; then
-		printf 'http://127.0.0.1:%s' "$(agent_backend_port)"
-	else
-		printf 'http://127.0.0.1:%s' "$(agent_listener_port)"
-	fi
-}
-
-agent_request_urls() {
-	if [ "true" = "$(read_agent_config agent.tls)" ]; then
-		printf 'http://127.0.0.1:%s\n' "$(agent_backend_port)"
-		printf 'https://127.0.0.1:%s\n' "$(agent_listener_port)"
-	else
-		printf 'http://127.0.0.1:%s\n' "$(agent_listener_port)"
-	fi
-}
-
-agent_auth_header() {
-	token=$(read_agent_config_text agent.token)
-	[ -n "$token" ] || return 1
-	printf 'Authorization: Bearer %s' "$token"
-}
+	AGENT_URLS="http://127.0.0.1:$AGENT_BACKEND_PORT https://127.0.0.1:$AGENT_PORT"
+else
+	AGENT_URLS="http://127.0.0.1:$AGENT_PORT"
+fi
+AGENT_BASE_URL=${AGENT_BASE_URL:-${AGENT_URLS%% *}}
+read_agent_config token
+case "$_cfg" in
+	*\\*) _cfg=$(jct "$THINGINO_CONFIG" get agent.token 2>/dev/null) ;;
+esac
+auth_header=
+[ -n "$_cfg" ] && auth_header="Authorization: Bearer $_cfg"
 
 url_decode() {
 	value="$(echo "$1" | sed 's/+/ /g')"
 	printf '%b' "$(echo "$value" | sed 's/%/\\x/g')"
 }
 
+# Sets _param. The web UI escapes only the slashes of an agent path, which
+# need no process to undo; anything else takes url_decode.
 extract_query_param() {
 	key=$1
 	query=$2
+	_param=
 	old_ifs=$IFS
 	IFS='&'
 	for pair in $query; do
 		name=${pair%%=*}
 		value=${pair#*=}
 		[ "$name" = "$key" ] || continue
-		url_decode "$value"
 		IFS=$old_ifs
+		while :; do
+			case "$value" in
+				*%2[Ff]*) value=${value%%%2[Ff]*}/${value#*%2[Ff]} ;;
+				*) break ;;
+			esac
+		done
+		case "$value" in
+			*[%+]*) _param=$(url_decode "$value") ;;
+			*) _param=$value ;;
+		esac
 		return 0
 	done
 	IFS=$old_ifs
 	return 1
 }
 
+# Sets _stripped.
 strip_query_param() {
 	key=$1
 	query=$2
@@ -102,7 +117,7 @@ strip_query_param() {
 		fi
 	done
 	IFS=$old_ifs
-	printf '%s' "$result"
+	_stripped=$result
 }
 
 extract_request_uri_path() {
@@ -145,12 +160,47 @@ json_error() {
 	exit 0
 }
 
+# Relay curl's answer (-D -: headers, then body). Returns 3, with nothing
+# printed, when curl got none; any other status means the agent answered.
+relay_curl() {
+	curl "$@" | {
+		while :; do
+			IFS=' ' read -r _proto code text || exit 3
+			code=${code%[[:space:]]}
+			case "$code" in
+				'' | *[!0-9]*) exit 3 ;;
+			esac
+			text=${text%[[:space:]]}
+			answer_type=
+			while IFS= read -r line; do
+				line=${line%[[:space:]]}
+				[ -n "$line" ] || break
+				case "$line" in
+					[Cc]ontent-[Tt]ype:*)
+						answer_type=${line#*:}
+						answer_type=${answer_type# }
+						;;
+				esac
+			done
+			# An interim answer such as 100 Continue comes before the real one.
+			case "$code" in
+				1??) ;;
+				*) break ;;
+			esac
+		done
+		send_status "$code ${text:-OK}" "${answer_type:-application/json}"
+		cat
+	}
+}
+
 TARGET_PATH=${PATH_INFO:-}
 case "$TARGET_PATH" in
 	/api/v1 | /api/v1/*) ;;
 	*) TARGET_PATH= ;;
 esac
-[ -n "$TARGET_PATH" ] || TARGET_PATH=$(extract_query_param agent_path "${QUERY_STRING:-}")
+if [ -z "$TARGET_PATH" ] && extract_query_param agent_path "${QUERY_STRING:-}"; then
+	TARGET_PATH=$_param
+fi
 [ -n "$TARGET_PATH" ] || TARGET_PATH=$(extract_request_uri_path "${REQUEST_URI:-}")
 [ -n "$TARGET_PATH" ] || json_error '400 Bad Request' 'Missing agent path.'
 # The proxy only ever targets the local listener, so the path must stay within
@@ -161,28 +211,18 @@ case "$TARGET_PATH" in
 	*) json_error '400 Bad Request' 'Invalid agent path.' ;;
 esac
 
-TARGET_URL="$(agent_base_url)$TARGET_PATH"
-FORWARD_QUERY=$(strip_query_param agent_path "${QUERY_STRING:-}")
+TARGET_URL="$AGENT_BASE_URL$TARGET_PATH"
+strip_query_param agent_path "${QUERY_STRING:-}"
+FORWARD_QUERY=$_stripped
 if [ -n "$FORWARD_QUERY" ]; then
 	TARGET_URL="$TARGET_URL?$FORWARD_QUERY"
 fi
 
 if [ "${REQUEST_METHOD:-GET}" = GET ] && is_event_stream_request; then
 	send_status '200 OK' 'text/event-stream'
-	auth_header=$(agent_auth_header || true)
-	if [ -n "$HTTP_ACCEPT" ]; then
-		if [ -n "$auth_header" ]; then
-			exec curl -sS -N -H "$auth_header" -H "Accept: $HTTP_ACCEPT" "$TARGET_URL"
-		else
-			exec curl -sS -N -H "Accept: $HTTP_ACCEPT" "$TARGET_URL"
-		fi
-	else
-		if [ -n "$auth_header" ]; then
-			exec curl -sS -N -H "$auth_header" -H 'Accept: text/event-stream' "$TARGET_URL"
-		else
-			exec curl -sS -N -H 'Accept: text/event-stream' "$TARGET_URL"
-		fi
-	fi
+	set -- -sS -N -H "Accept: ${HTTP_ACCEPT:-text/event-stream}"
+	[ -n "$auth_header" ] && set -- "$@" -H "$auth_header"
+	exec curl "$@" "$TARGET_URL"
 fi
 
 BODY_FILE=
@@ -194,23 +234,13 @@ if [ -n "$CONTENT_LENGTH" ] && [ "$CONTENT_LENGTH" -gt 0 ] 2>/dev/null; then
 	}
 fi
 
-HEADERS_FILE=$(mktemp /tmp/agent-cgi-headers.XXXXXX) || {
-	rm -f "$BODY_FILE"
-	json_error '500 Internal Server Error' 'Unable to create temporary header file.'
-}
-BODY_OUT=$(mktemp /tmp/agent-cgi-out.XXXXXX) || {
-	rm -f "$BODY_FILE" "$HEADERS_FILE"
-	json_error '500 Internal Server Error' 'Unable to create temporary response file.'
-}
-
-set -- -sS -D "$HEADERS_FILE" -o "$BODY_OUT" -X "${REQUEST_METHOD:-GET}"
+set -- -sS -D - -X "${REQUEST_METHOD:-GET}"
 if [ -n "$CONTENT_TYPE" ]; then
 	set -- "$@" -H "Content-Type:$CONTENT_TYPE"
 fi
 if [ -n "$HTTP_ACCEPT" ]; then
 	set -- "$@" -H "Accept:$HTTP_ACCEPT"
 fi
-auth_header=$(agent_auth_header || true)
 if [ -n "$auth_header" ]; then
 	set -- "$@" -H "$auth_header"
 fi
@@ -218,38 +248,19 @@ if [ -n "$BODY_FILE" ]; then
 	set -- "$@" --data-binary "@$BODY_FILE"
 fi
 
-curl_failed=1
-for candidate in $(agent_request_urls); do
+for candidate in $AGENT_URLS; do
 	TARGET_URL="$candidate$TARGET_PATH"
 	if [ -n "$FORWARD_QUERY" ]; then
 		TARGET_URL="$TARGET_URL?$FORWARD_QUERY"
 	fi
-	insecure_flag=""
 	case "$candidate" in
-		https://*) insecure_flag='-k' ;;
+		https://*) set -- "$@" -k ;;
 	esac
-	if [ -n "$insecure_flag" ]; then
-		if curl "$@" "$insecure_flag" "$TARGET_URL"; then
-			curl_failed=0
-			break
-		fi
-	else
-		if curl "$@" "$TARGET_URL"; then
-			curl_failed=0
-			break
-		fi
+	relay_curl "$@" "$TARGET_URL"
+	if [ $? -ne 3 ]; then
+		[ -z "$BODY_FILE" ] || rm -f "$BODY_FILE"
+		exit 0
 	fi
 done
-if [ "$curl_failed" -ne 0 ]; then
-	rm -f "$BODY_FILE" "$HEADERS_FILE" "$BODY_OUT"
-	json_error '502 Bad Gateway' 'Camera agent request failed.'
-fi
-
-STATUS_LINE=$(awk 'toupper($1) ~ /^HTTP\// { code=$2; text=$3; for (i = 4; i <= NF; i++) text = text " " $i } END { if (code == "") code=502; if (text == "") text="Bad Gateway"; sub(/\r$/, "", text); printf "%s %s", code, text }' "$HEADERS_FILE")
-CONTENT_TYPE=$(awk 'BEGIN { IGNORECASE=1 } /^Content-Type:/ { sub(/^Content-Type:[[:space:]]*/, "", $0); sub(/\r$/, "", $0); print; exit }' "$HEADERS_FILE")
-[ -n "$CONTENT_TYPE" ] || CONTENT_TYPE='application/json'
-
-send_status "$STATUS_LINE" "$CONTENT_TYPE"
-cat "$BODY_OUT"
-
-rm -f "$BODY_FILE" "$HEADERS_FILE" "$BODY_OUT"
+[ -z "$BODY_FILE" ] || rm -f "$BODY_FILE"
+json_error '502 Bad Gateway' 'Camera agent request failed.'
