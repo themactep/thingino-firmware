@@ -1,0 +1,49 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] jz_ipu: killable op wait, stop the engine on a fatal signal
+
+The op wait was interruptible. A signal to the calling thread aborted the
+op: ipu_start() returned -ERESTARTSYS, so the ioctl was restarted (handler
+with SA_RESTART) or failed with EINTR. Either way the error path closed
+the AHB1 gate and returned while the engine was still reading and writing
+the caller's buffers.
+
+Wait killable: ordinary signals no longer fail an op, the wait stays
+bounded by IPU_DONE_TIMEOUT_MS. On a fatal signal mask the interrupt and
+stop and reset the engine before the gate is closed, the same sequence as
+after a timeout.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+ drivers/video/jz_ipu/jz_ipu_v13.c | 12 +++++++++---
+ 1 file changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/video/jz_ipu/jz_ipu_v13.c b/drivers/video/jz_ipu/jz_ipu_v13.c
+index caba0f61..191edbaf 100644
+--- a/drivers/video/jz_ipu/jz_ipu_v13.c
++++ b/drivers/video/jz_ipu/jz_ipu_v13.c
+@@ -930,7 +930,7 @@ static int ipu_start(struct jz_ipu *ipu, struct ipu_param *ipu_param)
+ #endif
+ 		IPU_DEBUG("ipu_start\n");
+ 
+-		ret = wait_for_completion_interruptible_timeout(&ipu->done_ipu,
++		ret = wait_for_completion_killable_timeout(&ipu->done_ipu,
+ 				msecs_to_jiffies(IPU_DONE_TIMEOUT_MS));
+ 		if (ret > 0) {
+ 			/* completed normally */
+@@ -944,8 +944,14 @@ static int ipu_start(struct jz_ipu *ipu, struct ipu_param *ipu_param)
+ 		}
+ 
+ 		if (ret < 0) {
+-			/* interrupted by a signal: not a hardware fault, no retry */
+-			printk("ipu: done_ipu wait_for_completion_interruptible_timeout err %d\n", ret);
++			/*
++			 * Fatal signal: not a hardware fault, no retry, but the
++			 * op is still running.  Stop it before the bus gate is
++			 * closed and the caller's buffers go away.
++			 */
++			__ipu_disable_irq();
++			__stop_ipu();
++			__reset_ipu();
+ 			goto err_ipu_wait_for_done;
+ 		}
+ 
