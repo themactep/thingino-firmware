@@ -70,6 +70,7 @@ source "$BR2_EXTERNAL_THINGINO_PATH/package/wifi-rtl8192fs/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/wifi-rtl8733bu/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/wifi-rtl8812au/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/wifi-rtl8821cs/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/wifi-rtl8xxxu/Config.in"
 endmenu
 
 menu "Other"
