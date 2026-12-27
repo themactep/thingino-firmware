@@ -108,6 +108,243 @@ if (typeof window !== "undefined") {
   window.agentApiUrl = agentApiUrl;
 }
 
+// The scripts are asked one at a time: six at once can hang a camera with
+// 64 MB. One that hangs gives its turn up.
+const ScriptTurnMs = 15000;
+let scriptTurns = Promise.resolve();
+
+function scriptTurn(task) {
+  const result = scriptTurns.then(task);
+  const ended = result.catch(() => {});
+  scriptTurns = scriptTurns.then(() =>
+    Promise.race([ended, sleep(ScriptTurnMs)]),
+  );
+  return result;
+}
+
+// The agent's state file, sent without starting a process. Without it, or
+// without an up-to-date answer in it, the callers ask the scripts.
+const CameraState = (() => {
+  const Url = "/x/state.cgi";
+  const MaxAgeSec = 15; // the agent writes it every 10 s at the least
+  const ShareMs = 1000; // what a page asks at the same time is one request
+  const WaitMs = 3000; // for an answer that is being built again
+  const RetryMs = 60000; // after an answer that was no state
+  const LoadMs = 5000; // for the file itself
+  const WriteMs = 30000; // for the answer to a write
+  const HoldMs = 10000; // for the agent to notice a write
+  const now = () => performance.now(); // no jumps, as the browser's clock may
+  let snapshot = null;
+  let snapshotAt = 0;
+  let seenStamp = null; // of the last file read
+  let lost = 0; // reads in a row without any answer
+  let pending = null;
+  let offUntil = 0;
+  let writing = 0;
+  let writingUntil = 0;
+  let noWaitUntil = 0; // after a wait for nothing
+  // The stamp before this page's last write: a file with it is out of date.
+  let heldStamp = null;
+  let heldUntil = 0;
+  // Kept for the next page: it may open before the write has got anywhere.
+  const HeldKey = "thingino-write";
+  try {
+    const held = JSON.parse(sessionStorage.getItem(HeldKey));
+    const left = held ? held.until - Date.now() : 0;
+    if (left > 0 && left <= HoldMs) {
+      heldStamp = held.stamp;
+      heldUntil = now() + left;
+    }
+  } catch (err) {
+    /* none, or no sessionStorage */
+  }
+
+  function hold(stamp) {
+    heldStamp = stamp;
+    heldUntil = now() + HoldMs;
+    try {
+      if (stamp === null) sessionStorage.removeItem(HeldKey);
+      else
+        sessionStorage.setItem(
+          HeldKey,
+          JSON.stringify({ stamp, until: Date.now() + HoldMs }),
+        );
+    } catch (err) {
+      /* no sessionStorage */
+    }
+  }
+
+  async function load() {
+    const response = await fetch(Url, {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: AbortSignal.timeout?.(LoadMs), // none before Safari 16
+    });
+    if (response.status === 401) {
+      const error = new Error("Not logged in");
+      error.status = 401;
+      throw error;
+    }
+    if (!response.ok) throw new Error(`HTTP error ${response.status}`);
+    const state = await response.json();
+    if (!state || state.version !== 1 || !state.data) {
+      throw new Error("Not a state file");
+    }
+    // Both times are the camera's, so its clock may be wrong.
+    const sent = Date.parse(response.headers.get("Date") || "") / 1000;
+    if (!(Math.abs(sent - state.time) <= MaxAgeSec)) {
+      throw new Error("The state file is old");
+    }
+    return state;
+  }
+
+  // Are the scripts to be asked for now?
+  function isOff() {
+    return now() < offUntil;
+  }
+
+  // The file, read now or within the last second; null without one.
+  async function read(shareMs = ShareMs) {
+    if (pending) return pending;
+    if (snapshot && now() - snapshotAt < shareMs) return snapshot;
+    if (isOff()) return null;
+    const mine = load()
+      .then((state) => {
+        if (pending === mine) {
+          snapshot = state;
+          snapshotAt = now();
+          seenStamp = state.stamp;
+          lost = 0;
+        }
+        return state;
+      })
+      .catch((err) => {
+        if (pending === mine) snapshot = null;
+        if (err.status === 401) throw err;
+        // Nobody there, or no answer in time: once is the Wi-Fi.
+        const noAnswer = ["TypeError", "TimeoutError"].includes(err.name);
+        if (!noAnswer || ++lost > 1) offUntil = now() + RetryMs;
+        return null;
+      })
+      .finally(() => {
+        if (pending === mine) pending = null;
+      });
+    pending = mine;
+    return mine;
+  }
+
+  function isCurrent(state, name) {
+    if (writing && now() < writingUntil) return false;
+    if (heldStamp !== null) {
+      if (state.stamp === heldStamp && now() <= heldUntil) return false;
+      hold(null);
+    }
+    return !state.stale.includes(name);
+  }
+
+  // A copy of the answer of that name, undefined to have the scripts asked.
+  async function get(name, waitMs = WaitMs) {
+    const end = now() < noWaitUntil ? 0 : now() + waitMs;
+    let pauseMs = 100;
+    let shareMs = ShareMs;
+    for (;;) {
+      let state = null;
+      try {
+        state = await read(shareMs);
+      } catch (err) {
+        return undefined;
+      }
+      if (!state || !(name in state.data)) return undefined;
+      if (isCurrent(state, name)) {
+        return JSON.parse(JSON.stringify(state.data[name]));
+      }
+      if (now() >= end) {
+        if (end && waitMs) noWaitUntil = now() + HoldMs;
+        return undefined;
+      }
+      await sleep(pauseMs);
+      pauseMs = Math.min(pauseMs * 2, 400);
+      shareMs = 0;
+    }
+  }
+
+  // The same, or what ask() has a script answer when its turn comes.
+  async function answer(name, ask) {
+    const known = await get(name);
+    if (known !== undefined) return known;
+    return scriptTurn(async () => {
+      const built = await get(name, 0);
+      return built !== undefined ? built : ask();
+    });
+  }
+
+  function json(name, url) {
+    return answer(name, async () => {
+      const response = await fetch(url, {
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+      });
+      if (!response.ok) throw new Error(`HTTP error ${response.status}`);
+      return response.json();
+    });
+  }
+
+  // A save through a script that moves the stamp itself.
+  async function send(url, options) {
+    const stamp = writeStarted();
+    let done = true;
+    try {
+      const response = await fetch(url, options);
+      done = response.ok;
+      return response;
+    } finally {
+      writeEnded(stamp, done);
+    }
+  }
+
+  // Around a write through agentctl, which moves the stamp.
+  function writeStarted() {
+    writing++;
+    writingUntil = now() + WriteMs;
+    const stamp = seenStamp !== null ? seenStamp : heldStamp;
+    hold(stamp);
+    return stamp;
+  }
+  function writeEnded(stamp, done) {
+    writing--;
+    // A refused one moved no stamp. One without an answer, as when the page is
+    // left, may still move it, and so may another write under way.
+    if (done || !writing) hold(done ? stamp : null);
+    offUntil = 0; // the write may have been of the password
+    noWaitUntil = 0;
+    snapshot = null;
+    pending = null; // may have been read before the write
+  }
+
+  return {
+    read,
+    answer,
+    json,
+    send,
+    isCurrent,
+    isOff,
+    writeStarted,
+    writeEnded,
+  };
+})();
+window.thinginoState = CameraState;
+
+// The requests for which agentctl moves the stamp the state is built from.
+function isAgentWrite(method, path) {
+  if (method === "PATCH") return true;
+  return (
+    method === "POST" &&
+    /^\/?api\/v1\/actions\/(record|privacy|daynight|services|streamer)\b/.test(
+      path,
+    )
+  );
+}
+
 const AgentConfigCache = {
   pending: null,
   value: null,
@@ -165,6 +402,24 @@ function isPreviewBootPending() {
 }
 
 async function agentJsonRequest(path, options = {}) {
+  const method = (options.method || "GET").toUpperCase();
+  if (method === "GET") {
+    return CameraState.answer(path, () => agentJsonSend(path, options));
+  }
+  if (!isAgentWrite(method, path)) return agentJsonSend(path, options);
+  const stamp = CameraState.writeStarted();
+  let done = true;
+  try {
+    return await agentJsonSend(path, options);
+  } catch (err) {
+    done = !err.status;
+    throw err;
+  } finally {
+    CameraState.writeEnded(stamp, done);
+  }
+}
+
+async function agentJsonSend(path, options) {
   const requestOptions = { ...options };
   const headers = new Headers(requestOptions.headers || {});
   headers.set("Accept", "application/json");
@@ -373,11 +628,7 @@ function rememberThemeState(activeTheme, preferenceTheme) {
 async function refreshThemeFromServer() {
   if (typeof fetch !== "function") return;
   try {
-    const response = await fetch(ThemeState.endpoint, {
-      headers: { Accept: "application/json" },
-    });
-    if (!response.ok) return;
-    const data = await response.json();
+    const data = await CameraState.json("webui", ThemeState.endpoint);
     const preference = data && (data.theme || (data.webui && data.webui.theme));
     const active = (data && data.active_theme) || preference;
     rememberThemeState(active, preference);
@@ -660,7 +911,7 @@ function toggleWireGuard(state) {
   if (button) button.classList.add("pending");
 
   const targetState = state ? 1 : 0;
-  fetch("/x/json-wireguard.cgi?iface=wg0&state=" + targetState)
+  CameraState.send("/x/json-wireguard.cgi?iface=wg0&state=" + targetState)
     .then(async (res) => {
       const text = await res.text();
       const data = text ? JSON.parse(text) : {};
@@ -808,7 +1059,7 @@ async function toggleButton(el) {
 
   const payload = JSON.stringify({ cmd: el.id, val: newState });
   console.log("Sending to json-imp.cgi:", payload);
-  await fetch("/x/json-imp.cgi", {
+  await CameraState.send("/x/json-imp.cgi", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: payload,
@@ -1222,6 +1473,43 @@ function updateHeartbeatUi(json) {
   }
 }
 
+const StatePollMs = 2000;
+const StatePollStaleMs = 500;
+let statePoll = null;
+
+function startStatePoll() {
+  if (statePoll || heartbeatSource) return;
+  const mine = { timer: null };
+  statePoll = mine;
+  const tick = async () => {
+    let state = null;
+    try {
+      state = await CameraState.read(0);
+    } catch (err) {
+      // The login has ended.
+      if (statePoll === mine) statePoll = null;
+      window.thinginoCheckSession();
+      return;
+    }
+    if (statePoll !== mine) return;
+    if (!state && !CameraState.isOff()) {
+      mine.timer = setTimeout(tick, StatePollMs);
+      return;
+    }
+    if (!state || !state.data.status) {
+      statePoll = null;
+      startHeartbeatSse();
+      startSlowHeartbeatStatus();
+      return;
+    }
+    // Not what was so before a click: the button shows the click's answer.
+    const current = CameraState.isCurrent(state, "status");
+    if (current) updateHeartbeatUi(state.data.status);
+    mine.timer = setTimeout(tick, current ? StatePollMs : StatePollStaleMs);
+  };
+  tick();
+}
+
 function startHeartbeatSse() {
   // Check password state before starting SSE
   if (!passwordCheckComplete || isDefaultPassword) {
@@ -1294,6 +1582,10 @@ function startSlowHeartbeatStatus() {
 }
 
 function cleanupHeartbeatResources() {
+  if (statePoll) {
+    clearTimeout(statePoll.timer);
+    statePoll = null;
+  }
   if (heartbeatSource) {
     heartbeatSource.close();
     heartbeatSource = null;
@@ -1328,8 +1620,7 @@ function heartbeat() {
     console.log("Heartbeat disabled: default password in use");
     return;
   }
-  startHeartbeatSse();
-  startSlowHeartbeatStatus();
+  startStatePoll();
 }
 
 function initCopyToClipboard(root = document) {
@@ -2885,9 +3176,31 @@ function initPasswordRevealToggles(root = document) {
     }
   });
 
+  window.thinginoCheckSession = () => {
+    passwordCheckComplete = false;
+    return checkSessionAndPassword();
+  };
+
+  // The state is sent to a good login only, and not while its password is
+  // the default one: whoever gets it needs no other check.
+  async function sessionHolds() {
+    try {
+      return (await CameraState.read()) !== null;
+    } catch (err) {
+      return false;
+    }
+  }
+
   // Check session status and default password
   async function checkSessionAndPassword() {
     try {
+      if (await sessionHolds()) {
+        isDefaultPassword = false;
+        passwordCheckComplete = true;
+        if (!document.hidden) heartbeat();
+        return;
+      }
+
       const response = await fetch("/x/session-status.cgi", {
         cache: "no-store",
       });
@@ -3023,7 +3336,7 @@ function initPasswordRevealToggles(root = document) {
           '<span class="spinner-border spinner-border-sm me-2"></span>Changing...';
 
         try {
-          const response = await fetch("/x/json-config-webui.cgi", {
+          const response = await CameraState.send("/x/json-config-webui.cgi", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ password: newPassword }),
@@ -3054,9 +3367,7 @@ function initPasswordRevealToggles(root = document) {
             const bsModal = bootstrap.Modal.getInstance(modal);
             if (bsModal) bsModal.hide();
             // Start heartbeat now that password is secure
-            if (!heartbeatSource) {
-              heartbeat();
-            }
+            heartbeat();
           }, 1500);
         } catch (err) {
           showAlert(err.message || "Failed to change password.", "danger");

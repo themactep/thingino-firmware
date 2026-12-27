@@ -94,11 +94,10 @@
       toggleBusy(true, "Loading WebUI settings...");
     }
     try {
-      const response = await fetch("/x/json-config-webui.cgi", {
-        headers: { Accept: "application/json" },
-      });
-      if (!response.ok) throw new Error("Failed to load Web UI settings");
-      const data = await response.json();
+      const data = await window.thinginoState.json(
+        "webui",
+        "/x/json-config-webui.cgi",
+      );
       const normalized = normalizeConfig(data);
       usernameInput.value = normalized.username;
       themeSelect.value = normalized.theme;
@@ -122,11 +121,14 @@
   async function saveConfig(payload) {
     toggleBusy(true, "Saving WebUI settings...");
     try {
-      const response = await fetch("/x/json-config-webui.cgi", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
+      const response = await window.thinginoState.send(
+        "/x/json-config-webui.cgi",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+      );
       const result = await response.json();
       if (!response.ok || (result && result.error)) {
         const message =

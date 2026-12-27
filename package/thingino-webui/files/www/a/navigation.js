@@ -668,10 +668,14 @@
       return;
     }
     if (stored === "off" || typeof fetch !== "function") return;
-    fetch("/x/json-config-webui.cgi", {
-      headers: { Accept: "application/json" },
-    })
-      .then((response) => (response.ok ? response.json() : null))
+    const url = "/x/json-config-webui.cgi";
+    const state = window.thinginoState;
+    (state
+      ? state.json("webui", url)
+      : fetch(url, { headers: { Accept: "application/json" } }).then(
+          (response) => (response.ok ? response.json() : null),
+        )
+    )
       .then((data) => {
         if (!data) return;
         const enabled = data.router === true;

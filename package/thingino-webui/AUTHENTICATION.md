@@ -56,6 +56,7 @@ The Thingino web UI uses a hybrid authentication system that provides:
 | `/var/www/x/login.cgi` | Login endpoint |
 | `/var/www/x/logout.cgi` | Logout endpoint |
 | `/var/www/x/session-status.cgi` | Session status check |
+| `/var/www/x/state.cgi` | The agent's state file, for API keys and trusted addresses |
 | `/var/www/x/api-key.cgi` | API key management |
 | `/var/www/login.html` | Login page UI |
 | `/var/www/index.cgi` | Entry point (redirects to login or app) |
@@ -238,7 +239,7 @@ sed -i "s/^is_default_password=.*/is_default_password=false/" "$session_file"
 
 ### Heartbeat Protection
 
-The SSE heartbeat endpoint (`/x/json-heartbeat.cgi`) will not start if:
+The heartbeat, from the agent's state file (`/x/state.cgi`) or else over SSE (`/x/json-heartbeat.cgi`), will not start if:
 - Password check not complete (`passwordCheckComplete=false`)
 - Using default password (`isDefaultPassword=true`)
 
@@ -246,7 +247,7 @@ The SSE heartbeat endpoint (`/x/json-heartbeat.cgi`) will not start if:
 function heartbeat() {
   if (!passwordCheckComplete) return;
   if (isDefaultPassword) return;
-  startHeartbeatSse();
+  startStatePoll(); // startHeartbeatSse() without a state file
 }
 ```
 
@@ -295,6 +296,8 @@ require_auth
 - `/x/login.cgi` - Login
 - `/x/logout.cgi` - Logout
 - `/x/session-status.cgi` - Session check
+
+**Checked by uhttpd itself**: `-G /x/state.cgi=/run/agent/state.json` sends the state file for a valid session cookie, by the rules of `session.sh`, without starting `state.cgi`. A session with the default password goes to the script, which refuses it.
 
 ### Authentication Priority
 

@@ -4,6 +4,9 @@
 . /var/www/x/auth.sh
 require_auth
 
+# The agent's state keeper is not to build beside a write.
+[ "$REQUEST_METHOD" != PATCH ] || true 2>/dev/null >/run/agent/coming
+
 THINGINO_CONFIG="${THINGINO_CONFIG:-/etc/thingino.json}"
 
 # One read of the "agent" object, which jct prints with one key per line.

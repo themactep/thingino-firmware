@@ -61,6 +61,9 @@ define THINGINO_WEBUI_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/sbin/mqtt-sub-dispatcher
 	$(INSTALL) -D -m 0644 $(THINGINO_WEBUI_PKGDIR)/files/heartbeat-lib.sh \
 		$(TARGET_DIR)/usr/libexec/thingino-webui/heartbeat-lib.sh
+	# What the agent's listener keeps in /run/agent/state.json
+	$(INSTALL) -D -m 0755 $(THINGINO_WEBUI_PKGDIR)/files/state.d/webui \
+		$(TARGET_DIR)/usr/libexec/agent/state.d/webui
 
 	# camera-only services
 	if [ "$(BR2_THINGINO_DEV_IPCAM)$(BR2_THINGINO_DEV_DASHCAM)" = "y" ]; then \
@@ -332,6 +335,8 @@ define THINGINO_WEBUI_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/var/www/x/session.sh
 	$(INSTALL) -D -m 0755 $(THINGINO_WEBUI_PKGDIR)/files/www/x/session-status.cgi \
 		$(TARGET_DIR)/var/www/x/session-status.cgi
+	$(INSTALL) -D -m 0755 $(THINGINO_WEBUI_PKGDIR)/files/www/x/state.cgi \
+		$(TARGET_DIR)/var/www/x/state.cgi
 	$(INSTALL) -D -m 0755 $(THINGINO_WEBUI_PKGDIR)/files/www/x/texteditor.cgi \
 		$(TARGET_DIR)/var/www/x/texteditor.cgi
 	$(INSTALL) -D -m 0755 $(THINGINO_WEBUI_PKGDIR)/files/www/x/tool-file-manager.cgi \
