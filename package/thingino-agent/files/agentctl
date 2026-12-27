@@ -192,7 +192,10 @@ Write and action commands:
   service <name> <start|stop|restart>
   restart-streamer
   reboot
-  invalidate                    Drop cached reads after a change made outside agentctl
+  invalidate [name]             Drop cached reads after a change made outside agentctl;
+                                name: the state.d program whose answer changed
+  collect                       Print what the listener keeps in /run/agent/state.json
+  watched                       Print what it compares for changes made outside agentctl
 
 The agent owns the external API. The single backend adapter selected at build
 time (by the streamer package) is loaded from /usr/libexec/agent/adapter.sh.
@@ -302,7 +305,22 @@ case "$command" in
 		agent_reboot
 		;;
 	invalidate)
-		agent_mark_changed now
+		# The keeper builds the named answer first: a page may be waiting for it.
+		case "${1:-}" in
+			*[!A-Za-z0-9_-]*) agent_mark_changed now ;;
+			*) agent_mark_changed "now${1:+.$1}" ;;
+		esac
+		;;
+	collect)
+		# An adapter without it leaves its answers to the listener's requests.
+		if command -v agent_collect >/dev/null 2>&1; then
+			agent_collect
+		fi
+		;;
+	watched)
+		if command -v agent_watched >/dev/null 2>&1; then
+			agent_watched
+		fi
 		;;
 	*)
 		usage

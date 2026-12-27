@@ -9,7 +9,7 @@ endif
 
 define THINGINO_AGENT_BUILD_CMDS
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -o $(@D)/agentd-native \
-		$(@D)/agentd-native.c
+		$(@D)/agentd-native.c $(@D)/agent-state.c
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) -o $(@D)/agent-tls-proxy \
 		$(@D)/agent-tls-proxy.c $(@D)/agent-tls-event.c \
 		-lmbedtls -lmbedx509 -lmbedcrypto
