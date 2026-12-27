@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck disable=SC2018,SC2019,SC2086,SC2154,SC3043  # tr a-z/A-Z on ASCII values; deliberate IFS word-splits into positional params; agent_read assigns; BusyBox ash has local
+# shellcheck disable=SC2016,SC2018,SC2019,SC2086,SC2154,SC3043  # awk programs in single quotes; tr a-z/A-Z on ASCII values; deliberate IFS word-splits into positional params; agent_read assigns; BusyBox ash has local
 
 AGENT_CONFIG="${AGENT_CONFIG:-/etc/raptor.conf}"
 THINGINO_AGENT_SEND2_CONFIG="${THINGINO_AGENT_SEND2_CONFIG:-/etc/send2.json}"
