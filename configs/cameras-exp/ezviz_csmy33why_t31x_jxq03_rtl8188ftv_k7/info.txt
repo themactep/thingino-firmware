@@ -1,0 +1,17 @@
+Pan on an MS41939 (ms419xx-motor, SSI1 with the chip select on PB30), tilt on
+four GPIOs (51 54 52 53), IR-cut on the MS41939's DC bridge.
+
+Not measured on a board, chosen on the low side or assumed: the pan travel
+(1500 steps), the chip's clock (27 MHz), the VD and reset polarity (taken
+from what the board shipped with), the peak pulse width (as shipped), the
+IR-cut pulse (500 ms, as shipped). No home sensor for the pan is known:
+the position stays invalid until user space sets it; see the driver's README
+for finding the ends by hand. Nothing homes at boot.
+Tilt: the shipped settings give 2000 half steps; 800 is used until it is
+measured. Motors v2 drives it from user space (gpio backend) while the pan
+runs on the chip ("ms419xx+gpio"). IR-cut: gpio.ircut 999, the chip's bridge.
+
+Wi-Fi: the RTL8188FTV (USB 0bda:f179) runs with the kernel's rtl8xxxu driver.
+Sensor: a JXQ03 (chip id 0x0507) as in the 3.10 profile; the board may also
+carry a JXQ03P (0x0843). If the log reports an unexpected chip id, set
+BR2_SENSOR_1_NAME to jxq03p.
