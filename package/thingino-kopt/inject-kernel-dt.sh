@@ -82,6 +82,23 @@
 #                   that &i2cN; "reset" (optional) takes the gpio.mmc_power
 #                   short notation: a bare int is a pin high while the amp
 #                   runs, an object {pin, active_low} states the polarity.
+#   ms419xx       - a Relmon MS41929 or MS41939 motor driver (a zoom and focus lens
+#                   or a pan head), the "ms419xx" object of thingino.json:
+#                   {"chip": "ms41929", "bus": "gpio", "sck": 61, "mosi": 59,
+#                   "miso": 60, "cs": 62, "vd": 63, "oscin": 27000000, ...,
+#                   "motors": [{"axis": 0, "label": "zoom", "travel": 330,
+#                   "peak_pulse_width": 160, "home": 54, "home_position": 150}]}.
+#                   "bus" is "gpio" (a spi-gpio bus on the sck, mosi, miso and cs
+#                   pins) or "ssi1" (the SoC's SSI1 with the chip select cs on a
+#                   GPIO). A pin is a bare number or {pin, active_low}; vd, reset
+#                   and home take it too. Optional: reset, pwm_mode,
+#                   pwm_resolution, start_wait, ircut, ircut_reverse,
+#                   ircut_pulse_ms; per motor start_excitation_wait, hold_pulse_width
+#                   (coils stay on at it when idle, else they go off),
+#                   max_speed, home_speed, reverse. The driver is the
+#                   ms419xx-motor package. On a gpio bus whose pins include the
+#                   generic board's card detect pin, the detect is dropped
+#                   (broken-cd) unless the profile has gpio.mmc_cd.
 #   bus-width     - how many SD data lines the board routes, passed in (the
 #                   same BR2_PACKAGE_THINGINO_KOPT_MMC0_1BIT fact U-Boot gets).
 #   dmic          - "1" when the profile has a digital microphone
@@ -782,6 +799,154 @@ def v4l2_sensor_node(n):
 for n in (1, 2):
     if re.search(r"^BR2_SENSOR_%d_V4L2=y$" % n, cfg, re.M):
         v4l2_sensor_node(n)
+
+
+# ---- ms419xx: the Relmon MS41929 / MS41939 SPI motor driver --------------------
+def ms419xx_node():
+    m = root.get("ms419xx")
+    if not isinstance(m, dict):
+        return
+
+    def fail(msg):
+        say("ms419xx: %s" % msg)
+        sys.exit(1)
+
+    def gp(v, what):  # bare pin or {pin, active_low} -> (label, bit, active_low)
+        al = 0
+        if isinstance(v, dict):
+            al = 1 if is_true(v.get("active_low")) else 0
+            v = v.get("pin")
+        if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            fail("%s is not a pin" % what)
+        lbl = bank(v)
+        if lbl is None:
+            fail("%s: pin %d has no gpio bank label" % (what, v))
+        return (lbl, v % 32, al, v)
+
+    def cell(t):
+        return "<&%s %d %d>" % t[:3]
+
+    def num(key, lo, hi, default=None, d=m):
+        v = d.get(key, default)
+        if v is None:
+            return None
+        if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+            fail("%s must be %d to %d" % (key, lo, hi))
+        return v
+
+    chip = m.get("chip")
+    if chip not in ("ms41929", "ms41939"):
+        fail('chip must be "ms41929" or "ms41939"')
+    bus = m.get("bus")
+    oscin = num("oscin", 1000000, 100000000)
+    if oscin is None:
+        fail("oscin (the chip's clock in Hz) is required")
+    vd = gp(m.get("vd"), "vd")
+    cs = gp(m.get("cs"), "cs")
+    if cs[2]:
+        fail("cs is active high (the node says spi-cs-high): no active_low on it")
+    pins = [cs[3]]
+    if bus == "gpio":
+        sck, mosi, miso = (gp(m.get(k), k) for k in ("sck", "mosi", "miso"))
+        pins += [sck[3], mosi[3], miso[3]]
+    elif bus != "ssi1":
+        fail('bus must be "gpio" or "ssi1"')
+    elif not re.search(r"^\s*ssi1\s*:", tree, re.M) or "ssi1-b2-nce" not in open(pinsrc).read():
+        fail("this kernel has no SSI1 pads for a GPIO chip select")
+
+    used = list(pins) + [vd[3]]
+    if m.get("reset") is not None:
+        used.append(gp(m["reset"], "reset")[3])
+    for mo in m.get("motors") or []:
+        if isinstance(mo, dict) and mo.get("home") is not None:
+            used.append(gp(mo["home"], "home")[3])
+    if len(set(used)) != len(used):
+        fail("two lines on one pin")
+    # DT1 + DT2 must leave the chip half of the 16.7 ms period to run in
+    dt1 = num("start_wait", 1, 15, 1)
+    dt2 = max([num("start_excitation_wait", 1, 15, 4, d=mo) for mo in m.get("motors") or [] if isinstance(mo, dict)] or [4])
+    if (dt1 + dt2) * 8192 * 1000000 // oscin > 8333:
+        fail("start_wait + start_excitation_wait leave too little of the period")
+
+    props = "\t\treg = <0>;\n\t\tspi-max-frequency = <500000>;\n\t\tspi-cpha;\n\t\tspi-cpol;\n" \
+            "\t\tspi-cs-high;\n\t\tspi-lsb-first;\n\n\t\tclock-frequency = <%d>;\n" \
+            "\t\tvd-gpios = %s;\n" % (oscin, cell(vd))
+    if m.get("reset") is not None:
+        props += "\t\treset-gpios = %s;\n" % cell(gp(m["reset"], "reset"))
+    # the ranges are the binding's
+    for key, prop, lo, hi in (("pwm_mode", "pwm-mode", 0, 31), ("pwm_resolution", "pwm-resolution", 0, 2),
+                              ("start_wait", "start-wait", 1, 15)):
+        v = num(key, lo, hi)
+        if v is not None:
+            props += "\t\trelmon,%s = <%d>;\n" % (prop, v)
+    if is_true(m.get("ircut")):
+        props += "\t\trelmon,ircut;\n"
+        if is_true(m.get("ircut_reverse")):
+            props += "\t\trelmon,ircut-reverse;\n"
+        v = num("ircut_pulse_ms", 10, 2000)
+        if v is not None:
+            props += "\t\trelmon,ircut-pulse-ms = <%d>;\n" % v
+    props += "\n\t\t#address-cells = <1>;\n\t\t#size-cells = <0>;\n"
+
+    motors = m.get("motors")
+    if not isinstance(motors, list) or not motors:
+        fail("motors must list the axes")
+    for mo in motors:
+        if not isinstance(mo, dict):
+            fail("a motor is an object")
+        axis = num("axis", 0, 1, d=mo)
+        if axis is None or (chip == "ms41939" and axis == 0):
+            fail("axis is 0 (A/B, MS41929 only) or 1 (C/D)")
+        travel = num("travel", 1, 1048576, d=mo)
+        ppw = num("peak_pulse_width", 1, 255, d=mo)
+        if travel is None or ppw is None:
+            fail("a motor needs travel (steps) and peak_pulse_width")
+        label = str(mo.get("label", "motor%d" % axis))
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,15}", label):
+            fail("label %r is not a short name" % label)
+        node = "\n\t\tmotor@%d {\n\t\t\treg = <%d>;\n\t\t\tlabel = \"%s\";\n" % (axis, axis, label)
+        node += "\t\t\trelmon,travel-steps = <%d>;\n\t\t\trelmon,peak-pulse-width = <%d>;\n" % (travel, ppw)
+        for key, prop, lo, hi in (("home_position", "home-position", 0, travel),
+                                  ("hold_pulse_width", "hold-pulse-width", 1, 255),
+                                  ("start_excitation_wait", "start-excitation-wait", 1, 15),
+                                  ("max_speed", "max-speed", 10, 1500),
+                                  ("home_speed", "home-speed", 1, 1500)):
+            v = num(key, lo, hi, d=mo)
+            if v is not None:
+                node += "\t\t\trelmon,%s = <%d>;\n" % (prop, v)
+        if is_true(mo.get("reverse")):
+            node += "\t\t\trelmon,reverse-direction;\n"
+        if mo.get("home") is not None:
+            node += "\t\t\thome-gpios = %s;\n" % cell(gp(mo["home"], "home"))
+        node += "\t\t};\n"
+        props += node
+
+    dev = "\tms419xx: motor-driver@0 {\n\t\tcompatible = \"relmon,%s\";\n%s\t};\n" % (chip, props)
+    if bus == "gpio":
+        out.append("/ {\t/* ms419xx: %s on a GPIO SPI bus */\n\tspi-ms419xx {\n\t\tcompatible = \"spi-gpio\";\n"
+                   "\t\tsck-gpios = %s;\n\t\tmosi-gpios = %s;\n\t\tmiso-gpios = %s;\n\t\tcs-gpios = %s;\n"
+                   "\t\tnum-chipselects = <1>;\n\t\t#address-cells = <1>;\n\t\t#size-cells = <0>;\n\n%s\t};\n};\n"
+                   % (chip, cell(sck), cell(mosi), cell(miso), cell(cs), dev.replace("\n\t", "\n\t\t").replace("\tms419xx:", "\t\tms419xx:", 1)))
+    else:
+        out.append("&ssi1 {\t/* ms419xx: %s, the chip select is a GPIO */\n\tstatus = \"okay\";\n\tnum-cs = <1>;\n"
+                   "\tcs-gpios = %s;\n\tpinctrl-names = \"default\";\n\tpinctrl-0 = <&pins_ms419xx>;\n\n%s};\n"
+                   % (chip, cell(cs), dev))
+        out.append("&pinctrl {\n\tpins_ms419xx: ms419xx-ssi1 {\n\t\tfunction = \"ssi1\";\n"
+                   "\t\tgroups = \"ssi1-b2-nce\";\n\t};\n};\n")
+    # the generic board's card detect on a pad of the lens bus
+    cd = re.search(r"cd-gpios\s*=\s*<&(gp[a-e])\s+(\d+)\s", tree)
+    if cd and g.get("mmc_cd") is None:
+        pin = "abcde".index(cd.group(1)[2]) * 32 + int(cd.group(2))
+        if pin in pins:
+            out.append("&msc0 {\t/* the card detect pad is the lens bus's */\n\t/delete-property/ cd-gpios;\n\tbroken-cd;\n};\n")
+    # a second SPI bus must not take the flash controller's number: the boot loader's
+    # mtdparts= names the flash by it
+    if re.search(r"^\s*sfc\s*:", tree, re.M) and not re.search(r"^\s*spi0\s*=", tree, re.M):
+        out.append("/ {\t/* the flash controller stays spi0 */\n\taliases {\n\t\tspi0 = &sfc;\n\t};\n};\n")
+    say("ms419xx: %s on %s, %d motor(s)" % (chip, bus, len(motors)))
+
+
+ms419xx_node()
 
 if out:
     print("/* Generated by thingino-kopt from the board's profile. */\n")
