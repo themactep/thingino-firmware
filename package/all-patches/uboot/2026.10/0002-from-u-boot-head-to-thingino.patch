@@ -146,10 +146,10 @@ index 0000000000..9cc20ffa87
 +          retention-days: 30
 diff --git a/.github/workflows/usbboot.yml b/.github/workflows/usbboot.yml
 new file mode 100644
-index 0000000000..a0184ffcdc
+index 0000000000..884d4d1d79
 --- /dev/null
 +++ b/.github/workflows/usbboot.yml
-@@ -0,0 +1,222 @@
+@@ -0,0 +1,223 @@
 +# Manually-triggered build of every Ingenic USB-boot loader, one SoC per
 +# job, using the official thingino prebuilt GCC 16.1 (uClibc) cross
 +# toolchains - xburst1 for T10-T33, xburst2 for T40/T41/A1 - so the CI
@@ -204,6 +204,7 @@ index 0000000000..a0184ffcdc
 +          - { defconfig: isvp_t20l_usbboot_defconfig,      arch: xburst1 }
 +          - { defconfig: isvp_t20n_usbboot_defconfig,      arch: xburst1 }
 +          - { defconfig: isvp_t20x_usbboot_defconfig,      arch: xburst1 }
++          - { defconfig: isvp_t20z_usbboot_defconfig,      arch: xburst1 }
 +          - { defconfig: isvp_t21hp_usbboot_defconfig,     arch: xburst1 }
 +          - { defconfig: isvp_t21n_usbboot_defconfig,      arch: xburst1 }
 +          - { defconfig: isvp_t23dl_usbboot_defconfig,     arch: xburst1 }
@@ -512,8 +513,22 @@ index 453c788507..1b28188499 100644
  machine-$(CONFIG_MACH_PIC32) += pic32
  machine-$(CONFIG_ARCH_MTMIPS) += mtmips
  machine-$(CONFIG_ARCH_MSCC) += mscc
+diff --git a/arch/mips/config.mk b/arch/mips/config.mk
+index ad2ea11f72..d25cab62fd 100644
+--- a/arch/mips/config.mk
++++ b/arch/mips/config.mk
+@@ -60,6 +60,9 @@ endif
+ 
+ PLATFORM_CPPFLAGS		+= -G 0 -mno-abicalls -fno-pic
+ PLATFORM_CPPFLAGS		+= -msoft-float
++# GCC 16 narrows "readl(reg) & 0xff" to a byte load; some registers read zero
++# unless accessed as a word.
++PLATFORM_CPPFLAGS		+= $(call cc-option,-fno-fuse-ops-with-volatile-access)
+ KBUILD_LDFLAGS			+= -G 0 -static -n -nostdlib
+ PLATFORM_RELFLAGS		+= -ffunction-sections -fdata-sections
+ LDFLAGS_FINAL			+= --gc-sections
 diff --git a/arch/mips/dts/Makefile b/arch/mips/dts/Makefile
-index 7c4ee8b668..ebfa5cf0f1 100644
+index 7c4ee8b668..09f3677579 100644
 --- a/arch/mips/dts/Makefile
 +++ b/arch/mips/dts/Makefile
 @@ -30,6 +30,31 @@ dtb-$(CONFIG_BOARD_SFR_NB4_SER) += sfr,nb4-ser.dtb
@@ -522,8 +537,8 @@ index 7c4ee8b668..ebfa5cf0f1 100644
  dtb-$(CONFIG_TARGET_JZ4780_CI20) += ci20.dtb
 +dtb-$(CONFIG_TARGET_ISVP_T10) += t10n-isvp.dtb t10l-isvp.dtb \
 +	t10n-isvp-dfu.dtb t10l-isvp-dfu.dtb
-+dtb-$(CONFIG_TARGET_ISVP_T20) += t20n-isvp.dtb t20x-isvp.dtb t20l-isvp.dtb \
-+	t20l-isvp-dfu.dtb t20n-isvp-dfu.dtb t20x-isvp-dfu.dtb
++dtb-$(CONFIG_TARGET_ISVP_T20) += t20n-isvp.dtb t20x-isvp.dtb t20l-isvp.dtb t20z-isvp.dtb \
++	t20l-isvp-dfu.dtb t20n-isvp-dfu.dtb t20x-isvp-dfu.dtb t20z-isvp-dfu.dtb
 +dtb-$(CONFIG_TARGET_ISVP_T21) += t21n-isvp.dtb t21hp-isvp.dtb \
 +	t21n-isvp-dfu.dtb t21hp-isvp-dfu.dtb
 +dtb-$(CONFIG_TARGET_ISVP_T23) += t23n-isvp.dtb t23zn-isvp.dtb \
@@ -3268,6 +3283,111 @@ index 0000000000..1b8ad01735
 +		0x00f20001				/* REFCNT */
 +		0x00000e73 0x00228019 0x064186a0	/* MR0 PTR0 PTR1 */
 +		0x00ae147a				/* APLL frac -> 860.16 MHz */
++	>;
++};
+diff --git a/arch/mips/dts/t20z-isvp-dfu-u-boot.dtsi b/arch/mips/dts/t20z-isvp-dfu-u-boot.dtsi
+new file mode 100644
+index 0000000000..88e33d941b
+--- /dev/null
++++ b/arch/mips/dts/t20z-isvp-dfu-u-boot.dtsi
+@@ -0,0 +1,2 @@
++// SPDX-License-Identifier: GPL-2.0+
++#include "t20-isvp-dfu-uboot-common.dtsi"
+diff --git a/arch/mips/dts/t20z-isvp-dfu.dts b/arch/mips/dts/t20z-isvp-dfu.dts
+new file mode 100644
+index 0000000000..5e34e66de6
+--- /dev/null
++++ b/arch/mips/dts/t20z-isvp-dfu.dts
+@@ -0,0 +1,35 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Ingenic ISVP-T20Z, DFU/USB-boot loader variant (DDR2 128 MB, DDR 400 MHz).
++ * Per-variant: its own clocks/DDR.
++ */
++
++/dts-v1/;
++
++#include "t20-isvp-dfu.dtsi"
++
++/ {
++	model = "Ingenic ISVP-T20Z (DFU loader)";
++};
++
++&ddr {
++	/*
++	 * T20Z: DDR2 128 MB, the T20X's geometry, but run at 400 MHz with
++	 * matching timings: the T20X's 500 MHz set hangs the TPL. Values
++	 * from the stock SPL ("Ver:20180521-Pylon"), traced in QEMU.
++	 */
++	ingenic,sdram-params = <
++		0x04b08900 0x03204900 0x9a7b5510	/* APLL900 MPLL1200 CPCCR */
++		0x08000000				/* 128 MB */
++		0x0ae88a42 0x000020f8 0x00002800	/* CFG MMAP0 MMAP1 */
++		0x030d0606 0x02120707 0x20070417	/* TIMING1..3 */
++		0x19240031 0xff060505 0x32120505	/* TIMING4..6 */
++		0x0000000a 0x2e927776 0x00330090	/* DCR DTPR0 DTPR1 */
++		0x030e0d0c 0x07060504 0x0b0a0908	/* REMAP1..3 */
++		0x0f020100 0x13121110			/* REMAP4..5 */
++		2					/* cdr (DDR = MPLL/3 = 400) */
++		0x00c20001				/* REFCNT */
++		0x00000a73 0x00220014 0x05013880	/* MR0 PTR0 PTR1 */
++		0x00c6a7ef				/* APLL frac */
++	>;
++};
+diff --git a/arch/mips/dts/t20z-isvp-u-boot.dtsi b/arch/mips/dts/t20z-isvp-u-boot.dtsi
+new file mode 100644
+index 0000000000..c470835f2d
+--- /dev/null
++++ b/arch/mips/dts/t20z-isvp-u-boot.dtsi
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: GPL-2.0+
++#include "t20-isvp-uboot-common.dtsi"
++
++#if defined(CONFIG_SPL_MMC)
++/ {
++	/* MSC/SD boot config (isvp_t20z_msc0) reuses the SFC-NOR board .dts. */
++	model = "Ingenic ISVP-T20Z (MMC0)";
++};
++#endif
+diff --git a/arch/mips/dts/t20z-isvp.dts b/arch/mips/dts/t20z-isvp.dts
+new file mode 100644
+index 0000000000..0ff41845fd
+--- /dev/null
++++ b/arch/mips/dts/t20z-isvp.dts
+@@ -0,0 +1,35 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Ingenic ISVP-T20Z (DDR2 128 MB at 400 MHz), SFC-NOR.
++ */
++
++/dts-v1/;
++
++#include "t20-isvp.dtsi"
++
++/ {
++	model = "Ingenic ISVP-T20Z (SFC NOR)";
++
++	memory {
++		device_type = "memory";
++		reg = <0x0 0x08000000>;	/* 128 MB DDR2 (T20Z) */
++	};
++};
++
++&ddr {
++	/* T20Z: the values of t20z-isvp-dfu.dts, from the stock SPL. */
++	ingenic,sdram-params = <
++		0x04b08900 0x03204900 0x9a7b5510	/* APLL900 MPLL1200 CPCCR */
++		0x08000000				/* 128 MB */
++		0x0ae88a42 0x000020f8 0x00002800	/* CFG MMAP0 MMAP1 */
++		0x030d0606 0x02120707 0x20070417	/* TIMING1..3 */
++		0x19240031 0xff060505 0x32120505	/* TIMING4..6 */
++		0x0000000a 0x2e927776 0x00330090	/* DCR DTPR0 DTPR1 */
++		0x030e0d0c 0x07060504 0x0b0a0908	/* REMAP1..3 */
++		0x0f020100 0x13121110			/* REMAP4..5 */
++		2					/* cdr (DDR = MPLL/3 = 400) */
++		0x00c20001				/* REFCNT */
++		0x00000a73 0x00220014 0x05013880	/* MR0 PTR0 PTR1 */
++		0x00c6a7ef				/* APLL frac */
 +	>;
 +};
 diff --git a/arch/mips/dts/t21-isvp-dfu-uboot-common.dtsi b/arch/mips/dts/t21-isvp-dfu-uboot-common.dtsi
@@ -14494,7 +14614,7 @@ index 0000000000..f63dd92aa3
 +#endif
 diff --git a/arch/mips/mach-xburst/dfu.c b/arch/mips/mach-xburst/dfu.c
 new file mode 100644
-index 0000000000..9c53928459
+index 0000000000..9362279e59
 --- /dev/null
 +++ b/arch/mips/mach-xburst/dfu.c
 @@ -0,0 +1,430 @@
@@ -14579,7 +14699,7 @@ index 0000000000..9c53928459
 +		u32 s[4];
 +		char serial[33];
 +
-+		xburst_chip_serial(s);
++		xburst_chip_id(s);
 +		snprintf(serial, sizeof(serial), "%08x%08x%08x%08x",
 +			 s[0], s[1], s[2], s[3]);
 +		env_set("serial#", serial);
@@ -14930,10 +15050,10 @@ index 0000000000..9c53928459
 +#endif
 diff --git a/arch/mips/mach-xburst/efuse.c b/arch/mips/mach-xburst/efuse.c
 new file mode 100644
-index 0000000000..e00de9eea7
+index 0000000000..872b81a835
 --- /dev/null
 +++ b/arch/mips/mach-xburst/efuse.c
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,88 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic XBurst per-die eFUSE chip serial. The 128-bit serial sits at a fixed
@@ -14942,8 +15062,11 @@ index 0000000000..e00de9eea7
 + * it, so the access lives here once.
 + */
 +
++#include <wait_bit.h>
 +#include <asm/io.h>
 +#include <mach/efuse.h>
++#include <linux/bitops.h>
++#include <linux/kconfig.h>
 +#include <linux/types.h>
 +
 +/* eFUSE chip-serial words, uncached KSEG1 (physical 0x13540200..). */
@@ -14958,6 +15081,66 @@ index 0000000000..e00de9eea7
 +	s[1] = readl((void __iomem *)XBURST_EFUSE_SERIAL1);
 +	s[2] = readl((void __iomem *)XBURST_EFUSE_SERIAL2);
 +	s[3] = readl((void __iomem *)XBURST_EFUSE_SERIAL3);
++}
++
++/* eFUSE controller, uncached KSEG1 (physical 0x13540000). */
++#define XBURST_EFUSE_CTRL	0xb3540000
++#define   EFUSE_CTRL_ADDR(n)	((n) << 21)
++#define   EFUSE_CTRL_RD_EN	BIT(0)
++#define XBURST_EFUSE_CFG	0xb3540004
++#define   EFUSE_CFG_RD_ADJ_MAX	(0xf << 20)
++#define XBURST_EFUSE_STATE	0xb3540008
++#define   EFUSE_STATE_RD_DONE	BIT(0)
++#define XBURST_EFUSE_DATA	0xb354000c
++
++/* CPM register gating the T10's eFUSE controller. */
++#define XBURST_CPM_EFUSE_GATE	0xb00000b8
++#define   EFUSE_GATE		BIT(1)
++
++#define XBURST_CHIP_ID_LEN	12
++
++/* Read the chip ID a byte at a time; @id is untouched unless all of it reads. */
++static void xburst_efuse_read_chip_id(u32 id[3])
++{
++	void __iomem *ctrl = (void __iomem *)XBURST_EFUSE_CTRL;
++	void __iomem *cfg = (void __iomem *)XBURST_EFUSE_CFG;
++	void __iomem *state = (void __iomem *)XBURST_EFUSE_STATE;
++	void __iomem *data = (void __iomem *)XBURST_EFUSE_DATA;
++	void __iomem *gate = (void __iomem *)XBURST_CPM_EFUSE_GATE;
++	u32 old_gate = readl(gate);
++	u32 old_cfg = readl(cfg);
++	u32 val[3] = {};
++	int i, ret = 0;
++
++	writel(old_gate & ~EFUSE_GATE, gate);
++	writel(EFUSE_CFG_RD_ADJ_MAX, cfg);
++
++	for (i = 0; i < XBURST_CHIP_ID_LEN && !ret; i++) {
++		writel(0, state);
++		writel(EFUSE_CTRL_ADDR(i) | EFUSE_CTRL_RD_EN, ctrl);
++		ret = wait_for_bit_le32(state, EFUSE_STATE_RD_DONE, true, 10,
++					false);
++		val[i / 4] |= (readl(data) & 0xff) << (i % 4 * 8);
++	}
++
++	writel(0, state);
++	writel(old_cfg, cfg);
++	writel(old_gate, gate);
++
++	if (ret)
++		return;
++
++	for (i = 0; i < 3; i++)
++		id[i] = val[i];
++}
++
++void xburst_chip_id(u32 s[4])
++{
++	xburst_chip_serial(s);
++
++	/* The T20's memory-mapped copy reads zero where the chip ID is. */
++	if (IS_ENABLED(CONFIG_SOC_T10) || IS_ENABLED(CONFIG_SOC_T20))
++		xburst_efuse_read_chip_id(s);
 +}
 diff --git a/arch/mips/mach-xburst/ethaddr.c b/arch/mips/mach-xburst/ethaddr.c
 new file mode 100644
@@ -15251,10 +15434,10 @@ index 0000000000..2c3d96b81c
 +#endif /* __A1_H__ */
 diff --git a/arch/mips/mach-xburst/include/mach/efuse.h b/arch/mips/mach-xburst/include/mach/efuse.h
 new file mode 100644
-index 0000000000..894fdcc50b
+index 0000000000..5479525f9a
 --- /dev/null
 +++ b/arch/mips/mach-xburst/include/mach/efuse.h
-@@ -0,0 +1,17 @@
+@@ -0,0 +1,23 @@
 +/* SPDX-License-Identifier: GPL-2.0+ */
 +/*
 + * Ingenic XBurst per-die eFUSE chip serial.
@@ -15268,8 +15451,14 @@ index 0000000000..894fdcc50b
 +/*
 + * Read the SoC's 128-bit per-die eFUSE chip serial into s[0..3]. The serial
 + * sits at the same fixed address across the XBurst T-series.
++ *
++ * On a T20 s[0..2] read zero although the chip ID is fused. The MAC address is
++ * derived from these values, in Linux too, so they must stay as they are.
 + */
 +void xburst_chip_serial(u32 s[4]);
++
++/* The same serial with the T20's real chip ID in s[0..2]. */
++void xburst_chip_id(u32 s[4]);
 +
 +#endif /* __MACH_XBURST_EFUSE_H__ */
 diff --git a/arch/mips/mach-xburst/include/mach/gpio-pull.h b/arch/mips/mach-xburst/include/mach/gpio-pull.h
@@ -20946,10 +21135,10 @@ index 0000000000..f3b31be0eb
 +endif
 diff --git a/arch/mips/mach-xburst/t20/pll.c b/arch/mips/mach-xburst/t20/pll.c
 new file mode 100644
-index 0000000000..c518f5b08f
+index 0000000000..ad9ce02f8d
 --- /dev/null
 +++ b/arch/mips/mach-xburst/t20/pll.c
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,90 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Ingenic T20 PLL and clock setup (SPL)
@@ -20981,8 +21170,16 @@ index 0000000000..c518f5b08f
 +	return readl((void __iomem *)(CPM_BASE + off));
 +}
 +
++/*
++ * A PLL the bootrom already runs is left alone, as the stock SPL does: on a
++ * T20Z the CPU runs from the bootrom's APLL, and retuning it under the CPU
++ * hangs the TPL.
++ */
 +static void pll_set(unsigned int reg, u32 mnod)
 +{
++	if (cpm_readl(reg) & PLL_PLLON)
++		return;
++
 +	cpm_writel(mnod | PLL_PLLEN, reg);
 +	while (!(cpm_readl(reg) & PLL_PLLON))
 +		;
@@ -36128,6 +36325,458 @@ index 0000000000..729c97d126
 +CONFIG_NR_DRAM_BANKS=1
 +CONFIG_DM_GPIO=y
 +CONFIG_DEFAULT_DEVICE_TREE="t20x-isvp-dfu"
++CONFIG_SPL_SYS_MALLOC_F_LEN=0x10000
++CONFIG_SPL_SERIAL=y
++CONFIG_TPL_TEXT_BASE=0x80001000
++CONFIG_TPL_SYS_MALLOC_F_LEN=0x400
++CONFIG_TPL_LIBCOMMON_SUPPORT=y
++CONFIG_TPL_LIBGENERIC_SUPPORT=y
++CONFIG_SPL_STACK=0x80080000
++CONFIG_SPL_TEXT_BASE=0x80020000
++CONFIG_SPL_BSS_START_ADDR=0x80004000
++CONFIG_SPL_BSS_MAX_SIZE=0x2000
++CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_LOAD_ADDR=0x80600000
++CONFIG_SPL=y
++CONFIG_ARCH_XBURST=y
++CONFIG_SOC_T20=y
++CONFIG_SPL_T20_USB_BOOT=y
++CONFIG_XBURST_MAC_FROM_EFUSE=y
++CONFIG_TARGET_ISVP_T20=y
++CONFIG_TPL_MAX_SIZE=0x6800
++CONFIG_BUILD_TARGET="u-boot-lzma.img"
++CONFIG_SYS_MIPS_TIMER_FREQ=430080000
++# CONFIG_BOOTSTD is not set
++CONFIG_BOOTDELAY=0
++CONFIG_USE_BOOTCOMMAND=y
++CONFIG_BOOTCOMMAND="run dfubootcmd"
++CONFIG_DISPLAY_CPUINFO=y
++CONFIG_BOARD_INIT=y
++CONFIG_BOARD_LATE_INIT=y
++CONFIG_SPL_MAX_SIZE=0x13000
++CONFIG_SPL_SYS_MALLOC_SIMPLE=y
++# CONFIG_SPL_SHARES_INIT_SP_ADDR is not set
++CONFIG_SPL_HAVE_INIT_STACK=y
++CONFIG_TPL=y
++CONFIG_TPL_SYS_MALLOC_SIMPLE=y
++# CONFIG_TPL_SEPARATE_BSS is not set
++# CONFIG_BOOTM_PLAN9 is not set
++# CONFIG_BOOTM_RTEMS is not set
++# CONFIG_BOOTM_VXWORKS is not set
++# CONFIG_CMD_ELF is not set
++# CONFIG_CMD_XIMG is not set
++# CONFIG_CMD_CRC32 is not set
++# CONFIG_CMD_RANDOM is not set
++CONFIG_CMD_DFU=y
++CONFIG_CMD_GPIO=y
++CONFIG_CMD_MMC=y
++CONFIG_CMD_PART=y
++CONFIG_CMD_USB=y
++CONFIG_CMD_DHCP6=y
++CONFIG_IPV6_ROUTER_DISCOVERY=y
++CONFIG_CMD_DHCP=y
++CONFIG_CMD_PING=y
++CONFIG_CMD_FAT=y
++# CONFIG_CMD_CYCLIC is not set
++# CONFIG_SPL_DOS_PARTITION is not set
++CONFIG_EFI_PARTITION=y
++# CONFIG_SPL_EFI_PARTITION is not set
++CONFIG_SPL_OF_CONTROL=y
++CONFIG_TPL_OF_CONTROL=y
++CONFIG_OF_SPL_REMOVE_PROPS="pinctrl-names interrupt-parent interrupts"
++CONFIG_TPL_OF_PLATDATA=y
++CONFIG_IPV6=y
++CONFIG_TPL_DM=y
++CONFIG_CLK=y
++CONFIG_CLK_INGENIC_T20=y
++CONFIG_DFU_MMC=y
++CONFIG_DFU_RAM=y
++CONFIG_DFU_SF=y
++CONFIG_DFU_VIRT=y
++CONFIG_SET_DFU_ALT_INFO=y
++CONFIG_MMC=y
++CONFIG_JZ47XX_MMC=y
++CONFIG_MTD=y
++CONFIG_DM_SPI_FLASH=y
++CONFIG_SPI_FLASH_SFDP_SUPPORT=y
++CONFIG_SPI_FLASH_BOYA=y
++CONFIG_SPI_FLASH_DOSILICON=y
++CONFIG_SPI_FLASH_EON=y
++CONFIG_SPI_FLASH_FIDELIX=y
++CONFIG_SPI_FLASH_FUDAN=y
++CONFIG_SPI_FLASH_GALLOP=y
++CONFIG_SPI_FLASH_GIGADEVICE=y
++CONFIG_SPI_FLASH_MACRONIX=y
++CONFIG_SPI_FLASH_PUYA=y
++CONFIG_SPI_FLASH_WINBOND=y
++CONFIG_SPI_FLASH_XMC=y
++CONFIG_SPI_FLASH_XTX=y
++CONFIG_SPI_FLASH_ZBIT=y
++# CONFIG_SPI_FLASH_USE_4K_SECTORS is not set
++CONFIG_ETH_DESIGNWARE=y
++CONFIG_ETH_DESIGNWARE_INGENIC=y
++CONFIG_PHY_MOTORCOMM=y
++CONFIG_PINCTRL=y
++CONFIG_PINCTRL_INGENIC=y
++CONFIG_RAM=y
++CONFIG_TPL_RAM=y
++CONFIG_RAM_INGENIC_DDR_T20=y
++CONFIG_DM_SERIAL=y
++CONFIG_SYS_NS16550=y
++CONFIG_SPI=y
++CONFIG_DM_SPI=y
++CONFIG_SPI_INGENIC=y
++CONFIG_SYSRESET=y
++CONFIG_SYSRESET_WATCHDOG=y
++CONFIG_SYSRESET_WATCHDOG_AUTO=y
++CONFIG_USB=y
++# CONFIG_SPL_DM_USB is not set
++CONFIG_DM_USB_GADGET=y
++CONFIG_USB_DWC2=y
++CONFIG_USB_HOST_ETHER=y
++CONFIG_USB_ETHER_ASIX=y
++CONFIG_USB_ETHER_ASIX88179=y
++CONFIG_USB_GADGET=y
++CONFIG_USB_GADGET_MANUFACTURER="Ingenic"
++CONFIG_USB_GADGET_VENDOR_NUM=0xa108
++CONFIG_USB_GADGET_PRODUCT_NUM=0xc309
++CONFIG_USB_GADGET_DWC2_OTG=y
++CONFIG_USB_GADGET_DOWNLOAD=y
++# CONFIG_WATCHDOG is not set
++# CONFIG_WATCHDOG_AUTOSTART is not set
++CONFIG_WDT_INGENIC=y
++CONFIG_FAT_WRITE=y
++CONFIG_LZMA=y
++CONFIG_SPL_LZMA=y
++CONFIG_SPL_LZMA_SIZE_OPTIMIZATION=y
+diff --git a/configs/isvp_t20z_msc0_defconfig b/configs/isvp_t20z_msc0_defconfig
+new file mode 100644
+index 0000000000..ef8b6baabb
+--- /dev/null
++++ b/configs/isvp_t20z_msc0_defconfig
+@@ -0,0 +1,152 @@
++CONFIG_MIPS=y
++CONFIG_SKIP_LOWLEVEL_INIT=y
++CONFIG_SYS_MALLOC_LEN=0x1000000
++CONFIG_SPL_GPIO=y
++CONFIG_SPL_LIBCOMMON_SUPPORT=y
++CONFIG_SPL_LIBGENERIC_SUPPORT=y
++CONFIG_NR_DRAM_BANKS=1
++CONFIG_ENV_SIZE=0x10000
++CONFIG_ENV_OFFSET=0x80000
++CONFIG_ENV_SECT_SIZE=0x10000
++CONFIG_DM_GPIO=y
++CONFIG_DEFAULT_DEVICE_TREE="t20z-isvp"
++CONFIG_SPL_SYS_MALLOC_F_LEN=0x10000
++CONFIG_SPL_MMC=y
++CONFIG_SPL_SERIAL=y
++CONFIG_TPL_TEXT_BASE=0x80001000
++CONFIG_TPL_SYS_MALLOC_F_LEN=0x400
++CONFIG_TPL_LIBCOMMON_SUPPORT=y
++CONFIG_TPL_LIBGENERIC_SUPPORT=y
++CONFIG_SPL_STACK=0x80080000
++CONFIG_SPL_TEXT_BASE=0x80020000
++CONFIG_SPL_BSS_START_ADDR=0x80004000
++CONFIG_SPL_BSS_MAX_SIZE=0x2000
++CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_LOAD_ADDR=0x80600000
++CONFIG_SPL=y
++CONFIG_ARCH_XBURST=y
++CONFIG_SOC_T20=y
++CONFIG_XBURST_MAC_FROM_EFUSE=y
++CONFIG_TARGET_ISVP_T20=y
++CONFIG_TPL_MAX_SIZE=0x6800
++CONFIG_BUILD_TARGET="u-boot-lzma.img"
++CONFIG_SYS_MIPS_TIMER_FREQ=430080000
++CONFIG_BUTTON_CMD=y
++# CONFIG_BOOTSTD is not set
++CONFIG_BOOTDELAY=1
++CONFIG_DISPLAY_CPUINFO=y
++CONFIG_BOARD_INIT=y
++CONFIG_SPL_MAX_SIZE=0x13000
++# CONFIG_SPL_SHARES_INIT_SP_ADDR is not set
++CONFIG_SPL_HAVE_INIT_STACK=y
++CONFIG_SPL_SYS_MALLOC=y
++CONFIG_SPL_HAS_CUSTOM_MALLOC_START=y
++CONFIG_SPL_CUSTOM_SYS_MALLOC_ADDR=0x80800000
++CONFIG_SPL_SYS_MALLOC_SIZE=0x400000
++CONFIG_SPL_SYS_MMCSD_RAW_MODE=y
++CONFIG_SYS_MMCSD_RAW_MODE_U_BOOT_SECTOR=0x180
++CONFIG_TPL=y
++CONFIG_TPL_SYS_MALLOC_SIMPLE=y
++# CONFIG_TPL_SEPARATE_BSS is not set
++CONFIG_HUSH_PARSER=y
++# CONFIG_BOOTM_PLAN9 is not set
++# CONFIG_BOOTM_RTEMS is not set
++# CONFIG_BOOTM_VXWORKS is not set
++# CONFIG_CMD_ELF is not set
++# CONFIG_CMD_XIMG is not set
++# CONFIG_CMD_CRC32 is not set
++# CONFIG_CMD_RANDOM is not set
++CONFIG_CMD_DFU=y
++CONFIG_CMD_GPIO=y
++CONFIG_CMD_MMC=y
++CONFIG_CMD_PART=y
++CONFIG_CMD_USB=y
++CONFIG_CMD_DHCP6=y
++CONFIG_IPV6_ROUTER_DISCOVERY=y
++CONFIG_CMD_DHCP=y
++CONFIG_CMD_PING=y
++CONFIG_CMD_SOUND=y
++CONFIG_CMD_FAT=y
++# CONFIG_CMD_CYCLIC is not set
++# CONFIG_SPL_DOS_PARTITION is not set
++CONFIG_EFI_PARTITION=y
++# CONFIG_SPL_EFI_PARTITION is not set
++CONFIG_SPL_OF_CONTROL=y
++CONFIG_TPL_OF_CONTROL=y
++CONFIG_OF_SPL_REMOVE_PROPS="pinctrl-names interrupt-parent interrupts"
++CONFIG_TPL_OF_PLATDATA=y
++CONFIG_ENV_OVERWRITE=y
++CONFIG_MMC_BROKEN_CD=y
++# CONFIG_ENV_IS_IN_SPI_FLASH is not set
++CONFIG_ENV_IS_IN_MMC=y
++CONFIG_IPV6=y
++CONFIG_TPL_DM=y
++CONFIG_BUTTON=y
++CONFIG_BUTTON_GPIO=y
++CONFIG_CLK=y
++CONFIG_SPL_CLK=y
++CONFIG_CLK_INGENIC_T20=y
++CONFIG_DFU_MMC=y
++CONFIG_DFU_RAM=y
++CONFIG_DFU_SF=y
++CONFIG_MMC=y
++CONFIG_JZ47XX_MMC=y
++CONFIG_MTD=y
++CONFIG_DM_SPI_FLASH=y
++CONFIG_SPI_FLASH_SFDP_SUPPORT=y
++CONFIG_SPI_FLASH_BOYA=y
++CONFIG_SPI_FLASH_DOSILICON=y
++CONFIG_SPI_FLASH_EON=y
++CONFIG_SPI_FLASH_FIDELIX=y
++CONFIG_SPI_FLASH_FUDAN=y
++CONFIG_SPI_FLASH_GALLOP=y
++CONFIG_SPI_FLASH_GIGADEVICE=y
++CONFIG_SPI_FLASH_MACRONIX=y
++CONFIG_SPI_FLASH_PUYA=y
++CONFIG_SPI_FLASH_WINBOND=y
++CONFIG_SPI_FLASH_XMC=y
++CONFIG_SPI_FLASH_XTX=y
++CONFIG_SPI_FLASH_ZBIT=y
++CONFIG_ETH_DESIGNWARE=y
++CONFIG_ETH_DESIGNWARE_INGENIC=y
++CONFIG_PHY_MOTORCOMM=y
++CONFIG_PINCTRL=y
++CONFIG_SPL_PINCTRL=y
++CONFIG_PINCTRL_INGENIC=y
++CONFIG_DM_REGULATOR=y
++CONFIG_DM_REGULATOR_FIXED=y
++CONFIG_RAM=y
++CONFIG_TPL_RAM=y
++CONFIG_RAM_INGENIC_DDR_T20=y
++CONFIG_DM_SERIAL=y
++CONFIG_SYS_NS16550=y
++CONFIG_SOUND=y
++CONFIG_I2S=y
++CONFIG_I2S_INGENIC=y
++CONFIG_SOUND_JZ_T10_CODEC=y
++CONFIG_SPI=y
++CONFIG_DM_SPI=y
++CONFIG_SPI_INGENIC=y
++CONFIG_SYSRESET=y
++CONFIG_SYSRESET_WATCHDOG=y
++CONFIG_SYSRESET_WATCHDOG_AUTO=y
++CONFIG_USB=y
++# CONFIG_SPL_DM_USB is not set
++CONFIG_DM_USB_GADGET=y
++CONFIG_USB_DWC2=y
++CONFIG_USB_HOST_ETHER=y
++CONFIG_USB_ETHER_ASIX=y
++CONFIG_USB_ETHER_ASIX88179=y
++CONFIG_USB_GADGET=y
++CONFIG_USB_GADGET_MANUFACTURER="Ingenic"
++CONFIG_USB_GADGET_VENDOR_NUM=0xa108
++CONFIG_USB_GADGET_PRODUCT_NUM=0x4d44
++CONFIG_USB_GADGET_DWC2_OTG=y
++CONFIG_USB_GADGET_DOWNLOAD=y
++# CONFIG_WATCHDOG is not set
++# CONFIG_WATCHDOG_AUTOSTART is not set
++CONFIG_WDT_INGENIC=y
++CONFIG_FAT_WRITE=y
++CONFIG_LZMA=y
++CONFIG_SPL_LZMA=y
++CONFIG_SPL_LZMA_SIZE_OPTIMIZATION=y
+diff --git a/configs/isvp_t20z_sfcnor_defconfig b/configs/isvp_t20z_sfcnor_defconfig
+new file mode 100644
+index 0000000000..2c01c9ce25
+--- /dev/null
++++ b/configs/isvp_t20z_sfcnor_defconfig
+@@ -0,0 +1,150 @@
++CONFIG_MIPS=y
++CONFIG_SKIP_LOWLEVEL_INIT=y
++CONFIG_SYS_MALLOC_LEN=0x1000000
++CONFIG_SPL_LIBCOMMON_SUPPORT=y
++CONFIG_SPL_LIBGENERIC_SUPPORT=y
++CONFIG_NR_DRAM_BANKS=1
++CONFIG_ENV_SIZE=0x10000
++CONFIG_ENV_OFFSET=0x50000
++CONFIG_ENV_SECT_SIZE=0x10000
++CONFIG_DM_GPIO=y
++CONFIG_SPL_DM_SPI=y
++CONFIG_DEFAULT_DEVICE_TREE="t20z-isvp"
++CONFIG_SPL_SYS_MALLOC_F_LEN=0x10000
++CONFIG_SPL_SERIAL=y
++CONFIG_TPL_TEXT_BASE=0x80001000
++CONFIG_TPL_SYS_MALLOC_F_LEN=0x400
++CONFIG_TPL_LIBCOMMON_SUPPORT=y
++CONFIG_TPL_LIBGENERIC_SUPPORT=y
++CONFIG_SPL_STACK=0x80080000
++CONFIG_SPL_TEXT_BASE=0x80020000
++CONFIG_SPL_BSS_START_ADDR=0x80004000
++CONFIG_SPL_BSS_MAX_SIZE=0x2000
++CONFIG_SYS_BOOTM_LEN=0x2000000
++CONFIG_SYS_LOAD_ADDR=0x80600000
++CONFIG_SPL=y
++CONFIG_SPL_SPI_FLASH_SUPPORT=y
++CONFIG_SPL_SPI=y
++CONFIG_ARCH_XBURST=y
++CONFIG_SOC_T20=y
++CONFIG_XBURST_MAC_FROM_EFUSE=y
++CONFIG_TARGET_ISVP_T20=y
++CONFIG_TPL_MAX_SIZE=0x6800
++CONFIG_BUILD_TARGET="u-boot-lzma.img"
++CONFIG_SYS_MIPS_TIMER_FREQ=430080000
++CONFIG_BUTTON_CMD=y
++# CONFIG_BOOTSTD is not set
++CONFIG_BOOTDELAY=1
++CONFIG_DISPLAY_CPUINFO=y
++CONFIG_BOARD_INIT=y
++CONFIG_SPL_MAX_SIZE=0x13000
++# CONFIG_SPL_SHARES_INIT_SP_ADDR is not set
++CONFIG_SPL_HAVE_INIT_STACK=y
++CONFIG_SPL_SYS_MALLOC=y
++CONFIG_SPL_HAS_CUSTOM_MALLOC_START=y
++CONFIG_SPL_CUSTOM_SYS_MALLOC_ADDR=0x80800000
++CONFIG_SPL_SYS_MALLOC_SIZE=0x400000
++CONFIG_SPL_DM_SPI_FLASH=y
++CONFIG_SPL_SPI_LOAD=y
++CONFIG_SYS_SPI_U_BOOT_OFFS=0x18000
++CONFIG_TPL=y
++CONFIG_TPL_SYS_MALLOC_SIMPLE=y
++# CONFIG_TPL_SEPARATE_BSS is not set
++CONFIG_HUSH_PARSER=y
++# CONFIG_BOOTM_PLAN9 is not set
++# CONFIG_BOOTM_RTEMS is not set
++# CONFIG_BOOTM_VXWORKS is not set
++# CONFIG_CMD_ELF is not set
++# CONFIG_CMD_XIMG is not set
++# CONFIG_CMD_CRC32 is not set
++# CONFIG_CMD_RANDOM is not set
++CONFIG_CMD_DFU=y
++CONFIG_CMD_GPIO=y
++CONFIG_CMD_MMC=y
++CONFIG_CMD_PART=y
++CONFIG_CMD_USB=y
++CONFIG_CMD_DHCP6=y
++CONFIG_IPV6_ROUTER_DISCOVERY=y
++CONFIG_CMD_DHCP=y
++CONFIG_CMD_PING=y
++CONFIG_CMD_SOUND=y
++CONFIG_CMD_FAT=y
++# CONFIG_CMD_CYCLIC is not set
++# CONFIG_SPL_DOS_PARTITION is not set
++CONFIG_EFI_PARTITION=y
++# CONFIG_SPL_EFI_PARTITION is not set
++CONFIG_SPL_OF_CONTROL=y
++CONFIG_TPL_OF_CONTROL=y
++CONFIG_OF_SPL_REMOVE_PROPS="pinctrl-names interrupt-parent interrupts"
++CONFIG_TPL_OF_PLATDATA=y
++CONFIG_ENV_OVERWRITE=y
++CONFIG_ENV_IS_IN_SPI_FLASH=y
++CONFIG_IPV6=y
++CONFIG_TPL_DM=y
++CONFIG_BUTTON=y
++CONFIG_BUTTON_GPIO=y
++CONFIG_CLK=y
++CONFIG_CLK_INGENIC_T20=y
++CONFIG_DFU_MMC=y
++CONFIG_DFU_RAM=y
++CONFIG_DFU_SF=y
++CONFIG_MMC=y
++CONFIG_JZ47XX_MMC=y
++CONFIG_MTD=y
++CONFIG_DM_SPI_FLASH=y
++CONFIG_SPI_FLASH_SFDP_SUPPORT=y
++CONFIG_SPI_FLASH_BOYA=y
++CONFIG_SPI_FLASH_DOSILICON=y
++CONFIG_SPI_FLASH_EON=y
++CONFIG_SPI_FLASH_FIDELIX=y
++CONFIG_SPI_FLASH_FUDAN=y
++CONFIG_SPI_FLASH_GALLOP=y
++CONFIG_SPI_FLASH_GIGADEVICE=y
++CONFIG_SPI_FLASH_MACRONIX=y
++CONFIG_SPI_FLASH_PUYA=y
++CONFIG_SPI_FLASH_WINBOND=y
++CONFIG_SPI_FLASH_XMC=y
++CONFIG_SPI_FLASH_XTX=y
++CONFIG_SPI_FLASH_ZBIT=y
++CONFIG_ETH_DESIGNWARE=y
++CONFIG_ETH_DESIGNWARE_INGENIC=y
++CONFIG_PHY_MOTORCOMM=y
++CONFIG_PINCTRL=y
++CONFIG_PINCTRL_INGENIC=y
++CONFIG_DM_REGULATOR=y
++CONFIG_DM_REGULATOR_FIXED=y
++CONFIG_RAM=y
++CONFIG_TPL_RAM=y
++CONFIG_RAM_INGENIC_DDR_T20=y
++CONFIG_DM_SERIAL=y
++CONFIG_SYS_NS16550=y
++CONFIG_SOUND=y
++CONFIG_I2S=y
++CONFIG_I2S_INGENIC=y
++CONFIG_SOUND_JZ_T10_CODEC=y
++CONFIG_SPI=y
++CONFIG_DM_SPI=y
++CONFIG_SPI_INGENIC=y
++CONFIG_SYSRESET=y
++CONFIG_SYSRESET_WATCHDOG=y
++CONFIG_SYSRESET_WATCHDOG_AUTO=y
++CONFIG_USB=y
++# CONFIG_SPL_DM_USB is not set
++CONFIG_DM_USB_GADGET=y
++CONFIG_USB_DWC2=y
++CONFIG_USB_HOST_ETHER=y
++CONFIG_USB_ETHER_ASIX=y
++CONFIG_USB_ETHER_ASIX88179=y
++CONFIG_USB_GADGET=y
++CONFIG_USB_GADGET_MANUFACTURER="Ingenic"
++CONFIG_USB_GADGET_VENDOR_NUM=0xa108
++CONFIG_USB_GADGET_PRODUCT_NUM=0x4d44
++CONFIG_USB_GADGET_DWC2_OTG=y
++CONFIG_USB_GADGET_DOWNLOAD=y
++# CONFIG_WATCHDOG is not set
++# CONFIG_WATCHDOG_AUTOSTART is not set
++CONFIG_WDT_INGENIC=y
++CONFIG_FAT_WRITE=y
++CONFIG_LZMA=y
++CONFIG_SPL_LZMA=y
++CONFIG_SPL_LZMA_SIZE_OPTIMIZATION=y
+diff --git a/configs/isvp_t20z_usbboot_defconfig b/configs/isvp_t20z_usbboot_defconfig
+new file mode 100644
+index 0000000000..1bdb9f0944
+--- /dev/null
++++ b/configs/isvp_t20z_usbboot_defconfig
+@@ -0,0 +1,132 @@
++CONFIG_MIPS=y
++CONFIG_SKIP_LOWLEVEL_INIT=y
++CONFIG_SYS_MALLOC_LEN=0x1000000
++CONFIG_SPL_LIBCOMMON_SUPPORT=y
++CONFIG_SPL_LIBGENERIC_SUPPORT=y
++CONFIG_NR_DRAM_BANKS=1
++CONFIG_DM_GPIO=y
++CONFIG_DEFAULT_DEVICE_TREE="t20z-isvp-dfu"
 +CONFIG_SPL_SYS_MALLOC_F_LEN=0x10000
 +CONFIG_SPL_SERIAL=y
 +CONFIG_TPL_TEXT_BASE=0x80001000
