@@ -204,7 +204,8 @@ function showLivePosition(overlay) {
     try {
       const s = JSON.parse(ev.data);
       if (s.x === undefined) return;
-      label.textContent = s.x + "," + s.y + (s.busy ? " \u25cf" : "");
+      label.textContent = s.x + "," + s.y + (s.busy ? " \u25cf" : "") +
+        (s.calibrated === false ? " (not calibrated)" : "") + (s.coils_on ? " (coils may be on)" : "");
       window.motorStatus = s;
     } catch (e) {
       /* a partial or error event: keep the last position */
