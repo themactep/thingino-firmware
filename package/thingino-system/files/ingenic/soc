@@ -218,22 +218,6 @@ print_soc_architecture() {
 	echo "XBurst2"
 }
 
-print_serial_number() {
-	# Read all 4 serial number parts in one loop
-	serial=""
-	for addr in 0x13540200 0x13540204 0x13540208 0x1354023C; do
-		val=$(devmem $addr 2>/dev/null)
-		if [ -z "$val" ]; then
-			echo "Error: Unable to read serial number" >&2
-			return 1
-		fi
-		# Convert hex to decimal and concatenate
-		serial="${serial}$(printf "%u" $val)"
-	done
-
-	echo "$serial"
-}
-
 print_id_word() {
 	printf '%02x%02x%02x%02x' $(($1 & 255)) $((($1 >> 8) & 255)) $((($1 >> 16) & 255)) $((($1 >> 24) & 255))
 }
@@ -275,15 +259,18 @@ read_chip_id_controller() {
 	[ $byte -eq 12 ] && printf '%s' "$id"
 }
 
-print_chip_id() {
+print_serial_number() {
 	case "$(print_soc_family)" in
-		t10 | t20) chip_id=$(read_chip_id_controller) ;;
+		t10 | t20)
+			# Two reads at once would mix up each other's bytes.
+			chip_id=$({ flock 9 && read_chip_id_controller; } 9>/tmp/soc.lock)
+			;;
 		*) chip_id=$(read_chip_id) ;;
 	esac
 
 	case "$chip_id" in
 		"" | 000000000000000000000000)
-			echo "No chip ID" >&2
+			echo "Error: No serial number" >&2
 			return 1
 			;;
 	esac
@@ -292,14 +279,13 @@ print_chip_id() {
 }
 
 show_usage() {
-	echo "Usage: $0 [-c|-f|-m|-w|-a|-s|-u]
+	echo "Usage: $0 [-c|-f|-m|-w|-a|-s]
 	-m	SoC model
 	-f	SoC family
 	-w	raw info for wiki
 	-a	CPU architecture
 	-c	CPU Clocks
 	-s	Serial number
-	-u	Unique chip ID, in hex
 " >&2
 }
 
@@ -320,10 +306,7 @@ case "$1" in
 		print_soc_architecture
 		;;
 	-s)
-		print_serial_number
-		;;
-	-u)
-		print_chip_id || exit 1
+		print_serial_number || exit 1
 		;;
 	"")
 		print_soc_model

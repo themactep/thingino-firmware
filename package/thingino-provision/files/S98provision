@@ -32,8 +32,8 @@ get_soc_serial() {
 		fi
 	fi
 
-	echo "Could not retrieve SoC serial number" >&2
-	return 1
+	# Some chips have no serial number
+	get_mac_address
 }
 
 # Generate salted password hash
