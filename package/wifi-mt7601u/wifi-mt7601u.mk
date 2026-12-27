@@ -1,6 +1,28 @@
+ifeq ($(KERNEL_VERSION_7),y)
+# Mainline 7.x: the vendor STA driver below does not build there (rt_config.h
+# not found). The in-tree mac80211 driver mt7601u (nl80211) drives the same
+# USB radio and loads mediatek/mt7601u.bin from linux-firmware.
+MT7601U_MODULE_NAME = mt7601u
+MT7601U_MODULE_OPTS =
+
+define WIFI_MT7601U_LINUX_CONFIG_FIXUPS
+	$(call KCONFIG_ENABLE_OPT,CONFIG_WLAN)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_WIRELESS)
+	$(call KCONFIG_SET_OPT,CONFIG_CFG80211,y)
+	$(call KCONFIG_SET_OPT,CONFIG_MAC80211,y)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_MAC80211_RC_MINSTREL)
+	$(call KCONFIG_SET_OPT,CONFIG_MAC80211_RC_DEFAULT_MINSTREL,y)
+	$(call KCONFIG_SET_OPT,CONFIG_MAC80211_RC_DEFAULT,"minstrel_ht")
+	$(call KCONFIG_ENABLE_OPT,CONFIG_WLAN_VENDOR_MEDIATEK)
+	$(call KCONFIG_SET_OPT,CONFIG_MT7601U,m)
+endef
+
+$(eval $(generic-package))
+else
 WIFI_MT7601U_SITE_METHOD = git
 WIFI_MT7601U_SITE = https://github.com/openipc/mt7601u
 WIFI_MT7601U_SITE_BRANCH = master
+# Rename the patch directory with the version, or the roaming patch is silently not applied.
 WIFI_MT7601U_VERSION = 0ac46553f3190d788b01c15cbeaa14f2951c55a3
 
 WIFI_MT7601U_LICENSE = GPL-2.0
@@ -41,3 +63,4 @@ WIFI_MT7601U_POST_INSTALL_TARGET_HOOKS += WIFI_MT7601U_INSTALL_CONFIGS
 
 $(eval $(kernel-module))
 $(eval $(generic-package))
+endif
