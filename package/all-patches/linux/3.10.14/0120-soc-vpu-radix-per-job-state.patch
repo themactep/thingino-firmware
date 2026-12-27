@@ -1,0 +1,48 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc_vpu/radix: reset the per-job state before each job
+
+Port of the per-job part of 0099 (helix).
+
+A job that finishes between the wait timeout and vpu_reset() leaves the
+completion done. The next job then returns at once with the length and
+status of the previous one while the core is still encoding, and every
+later job is off by one until the VPU is closed.
+
+Clear completion, length and status in vpu_start() before the core is
+started.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+ drivers/video/soc_vpu/radix/radix.c | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/video/soc_vpu/radix/radix.c b/drivers/video/soc_vpu/radix/radix.c
+index 6d591fcb..40f995f5 100644
+--- a/drivers/video/soc_vpu/radix/radix.c
++++ b/drivers/video/soc_vpu/radix/radix.c
+@@ -398,7 +398,7 @@ static void radix_show_internal_state(struct jz_vpu_radix *vpu)
+ static long vpu_start(struct device *dev, const struct channel_node * const cnode)
+ {
+ 	struct jz_vpu_radix *vpu = dev_get_drvdata(dev);
+-	//struct channel_list *clist = list_entry(cnode->clist, struct channel_list, list);
++	unsigned long slock_flag = 0;
+ 
+ #ifdef DUMP_RADIX_REG
+ 	dev_info(vpu->vpu.dev, "------%s(%d)radix_show_internal_state start------\n", __func__, __LINE__);
+@@ -406,6 +406,16 @@ static long vpu_start(struct device *dev, const struct channel_node * const cnod
+ 	dev_info(vpu->vpu.dev, "------%s(%d)radix_show_internal_state end------\n", __func__, __LINE__);
+ #endif
+ 
++	/*
++	 * Forget the previous job (as helix.c does): a completion, length or
++	 * status left by a late interrupt must not be taken for this job's.
++	 */
++	spin_lock_irqsave(&vpu->slock, slock_flag);
++	INIT_COMPLETION(vpu->done);
++	vpu->bslen = 0;
++	vpu->status = 0;
++	spin_unlock_irqrestore(&vpu->slock, slock_flag);
++
+     vpu_writel(vpu, RADIX_CFGC_BASE  + RADIX_REG_CFGC_GLB_CTRL, ((1<<16) - 1) | RADIX_CFGC_INTE_TLBERR
+             | RADIX_CFGC_INTE_AMCERR | RADIX_CFGC_INTE_BSERR | RADIX_CFGC_INTE_ENDF);
+ 
