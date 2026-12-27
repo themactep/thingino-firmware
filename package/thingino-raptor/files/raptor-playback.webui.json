@@ -1,0 +1,30 @@
+{
+  "name": "raptor-playback",
+  "label": "Raptor recordings (rmr)",
+  "apiVersion": 1,
+  "nav": [
+    {
+      "section": "ddPreview",
+      "position": "append",
+      "items": [
+        {
+          "label": "Playback",
+          "href": "/playback.html"
+        }
+      ]
+    }
+  ],
+  "scripts": [],
+  "styles": [],
+  "preview": {
+    "scripts": [],
+    "html": null
+  },
+  "featureFlags": {},
+  "pages": ["/playback.html"],
+  "cgi": [
+    "/x/json-playback.cgi",
+    "/x/json-playback-file.cgi",
+    "/x/json-scrub.cgi"
+  ]
+}

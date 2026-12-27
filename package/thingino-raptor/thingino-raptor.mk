@@ -257,6 +257,27 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/streamer-webtorrent.html \
 			$(TARGET_DIR)/var/www/streamer-webtorrent.html; \
 	fi
+	# Playback: rmr's recordings by day
+	if [ "$(BR2_PACKAGE_THINGINO_RAPTOR_RMR)" = "y" ]; then \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/raptor-playback.webui.json \
+			$(TARGET_DIR)/var/www/a/plugins/raptor-playback.webui.json; \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/playback.html \
+			$(TARGET_DIR)/var/www/playback.html; \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/mp4-source.js \
+			$(TARGET_DIR)/var/www/a/mp4-source.js; \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/playback.js \
+			$(TARGET_DIR)/var/www/a/playback.js; \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/scrub-source.js \
+			$(TARGET_DIR)/var/www/a/scrub-source.js; \
+		$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/playback-lib.sh \
+			$(TARGET_DIR)/var/www/x/playback-lib.sh; \
+		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/json-playback.cgi \
+			$(TARGET_DIR)/var/www/x/json-playback.cgi; \
+		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/json-playback-file.cgi \
+			$(TARGET_DIR)/var/www/x/json-playback-file.cgi; \
+		$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/www/x/json-scrub.cgi \
+			$(TARGET_DIR)/var/www/x/json-scrub.cgi; \
+	fi
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/tool-timelapse.html \
 		$(TARGET_DIR)/var/www/tool-timelapse.html
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/www/a/streamer.js \
