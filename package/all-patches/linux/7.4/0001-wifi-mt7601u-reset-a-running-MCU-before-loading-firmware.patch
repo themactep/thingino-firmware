@@ -1,0 +1,37 @@
+From: Lu-Fi <lutz@fiebach.de>
+Date: Sun, 20 Dec 2026 18:30:00 +0100
+Subject: [PATCH] wifi: mt7601u: reset a running MCU before loading firmware
+
+A USB dongle keeps its power over a warm reset of the host. The MCU
+then still runs the firmware of the previous boot (MT_MCU_COM_REG0 ==
+1), and mt7601u_load_firmware() returned early without the vendor
+reset and the upload. On a T10L board with kernel 7.4 the next probe
+read garbage: "unsupported EEPROM version", BBP read failed, RF reads
+-145, so the board came up without network until a power cycle.
+
+Always reset a running MCU and upload the firmware again, as on a
+cold start. Clear MT_MCU_COM_REG0 so the ready poll after the upload
+waits for the new firmware.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+--- a/drivers/net/wireless/mediatek/mt7601u/mcu.c
++++ b/drivers/net/wireless/mediatek/mt7601u/mcu.c
+@@ -419,8 +419,15 @@
+ 	mt7601u_wr(dev, MT_USB_DMA_CFG, (MT_USB_DMA_CFG_RX_BULK_EN |
+ 					 MT_USB_DMA_CFG_TX_BULK_EN));
+ 
+-	if (firmware_running(dev))
+-		return firmware_request_cache(dev->dev, MT7601U_FIRMWARE);
++	/* A warm reset keeps the dongle powered and its old firmware running;
++	 * reset the MCU and load it again instead of trusting that state.
++	 */
++	if (firmware_running(dev)) {
++		dev_info(dev->dev, "MCU firmware still running, resetting it\n");
++		mt7601u_vendor_reset(dev);
++		msleep(5);
++		mt7601u_wr(dev, MT_MCU_COM_REG0, 0);
++	}
+ 
+ 	/* Try loading firmware from multiple locations */
+ 	fw = NULL;
