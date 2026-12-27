@@ -1,0 +1,10 @@
+#!/bin/sh
+# shellcheck disable=SC1091  # installed on the camera
+
+. /usr/libexec/thingino-webui/heartbeat-lib.sh
+
+# Lamps and the filter can be switched without the agent: read them again, a
+# lamp whose pin stays exported as soon as it changes.
+echo 'every 20'
+light looks ir850 ir940 white 2>/dev/null
+thingino_heartbeat_payload

@@ -16,6 +16,8 @@ Where:
 	mode	on | off | toggle | read | gpio
 or:    $0 states <type>...
 	prints the level of each type: 0, 1, or null without a pin
+or:    $0 looks <type>...
+	prints the files that show a change of these, for the agent's state.d
 " >&2
 	exit 1
 }
@@ -166,6 +168,24 @@ $(jct /etc/thingino.json get gpio 2>/dev/null)
 EOF
 }
 
+# Set $pin and $low for $type, after load_gpio_config.
+find_pin() {
+	eval "pin=\${pin_$type-} found=\${pin_$type+x} low=\${low_$type-}"
+	if [ -d /proc/device-tree/thingino_ir ]; then
+		[ -n "$found" ] || pin=$(get_dt_pin "$type")
+		[ -n "$low" ] || low=$(get_dt_active_low "$type")
+	fi
+}
+
+# "look PATH" for each lamp whose pin stays exported, for the agent's state.d.
+print_looks() {
+	load_gpio_config
+	for type in "$@"; do
+		find_pin
+		[ ! -f "/sys/class/gpio/gpio$pin/value" ] || echo "look /sys/class/gpio/gpio$pin/value"
+	done
+}
+
 print_states() {
 	load_gpio_config
 	sep=
@@ -174,11 +194,7 @@ print_states() {
 			ir850 | ir940 | white | flood) ;;
 			*) show_help ;;
 		esac
-		eval "pin=\${pin_$type-} found=\${pin_$type+x} low=\${low_$type-}"
-		if [ -d /proc/device-tree/thingino_ir ]; then
-			[ -n "$found" ] || pin=$(get_dt_pin "$type")
-			[ -n "$low" ] || low=$(get_dt_active_low "$type")
-		fi
+		find_pin
 		state=null
 		if [ -n "$pin" ]; then
 			pin_on=1
@@ -190,6 +206,12 @@ print_states() {
 		sep=' '
 	done
 }
+
+if [ "$1" = looks ]; then
+	shift
+	print_looks "$@"
+	exit 0
+fi
 
 if [ "$1" = states ]; then
 	shift

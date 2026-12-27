@@ -190,6 +190,8 @@ define THINGINO_RAPTOR_INSTALL_TARGET_CMDS
 	# the null fallback installed by thingino-agent.
 	$(INSTALL) -D -m 0644 $(THINGINO_RAPTOR_PKGDIR)/files/agent-adapter \
 		$(TARGET_DIR)/usr/libexec/agent/adapter.sh
+	$(INSTALL) -D -m 0755 $(THINGINO_RAPTOR_PKGDIR)/files/state-status \
+		$(TARGET_DIR)/usr/libexec/agent/state.d/status
 
 	# Install selected daemons and tools
 	$(foreach t,$(THINGINO_RAPTOR_TARGETS),\
