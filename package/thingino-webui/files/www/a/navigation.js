@@ -29,13 +29,17 @@
       for (const contribution of plugin.nav) {
         const sectionId = contribution.section;
         if (!sectionId) continue;
-        const section = menu.find(
-          (item) => item.type === "dropdown" && item.id === sectionId,
-        );
-        if (!section || !section.items) continue;
-        const items = section.items;
+        const section = menu.find((item) => item.id === sectionId);
+        if (!section) continue;
         const newItems = contribution.items || [];
         if (!newItems.length) continue;
+        // Preview is a link until a plugin has a page to put beside it.
+        if (section.type === "link") {
+          section.type = "dropdown";
+          section.items = [{ label: section.itemLabel, href: section.href }];
+        }
+        if (!section.items) continue;
+        const items = section.items;
         const position = contribution.position || "append";
         let idx;
         if (position === "append") {
@@ -152,7 +156,13 @@
         label: "Streamer",
         items: [],
       },
-      { type: "link", label: "Preview", href: "/preview.html" },
+      {
+        type: "link",
+        id: "ddPreview",
+        label: "Preview",
+        href: "/preview.html",
+        itemLabel: "Live",
+      },
       {
         type: "dropdown",
         id: "ddHelp",
@@ -428,7 +438,10 @@
     const middleItems = [];
 
     menuItems.forEach((item) => {
-      if (item.type === "link" && item.label === "Preview") {
+      if (
+        item.id === "ddPreview" ||
+        (item.type === "link" && item.label === "Preview")
+      ) {
         previewItems.push(item);
       } else if (item.id === "ddInfo") {
         infoItems.push(item);

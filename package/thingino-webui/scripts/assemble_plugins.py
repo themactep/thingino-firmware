@@ -39,6 +39,7 @@ KNOWN_SECTIONS = {
     "ddTools": "Tools",
     "ddServices": "Services",
     "ddStreamer": "Streamer",
+    "ddPreview": "Preview",
     "ddHelp": "Help",
 }
 
