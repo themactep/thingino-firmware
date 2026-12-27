@@ -73,7 +73,7 @@ NAND_SIZE = 128 << 20
 # The soc-variant names the pinned fork knows; any other model boots as
 # its machine's default variant.
 FORK_VARIANTS = set("""
-    t10 t10l t20n t20x t20l t21n t21l t21z t23n t23x t23dl t23zn
+    t10 t10l t20n t20x t20l t20z t21n t21l t21z t23n t23x t23dl t23zn
     t30n t30x t30l t30a t30z t31n t31x t31l t31a t31zl t31zx t31al t31zc
     t31lc t32nq t32lq t32xq t32zn t33n t40n t40nn t40xp t40a t41nq t41lq
     t41zx a1n a1l a1x a1a a1nt t10n t10a c100 t33zl t33zn t41xq t32prozl
