@@ -1,0 +1,259 @@
+file: send a file for a login session instead of starting a script
+
+The web UI's pages read one JSON file that the agent keeps in RAM. Behind a
+CGI script that file costs a shell, its libraries and several helpers for
+every read, on cameras where a process takes milliseconds to start.
+
+-G url=file: answer a GET of url with file, when the request carries the
+             cookie of a valid web UI session.
+
+The check is that of the web UI's session.sh: the cookie names a file in
+/tmp/sessions by 32 lowercase hex digits, and that file holds a user and two
+times. The last access is brought up to date once a minute, as there. A login
+with the default password, which has to be changed first, goes to the script.
+
+Any other request goes on to the script at url: one without a session, with
+an API key or from a trusted address, and one made while there is no file. So
+the script stays the only place that accepts another login or refuses one.
+Without -G nothing changes.
+
+diff --git a/file.c b/file.c
+index f83e50d..5045b1b 100644
+--- a/file.c
++++ b/file.c
+@@ -353,6 +353,8 @@ static char *uh_file_header(struct client *cl, int idx)
+ 	return (char *) blobmsg_data(cl->dispatch.file.hdr[idx]);
+ }
+ 
++#define UH_MAX_AGE_NO_STORE	-2
++
+ /* Cache-Control for a static file: -1 sends no header, 0 sends no-cache,
+  * anything else is a max-age in seconds. With -F, only files under the
+  * prefix get the max-age; the rest get no-cache, so a page is revalidated
+@@ -390,6 +392,8 @@ static void uh_file_response_ok_hdrs(struct client *cl, struct stat *s)
+ 				       cl->dispatch.file.max_age);
+ 		else if (!cl->dispatch.file.max_age)
+ 			ustream_printf(cl->us, "Cache-Control: no-cache\r\n");
++		else if (cl->dispatch.file.max_age == UH_MAX_AGE_NO_STORE)
++			ustream_printf(cl->us, "Cache-Control: no-store\r\n");
+ 	}
+ 	ustream_printf(cl->us, "Date: %s\r\n",
+ 		       uh_file_unix2date(time(NULL), buf, sizeof(buf)));
+@@ -938,6 +942,153 @@ uh_invoke_handler(struct client *cl, struct dispatch_handler *d, char *url, stru
+ 	uh_invoke_script(cl, d, url, pi);
+ }
+ 
++#define SESSION_COOKIE	"thingino_session="
++#define SESSION_DIR	"/tmp/sessions/"
++#define SESSION_ID_LEN	32
++#define SESSION_REFRESH	60
++
++/* The value of the last "name=" line in a session file, or NULL. */
++static const char *uh_session_field(const char *text, const char *name)
++{
++	const char *line = text, *value = NULL;
++	size_t len = strlen(name);
++
++	while (line && *line) {
++		if (!strncmp(line, name, len))
++			value = line + len;
++		line = strchr(line, '\n');
++		if (line)
++			line++;
++	}
++
++	return value;
++}
++
++/* Seconds as session.sh takes them: digits, at most 12, no leading zero. */
++static bool uh_session_time(const char *value, long long *seconds, size_t *len)
++{
++	*len = value ? strspn(value, "0123456789") : 0;
++	if (!*len || *len > 12 || (value[0] == '0' && *len > 1) || value[*len] != '\n')
++		return false;
++
++	*seconds = strtoll(value, NULL, 10);
++	return true;
++}
++
++/* Does the request carry the cookie of a login? The rules are those of the
++ * web UI's session.sh, which creates the files: 32 lowercase hex digits name
++ * a file that holds a user and two times. Like there, the last access is
++ * brought up to date once a minute, over the old digits; where the new time
++ * has more of them, the script does it. A login with the default password is
++ * left to the script too, as it has more to say to it. */
++static bool uh_session_valid(struct client *cl)
++{
++	static const struct blobmsg_policy policy = { "cookie", BLOBMSG_TYPE_STRING };
++	static const char hex[] = "0123456789abcdef";
++	char path[sizeof(SESSION_DIR) + SESSION_ID_LEN], text[512], now_text[24];
++	const char *cookie, *user, *last, *is_default;
++	long long created, access_time, now = time(NULL);
++	struct blob_attr *tb;
++	struct stat s;
++	size_t len, id;
++	ssize_t n;
++	int fd;
++
++	blobmsg_parse(&policy, 1, &tb, blob_data(cl->hdr.head), blob_len(cl->hdr.head));
++	cookie = tb ? blobmsg_data(tb) : NULL;
++	for (;;) {
++		if (!cookie)
++			return false;
++		if (*cookie == ' ')
++			cookie++;
++		if (!strncmp(cookie, SESSION_COOKIE, sizeof(SESSION_COOKIE) - 1))
++			break;
++		cookie = strchr(cookie, ';');
++		if (cookie)
++			cookie++;
++	}
++	cookie += sizeof(SESSION_COOKIE) - 1;
++	id = strspn(cookie, hex);
++	if (id != SESSION_ID_LEN || (cookie[id] && cookie[id] != ';' && cookie[id] != ' '))
++		return false;
++
++	strcpy(path, SESSION_DIR);
++	strncat(path, cookie, SESSION_ID_LEN);
++	fd = open(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
++	if (fd < 0)
++		return false;
++
++	if (fstat(fd, &s) || !S_ISREG(s.st_mode) || s.st_uid != geteuid())
++		goto invalid;
++	n = read(fd, text, sizeof(text) - 1);
++	if (n <= 0)
++		goto invalid;
++	text[n] = 0;
++
++	user = uh_session_field(text, "username=");
++	if (!user)
++		goto invalid;
++	len = strspn(user, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-");
++	if (!len || user[len] != '\n')
++		goto invalid;
++	if (!uh_session_time(uh_session_field(text, "created="), &created, &len))
++		goto invalid;
++	is_default = uh_session_field(text, "is_default_password=");
++	if (!is_default || strncmp(is_default, "false\n", 6))
++		goto invalid;
++	last = uh_session_field(text, "last_access=");
++	if (!uh_session_time(last, &access_time, &len))
++		goto invalid;
++
++	if (now - access_time >= SESSION_REFRESH &&
++	    ((size_t)snprintf(now_text, sizeof(now_text), "%lld", now) != len ||
++	     pwrite(fd, now_text, len, last - text) != (ssize_t)len))
++		goto invalid;
++
++	close(fd);
++	return true;
++
++invalid:
++	close(fd);
++	return false;
++}
++
++/* -G: the file in place of the script at its URL, for a login session. Any
++ * other request goes on to the script, which knows the other ways to log in
++ * and refuses the rest. */
++static bool uh_session_file_request(struct client *cl, struct path_info *pi,
++				    struct blob_attr **tb)
++{
++	struct path_info file = {};
++	int fd;
++
++	if (!conf.session_url || strcmp(pi->name, conf.session_url) || pi->info)
++		return false;
++	if (cl->request.method != UH_HTTP_MSG_GET)
++		return false;
++	if (!uh_session_valid(cl))
++		return false;
++
++	fd = open(conf.session_file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
++	if (fd < 0)
++		return false;
++	if (fstat(fd, &file.stat) || !S_ISREG(file.stat.st_mode)) {
++		close(fd);
++		return false;
++	}
++
++	file.phys = conf.session_file;
++	file.name = conf.session_url;
++	cl->request.disable_chunked = true;
++	cl->dispatch.no_cache = true;
++	cl->dispatch.file.hdr = tb;
++	cl->dispatch.file.max_age = UH_MAX_AGE_NO_STORE;
++	uh_file_data(cl, &file, fd);
++	cl->dispatch.file.hdr = NULL;
++
++	return true;
++}
++
+ static bool __handle_file_request(struct client *cl, char *url, bool is_error_handler)
+ {
+ 	static const struct blobmsg_policy hdr_policy[__HDR_MAX] = {
+@@ -982,6 +1133,9 @@ static bool __handle_file_request(struct client *cl, char *url, bool is_error_ha
+ 		blobmsg_add_string(&cl->hdr, "http-auth-pass", pass);
+ 	}
+ 
++	if (!is_error_handler && uh_session_file_request(cl, pi, tb))
++		return true;
++
+ 	d = dispatch_find(url, pi);
+ 	if (d)
+ 		uh_invoke_handler(cl, d, url, pi);
+diff --git a/main.c b/main.c
+index 8a76015..e46d184 100644
+--- a/main.c
++++ b/main.c
+@@ -183,6 +183,8 @@ static int usage(const char *name)
+ 		"	-m string       MD5 crypt given string\n"
+ 		"	-M seconds      Send Cache-Control: max-age for static files\n"
+ 		"	-F prefix       Limit -M to files under prefix, send no-cache for the rest\n"
++		"	-G url=file     Send file for a GET of url with a valid login session,\n"
++		"	                without starting the script at url\n"
+ 		"\n", name
+ 	);
+ 	return 1;
+@@ -344,7 +346,7 @@ int main(int argc, char **argv)
+ 	init_defaults_pre();
+ 	signal(SIGPIPE, SIG_IGN);
+ 
+-	while ((ch = getopt(argc, argv, "A:ab:C:c:Dd:E:e:F:fh:H:I:i:K:k:L:l:M:m:N:n:O:o:P:p:qQ:Rr:Ss:T:t:U:u:Xx:W:y:")) != -1) {
++	while ((ch = getopt(argc, argv, "A:ab:C:c:Dd:E:e:F:fG:h:H:I:i:K:k:L:l:M:m:N:n:O:o:P:p:qQ:Rr:Ss:T:t:U:u:Xx:W:y:")) != -1) {
+ 		switch(ch) {
+ #ifdef HAVE_TLS
+ 		case 'C':
+@@ -548,6 +550,18 @@ int main(int argc, char **argv)
+ 			conf.static_max_age_prefix = optarg;
+ 			break;
+ 
++		case 'G':
++			optarg = strdup(optarg);
++			port = strchr(optarg, '=');
++			if (optarg[0] != '/' || !port || port[1] != '/') {
++				fprintf(stderr, "uhttpd: -G needs /url=/file\n");
++				return 1;
++			}
++			*port++ = 0;
++			conf.session_url = optarg;
++			conf.session_file = port;
++			break;
++
+ 		/* md5 crypt */
+ 		case 'm':
+ 			printf("%s\n", crypt(optarg, "$1$"));
+diff --git a/uhttpd.h b/uhttpd.h
+index 5746771..893f389 100644
+--- a/uhttpd.h
++++ b/uhttpd.h
+@@ -111,6 +111,8 @@ struct config {
+ 	int events_retry;
+ 	int static_max_age;
+ 	const char *static_max_age_prefix;
++	const char *session_url;
++	const char *session_file;
+ 	struct list_head cgi_alias;
+ 	struct list_head cgi_prefixes;
+ 	struct list_head lua_prefix;
