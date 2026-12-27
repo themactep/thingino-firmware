@@ -197,6 +197,9 @@ relay_cleanup() {
 	if [ -n "$CONTENT_LENGTH" ] && [ "$CONTENT_LENGTH" -gt 0 ] 2>/dev/null; then
 		BODY_FILE=$(mktemp /tmp/agent-cgi-body.XXXXXX) || json_error '500 Internal Server Error' 'Unable to create temporary body file.'
 		dd bs=1 count="$CONTENT_LENGTH" of="$BODY_FILE" 2>/dev/null || json_error '500 Internal Server Error' 'Unable to read request body.'
+		# dd exits 0 on a short read, so a client that disconnected mid-body
+		# would otherwise be relayed truncated; the EXIT trap removes the file.
+		[ "$(wc -c <"$BODY_FILE")" -eq "$CONTENT_LENGTH" ] || exit 1
 	fi
 
 	RESPONSE_FILE=$(mktemp /tmp/agent-cgi-out.XXXXXX) || json_error '500 Internal Server Error' 'Unable to create temporary response file.'
