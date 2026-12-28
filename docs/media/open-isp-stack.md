@@ -32,14 +32,15 @@ has moved past the original four-SoC scope.
 
 | Component | Upstream driver/build scope |
 | --- | --- |
-| open-tx-isp driver | T10, T20, T21, T23, T30, T31, T40, T41 |
-| OpenIMP `libimp.so` | T10 (via the T20 build), T20, T21, T23, T30, T31, T40, T41 |
+| open-tx-isp driver | T10, T20, T21, T23, T30, T31, T32, T33, T40, T41 |
+| OpenIMP `libimp.so` | T10 (via the T20 build), T20, T21, T23, T30, T31, T32, T33, T40, T41 |
 
 The Thingino Kconfig gates mirror that:
 
-- `OPEN_TX_ISP_SUPPORTED` (T10/T20/T21/T23/T30/T31 on 3.10.14, T40/T41 on
+- `OPEN_TX_ISP_SUPPORTED` (T10/T20/T21/T23/T30/T31/T32/T33 on 3.10.14,
+  T40/T41 on 4.4.94).
+- `OPENIMP_SUPPORTED` (T10/T20/T21/T23/T30/T31/T32/T33 on 3.10.14, T40/T41 on
   4.4.94).
-- `OPENIMP_SUPPORTED` (T10/T20/T21/T23/T30/T31 on 3.10.14, T40/T41 on 4.4.94).
 
 **T10** shares the T20 userspace and SDK: `openimp.mk` builds it with the
 T20 platform, and `open-tx-isp.mk` recreates the T10 and T20 SDK include
@@ -48,11 +49,21 @@ paths the T10 driver compiles against.
 **T23** runs fully on OpenIMP, Helix encoder included; no OEM `libimp.so` is
 installed.
 
+32 MB T23DL boards (`okam_qc3_t23dl_gc1084_aic8800dc`) run the OEM IVDC
+direct mode (`direct_mode=1`, `isp_memopt=1`): the H.264 main stream reads the
+ISP lines through IVDC instead of full NV12 frames in rmem. The QC3 profile
+sets `ivdc_mem_line` 360 (the OEM 300 aborts jobs at 30 fps), rmem 7 MB
+(the OEM pool is 7680K; thingino sets whole MB) and `BR2_THINGINO_LOWMEM`.
+
+**T32** (PRJ007) and **T33** (PRJ008) build their 3.10.14 kernels from the
+vendor trees (`T32-2.1.0-3.10.14`, `T33-2.0.2.1-3.10.14`); OpenIMP installs
+`libimp.so` only (no tuning daemon), and the SDK builds no modules there.
+
 C100 is not covered by either component.
 
 Kernel focus:
 
-- Linux 3.10.14 vendor trees: T10, T20, T21, T23, T30, T31
+- Linux 3.10.14 vendor trees: T10, T20, T21, T23, T30, T31, T32, T33
 - Linux 4.4.94 vendor trees: T40, T41
 - T31 also builds on the mainline Linux 7.1 compatibility path upstream
   (Thingino's Kconfig exposes the open stack only on the vendor trees)
