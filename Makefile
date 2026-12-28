@@ -328,6 +328,12 @@ HOST_DIR = $(OUTPUT_DIR)/host
 
 # include thingino makefile only when board configuration is available
 ifeq ($(SKIP_CAMERA_SELECTION),)
+# board.mk reads only the camera defconfig. Read the user local.fragment files
+# on top, as .config gets them, so thingino.mk derives the ISP module
+# parameters from the same values. "# X is not set" undefines X.
+$(foreach _f,$(THINGINO_USER_FRAGMENT_FILES),\
+  $(foreach _v,$(shell sed -n 's/^# \([A-Za-z0-9_]*\) is not set$$/\1/p' $(_f)),$(eval undefine $(_v)))\
+  $(eval include $(_f)))
 include $(BR2_EXTERNAL)/thingino.mk
 endif
 
