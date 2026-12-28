@@ -33,8 +33,12 @@ start() {
 	if [ -n "$motors_pan" ] && [ -n "$motors_tilt" ]; then
 		motors_enabled="true"
 	fi
-	# never on timps: the stock sysupgrade flashes a release without timps
+	# Expose the upload UI when the image includes it. OTA uses upstream images;
+	# custom builds should use the manual sysupgrade image upload instead.
 	flash_operations_enabled="false"
+	if [ -f /var/www/tool-upgrade.html ]; then
+		flash_operations_enabled="true"
+	fi
 	agent_enabled="false"
 	if [ -f /etc/init.d/S95agent ]; then
 		agent_enabled="true"

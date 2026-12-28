@@ -14,3 +14,10 @@ config BR2_PACKAGE_THINGINO_WEBUI_PARANOID
 	  All HTML pages reference local vendor files instead of CDNs.
 	  Useful when the camera is isolated from the internet.
 	  Adds ~490 KB to the firmware image.
+
+config BR2_THINGINO_WEBUI_FLASH_OPERATIONS
+	bool "Enable Flash Operations page"
+	depends on BR2_PACKAGE_THINGINO_WEBUI
+	help
+	  Include the manual firmware upload page in the web UI.
+	  The OTA controls on that page can install upstream firmware.
