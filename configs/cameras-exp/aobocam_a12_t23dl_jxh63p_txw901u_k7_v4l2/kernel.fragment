@@ -5,3 +5,21 @@ CONFIG_MTD_SPI_NOR_USE_4K_SECTORS=y
 # does not use, and the 8 MB layout has no room for them.
 # CONFIG_NFS_FS is not set
 # CONFIG_BRIDGE is not set
+# 32 MB of RAM: the small slab allocator, one cached squashfs fragment read
+# without a second copy, and a compressed swap pool that does not hold five
+# times what is in it. Kernel pieces the camera never uses are left out.
+CONFIG_SQUASHFS_FILE_DIRECT=y
+CONFIG_SQUASHFS_FRAGMENT_CACHE_SIZE=1
+CONFIG_INET_TABLE_PERTURB_ORDER=8
+CONFIG_LOG_BUF_SHIFT=14
+CONFIG_ZSMALLOC_CHAIN_SIZE=4
+CONFIG_SLUB_TINY=y
+CONFIG_LD_DEAD_CODE_DATA_ELIMINATION=y
+# CONFIG_IKCONFIG is not set
+# CONFIG_STMMAC_ETH is not set
+# The USB PHY needs the reset controller, which STMMAC_ETH used to select.
+CONFIG_RESET_CONTROLLER=y
+CONFIG_RESET_SIMPLE=y
+# CONFIG_RTC_CLASS is not set
+# CONFIG_PSTORE is not set
+# CONFIG_MAGIC_SYSRQ is not set
