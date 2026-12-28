@@ -22,6 +22,8 @@ define THINGINO_AGENT_INSTALL_TARGET_CMDS
 
 	$(INSTALL) -D -m 0755 $(@D)/S95agent \
 		$(TARGET_DIR)/etc/init.d/S95agent
+	# One request is about 1.5 MB of shells
+	$(if $(BR2_THINGINO_LOW_MEMORY),$(SED) 's/AGENT_MAX_REQUESTS=3/AGENT_MAX_REQUESTS=1/' $(TARGET_DIR)/etc/init.d/S95agent)
 	$(INSTALL) -D -m 0755 $(@D)/agentd \
 		$(TARGET_DIR)/usr/sbin/agentd
 	$(INSTALL) -D -m 0755 $(@D)/agentd-native \

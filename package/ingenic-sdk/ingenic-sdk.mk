@@ -349,7 +349,7 @@ endef
 # encoder calls), built in on 4.4, are modules.
 ifeq ($(KERNEL_VERSION_7),y)
 define GENERATE_MODULE_LOADER_7X
-	printf 'rmem\nandroid_logger\n' > $(TARGET_DIR)/etc/modules.d/01-rmem
+	printf 'rmem\n$(if $(BR2_THINGINO_LOW_MEMORY),,android_logger\n)' > $(TARGET_DIR)/etc/modules.d/01-rmem
 
 	if [ "$(BR2_PACKAGE_THINGINO_KOPT_ADC)" = "y" ]; then \
 		echo "adc-aux" > $(TARGET_DIR)/etc/modules.d/03-adc-aux; \

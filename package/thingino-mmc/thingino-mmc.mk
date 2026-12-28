@@ -22,6 +22,9 @@ define THINGINO_MMC_INSTALL_TARGET_CMDS
 	$(SED) 's|^MMC_MODULE=.*|MMC_MODULE="$(THINGINO_MMC_MODULE)"|' \
 		$(TARGET_DIR)/etc/init.d/S09mmc
 
+	# 180 KB of filesystem modules wait for a card (automount loads them)
+	$(if $(BR2_THINGINO_LOW_MEMORY),$(SED) '/modprobe \(vfat\|exfat\) /d' $(TARGET_DIR)/etc/init.d/S09mmc)
+
 	$(INSTALL) -D -m 0755 $(THINGINO_MMC_PKGDIR)/files/mmc \
 		$(TARGET_DIR)/usr/sbin/mmc
 endef
