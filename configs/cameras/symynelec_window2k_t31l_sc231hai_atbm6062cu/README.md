@@ -29,6 +29,13 @@ Use a clean output directory when changing profiles. A full flash image
 includes U-Boot, its environment, Linux, SquashFS, and the writable data
 partition. Back up your factory flash before using it.
 
+## Web UI upgrades
+
+This camera enables `BR2_THINGINO_WEBUI_FLASH_OPERATIONS` and leaves
+`BR2_THINGINO_WEBUI_OTA` disabled. Under Flash operations, select a full
+8 MiB image for this profile, choose Upload and Review, then confirm the
+flash. Upstream images lack the vendor modules required by this board.
+
 ## Hardware evidence
 
 - Stock boot detects SC231HAI, uses shvflip=1 and a 220 MHz ISP clock.
@@ -37,6 +44,9 @@ partition. Back up your factory flash before using it.
   The profile sets SC231HAI at I2C address 0x30 on adapter 0.
 - PA6 (GPIO 6) powers Wi-Fi when high. On the diagnostic build this produced
   USB 007a:6055, a successful scan and a working setup portal after reboot.
+- PA9 (GPIO 9) drives the blue status LED low to turn it on. It defaults
+  to blue at startup. Select Blue or Off under Settings → GPIO pins →
+  Startup indicator LED and reboot to apply the selection.
 - The reset button is GPIO 14. Thingino configures it active-low for the
   bootloader reset and Linux button handler. In Linux, a 5-second hold
   resets Wi-Fi settings and reboots; a 20-second hold wipes settings.

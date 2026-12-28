@@ -152,6 +152,10 @@ define THINGINO_WEBUI_INSTALL_TARGET_CMDS
 	if [ "$(BR2_THINGINO_WEBUI_FLASH_OPERATIONS)" = "y" ]; then \
 		$(INSTALL) -D -m 0644 $(THINGINO_WEBUI_PKGDIR)/files/www/tool-upgrade.html \
 			$(TARGET_DIR)/var/www/tool-upgrade.html; \
+		if [ "$(BR2_THINGINO_WEBUI_OTA)" != "y" ]; then \
+			sed -i '/<!-- begin online tools -->/,/<!-- end online tools -->/d' \
+				$(TARGET_DIR)/var/www/tool-upgrade.html; \
+		fi; \
 	else \
 		rm -f $(TARGET_DIR)/var/www/tool-upgrade.html; \
 	fi
@@ -343,6 +347,9 @@ define THINGINO_WEBUI_INSTALL_TARGET_CMDS
 	if [ "$(BR2_THINGINO_WEBUI_FLASH_OPERATIONS)" = "y" ]; then \
 		$(INSTALL) -D -m 0755 $(THINGINO_WEBUI_PKGDIR)/files/www/x/tool-upgrade.cgi \
 			$(TARGET_DIR)/var/www/x/tool-upgrade.cgi; \
+		if [ "$(BR2_THINGINO_WEBUI_OTA)" = "y" ]; then \
+			sed -i 's/^OTA_ENABLED=false$$/OTA_ENABLED=true/' $(TARGET_DIR)/var/www/x/tool-upgrade.cgi; \
+		fi; \
 	else \
 		rm -f $(TARGET_DIR)/var/www/x/tool-upgrade.cgi; \
 	fi

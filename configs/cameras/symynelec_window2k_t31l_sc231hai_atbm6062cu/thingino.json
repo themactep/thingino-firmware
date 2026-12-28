@@ -2,5 +2,8 @@
   "gpio": {
     "button_reset": 14,
     "wlan": 6
+  },
+  "led": {
+    "startup_indicator": "blue"
   }
 }

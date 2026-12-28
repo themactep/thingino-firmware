@@ -8,6 +8,7 @@ require_auth
 API_PATH="/x/tool-upgrade.cgi"
 UPLOAD_TARGET="/tmp/fw-web.bin"
 SYSUPGRADE_BIN="/sbin/sysupgrade"
+OTA_ENABLED=false
 OTA_PRE_COMMAND="touch /tmp/webupgrade;"
 
 REQUEST_ACTION=""
@@ -213,7 +214,7 @@ build_state_payload() {
   "upload": {
     "target": "$(json_escape "$UPLOAD_TARGET")",
     "pre_command": "$(json_escape "$OTA_PRE_COMMAND")",
-    "command": "$(json_escape "$SYSUPGRADE_BIN $UPLOAD_TARGET")",
+    "format": "application/octet-stream",
     "has_image": $(bool_to_json "$upload_present"),
     "size_bytes": $upload_size
   },
@@ -289,55 +290,66 @@ ota_command_for_option() {
 
 handle_ota_command() {
 	local cmd
+	[ "$OTA_ENABLED" = true ] || json_error 403 "OTA updates are disabled for this firmware." "403 Forbidden"
 	cmd=$(ota_command_for_option "$POST_option") || json_error 422 "Unsupported OTA option."
 	send_state_response "" "$cmd"
 }
 
-save_upload_payload() {
-	local boundary tmpfile
-	if [ -z "$CONTENT_TYPE" ]; then
-		json_error 400 "Missing Content-Type header for upload."
-	fi
-	case "$CONTENT_TYPE" in
-		multipart/form-data*)
-			boundary=$(printf '%s' "$CONTENT_TYPE" | sed -n 's/.*boundary=//p')
-			boundary=${boundary%%;*}
-			boundary=${boundary%\"}
-			boundary=${boundary#\"}
-			[ -n "$boundary" ] || json_error 400 "Unable to determine multipart boundary."
-			;;
-		*)
-			json_error 415 "Unsupported Content-Type for firmware upload."
-			;;
-	esac
-	local length="${CONTENT_LENGTH:-0}"
-	case "$length" in
-		'' | *[!0-9]*) json_error 411 "Invalid Content-Length." ;;
-	esac
-	if [ "$length" -le 0 ] 2>/dev/null; then
-		json_error 411 "Empty upload payload."
-	fi
-	tmpfile=$(mktemp /tmp/fwupload.XXXXXX) || json_error 500 "Unable to allocate temporary file."
-	if ! dd bs=1 count="$length" of="$tmpfile" 2>/dev/null; then
-		rm -f "$tmpfile"
-		json_error 500 "Failed to buffer upload payload."
-	fi
-	local trailer
-	trailer=$(printf -- '--%s--' "$boundary" | wc -c)
-	awk -v RS='\r\n\r\n' 'NR==2 { printf "%s", $0 }' "$tmpfile" | head -c -"$trailer" >"$UPLOAD_TARGET"
-	local status=$?
-	rm -f "$tmpfile"
-	if [ $status -ne 0 ] || [ ! -s "$UPLOAD_TARGET" ]; then
-		json_error 500 "Failed to extract firmware file."
-	fi
+lock_upload() {
+	exec 9>/tmp/fw-web.lock
+	flock -n 9 || json_error 409 "A firmware operation is already running." "409 Conflict"
 }
 
 handle_firmware_upload() {
-	save_upload_payload
-	chmod 600 "$UPLOAD_TARGET" 2>/dev/null || true
-	sync
-	local cmd="$SYSUPGRADE_BIN $UPLOAD_TARGET"
-	send_state_response "Firmware uploaded. Ready to flash." "$cmd"
+	local length="${CONTENT_LENGTH:-}" flash_size tmpfile digest free_kb
+	case "$length" in
+		'' | *[!0-9]*) json_error 411 "Missing firmware size." "411 Length Required" ;;
+	esac
+	flash_size=$(awk -F: '/"all"$/ {print $1}' /proc/mtd)
+	if [ -n "$flash_size" ]; then
+		flash_size=$(cat "/sys/class/mtd/$flash_size/size")
+	else
+		flash_size=$(awk -F: '/^mtd[0-9]+:/ && !/"upgrade"$/ {print $1}' /proc/mtd |
+			while read -r part; do cat "/sys/class/mtd/$part/size"; done |
+			awk '{sum += $1} END {print sum}')
+	fi
+	[ "$length" -gt 0 ] && [ "$length" = "$flash_size" ] ||
+		json_error 422 "Select a full firmware image matching the camera flash size." "422 Unprocessable Entity"
+
+	lock_upload
+	umask 077
+	rm -f "$UPLOAD_TARGET"
+	free_kb=$(df -k /tmp | awk 'END {print $4}')
+	[ "$free_kb" -ge $(((length + 1023) / 1024 + 1024)) ] ||
+		json_error 507 "Insufficient temporary space for firmware." "507 Insufficient Storage"
+	tmpfile=$(mktemp /tmp/fwupload.XXXXXX) || json_error 500 "Cannot create upload file." "500 Internal Server Error"
+	trap 'rm -f "$tmpfile"' EXIT
+	if ! dd bs=65536 iflag=fullblock,count_bytes count="$length" of="$tmpfile" 2>/dev/null ||
+		[ "$(file_size_bytes "$tmpfile")" != "$length" ]; then
+		json_error 400 "Incomplete upload. Check the connection and free space in /tmp."
+	fi
+	case "$(xxd -l 4 -p "$tmpfile")" in
+		06050403) ;;
+		*) [ "$(xxd -s 4 -l 4 -p "$tmpfile")" = "49504c5f" ] ||
+			json_error 422 "Unrecognized firmware header." "422 Unprocessable Entity" ;;
+	esac
+	digest=$(sha256sum "$tmpfile") || json_error 500 "Cannot hash firmware." "500 Internal Server Error"
+	mv "$tmpfile" "$UPLOAD_TARGET" || json_error 500 "Cannot stage firmware." "500 Internal Server Error"
+	trap - EXIT
+	send_json "{\"ok\":true,\"sha256\":\"${digest%% *}\"}"
+}
+
+handle_manual_flash() {
+	local digest
+	[ "${CONTENT_LENGTH:-}" = 64 ] || json_error 400 "Missing firmware checksum."
+	lock_upload
+	digest=$(sha256sum "$UPLOAD_TARGET" 2>/dev/null) || json_error 409 "Upload the firmware again." "409 Conflict"
+	[ "$(head -c 64)" = "${digest%% *}" ] || json_error 409 "The staged firmware changed. Upload it again." "409 Conflict"
+	touch /tmp/webupgrade || json_error 500 "Cannot prepare Web UI upgrade." "500 Internal Server Error"
+	printf 'Content-Type: text/plain\r\nCache-Control: no-store\r\n\r\n'
+	"$SYSUPGRADE_BIN" -x -B "$UPLOAD_TARGET" </dev/null 2>&1
+	rm -f /tmp/webupgrade
+	exit 0
 }
 
 parse_query_string "$QUERY_STRING"
@@ -346,6 +358,9 @@ case "${REQUEST_METHOD:-GET}" in
 	GET | HEAD | '')
 		if [ "x$REQUEST_METHOD" = "xHEAD" ]; then
 			send_json '{"ok":true}'
+		fi
+		if [ "$OTA_ENABLED" != true ] && [ -z "$REQUEST_ACTION$REQUEST_PARTITION" ]; then
+			send_json '{"ok":true,"data":{"upload":{"format":"application/octet-stream"}}}'
 		fi
 		if [ "${REQUEST_ACTION}" = "generate_backup" ]; then
 			handle_backup_download
@@ -357,10 +372,18 @@ case "${REQUEST_METHOD:-GET}" in
 		;;
 	POST)
 		case "${CONTENT_TYPE:-}" in
-			multipart/form-data*)
-				handle_firmware_upload
+			application/octet-stream)
+				case "$REQUEST_ACTION" in
+					flash) handle_manual_flash ;;
+					upload) handle_firmware_upload ;;
+					*) json_error 400 "Missing firmware action." ;;
+				esac
 				;;
-			*)
+			multipart/form-data*)
+				json_error 415 "Refresh the upgrade page and select the firmware again." "415 Unsupported Media Type"
+				;;
+			application/x-www-form-urlencoded*)
+				[ "${CONTENT_LENGTH:-0}" -le 1024 ] || json_error 413 "Request too large." "413 Payload Too Large"
 				read_request_body
 				parse_form_data "$REQUEST_BODY"
 				case "$POST_action" in
@@ -372,6 +395,7 @@ case "${REQUEST_METHOD:-GET}" in
 						;;
 				esac
 				;;
+			*) json_error 415 "Unsupported request type." "415 Unsupported Media Type" ;;
 		esac
 		;;
 	*)

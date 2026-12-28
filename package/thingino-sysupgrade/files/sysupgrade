@@ -417,7 +417,7 @@ stop_services() {
 			K99watchdog | S31prudynt | S36wireless | S38wpa_supplicant | S40network | S40wired-gateway | S41ifplugd | S42wireguard | S42wifiap | S30dropbear | S50dropbear | S97sysupgrade)
 				continue
 				;;
-			S50httpd | S90httpd)
+			S[0-9][0-9]httpd | S[0-9][0-9]uhttpd)
 				[ -f "/tmp/webupgrade" ] && continue
 				sh -c "$i stop"
 				;;

@@ -16,7 +16,7 @@
 
   let metadata = null;
   const buttonLabels = new Map();
-  buttonLabels.set(otaButton, otaButton.innerHTML);
+  if (otaButton) buttonLabels.set(otaButton, otaButton.innerHTML);
   buttonLabels.set(uploadButton, uploadButton.innerHTML);
 
   function getNested(source, keys, fallback) {
@@ -127,9 +127,8 @@
     }
   }
 
-  function handleCommandStart(ev) {
+  function showFlashProgress() {
     copyLog.disabled = true;
-    showBusy("Running command...");
 
     if (flashProgressModal) {
       if (
@@ -145,10 +144,15 @@
     }
   }
 
+  function handleCommandStart() {
+    showBusy("Running command...");
+    showFlashProgress();
+  }
+
   function handleCommandFinished() {
     hideBusy();
     copyLog.disabled = !(outputEl && outputEl.textContent.trim());
-    loadState();
+    if (otaButton) loadState();
   }
 
   async function requestOtaCommand(option) {
@@ -179,46 +183,117 @@
     }
   }
 
+  function uploadImage(file) {
+    return new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      request.open("POST", API_URL + "?action=upload");
+      request.setRequestHeader("Content-Type", "application/octet-stream");
+      request.responseType = "json";
+      request.upload.onprogress = (event) => {
+        const percent = Math.floor((event.loaded / file.size) * 100);
+        setStatus(
+          percent < 100 ? `Uploading firmware… ${percent}%` : "Checking firmware…",
+        );
+      };
+      request.onerror = () => reject(new Error("Upload connection lost."));
+      request.onload = () => {
+        const payload = request.response;
+        if (request.status !== 200 || !/^[a-f0-9]{64}$/.test(payload?.sha256)) {
+          reject(
+            new Error(
+              payload?.error?.message || `Upload failed (HTTP ${request.status}).`,
+            ),
+          );
+          return;
+        }
+        resolve(payload.sha256);
+      };
+      request.send(file);
+    });
+  }
+
+  async function flashImage(digest) {
+    showFlashProgress();
+    outputEl.textContent = "";
+    setStatus("Flashing firmware. Keep the camera powered on.", "warning");
+    const response = await fetch(API_URL + "?action=flash", {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: digest,
+    });
+    if (!response.ok) {
+      const payload = await response.json();
+      throw new Error(payload.error?.message || "Unable to start upgrade.");
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = decoder.decode(value, { stream: true });
+      outputEl.textContent += chunk.replace(/\x1b\[[0-9;]*m/g, "");
+      outputEl.scrollTop = outputEl.scrollHeight;
+    }
+    copyLog.disabled = !outputEl.textContent.trim();
+    if (!outputEl.textContent.includes("Flash completed successfully")) {
+      throw new Error("Upgrade ended without confirmation.");
+    }
+    setStatus("Flash complete. Waiting for the camera to reboot.", "success");
+  }
+
   async function uploadFirmware() {
-    if (!firmwareInput.files || !firmwareInput.files.length) {
+    const file = firmwareInput.files?.[0];
+    if (!file) {
       showAlert("warning", "Select a firmware image first.");
       return;
     }
     setButtonBusy(uploadButton, true);
+    firmwareInput.disabled = true;
+    if (otaButton) otaButton.disabled = true;
     clearAlerts();
-    showBusy("Uploading firmware...");
-    const formData = new FormData();
-    formData.append("firmware", firmwareInput.files[0]);
+    let flashing = false;
     try {
-      const response = await fetch(API_URL, {
-        method: "POST",
-        body: formData,
-      });
-      const payload = await response.json();
-      if (!response.ok || payload.error) {
-        const message = getNested(
-          payload,
-          ["error", "message"],
-          "Firmware upload failed.",
+      setStatus("Preparing firmware upload…");
+      const digest = await uploadImage(file);
+      if (window.crypto?.subtle) {
+        const hash = await crypto.subtle.digest(
+          "SHA-256",
+          await file.arrayBuffer(),
         );
-        throw new Error(message);
+        const expected = Array.from(new Uint8Array(hash), (byte) =>
+          byte.toString(16).padStart(2, "0"),
+        ).join("");
+        if (digest !== expected) throw new Error("Firmware checksum mismatch.");
+      } else {
+        const expected = window.prompt(
+          "Enter the original firmware SHA-256 to verify the upload, or open the camera over HTTPS for automatic verification.",
+        );
+        if (!expected || expected.trim().toLowerCase() !== digest) {
+          throw new Error("Firmware checksum was not verified.");
+        }
       }
-      showAlert(
-        "success",
-        payload.message || "Firmware uploaded. Ready to flash.",
+      setStatus("Firmware uploaded. Awaiting confirmation.");
+      const confirmed = await window.confirm(
+        `Flash ${file.name} (${formatBytes(file.size)})? The camera will attempt to back up settings before replacing the firmware. Keep power connected. SHA-256: ${digest}`,
       );
-      startCommand(
-        payload.command || getNested(metadata, ["upload", "command"], ""),
-        { reboot: true },
-      );
-      firmwareInput.value = "";
-      uploadButton.disabled = true;
+      if (!confirmed) {
+        setStatus("Upload complete. Flash cancelled.");
+        return;
+      }
+      flashing = true;
+      await flashImage(digest);
     } catch (err) {
-      showAlert("danger", err.message || "Firmware upload failed.");
-      setStatus("Upload failed.", "danger");
+      const message = flashing
+        ? "Check camera status before retrying. " + err.message
+        : err.message || "Firmware upload failed.";
+      setStatus(message, "danger");
+      showAlert("danger", message);
     } finally {
-      hideBusy();
-      setButtonBusy(uploadButton, false);
+      if (!flashing) {
+        firmwareInput.disabled = false;
+        if (otaButton) otaButton.disabled = false;
+        setButtonBusy(uploadButton, false);
+      }
     }
   }
 
@@ -286,9 +361,9 @@
     copyLog.disabled = true;
   }
 
-  backupBtn.addEventListener("click", handleBackupDownload);
-  partitionButton.addEventListener("click", handlePartitionDownload);
-  otaButton.addEventListener("click", handleOtaClick);
+  backupBtn?.addEventListener("click", handleBackupDownload);
+  partitionButton?.addEventListener("click", handlePartitionDownload);
+  otaButton?.addEventListener("click", handleOtaClick);
   uploadButton.addEventListener("click", uploadFirmware);
   if (refreshBtn) refreshBtn.addEventListener("click", loadState);
   if (copyLog) copyLog.addEventListener("click", copyOutput);
@@ -306,5 +381,5 @@
     );
   }
 
-  loadState();
+  if (otaButton) loadState();
 })();

@@ -26,14 +26,17 @@
       <div class="card mb-3">
         <div class="card-header">
           <h2 class="card-title">Flash operations</h2>
+<!-- begin online tools -->
           <small>Create a backup, trigger OTA upgrade, or upload a verified image without touching the shell.</small>
           <button type="button" class="btn btn-outline-secondary" id="refreshState" title="Reload values from camera">
             <i class="bi bi-arrow-clockwise"></i> Reload
           </button>
+<!-- end online tools -->
         </div>
         <div class="card-body">
           <div class="row">
 
+<!-- begin online tools -->
             <div class="col-6">
               <h4>Thingino OTA update</h4>
               <small>Fetch the latest signed image from GitHub and run sysupgrade with the selected scope.</small>
@@ -67,20 +70,22 @@
               </button>
             </div>
 
-            <div class="col-3">
-              <h4>Manual sysupgrade image</h4>
-              <small>Upload and flash a verified .bin file.</small>
+<!-- end online tools -->
+            <div class="col-12 col-md">
+              <h4>Manual firmware upgrade</h4>
+              <small>Upload a full .bin image for this camera, then confirm to flash.</small>
               <p>
                 <label for="firmwareInput">Firmware image</label>
-                <input type="file" class="form-control" id="firmwareInput" accept=".bin,.img,.gz">
+                <input type="file" class="form-control" id="firmwareInput" accept=".bin,.img">
               </p>
-              <p class="alert alert-danger small">Uploading an invalid image may render the device unresponsive!</p>
+              <p class="alert alert-danger small">Choose firmware for this exact camera. Keep the camera powered during flashing.</p>
+              <div id="statusMessage" class="mb-2" role="status" aria-live="polite"></div>
               <button type="button" class="btn btn-danger mb-1" id="uploadButton" disabled>
-                <i class="bi bi-upload me-1"></i>Upload and Flash
+                <i class="bi bi-upload me-1"></i>Upload and Review
               </button>
-              <p class="text-secondary small">Staged at /tmp/fw-web.bin</p>
             </div>
 
+<!-- begin online tools -->
             <div class="col d-none">
               <h4>MTD partition dump</h4>
               <small>Saves a raw /dev/mtdX block for low-level recovery work.</small>
@@ -105,6 +110,7 @@
                 <i class="bi bi-download me-1"></i>Generate archive
               </button>
             </div>
+<!-- end online tools -->
           </div>
         </div>
       </div>

@@ -20,4 +20,13 @@ config BR2_THINGINO_WEBUI_FLASH_OPERATIONS
 	depends on BR2_PACKAGE_THINGINO_WEBUI
 	help
 	  Include the manual firmware upload page in the web UI.
-	  The OTA controls on that page can install upstream firmware.
+	  Custom images can expose manual uploads without upstream updates.
+
+config BR2_THINGINO_WEBUI_OTA
+	bool "Enable upstream OTA updates on the Flash Operations page"
+	depends on BR2_THINGINO_WEBUI_FLASH_OPERATIONS
+	default n
+	help
+	  Allow downloading firmware from Thingino releases in the Web UI.
+	  Enable only for profiles with compatible upstream release images.
+	  Leave disabled for custom images to show only manual upload and flash.
