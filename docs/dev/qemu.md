@@ -213,7 +213,9 @@ prints the ports, the web UI address with its login, and an ssh command
 line for your own use. Images without a wired interface cannot be
 reached from the host unless they come up on Wi-Fi (`--wifi`), so files
 go over the console too: a few seconds per 100 KB instead of well under a
-second, still binary-safe and checked with md5sum.
+second, still binary-safe and checked with md5sum. A copy that arrives
+wrong is repeated, three times at most, then `put` and `get` fail. Kernel
+messages that land in the middle of it are allowed for.
 
 ## SD card
 
