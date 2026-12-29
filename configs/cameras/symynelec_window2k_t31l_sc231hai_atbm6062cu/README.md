@@ -38,6 +38,10 @@ flash. Upstream images lack the vendor modules required by this board.
 
 ## Hardware evidence
 
+- Leave channel 0 pre-dequeue disabled. The factory 20 ms / 540-line
+  setting forces single-buffer scheduling on this ISP. Raptor requests
+  two buffers at 1080p and fails to start that channel until it falls
+  back to one. With pre-dequeue disabled, both channels start with two.
 - Stock boot detects SC231HAI, uses shvflip=1 and a 220 MHz ISP clock.
 - Raptor needs the sensor name and I2C address explicitly because this stock
   sensor module does not expose the expected `/proc/jz/sensor/sensor0` fields.
