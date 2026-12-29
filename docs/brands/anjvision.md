@@ -1,6 +1,7 @@
 Anjvision
 ---------
 - http://www.anjvision.com/
+- [Installing Thingino on the SigmaStar cameras](../cameras/uvision-infinity6c.md)
 
 | Module  | Resolution | Format | Link                                        | Notes                        |
 |---------|------------|--------|---------------------------------------------|------------------------------|
