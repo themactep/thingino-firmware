@@ -1952,24 +1952,61 @@ static int fifo_open(const char *path)
 	return open(path, O_RDWR | O_NONBLOCK);
 }
 
+/* What a line asks for: HELD a held move, HALT a stop, 0 anything else */
+enum { HALT = 1, HELD };
+static int line_kind(const char *line)
+{
+	char verb[16] = "";
+	double x = 0, y = 0;
+
+	sscanf(line, "%15s %lf %lf", verb, &x, &y);
+	if (!strcmp(verb, "pan") || !strcmp(verb, "tilt"))
+		return x != 0 ? HELD : HALT;
+	if (!strcmp(verb, "pantilt"))
+		return x != 0 || y != 0 ? HELD : HALT;
+	if (!strcmp(verb, "stop"))
+		return HALT;
+	return held_move(verb) ? HELD : 0;
+}
+
+/* A head that needs its rest (axis_wait) keeps commands waiting, and each held
+ * move among them would wait again: a drag round the page's joystick left its
+ * stop 2 s behind. So a held move that the next command replaces already is not
+ * sent. The FIFO is read again before each command, for those that came while
+ * the last one waited. */
 static void fifo_poll(int ffd, int fd)
 {
 	static char buf[1024];	/* a rel with the zoom_to keys is ~250 bytes */
 	static size_t len;
 	ssize_t n;
-	char *nl;
+	char *nl, *end;
 
-	while ((n = read(ffd, buf + len, sizeof(buf) - 1 - len)) > 0) {
-		len += (size_t)n;
+	for (;;) {
+		int skip = 0;
+
+		n = read(ffd, buf + len, sizeof(buf) - 1 - len);
+		if (n > 0)
+			len += (size_t)n;
 		buf[len] = 0;
-		while ((nl = strchr(buf, '\n'))) {
-			*nl = 0;
-			command(fd, buf);
-			memmove(buf, nl + 1, len - (size_t)(nl + 1 - buf) + 1);
-			len -= (size_t)(nl + 1 - buf);
+		if (!(nl = strchr(buf, '\n'))) {
+			if (len == sizeof(buf) - 1)
+				len = 0;
+			if (n <= 0)
+				return;
+			continue;
 		}
-		if (len == sizeof(buf) - 1)
-			len = 0;
+		*nl = 0;
+		if (axis_rest && (end = strchr(nl + 1, '\n'))) {
+			*end = 0;
+			skip = line_kind(buf) == HELD && line_kind(nl + 1);
+			*end = '\n';
+		}
+		if (skip)
+			logm(LOG_DEBUG, "%s: replaced already, not sent", buf);
+		else
+			command(fd, buf);
+		memmove(buf, nl + 1, len - (size_t)(nl + 1 - buf) + 1);
+		len -= (size_t)(nl + 1 - buf);
 	}
 }
 
