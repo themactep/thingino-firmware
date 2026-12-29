@@ -213,7 +213,8 @@ and the head file's zoom keys:
   HEAD_ZOOM_TICK_MS the board moves the zoom in ticks this long: a target
                     within half a tick (at the speed there) is done
   HEAD_ZOOM_TOL     done within this many units of the target
-  HEAD_ZOOM_MAX_MS  give up (stop) after this long
+  HEAD_ZOOM_MAX_MS  give up (stop) after this long (default 16000); leave room
+                    for two full zooms: a board now and then ignores a command
   HEAD_ZOOM_STEP    a relative zoom in (a RelativeMove's zoom term) narrows
                     the view (HEAD_ZOOM_FOV) at most this many times, e.g.
                     1.5; empty: as far as asked

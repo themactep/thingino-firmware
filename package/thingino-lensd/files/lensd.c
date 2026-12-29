@@ -854,7 +854,7 @@ static void rel_move(int fd)
 #define ZT_DEAD_MS 130
 #define ZT_TICK_MS 50
 #define ZT_UPS 20000		/* units per second */
-#define ZT_MAX_MS 8000
+#define ZT_MAX_MS 16000	/* two full zooms: a board now and then ignores a command */
 /* No answer to a query this long: ask again, once. Answers come 0.54-0.6 s
  * after the query; now and then one never comes (JL12D2, 2026-11-07 20:48:08,
  * after a 2.7 s zoom), and the wait is then all lost. */
