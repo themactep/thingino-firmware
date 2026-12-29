@@ -11,7 +11,6 @@ BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_SIZE=0x19000
 BR2_PACKAGE_THINGINO_RAPTOR_SUB_SOURCE="port"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES="baseline main high"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES="1000000 2000000 3000000 4000000 6000000 8000000"
-BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_NOJPEG_RESOLUTIONS="3840x2160"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS="3840x2160 2560x1440 1920x1080"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_BITRATES="256000 512000 768000 1000000 1500000 2000000 3000000"
 BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_RESOLUTIONS="960x540 640x360"
@@ -46,9 +45,9 @@ ROOTFS_PARTITION_KB=7168
 # Kernel: the command line, the flash table included, comes from U-Boot's
 # environment (board/sigmastar/post-image.sh), with a 70 MB MMA carve.
 #
-# Streams: a 3840x2160 main without JPEG and a 960x540 substream. A 4K main
-# runs only without its own JPEG, hence the NOJPEG list; its snapshots come
-# from the substream.
+# Streams: a 3840x2160 main and a 960x540 substream, each with its own JPEG.
+# With raptor's object detector in the image Linux memory runs short, and a
+# 4K main has to go without its JPEG.
 #
 # SUB_SOURCE="port": the substream has a scaler port of its own, as on the
 # MC-A85, whose encoder stopped both streams at night on the cascade (the HAL
