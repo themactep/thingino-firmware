@@ -12,6 +12,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   revision is now polled (two equal valid reads, `rev_poll_ms`, default 20 ms,
   0 = single vendor read), kept per sensor, and the set is written with
   read-back and one retry. Host test: package/ingenic-sdk/tests/sc5336-t41-revision.sh.
+- T10-T31 kernel 3.10.14: the cache flush ioctls of rmem, soc_vpu and ipu use
+  one check (patch 0125). soc_vpu and ipu no longer oops or hit BUG on a bad
+  address, length or direction. rmem accepts whole-cache flushes at any address
+  again, as before patch 0101. A refused flush leaves a line in the log
+  (Lu-Fi/openimp#2139, #2619).
 - thingino-button / kernel 3.10: a lost key release can no longer arm the
   20 s factory reset. XBurst1 GPIO both-edge emulation re-arms until the pin
   level is stable, gpio-keys re-checks a pressed key every 50 ms, and
