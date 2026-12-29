@@ -85,12 +85,12 @@ void logm(int prio, const char *fmt, ...)
 	}
 }
 
-long now_ms(void)
+ms_t now_ms(void)
 {
 	struct timespec ts;
 
 	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
+	return (ms_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 /* ---- serial ---------------------------------------------------------- */
@@ -141,11 +141,11 @@ void sum_tail(unsigned char *b, size_t n)
 /* Pelco-D, address 1, with the speed bytes the stock comm_server sends: the
  * board ignores a zoom whose speed bytes are both zero. */
 static int stops_left;		/* trailing stop frames of a move that has ended */
-static long fifo_after;		/* no command is read before then (stop_soon) */
-static long next_stop_at;
+static ms_t fifo_after;		/* no command is read before then (stop_soon) */
+static ms_t next_stop_at;
 static int at_preset;		/* the preset a finished recall left the head at, while no frame
 				 * that could move it has gone out since (0: none) */
-static long chain_t0;		/* a rel's command time, for the zoom_to it chains to */
+static ms_t chain_t0;		/* a rel's command time, for the zoom_to it chains to */
 
 /* Stock's pan/tilt speed 1..10 (web UI and /cgi-bin/ptz_ctrl, default 5) as
  * the data byte it sends; ONVIF velocity v uses level floor(10v)+1, capped at
@@ -166,7 +166,7 @@ static struct {
 } trv;
 static struct {
 	unsigned char c2, d1, d2;	/* the frame turning the head (c2 0: none) */
-	long t0;
+	ms_t t0;
 } seg;
 
 /* The level a speed byte stands for (turbo 0x40 and up: 10). */
@@ -181,7 +181,7 @@ static int level_of(unsigned char b)
 
 static void seg_close(void)
 {
-	long el = now_ms() - seg.t0;
+	long el = (long)(now_ms() - seg.t0);
 
 	if (seg.c2 & 0x06)
 		trv.pan[level_of(seg.d1)] += seg.c2 & 0x02 ? el : -el;
@@ -216,11 +216,11 @@ static int rev_pan, rev_tilt;
 static long axis_rest;
 static struct {
 	unsigned char c2;	/* the axes the last pan/tilt frame turned */
-	long stopped;		/* the first stop after it (0: none yet) */
+	ms_t stopped;		/* the first stop after it (0: none yet) */
 } axis;
 
 static int feed_hz;		/* the autofocus feed's rate (0: none, -P) */
-static long feed_next;		/* when the main loop's next round, and its frame, is due */
+static ms_t feed_next;		/* when the main loop's next round, and its frame, is due */
 
 static void pelco(int fd, unsigned char c1, unsigned char c2, unsigned char d1, unsigned char d2);
 
@@ -296,7 +296,7 @@ static void pelco(int fd, unsigned char c1, unsigned char c2, unsigned char d1, 
  * ~0.46 s after it; a query before then restarts that wait, so of queries
  * closer together only the last is answered (a JL12D2, 2026-11-07). */
 static const unsigned char query9a[7] = {0xff, 0x01, 0x9a, 0x00, 0x00, 0x00, 0x9b};
-static long query_sent;		/* when the last position query went out */
+static ms_t query_sent;		/* when the last position query went out */
 
 /* HEAD_QUERY=0: a head that never answers the position query gets none */
 static int no_query;
@@ -413,17 +413,17 @@ static struct {
 	unsigned char d1, d2;
 	int level;		/* pan/tilt speed level, 0 for none */
 	int zooms;		/* it moves the zoom (zoom_in/out, a recall, a zoom_to pulse) */
-	long until;		/* the stop; for a hold, just the end */
+	ms_t until;		/* the stop; for a hold, just the end */
 	int hold;		/* a preset recall: "moving" until then, no stop */
 	long leg2_ms;		/* rel: the tilt leg still to run after the pan leg (0: none) */
 	unsigned char lc2, ld2;	/* rel: its direction and speed byte */
 	int l2level;
 	long settle;		/* rel, zoom_to: "moving" this long after the stop */
 	char then[512];		/* rel: the zoom_to to run after its legs ("": none) */
-	long t0;		/* when its command came (a rel's, through its zoom) */
+	ms_t t0;		/* when its command came (a rel's, through its zoom) */
 	int gap;		/* rel: stop frames between its legs (gap=N, default 5) */
 	int preset;		/* a recall (hold): its preset */
-	long again;		/* a recall: when its frame goes out a second time (0: sent) */
+	ms_t again;		/* a recall: when its frame goes out a second time (0: sent) */
 	struct zt {		/* zoom_to; see the zoom_to section */
 		int rel;	/* zoom_to +-N: the target is the zoom plus delta, */
 		long delta;	/* read when it starts */
@@ -439,29 +439,29 @@ static struct {
 		double fdeg[ZT_PTS];
 		double zstep;	/* zstep=: a +N narrows the view at most this many times */
 		int end;	/* the target is an end of the range: zoom into it */
-		long start, deadline;
+		ms_t start, deadline;
 		int phase, dir, moves, stuck, retries, end_move;
 		long from;	/* the reading the last move started from */
 		long pulse;	/* its length, ms */
 		long ticks;	/* the ticks it asked for (0: an end move) */
 		double upt;	/* units a tick moved, measured near upt_at (0: none) */
 		long upt_at;
-		long until;	/* its stop */
-		long q_at;	/* when the reading's query went out */
+		ms_t until;	/* its stop */
+		ms_t q_at;	/* when the reading's query went out */
 		long seq;	/* zoom_seq when it went out */
 	} zt;
 } motion;
-static long settle_until;	/* a rel's stop plus its settle; 0 when over */
+static ms_t settle_until;	/* a rel's stop plus its settle; 0 when over */
 static int board_moving;	/* the board's own flag: 51 01 04 78 88 02 01 xx */
-static long flag_since;		/* the flag's rise or the end of our move, the later */
+static ms_t flag_since;		/* the flag's rise or the end of our move, the later */
 static char move_id[16];	/* the id= of the last command that had one */
 static long zoom_pos = -1;
 static long zoom_seq;		/* position replies so far */
-static long zoom_at;		/* when the last one came */
-static long zoom_still_at;	/* when the zoom last stopped (or will have) */
+static ms_t zoom_at;		/* when the last one came */
+static ms_t zoom_still_at;	/* when the zoom last stopped (or will have) */
 static int zoom_fresh;		/* zoom_pos was read with the zoom standing still since */
 static long tele_end = -1;	/* the tele end, once a zoom_to has run into it */
-static long query_at[2];	/* position queries after a zoom ends (0: none) */
+static ms_t query_at[2];	/* position queries after a zoom ends (0: none) */
 static int zoom_report = -1;
 
 static void status_write(void)
@@ -563,7 +563,7 @@ static void rx_parse(void)
 				if (trv.known && trv.ref_zoom < 0)
 					trv.ref_zoom = z;	/* the zoom at the preset */
 			}
-			logm(LOG_DEBUG, "position reply %ld ms after the query: zoom %ld%s", zoom_at - query_sent, z,
+			logm(LOG_DEBUG, "position reply %ld ms after the query: zoom %ld%s", (long)(zoom_at - query_sent), z,
 			     zoom_fresh ? "" : " (moving)");
 			if (z != zoom_pos) {
 				zoom_pos = z;
@@ -604,7 +604,7 @@ static void move_end(void)
 	int zoomed = motion.zooms;
 
 	if (motion.verb && motion.t0)
-		logm(LOG_DEBUG, "%s over %ld ms after its command (+%ld ms settle)", motion.verb, now_ms() - motion.t0,
+		logm(LOG_DEBUG, "%s over %ld ms after its command (+%ld ms settle)", motion.verb, (long)(now_ms() - motion.t0),
 		     motion.settle);
 
 	settle_until = motion.settle > 0 ? now_ms() + motion.settle : 0;
@@ -705,7 +705,7 @@ static int recall_running(const char *what)
 	if (!(motion.verb && motion.hold))
 		return 0;
 	logm(LOG_INFO, "%s during a preset recall: dropped (%ld ms of the recall left)", what,
-	     motion.until - now_ms());
+	     (long)(motion.until - now_ms()));
 	status_write();	/* the caller still sees its id */
 	return 1;
 }
@@ -1027,7 +1027,7 @@ static void zt_target(struct zt *z, long target)
 static void zt_done(const char *why, int ok)
 {
 	logm(ok ? LOG_DEBUG : LOG_WARNING, "zoom_to %ld: %s at %ld, %ld ms, %d moves (scale %.2f)", motion.zt.target,
-	     why, zoom_pos, now_ms() - motion.zt.start, motion.zt.moves, motion.zt.scale);
+	     why, zoom_pos, (long)(now_ms() - motion.zt.start), motion.zt.moves, motion.zt.scale);
 	move_end();
 }
 
@@ -1141,7 +1141,7 @@ static void zt_decide(int fd)
 static void zt_tick(int fd)
 {
 	struct zt *z = &motion.zt;
-	long t = now_ms();
+	ms_t t = now_ms();
 
 	if (t >= z->deadline) {
 		logm(LOG_WARNING, "zoom_to %ld: timed out at %ld after %d moves", z->target, zoom_pos, z->moves);
@@ -1165,7 +1165,7 @@ static void zt_tick(int fd)
 			logm(LOG_WARNING, "zoom_to %ld: no zoom readout from the board", z->target);
 			move_stop(fd);
 		} else {
-			logm(LOG_DEBUG, "zt: no answer %ld ms after the query, asking again", t - z->q_at);
+			logm(LOG_DEBUG, "zt: no answer %ld ms after the query, asking again", (long)(t - z->q_at));
 			zt_read(fd);
 		}
 	}
@@ -1176,7 +1176,8 @@ static void zt_tick(int fd)
  * known at rest); dead, tick, max and settle in ms; ups see zt_table(). */
 static void zoom_to(int fd)
 {
-	long target = -1, tol = ZT_TOL, dead = ZT_DEAD_MS, tick = ZT_TICK_MS, max = ZT_MAX_MS, settle = 0, t;
+	long target = -1, tol = ZT_TOL, dead = ZT_DEAD_MS, tick = ZT_TICK_MS, max = ZT_MAX_MS, settle = 0;
+	ms_t t;
 	long delta = 0;
 	const char *ups = "", *fov = "";
 	double zstep = 0;
@@ -1266,7 +1267,7 @@ static void zoom_to(int fd)
  * few ms, so a timed move ends within ~2 ms of its time, not a frame. */
 static void motion_tick(int fd)
 {
-	long t = now_ms();
+	ms_t t = now_ms();
 	int i;
 
 	if (motion.hold && motion.again && t >= motion.again) {
@@ -1297,7 +1298,7 @@ static void motion_tick(int fd)
 			char then[sizeof(motion.then)];
 
 			/* the last leg's stop, then the zoom; "moving" holds */
-			long t0 = motion.t0;
+			ms_t t0 = motion.t0;
 
 			memcpy(then, motion.then, sizeof(then));
 			stop_all(fd);
@@ -1976,7 +1977,8 @@ int main(int argc, char **argv)
 {
 	const char *port = "/dev/ttyS2", *fifo = "/run/lensd.cmd", *head_path = NULL;
 	char opts[32];
-	long period, last_check = 0;
+	long period;
+	ms_t last_check = 0;
 	int hz = 25, fd, ffd, opt, check = 0;
 
 	snprintf(opts, sizeof(opts), "p:f:s:r:H:cXYvP%s", af_opts);

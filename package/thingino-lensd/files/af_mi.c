@@ -55,7 +55,7 @@ static struct {
 	mi_get_fn set_window, set_filter, set_filter_sq;
 } isp;
 
-static long trace_until;	/* "trace <secs>": log every frame's FVs until then */
+static ms_t trace_until;	/* "trace <secs>": log every frame's FVs until then */
 static int night_mode;		/* 0 day (filter in) / 1 night (filter out); byte 11 to the head */
 
 /*
@@ -130,7 +130,7 @@ static void handshake(int fd)
 {
 	unsigned char end[4] = {'E', 'N', 'D', 0}, ver[4] = {'V', 'E', 'R', 0};
 	char txt[64] = "";
-	long t0;
+	ms_t t0;
 	int i;
 
 	sum_tail(end, 4);
@@ -261,7 +261,7 @@ static int isp_up(void)
 {
 	static int isp_pid, misses, said;
 	static unsigned long long since;
-	static long looked;
+	static ms_t looked;
 
 	if (access(RVD_RING, F_OK))
 		return 0;
@@ -396,7 +396,7 @@ void af_frame(int fd, int hz)
 	sum_tail(f, sizeof(f));
 	put(fd, f, sizeof(f));
 	if (now_ms() < trace_until)
-		logm(LOG_INFO, "t=%ld FVa %u FVb %u", now_ms() % 100000, fva, fvb);
+		logm(LOG_INFO, "t=%ld FVa %u FVb %u", (long)(now_ms() % 100000), fva, fvb);
 	else if (verbose && ++frames % (hz * 5) == 0)
 		fv_log(fva, fvb);
 }
