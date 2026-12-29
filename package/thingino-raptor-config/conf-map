@@ -1,4 +1,5 @@
 # type section key symbol  (generated from thingino-raptor-conf.mk)
+str system enc_pool_kb RAPTOR_SYSTEM_ENC_POOL_KB
 str sensor name RAPTOR_SENSOR_NAME
 str sensor i2c_addr RAPTOR_SENSOR_I2C_ADDR
 str sensor i2c_adapter RAPTOR_SENSOR_I2C_ADAPTER
@@ -194,6 +195,7 @@ bool http exif_timestamp RAPTOR_HTTP_EXIF_TIMESTAMP
 bool http sign_snapshots RAPTOR_HTTP_SIGN_SNAPSHOTS
 bool osd enabled RAPTOR_OSD_ENABLED
 bool osd isp_osd RAPTOR_OSD_ISP_OSD
+str osd pool_kb RAPTOR_OSD_POOL_KB
 str osd font RAPTOR_OSD_FONT
 str osd font_size RAPTOR_OSD_FONT_SIZE
 str osd font_color RAPTOR_OSD_FONT_COLOR

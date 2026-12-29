@@ -1,7 +1,7 @@
 INGENIC_SDK_SITE_METHOD = git
 INGENIC_SDK_SITE = https://github.com/thingino/ingenic-sdk
 INGENIC_SDK_SITE_BRANCH = main
-INGENIC_SDK_VERSION = 2c4320ed4f6107eb014302bf6b683384ec9d89c4
+INGENIC_SDK_VERSION = 6e20f1417a9c5976dfaea082fcc4cbe03715db77
 
 INGENIC_SDK_LICENSE = GPL-2.0+
 INGENIC_SDK_LICENSE_FILES = LICENSE
@@ -349,7 +349,7 @@ endef
 # encoder calls), built in on 4.4, are modules.
 ifeq ($(KERNEL_VERSION_7),y)
 define GENERATE_MODULE_LOADER_7X
-	printf 'rmem\nandroid_logger\n' > $(TARGET_DIR)/etc/modules.d/01-rmem
+	printf 'rmem\n$(if $(BR2_THINGINO_LOW_MEMORY),,android_logger\n)' > $(TARGET_DIR)/etc/modules.d/01-rmem
 
 	if [ "$(BR2_PACKAGE_THINGINO_KOPT_ADC)" = "y" ]; then \
 		echo "adc-aux" > $(TARGET_DIR)/etc/modules.d/03-adc-aux; \

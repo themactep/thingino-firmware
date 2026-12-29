@@ -105,6 +105,13 @@ menuconfig BR2_THINGINO_SYSTEM_PACKAGES
 
 if BR2_THINGINO_SYSTEM_PACKAGES
 
+config BR2_THINGINO_LOW_MEMORY
+	bool "Camera with 32 MB of RAM"
+	help
+	  Install the MQTT listener, crond and the ONVIF event service
+	  turned off (their init scripts are not executable), and leave
+	  out libimp's debug log on mainline kernels.
+
 config BR2_THINGINO_LIBSTDCPP
 	bool "Install libstdc++ on target"
 	default n

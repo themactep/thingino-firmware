@@ -92,6 +92,9 @@ do_mount() {
 		return 1
 	fi
 
+	# "-t auto" tries only the filesystems the kernel already has
+	grep -q vfat /proc/filesystems || modprobe -qa vfat exfat
+
 	if mount -t auto -o "$mount_options" "$device_node" "$mount_point"; then
 		echo -c 240 -e "- Mounted $device_node to $mount_point"
 	else

@@ -93,6 +93,20 @@ if grep -q "^KERNEL_VERSION_7=y" "$BR2_CONFIG"; then
 	} >"${TARGET_DIR}/etc/modprobe.d/thingino.conf"
 fi
 
+# 32 MB of RAM: rcS skips init scripts that are not executable.
+if grep -q "^BR2_THINGINO_LOW_MEMORY=y" "$BR2_CONFIG"; then
+	for script in S50crond S91mqttsub S97onvif_notify; do
+		if [ -f "${TARGET_DIR}/etc/init.d/$script" ]; then
+			chmod -x "${TARGET_DIR}/etc/init.d/$script"
+		fi
+	done
+	# One page is read ahead of a fault, not eight: no memory to spare for the rest.
+	if grep -q "^KERNEL_VERSION_7=y" "$BR2_CONFIG"; then
+		mkdir -p "${TARGET_DIR}/etc/sysctl.d"
+		printf 'vm.page-cluster = 0\n' >"${TARGET_DIR}/etc/sysctl.d/ram-32mb.conf"
+	fi
+fi
+
 cd $BR2_EXTERNAL
 GIT_BRANCH=$(git branch | grep '^\*' | awk '{print $2}')
 GIT_HASH=$(git show -s --format=%H)
