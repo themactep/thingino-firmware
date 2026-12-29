@@ -722,14 +722,22 @@ endef
 endif
 endif
 # 7.x: the UVC function needs the V4L2 core; the camera-only media filter
-# keeps the rest of the media tree off.
+# keeps the rest of the media tree off. The gadget is a configfs one (the
+# webcam init script builds it): g_webcam has neither 1080p nor H.264.
 ifeq ($(KERNEL_VERSION_7),y)
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_GADGET_WEBCAM
 	$(call KCONFIG_SET_OPT,CONFIG_MEDIA_SUPPORT,m)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_MEDIA_SUPPORT_FILTER)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_MEDIA_CAMERA_SUPPORT)
 	$(call KCONFIG_SET_OPT,CONFIG_VIDEO_DEV,m)
-	$(call KCONFIG_SET_OPT,CONFIG_USB_G_WEBCAM,m)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_USB_G_WEBCAM)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_CONFIGFS_FS)
+	$(call KCONFIG_SET_OPT,CONFIG_USB_CONFIGFS,m)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_USB_CONFIGFS_F_UVC)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_USB_CONFIGFS_ACM)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_SOUND)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_SND)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_USB_CONFIGFS_F_UAC1)
 endef
 endif
 endif
