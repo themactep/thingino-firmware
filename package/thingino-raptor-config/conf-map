@@ -56,6 +56,7 @@ str stream0 min_qp RAPTOR_STREAM0_MIN_QP
 str stream0 max_qp RAPTOR_STREAM0_MAX_QP
 str stream0 init_qp RAPTOR_STREAM0_INIT_QP
 str stream0 nr_vbs RAPTOR_STREAM0_NR_VBS
+str stream0 on_demand RAPTOR_STREAM0_ON_DEMAND
 bool stream0 ivdc RAPTOR_STREAM0_IVDC
 bool stream0 osd_enabled RAPTOR_STREAM0_OSD_ENABLED
 bool stream0 jpeg RAPTOR_STREAM0_JPEG
@@ -75,6 +76,7 @@ str stream1 min_qp RAPTOR_STREAM1_MIN_QP
 str stream1 max_qp RAPTOR_STREAM1_MAX_QP
 str stream1 init_qp RAPTOR_STREAM1_INIT_QP
 str stream1 nr_vbs RAPTOR_STREAM1_NR_VBS
+str stream1 on_demand RAPTOR_STREAM1_ON_DEMAND
 bool stream1 ivdc RAPTOR_STREAM1_IVDC
 bool stream1 osd_enabled RAPTOR_STREAM1_OSD_ENABLED
 bool stream1 jpeg RAPTOR_STREAM1_JPEG
