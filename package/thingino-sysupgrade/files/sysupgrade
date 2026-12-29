@@ -184,8 +184,19 @@ partial_upgrade_partition_size() {
 }
 
 cleanup() {
+	# The session may be gone, and an echo to it must not end this too
+	trap '' PIPE
 	echo "Clean up temporary files."
 	rm -rf "$workdir"
+	[ -n "$download_file" ] && rm -f "$download_file"
+	if [ -n "$streamer" ]; then
+		echo "Start the streamer"
+		# restart: with start alone, prudynt does not record again
+		(
+			trap - HUP INT QUIT ABRT PIPE TERM TSTP
+			exec "$streamer" restart </dev/null >/dev/null 2>&1
+		)
+	fi
 	exit ${1:-0}
 }
 
@@ -210,12 +221,28 @@ download() {
 	file="$2"
 	[ -z "$file" ] && file="$fw_file"
 	echo "Downloading from $1 to $file"
-	curl -fL# --url "$1" -o "$file" $3 || return 1
+	curl -fL# --connect-timeout 60 --speed-time 60 --url "$1" -o "$file" $3 || return 1
 }
 
 expand_bb() {
 	echo "set up $1"
 	ln -s "$workdir/busybox" "$workdir/$1"
+}
+
+# A download to /tmp stays in RAM until it is flashed, next to a streamer that
+# can leave less free than that: stop it first. cleanup starts it again if the
+# upgrade ends before anything is written.
+stop_streamer() {
+	local s
+	[ "/tmp" = "$dl_dir" ] || return 0
+	pidof rvd prudynt timpsd streamer >/dev/null || return 0
+	for s in S31raptor S31prudynt S95prudynt S95timps S95streamer; do
+		[ -x "/etc/init.d/$s" ] || continue
+		echo_c 112 "\nStop the streamer"
+		streamer="/etc/init.d/$s"
+		"$streamer" stop
+		return 0
+	done
 }
 
 handle_payload() {
@@ -240,6 +267,7 @@ handle_payload() {
 				prepare_download_dir
 				echo -e "Download firmware from\n$1"
 				check_free_space "$1"
+				stop_streamer
 				if ! download "$1"; then
 					die "Cannot download $1 to $fw_file"
 				fi
@@ -348,14 +376,16 @@ handle_payload() {
 			grep -v '^#' "tempsha256sum" >"$sha_file"
 		fi
 
+		stop_streamer
 		echo_c 112 "\nDownload firmware"
 		if [ -n "$curl_range" ]; then
 			# curl range request - use -o to write directly
 			echo "Range: $curl_range"
-			if ! curl -fL# --url "$bin_url" -o "$fw_file" $curl_range; then
+			if ! curl -fL# --connect-timeout 60 --speed-time 60 --url "$bin_url" -o "$fw_file" $curl_range; then
 				die "Cannot download firmware from specified URL."
 			fi
 		else
+			download_file="$dl_dir/$bin_file"
 			if ! download "$bin_url" "$bin_file" ""; then
 				die "Cannot download firmware from specified URL."
 			fi
@@ -449,6 +479,8 @@ update_self() {
 
 dl_dir="/tmp"
 fw_file="$workdir/fw.bin"
+streamer=""
+download_file=""
 download_dir_ready="false"
 do_backup="false"
 target_branch=""
@@ -734,7 +766,7 @@ if [ "full" = "$upgrade" ]; then
 	echo -e "\n\n"
 fi
 
-trap cleanup 2 6 15
+trap cleanup HUP INT ABRT PIPE TERM
 
 case "$upgrade" in
 	full | part | local | boot | rootfs | kernel) handle_payload "$@" ;;
@@ -934,6 +966,7 @@ if [ "rootfs" = "$upgrade" ]; then
 	fi
 
 	echo_c 112 "\nFlashing rootfs to /dev/$rdev"
+	streamer=
 	sync
 	flash_partition "/dev/$rdev" "$workdir/rootfs.bin" || die "rootfs flash failed"
 
