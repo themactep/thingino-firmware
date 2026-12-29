@@ -1008,6 +1008,27 @@ sstar_env_hex() {
 	echo $((v))
 }
 
+# SigmaStar: the image's env with ethaddr $2 added and a new CRC, to file $3.
+sstar_env_with_mac() {
+	local vars="$workdir/sstar-env.txt" data="$workdir/sstar-env.dat"
+	dd if="$1" bs=4096 iflag=skip_bytes,count_bytes \
+		skip=$((0x50004)) count=$((0x10000 - 4)) 2>/dev/null |
+		tr '\0' '\n' | sed '/^$/,$d' >"$vars"
+	echo "ethaddr=$2" >>"$vars"
+	# the variables, and the empty one that ends them, must fit
+	[ "$(stat -c%s "$vars")" -lt $((0x10000 - 4)) ] || return 1
+	{
+		tr '\n' '\0' <"$vars"
+		dd if=/dev/zero bs=65536 count=1 2>/dev/null
+	} | head -c $((0x10000 - 4)) >"$data"
+	{
+		gzip -c "$data" | tail -c 8 | head -c 4
+		cat "$data"
+	} >"$3"
+	rm -f "$vars" "$data"
+	[ "$(stat -c%s "$3")" -eq $((0x10000)) ]
+}
+
 # SigmaStar: "offset size" of the UBOOT entry in the table after the
 # flash-chip record, at 0x9000 or (the N801B and N803) at 0x6000.
 sstar_uboot_slot() {
@@ -1461,11 +1482,35 @@ if [ -z "$mtd_dev" ]; then
 						echo "Keeping the unit's env (its MAC) at $(printf '0x%x' "$sstar_at")"
 					else
 						sstar_mac=$(sstar_env_get "$fw_file" ethaddr | tr 'A-F' 'a-f')
-						[ -n "$sstar_mac" ] ||
-							die "The image's env has no ethaddr: this unit's MAC would be lost; use an image made for this unit"
-						[ ! -r /sys/class/net/eth0/address ] ||
-							[ "$sstar_mac" = "$(cat /sys/class/net/eth0/address)" ] ||
-							die "The image's env gives MAC $sstar_mac, and this unit's eth0 is $(cat /sys/class/net/eth0/address): use the image made for this unit"
+						sstar_eth=$(cat /sys/class/net/eth0/address 2>/dev/null)
+						if [ -z "$sstar_mac" ]; then
+							# a release image: stage 2 writes its env with
+							# this unit's MAC in it
+							case "$sstar_eth" in
+								"")
+									die "The image's env has no ethaddr, and this unit has no eth0 address to put in it: use an image made for this unit"
+									;;
+								# SigmaStar's defaults: MY_MAC in its U-Boot
+								# and in its kernel driver, the others its
+								# U-Boot rejects, and what it derives from a
+								# chip id that reads as all zeros or all ones
+								00:00:23:34:45:66 | 00:30:1b:ba:02:db | 00:00:00:* | \
+									00:11:22:33:44:55 | 00:11:11:11:11:11 | 00:aa:bb:cc:dd:ee | \
+									00:e0:0a:dd:00:00 | de:ad:be:[ae]f:00:00 | \
+									00:ff:ff:ff:ff:ff)
+									die "The image's env has no ethaddr, and this unit's eth0 has a default address, $sstar_eth, not its own: use an image made for this unit"
+									;;
+							esac
+							[ "$(sstar_part_end "$sstar_keep")" -le $((0x50000)) ] ||
+								die "The partition of this unit's U-Boot slot runs past 0x50000, over the image's env: use an image made for this unit"
+							sstar_env="$workdir/sstar-env.bin"
+							sstar_env_with_mac "$fw_file" "$sstar_eth" "$sstar_env" ||
+								die "Could not add this unit's MAC to the image's env"
+							echo "The image's env has no ethaddr: writing it with this unit's eth0 MAC, $sstar_eth"
+							echo "This unit's settings are not kept: it starts with the image's"
+						elif [ -n "$sstar_eth" ] && [ "$sstar_mac" != "$sstar_eth" ]; then
+							die "The image's env gives MAC $sstar_mac, and this unit's eth0 is $sstar_eth: use the image made for this unit"
+						fi
 						# the move: stage 2 erases the old map's
 						# partitions past the image (its overlay)
 						sstar_move=1
@@ -1488,6 +1533,11 @@ if [ -z "$mtd_dev" ]; then
 		die "File $fw_file ($file_size) is larger than $mtd_dev partition ($part_size)!"
 
 fi # end of [ -z "$mtd_dev" ] guard
+
+# SigmaStar: an older stage 2 ignores what it does not know, and would write
+# over the unit's IPL or lose its MAC. -x and a failed download can leave one.
+[ "${sstar_keep:-0}" -eq 0 ] || grep -q SSTAR_ENV "/sbin/$stage2app" ||
+	die "/sbin/$stage2app is not the one this script needs: update both, nothing was written"
 
 # --- config backup ---
 create_config_backup
@@ -1520,7 +1570,7 @@ watchdog_device=$(jct /etc/thingino.json get watchdog.device 2>/dev/null)
 [ -n "$watchdog_device" ] || watchdog_device="/dev/watchdog"
 # Only a rootfs or full image write needs stage 2 off the rootfs.
 [ "$mtd_dev" = "$(get_mtd_dev kernel)" ] || ram_root || [ $? -eq 2 ] || pin_libs
-if ! WATCHDOG_DEV="$watchdog_device" SSTAR_KEEP="${sstar_keep:-0}" SSTAR_HOLD="${sstar_hold:-}" SSTAR_MOVE="${sstar_move:-}" PATH="/tmp/sysupgrade" exec "$workdir/busybox" sh "$workdir/$stage2app" "$fw_file" "$mtd_dev"; then
+if ! WATCHDOG_DEV="$watchdog_device" SSTAR_KEEP="${sstar_keep:-0}" SSTAR_HOLD="${sstar_hold:-}" SSTAR_MOVE="${sstar_move:-}" SSTAR_ENV="${sstar_env:-}" PATH="/tmp/sysupgrade" exec "$workdir/busybox" sh "$workdir/$stage2app" "$fw_file" "$mtd_dev"; then
 	die "Error: Failed to execute $workdir/$stage2app"
 fi
 

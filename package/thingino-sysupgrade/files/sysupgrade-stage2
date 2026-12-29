@@ -72,9 +72,29 @@ EOF
 	if [ "$end" -lt "$1" ]; then
 		write_held "$end" "$1" || return 1
 	fi
+	if [ -n "${SSTAR_ENV:-}" ]; then
+		write_env || return 1
+	fi
 	erase_tail "$1" || return 1
 	write_held "$SSTAR_KEEP" "$end" || return 1
 	echo "Verified"
+	return 0
+}
+
+# The move: the env with the unit's MAC ($SSTAR_ENV) over the image's.
+write_env() {
+	local want got
+	want=$(md5sum <"$SSTAR_ENV")
+	dd if="$SSTAR_ENV" of="/dev/mtdblock${mtd_dev#/dev/mtd}" bs=4096 oflag=seek_bytes \
+		seek=$((0x50000)) conv=notrunc,fsync 2>/dev/null || return 1
+	sync
+	got=$(dd if="$mtd_dev" bs=4096 iflag=skip_bytes,count_bytes \
+		skip=$((0x50000)) count=$((0x10000)) 2>/dev/null | md5sum)
+	if [ "${want%% *}" != "${got%% *}" ]; then
+		echo_c 160 "Verify failed on the env: ${got%% *}, expected ${want%% *}"
+		return 1
+	fi
+	echo "0x50000-0x60000 (the env, with this unit's MAC) verified ${got%% *}"
 	return 0
 }
 
