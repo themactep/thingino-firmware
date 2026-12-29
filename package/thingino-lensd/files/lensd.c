@@ -207,6 +207,52 @@ static void tx_log(const unsigned char *b, size_t n)
  * for every caller (a camera mounted upside down) */
 static int rev_pan, rev_tilt;
 
+/* HEAD_AXIS_REST_MS: an MC800S5's head goes on turning an axis that the next
+ * frame leaves out or reverses, through the stop frames between the two (a pan
+ * of 52 degrees for 14), unless it rests in between. axis_wait() holds such a
+ * frame back until the axis has been stopped this long. The autofocus feed
+ * goes on through the wait: it reads ric's pins, whose pulse is 250 ms.
+ * 0: no rest. */
+static long axis_rest;
+static struct {
+	unsigned char c2;	/* the axes the last pan/tilt frame turned */
+	long stopped;		/* the first stop after it (0: none yet) */
+} axis;
+
+static int feed_hz;		/* the autofocus feed's rate (0: none, -P) */
+static long feed_next;		/* when the main loop's next round, and its frame, is due */
+
+static void pelco(int fd, unsigned char c1, unsigned char c2, unsigned char d1, unsigned char d2);
+
+static void stop_tick(int fd)
+{
+	if (stops_left && now_ms() >= next_stop_at) {
+		pelco(fd, 0x00, 0x00, 0x00, 0x00);
+		stops_left--;
+		next_stop_at += 50;
+	}
+}
+
+static void axis_wait(int fd, unsigned char keeps)
+{
+	if (!axis_rest || !(axis.c2 & ~keeps))
+		return;
+	if (!axis.stopped) {	/* it turns still: stop it first */
+		pelco(fd, 0x00, 0x00, 0x00, 0x00);
+		stops_left = 4;
+		next_stop_at = now_ms() + 50;
+	}
+	while (now_ms() < axis.stopped + axis_rest) {
+		if (feed_hz && now_ms() >= feed_next) {
+			af_frame(fd, feed_hz);
+			feed_next += 1000 / feed_hz;
+		}
+		stop_tick(fd);
+		usleep(2000);
+	}
+	axis.c2 = 0;
+}
+
 static void pelco(int fd, unsigned char c1, unsigned char c2, unsigned char d1, unsigned char d2)
 {
 	if (!(c2 & 0x01)) {	/* a move frame; c2 bit 0 marks an extended command */
@@ -214,6 +260,8 @@ static void pelco(int fd, unsigned char c1, unsigned char c2, unsigned char d1, 
 			c2 ^= 0x06;
 		if (rev_tilt && (c2 & 0x18))
 			c2 ^= 0x18;
+		if (c1 || c2)
+			axis_wait(fd, c1 ? 0 : c2 & 0x1e);
 	}
 	if (c1 || c2 || d1 || d2) {
 		stops_left = 0;	/* a new move: the last one's trailing stops are moot */
@@ -229,6 +277,10 @@ static void pelco(int fd, unsigned char c1, unsigned char c2, unsigned char d1, 
 		seg.d1 = d1;
 		seg.d2 = d2;
 		seg.t0 = now_ms();
+		axis.c2 = c2 & 0x1e;
+		axis.stopped = 0;
+	} else if (!c1 && !c2 && !axis.stopped) {
+		axis.stopped = now_ms();
 	}
 	unsigned char f[7] = {0xff, 0x01, c1, c2, d1, d2, 0};
 
@@ -599,7 +651,6 @@ static void move(int fd, const char *verb, unsigned char c1, unsigned char c2, u
 		ms = MAX_MOVE_MS;
 	if (!motion.verb || strcmp(motion.verb, verb) || motion.d1 != d1 || motion.d2 != d2) {
 		zt_cancel(fd);
-		pelco(fd, c1, c2, d1, d2);
 		memset(&motion, 0, sizeof(motion));
 		motion.verb = verb;
 		motion.t0 = now_ms();
@@ -610,6 +661,7 @@ static void move(int fd, const char *verb, unsigned char c1, unsigned char c2, u
 			zoom_moves();
 		settle_until = 0;
 		status_write();
+		pelco(fd, c1, c2, d1, d2);	/* may wait (axis_wait) */
 	}
 	motion.until = now_ms() + ms;
 }
@@ -750,8 +802,10 @@ static void rel_move(int fd)
 	memset(&motion, 0, sizeof(motion));
 	motion.verb = "rel";
 	motion.t0 = now_ms();
+	motion.level = ap ? pl : tl;
+	settle_until = 0;
+	status_write();	/* "moving" and the id, before anything blocks */
 	if (ap) {
-		motion.level = pl;
 		leg_start(fd, pc2, pd, 0x00, ap);
 		if (at) {	/* the tilt leg once the pan leg has stopped */
 			motion.leg2_ms = at;
@@ -760,14 +814,11 @@ static void rel_move(int fd)
 			motion.l2level = tl;
 		}
 	} else {
-		motion.level = tl;
 		leg_start(fd, tc2, 0x00, td, at);
 	}
 	motion.settle = settle;
 	motion.gap = clampi(gap, 1, 5);
 	memcpy(motion.then, then, sizeof(then));
-	settle_until = 0;
-	status_write();
 	logm(LOG_DEBUG, "rel pan %ld ms (level %d) tilt %ld ms (level %d) settle %ld%s%s", pan, pl, tilt, tl, settle,
 	     then[0] ? ", then zoom " : "", then[0] ? zoom : "");
 }
@@ -991,7 +1042,7 @@ static void zt_read(int fd)
 
 /* The zoom stands still at zoom_pos: learn from the move that brought it
  * here, then stop or make the next one. */
-static void zt_decide(int fd, long t)
+static void zt_decide(int fd)
 {
 	struct zt *z = &motion.zt;
 	long err, dist, goal, near;
@@ -1079,10 +1130,10 @@ static void zt_decide(int fd, long t)
 		ms = (double)z->ticks * z->tick;
 	}
 	z->pulse = clampl(z->dead + (long)(ms + 0.5), 1, ZT_MAX_PULSE_MS);
-	z->until = t + z->pulse;
 	z->phase = ZT_PULSE;
 	zoom_moves();
-	zoom_cmd(fd, dir);
+	zoom_cmd(fd, dir);	/* may wait (axis_wait), so its time counts from here */
+	z->until = now_ms() + z->pulse;
 	logm(LOG_DEBUG, "zt move %d: %s %ld ms from %ld toward %ld%s", z->moves, dir > 0 ? "in" : "out", z->pulse,
 	     zoom_pos, z->target, z->end_move ? " (into the end)" : "");
 }
@@ -1108,7 +1159,7 @@ static void zt_tick(int fd)
 	}
 	/* READ: an answer to this query (they come >0.5 s after it) */
 	if (zoom_seq != z->seq && zoom_at >= z->q_at + 300) {
-		zt_decide(fd, t);
+		zt_decide(fd);
 	} else if (t - z->q_at > ZT_REPLY_MS) {
 		if (z->retries++) {
 			logm(LOG_WARNING, "zoom_to %ld: no zoom readout from the board", z->target);
@@ -1205,7 +1256,7 @@ static void zoom_to(int fd)
 		zoom_still_at = now_ms();
 	}
 	if (zoom_fresh && !busy && zoom_pos >= 0)
-		zt_decide(fd, now_ms());
+		zt_decide(fd);
 	else
 		zt_read(fd);
 }
@@ -1237,6 +1288,7 @@ static void motion_tick(int fd)
 
 			move_end();
 			at_preset = p;	/* the head is there now */
+			axis.c2 = 0;	/* and stands */
 			memset(&trv, 0, sizeof(trv));
 			trv.known = 1;
 			trv.ref = p;
@@ -1257,11 +1309,7 @@ static void motion_tick(int fd)
 			move_stop(fd);
 		}
 	}
-	if (stops_left && now_ms() >= next_stop_at) {
-		pelco(fd, 0x00, 0x00, 0x00, 0x00);
-		stops_left--;
-		next_stop_at += 50;
-	}
+	stop_tick(fd);
 	if (settle_until && now_ms() >= settle_until) {
 		settle_until = 0;
 		status_write();
@@ -1458,10 +1506,10 @@ static int head_load(const char *path)
 		"HEAD_FOV", "HEAD_PAN_DPS", "HEAD_TILT_DPS", "HEAD_PAN_DEAD_MS", "HEAD_PAN_RAMP_MS",
 		"HEAD_TILT_DEAD_MS", "HEAD_TILT_RAMP_MS", "HEAD_SETTLE_MS", "HEAD_PRESET_MS", "HEAD_RECALL",
 		"HEAD_ZOOM_FOV", "HEAD_ZOOM_UPS", "HEAD_ZOOM_DEAD_MS", "HEAD_ZOOM_TICK_MS", "HEAD_ZOOM_TOL",
-		"HEAD_ZOOM_MAX_MS", "HEAD_ZOOM_STEP", "HEAD_QUERY",
+		"HEAD_ZOOM_MAX_MS", "HEAD_ZOOM_STEP", "HEAD_QUERY", "HEAD_AXIS_REST_MS",
 	};
 	enum { FOV, PDPS, TDPS, PDEAD, PRAMP, TDEAD, TRAMP, SETTLE, PRESET, RECALL, ZFOV, ZUPS, ZDEAD, ZTICK,
-	       ZTOL, ZMAX, ZSTEP, QUERY, NKEYS };
+	       ZTOL, ZMAX, ZSTEP, QUERY, AREST, NKEYS };
 	char val[NKEYS][256], line[512], ups[256], w[5][32];
 	double fov[2];
 	unsigned int i;
@@ -1510,6 +1558,7 @@ static int head_load(const char *path)
 	}
 	head.settle = is_num(val[SETTLE], 0, 0) ? atol(val[SETTLE]) : 0;
 	head.preset_ms = is_num(val[PRESET], 0, 0) ? atol(val[PRESET]) : 0;
+	axis_rest = is_num(val[AREST], 0, 0) ? clampl(atol(val[AREST]), 0, MAX_SETTLE_MS) : 0;
 	if (strpbrk(val[ZFOV], "123456789") && only(val[ZFOV], "0123456789:. "))
 		snprintf(head.zfov, sizeof(head.zfov), "%s", val[ZFOV]);
 
@@ -1927,7 +1976,7 @@ int main(int argc, char **argv)
 {
 	const char *port = "/dev/ttyS2", *fifo = "/run/lensd.cmd", *head_path = NULL;
 	char opts[32];
-	long period, next, last_check = 0;
+	long period, last_check = 0;
 	int hz = 25, fd, ffd, opt, check = 0;
 
 	snprintf(opts, sizeof(opts), "p:f:s:r:H:cXYvP%s", af_opts);
@@ -1965,6 +2014,7 @@ int main(int argc, char **argv)
 	if (hz < 1 || hz > 60)
 		hz = 25;
 	period = 1000 / hz;
+	feed_hz = pelco_only ? 0 : hz;
 
 	if ((fd = port_open(port)) < 0) {
 		logm(LOG_ERR, "%s: %s", port, strerror(errno));
@@ -1976,7 +2026,7 @@ int main(int argc, char **argv)
 	send_query(fd);
 	ffd = fifo_open(fifo);
 
-	for (next = now_ms();;) {
+	for (feed_next = now_ms();;) {
 		if (!pelco_only)
 			af_frame(fd, hz);
 		rx_drain(fd);
@@ -1987,15 +2037,15 @@ int main(int argc, char **argv)
 			last_check = now_ms();
 			af_check();
 		}
-		next += period;
-		while (now_ms() < next) {
+		feed_next += period;
+		while (now_ms() < feed_next) {
 			if (motion.verb == zoom_to_verb)
 				rx_drain(fd);	/* zoom_to waits on a reply */
 			motion_tick(fd);
 			usleep(2000);
 		}
-		if (now_ms() - next > 1000)
-			next = now_ms();
+		if (now_ms() - feed_next > 1000)
+			feed_next = now_ms();
 	}
 	return 0;
 }

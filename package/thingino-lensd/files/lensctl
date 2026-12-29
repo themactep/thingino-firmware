@@ -181,6 +181,9 @@ reads it once and does the arithmetic below itself. It sets:
                   acceleration. Default all 0.
   HEAD_TILT_DPS, HEAD_TILT_DEAD_MS, HEAD_TILT_RAMP_MS  the same for tilt
   HEAD_SETTLE_MS  "moving" this long after a relative move's stop
+  HEAD_AXIS_REST_MS  after a pan or a tilt stops, wait this long before a
+                  frame that leaves it out or reverses it, for a head that
+                  otherwise goes on turning. Default 0.
   HEAD_PRESET_MS  "moving" this long after a preset call (the board sends
                   no moving flag for one): the longest recall measured
   HEAD_RECALL     "<base_ms> <pan_dps> <tilt_dps> <margin_ms> [min_ms]": how the
