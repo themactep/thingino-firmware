@@ -436,10 +436,15 @@ update_self() {
 	local GH_DL_URL
 
 	GH_DL_URL="https://raw.githubusercontent.com/themactep/thingino-firmware/refs/heads/${BRANCH}/package/thingino-sysupgrade/files/"
-	download "$GH_DL_URL$stage1app" "$workdir/$stage1app"
+	download "$GH_DL_URL$stage1app" "$workdir/$stage1app" || die "Cannot download $stage1app (-x goes on without)"
 	chmod +x "$workdir/$stage1app"
-	download "$GH_DL_URL$stage2app" "/sbin/$stage2app"
-	chmod +x "/sbin/$stage2app"
+	# A cut file must not get the name in /sbin: a later -x would run it
+	download "$GH_DL_URL$stage2app" "$workdir/$stage2app" || die "Cannot download $stage2app (-x goes on without)"
+	chmod +x "$workdir/$stage2app"
+	if ! cp "$workdir/$stage2app" "/sbin/$stage2app.new" || ! mv -f "/sbin/$stage2app.new" "/sbin/$stage2app"; then
+		rm -f "/sbin/$stage2app.new"
+		die "Cannot update /sbin/$stage2app (-x goes on without)"
+	fi
 }
 
 dl_dir="/tmp"
