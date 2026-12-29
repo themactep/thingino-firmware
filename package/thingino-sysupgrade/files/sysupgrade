@@ -368,6 +368,11 @@ handle_payload() {
 			check_free_space "$bin_url" "$offset"
 		fi
 
+		# It may have changed over to the SD card
+		if [ "$PWD" != "$dl_dir" ] && ! cd "$dl_dir"; then
+			die "Cannot change directory to $dl_dir"
+		fi
+
 		if [ "$skip_sha256" -eq 0 ]; then
 			echo_c 112 "\nDownload checksum"
 			if ! download "$sha_url" "tempsha256sum"; then
