@@ -1,0 +1,192 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc-vpu: every wait ends, a kill gets out at once (t41)
+
+On top of soc/t41 0006-0010.
+
+0005 bounded the Helix job wait and the free VPU wait by mdelay, but left
+them uninterruptible, and two waits still restarted on -ERESTARTSYS: the
+free channel wait and the Radix job wait (Radix is off in our configs).  A
+streamer killed there spun in the kernel.
+
+- All waits are killable and bounded by mdelay.
+- A killed task gives its running Helix job 100 ms to finish.  If the job
+  still runs, it goes through the same recovery as a timed-out job (0005:
+  IVDC release, stop ack before any register access) and the call returns
+  -EIO; a killed request wait returns -EINTR.  A job that ended with an
+  error interrupt (0007) is still reported as a job error.
+- A request for a busy VPU id sleeps instead of udelay(2000) and stops on a
+  fatal signal.  When it gives up it gives its count back, as t32 0017: the
+  count was lost, and a later request found no VPU although one was free.
+
+Limit: at less than 10 fps an IVDC job may need more than the 100 ms, so a
+kill can release or reset the IVDC although the job is healthy.  The IVDC
+belongs to the process that set it up, and that process is the one that
+ends.  Only a second process that sends IVDC jobs for the picture of another
+one could disturb that stream.
+
+Lu-Fi/openimp#1680.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_vpu/helix/helix.c
++++ b/drivers/video/ingenic_vpu/helix/helix.c
+@@ -438,12 +438,10 @@ static long vpu_wait_complete(struct device *dev, struct channel_node * const cn
+ 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+ 
+ 	/*
+-	 * Uninterruptible and bounded by mdelay: the vendor restarted an
+-	 * interruptible wait on -ERESTARTSYS with a fresh timeout, so a
+-	 * pending signal (SIGKILL of a streamer with a hung job) spun here
+-	 * for good and the recovery below never ran.
++	 * Bounded by mdelay; only a fatal signal ends it early, and a job
++	 * that still runs then is recovered like one that timed out.
+ 	 */
+-	ret = wait_for_completion_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
++	ret = vpu_wait_job(&vpu->done, cnode->mdelay);
+ 	/* error interrupt: the length register holds no result */
+ 	failed = (ret > 0) && !(vpu->status & SCH_STAT_ENDFLAG);
+ 	if ((ret > 0) && !failed && (cnode->codecdir == HWJPEGDEC)) {
+@@ -479,9 +477,9 @@ static long vpu_wait_complete(struct device *dev, struct channel_node * const cn
+ 		/* the first line goes out before any register access */
+ 		dev_warn(dev, "[%d:%d] wait_for_completion %s (frame type %d)\n",
+ 			 current->tgid, current->pid,
+-			 failed ? "job error" : ret ? "done, no length" : "timeout", cnode->frame_type);
+-		helix_timeout_recover(vpu, cnode, ret == 0);
+-		ret = -1;
++			 failed ? "job error" : ret > 0 ? "done, no length" : ret ? "killed" : "timeout", cnode->frame_type);
++		helix_timeout_recover(vpu, cnode, ret <= 0);
++		ret = ret < 0 ? -EINTR : -1;
+ 	}
+ 	cnode->output_len = vpu->bslen;
+ 	cnode->status = vpu->status;
+--- a/drivers/video/ingenic_vpu/radix/radix.c
++++ b/drivers/video/ingenic_vpu/radix/radix.c
+@@ -406,14 +406,17 @@ static long vpu_wait_complete(struct device *dev, struct channel_node * const cn
+ 	long ret = 0;
+ 	struct jz_vpu_radix *vpu = dev_get_drvdata(dev);
+ 
+-hard_vpu_wait_restart:
+-	ret = wait_for_completion_interruptible_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
++	ret = vpu_wait_job(&vpu->done, cnode->mdelay);
+ 	if (ret > 0) {
+ 		dev_dbg(vpu->vpu.dev, "[%d:%d] wait complete finish\n", current->tgid, current->pid);
+ 		ret = 0;
+ 	} else if (ret == -ERESTARTSYS) {
+-		dev_dbg(vpu->vpu.dev, "[%d:%d]:fun:%s,line:%d vpu is interrupt\n", current->tgid, current->pid, __func__, __LINE__);
+-		goto hard_vpu_wait_restart;
++		/* killed and the job still runs: stop the core, its buffers go away */
++		dev_warn(dev, "[%d:%d] killed during a job, core stopped\n", current->tgid, current->pid);
++		if (vpu_reset(dev) < 0)
++			dev_warn(dev, "vpu reset failed\n");
++		vpu->bslen = 0;
++		ret = -EINTR;
+ 	} else {
+ 		dev_warn(dev, "[%d:%d] wait_for_completion timeout\n", current->tgid, current->pid);
+ 		dev_warn(dev, "vpu_stat = %x\n", vpu_readl(vpu, RADIX_CFGC_BASE + RADIX_REG_CFGC_STAT));
+--- a/drivers/video/ingenic_vpu/soc_vpu.c
++++ b/drivers/video/ingenic_vpu/soc_vpu.c
+@@ -1,5 +1,7 @@
+ #include <linux/init.h>
+ #include <linux/module.h>
++#include <linux/delay.h>
++#include <linux/sched.h>
+ #include <linux/fs.h>
+ #include <linux/mm.h>
+ #include <linux/slab.h>
+@@ -380,8 +382,7 @@ static long soc_channel_request(struct soc_channel *sc, long usr_arg)
+ 		goto err_copy_from_user;
+ 	}
+ 	fclist = list_entry(sc->fclist_head, struct free_channel_list, fclist_head);
+-find_channel_try_point:
+-	ret = wait_for_completion_interruptible_timeout(&fclist->cdone, msecs_to_jiffies(cnode.mdelay));
++	ret = wait_for_completion_killable_timeout(&fclist->cdone, msecs_to_jiffies(cnode.mdelay));
+ 	if (ret > 0) {
+ 		spin_lock_irqsave(&fclist->slock, fcflag);
+ 		if (list_empty(&fclist->fclist_head)) {
+@@ -423,8 +424,7 @@ find_channel_try_point:
+ 			goto err_copy_to_user;
+ 		}
+ 	} else if (ret == -ERESTARTSYS) {
+-		dev_dbg(sc->mdev.this_device, "[fun:%s,line:%d] fclist wait is interrupt, ingnore this info\n", __func__, __LINE__);
+-		goto find_channel_try_point;
++		return -EINTR;	/* fatal signal, nothing taken yet */
+ 	} else {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] fclist is empty\n", __func__, __LINE__);
+ 		return -EBUSY;
+@@ -464,12 +464,8 @@ static long soc_vpu_request(struct soc_channel *sc, struct channel_node *cnode)
+ 
+ 	//start = current_kernel_time();
+ find_vpu_try_point:
+-	/*
+-	 * Lu-Fi/openimp#1278: uninterruptible and bounded by mdelay; the vendor
+-	 * restarted an interruptible wait on -ERESTARTSYS, so a pending signal
+-	 * spun here while another user held the VPU.
+-	 */
+-	ret = wait_for_completion_timeout(&fvlist->vdone, msecs_to_jiffies(cnode->mdelay));
++	/* bounded by mdelay, only a fatal signal ends it early (Lu-Fi/openimp#1278) */
++	ret = wait_for_completion_killable_timeout(&fvlist->vdone, msecs_to_jiffies(cnode->mdelay));
+ 	if (ret > 0) {
+ 		struct vpu *vpu = NULL;
+ 		spin_lock_irqsave(&fvlist->slock, fvflag);
+@@ -502,9 +498,13 @@ find_vpu_try_point:
+ 				if (find_vpu_try_times++ < FIND_VPU_TRY_TIME_THRESHOLD) {
+ 					complete(&fvlist->vdone);
+ 					spin_unlock_irqrestore(&fvlist->slock, fvflag);
+-					udelay(2000);
++					if (fatal_signal_pending(current))
++						return -EINTR;
++					usleep_range(2000, 2500);
+ 					goto find_vpu_try_point;
+ 				} else {
++					/* no VPU was taken: give the count back */
++					complete(&fvlist->vdone);
+ 					spin_unlock_irqrestore(&fvlist->slock, fvflag);
+ 					ret = -EBUSY;
+ 					dev_err(sc->mdev.this_device, "[fun:%s,line:%d] can't find cnode->vpu_id = %d\n", __func__, __LINE__, cnode->vpu_id);
+@@ -548,6 +548,8 @@ find_vpu_try_point:
+ 		spin_lock_irqsave(&fvlist->slock, fvflag);
+ 		cnode->workphase = WORKING;
+ 		spin_unlock_irqrestore(&fvlist->slock, fvflag);
++	} else if (ret == -ERESTARTSYS) {
++		return -EINTR;	/* fatal signal, nothing taken yet */
+ 	} else {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] fvlist is empty\n", __func__, __LINE__);
+ 		return -EBUSY;
+--- a/drivers/video/ingenic_vpu/soc_vpu.h
++++ b/drivers/video/ingenic_vpu/soc_vpu.h
+@@ -3,6 +3,9 @@
+ 
+ #include <linux/types.h>
+ #include <linux/completion.h>
++#include <linux/errno.h>
++#include <linux/jiffies.h>
++#include <linux/kernel.h>
+ #include <linux/spinlock.h>
+ #include <linux/miscdevice.h>
+ #define SOC_VPU_VERSION     "1.0.0-03203fd46d"
+@@ -66,6 +69,24 @@ enum vpu_phase {
+ 
+ #define FIND_VPU_TRY_TIME_THRESHOLD (100)
+ 
++/* how long a killed task lets its running job finish before the core is stopped */
++#define VPU_KILL_GRACE_MS	100
++
++/*
++ * Wait for a job: > 0 done, 0 timeout, -ERESTARTSYS fatal signal and the job
++ * still runs (the caller stops the core).  Other signals do not end the wait.
++ */
++static inline long vpu_wait_job(struct completion *done, unsigned int mdelay)
++{
++	long ret = wait_for_completion_killable_timeout(done, msecs_to_jiffies(mdelay));
++
++	if (ret == -ERESTARTSYS &&
++	    wait_for_completion_timeout(done, msecs_to_jiffies(min_t(unsigned int, mdelay, VPU_KILL_GRACE_MS))))
++		ret = 1;
++
++	return ret;
++}
++
+ struct vpu_list {
+ 	struct list_head	list;		/* the list of this struct list */
+ 	struct list_head	*vlist;		/* the list of vpu list to be register */
