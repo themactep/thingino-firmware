@@ -4,6 +4,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- T32 / T33 kernel 3.10.14: a killed streamer leaves every VPU wait, a late job
+  does not end the next one, a failed request does not lose a VPU, closing a
+  second file does not give a running VPU away, and a signal no longer ends a
+  running IPU op. The cache flush ioctls (rmem, soc_vpu, ipu, i2d)
+  check address, length and direction; whole-cache flushes pass unchanged
+  (soc/t32 patches 0015-0022, soc/t33 0012-0018; Lu-Fi/openimp#1612, #1680,
+  #2172, #2139, #2639).
 - sc5336 (T41) sensor: deterministic chip-revision timing set at stream on
   (ingenic-sdk patch 0009). `sensor_s_stream` read 0x3040 right after stream on,
   before the sensor answers reliably, so the revision-dependent timing set
