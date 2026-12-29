@@ -4,6 +4,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- T32 kernel 4.4.94: the VPU, IPU and cache flush fixes of the T32 3.10.14
+  kernel (soc/t32 patches 0005-0011; Lu-Fi/openimp#1612, #1680, #2172, #2139, #2639,
+  #2642).
 - sc5336 (T41) sensor: deterministic chip-revision timing set at stream on
   (ingenic-sdk patch 0009). `sensor_s_stream` read 0x3040 right after stream on,
   before the sensor answers reliably, so the revision-dependent timing set
