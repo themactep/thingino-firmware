@@ -1,28 +1,28 @@
 From: Andy <andylee77@users.noreply.github.com>
-Subject: [PATCH] ARM: dts: infinity6c: add the Anjvision YMF46D / Anpviz IPC-B8A63WD-S module
+Subject: [PATCH] ARM: dts: infinity6c: add the UVision MCF46D module
 
 Signed-off-by: Andy <andylee77@users.noreply.github.com>
 ---
 --- /dev/null
-+++ b/arch/arm/boot/dts/infinity6c-ssc377d-ymf46d.dts
++++ b/arch/arm/boot/dts/infinity6c-ssc377d-mcf46d.dts
 @@ -0,0 +1,53 @@
 +/*
-+ * infinity6c-ssc377d-ymf46d.dts - Anjvision YMF46D / Anpviz IPC-B8A63WD-S
++ * infinity6c-ssc377d-mcf46d.dts - UVision MCF46D 4MP camera module
 + *
 + * SigmaStar SSC377D (Infinity6C) + GalaxyCore GC4653 (MIPI), 16 MB SPI NOR,
 + * 128 MB DDR. A fixed-lens bullet with an IR and a white LED bank and a
-+ * microSD slot; the module is UVision's MC-F46D (OEM device type MCF46D).
++ * microSD slot, sold as the Anpviz IPC-B8A63WD-S (OEM device type MCF46D).
 + *
 + * This program is free software; you can redistribute it and/or modify it
 + * under the terms of the GNU General Public License version 2, as published
 + * by the Free Software Foundation.
 + *
-+ * The board wiring it shares with the JL12D2 (FUART, sensor MIPI and I2C,
-+ * microSD) is in infinity6c-ssc377d-anjvision.dtsi: this unit's OEM device
++ * The board wiring it shares with the MCL12D2 (FUART, sensor MIPI and I2C,
++ * microSD) is in infinity6c-ssc377d-uvision.dtsi: this unit's OEM device
 + * tree has the same padmux triplets and csi/vif sr0 properties. This file has
 + * the model string and the lights, from the same OEM tree:
 + *   - PAD_SPI0_CZ on PWM4: the IR bank;
-+ *   - PAD_PWM0 on PWM0: the white bank. As on the JL12D2, the sensor's
++ *   - PAD_PWM0 on PWM0: the white bank. As on the MCL12D2, the sensor's
 + *     frame-sync wave moves off PWM0 to the unconnected PWM2 (&vif below);
 + *   - PAD_PWM1 as ETH1_LED: the Ethernet activity LED.
 + * Bench check (2026-10-25), each bank lit alone at full duty: the PWM4 bank
@@ -37,10 +37,10 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 + * None is bench-checked yet, so none is mapped here.
 + */
 +
-+#include "infinity6c-ssc377d-anjvision.dtsi"
++#include "infinity6c-ssc377d-uvision.dtsi"
 +
 +/ {
-+	model = "Anjvision YMF46D / Anpviz IPC-B8A63WD-S (SSC377D + GC4653)";
++	model = "UVision MCF46D (SSC377D + GC4653)";
 +
 +	soc {
 +		padmux {
@@ -51,7 +51,7 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 +				<PAD_SPI0_CZ     PINMUX_FOR_PWM4_MODE_2        MDRV_PUSE_PWM4>,
 +				/* Ethernet activity LED */
 +				<PAD_PWM1        PINMUX_FOR_LED1_MODE_2        MDRV_PUSE_ETH1_LED>,
-+				ANJV_SSC377D_PADMUX;
++				UVISION_SSC377D_PADMUX;
 +		};
 +	};
 +};

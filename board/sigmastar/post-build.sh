@@ -8,8 +8,8 @@
 # default since 7331870b7. That line is right on mainline U-Boot
 # (sigmastar-uboot-mainline), where mtd1 is the environment, so those boards get
 # it. It is wrong on a board that keeps its OEM U-Boot:
-#   - MC-A85, JL12D2, YMF46D (BOOT, kernel, rootfs, data): mtd1 is the kernel,
-#     and the first fw_setenv after a flash erases its first 64 KB (a JL12D2
+#   - MCA85, MCL12D2, MCF46D (BOOT, kernel, rootfs, data): mtd1 is the kernel,
+#     and the first fw_setenv after a flash erases its first 64 KB (an MCL12D2
 #     was bricked that way once);
 #   - N803: mtd1 is the OEM U-Boot's own environment, never written from Linux.
 # The overlay's file explains the scratch-file choice.

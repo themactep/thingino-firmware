@@ -1,5 +1,5 @@
 From: Andy <andylee77@users.noreply.github.com>
-Subject: [PATCH] ARM: dts: infinity6c: add the UVision MC-A85 module
+Subject: [PATCH] ARM: dts: infinity6c: add the UVision MCA85 module
 
 SSC378DE + GC8613 camera module (Anpviz IPC-D3B83B-S and others). Starts
 from the SSC027D reference board and changes only the padmux: PWM on the LED
@@ -14,7 +14,7 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 +++ b/arch/arm/boot/dts/infinity6c-ssc378de-mca85.dts
 @@ -0,0 +1,90 @@
 +/*
-+ * infinity6c-ssc378de-mca85.dts - UVision MC-A85 camera module
++ * infinity6c-ssc378de-mca85.dts - UVision MCA85 camera module
 + *
 + * SigmaStar SSC378DE (Infinity6C) + GalaxyCore GC8613, 16 MB SPI NOR,
 + * 128 MB DDR. Sold as the Anpviz IPC-D3B83B-S dome, among others.
@@ -45,7 +45,7 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 + * at the first-frame tuning load.
 + *
 + *  - SDIO. The OEM muxes SDIO1 (PAD_SD_*, power PAD_FUART_RTS, card detect
-+ *    PAD_PM_SD_CDZ), the padmux below; the B8A83 bullet's microSD enumerates
++ *    PAD_PM_SD_CDZ), the padmux below; the bullet housing's microSD enumerates
 + *    on this wiring, not the reference board's SDIO0/PAD_SD1_IO.
 + * Left as in the reference board:
 + *  - core_power. The OEM board selects Vcore with two VID GPIOs (PM_GPIO7
@@ -59,7 +59,7 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 +#include "infinity6c-ssc027d-s01a.dts"
 +
 +/ {
-+    model = "UVision MC-A85 (SSC378DE + GC8613)";
++    model = "UVision MCA85 (SSC378DE + GC8613)";
 +
 +    soc {
 +        padmux {
@@ -76,7 +76,7 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 +                /* sensor I2C */
 +                <PAD_I2C1_SCL            PINMUX_FOR_I2C1_MODE_1          MDRV_PUSE_I2C1_SCL>,
 +                <PAD_I2C1_SDA            PINMUX_FOR_I2C1_MODE_1          MDRV_PUSE_I2C1_SDA>,
-+                /* microSD: SDIO1 on the PAD_SD pads, power PAD_FUART_RTS, card detect PAD_PM_SD_CDZ (the OEM/Anjvision wiring) */
++                /* microSD: SDIO1 on the PAD_SD pads, power PAD_FUART_RTS, card detect PAD_PM_SD_CDZ (the OEM wiring) */
 +                <PAD_SD_D1               PINMUX_FOR_SD0_MODE_1           MDRV_PUSE_SDIO1_D1>,
 +                <PAD_SD_D0               PINMUX_FOR_SD0_MODE_1           MDRV_PUSE_SDIO1_D0>,
 +                <PAD_SD_CLK              PINMUX_FOR_SD0_MODE_1           MDRV_PUSE_SDIO1_CLK>,
@@ -91,7 +91,7 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 +                <PAD_GPIO3               PINMUX_FOR_I2S_RX_MODE_1        MDRV_PUSE_I2S0_TX_SDO>;
 +        };
 +
-+        /* microSD on SDIO IP 1 (Anjvision wiring): detect PAD_PM_SD_CDZ (0x16),
++        /* microSD on SDIO IP 1 (OEM wiring): detect PAD_PM_SD_CDZ (0x16),
 +         * power PAD_FUART_RTS (0x2d); overrides the reference board's SDIO0.
 +         * Per-slot arrays keep the base's three cells; only the first is read. */
 +        sdmmc {

@@ -1,4 +1,4 @@
-# NAME: Uvision MC-A85 / Anpviz IPC-D3B83B-S, IPC-B8A83WD-S (SSC378DE, GC8613)
+# NAME: UVision MCA85 / Anpviz IPC-D3B83B-S, IPC-B8A83WD-S (SSC378DE, GC8613)
 # FRAG: soc-infinity6c core-sigmastar
 BR2_ETHERNET=y
 BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THINGINO_PATH)/configs/cameras/uvision_mca85_ssc378de_gc8613_eth/uvision_mca85_ssc378de_gc8613_eth.kernel.config"
@@ -32,7 +32,7 @@ FLASH_SIZE_MB=16
 KERNEL_PARTITION_KB=3072
 ROOTFS_PARTITION_KB=7168
 
-# Board: the Uvision MC-A85 module (SSC378DE, 128 MB) with a GalaxyCore GC8613
+# Board: the UVision MCA85 module (SSC378DE, 128 MB) with a GalaxyCore GC8613
 # (8MP), sold as the Anpviz IPC-D3B83B-S turret and IPC-B8A83WD-S bullet.
 # 16 MB NOR, Ethernet; microSD on SDIO1 in the bullet (the turret's housing
 # has no slot, and the modules find no card). Mainline U-Boot (anpviz_b8a83)

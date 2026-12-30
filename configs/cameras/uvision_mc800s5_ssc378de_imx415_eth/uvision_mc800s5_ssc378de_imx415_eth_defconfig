@@ -1,4 +1,4 @@
-# NAME: Uvision MC800S5 / Anjvision JM800S5_AF PTZ (SSC378DE, IMX415)
+# NAME: UVision MC800S5 / Anjvision JM800S5_AF PTZ (SSC378DE, IMX415)
 # FRAG: soc-infinity6c core-sigmastar
 BR2_ETHERNET=y
 BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THINGINO_PATH)/configs/cameras/uvision_mc800s5_ssc378de_imx415_eth/uvision_mc800s5_ssc378de_imx415_eth.kernel.config"
@@ -36,7 +36,7 @@ FLASH_SIZE_MB=16
 KERNEL_PARTITION_KB=3072
 ROOTFS_PARTITION_KB=7168
 
-# Board: the Uvision MC800S5 module (SSC378DE, 256 MB) with a Sony IMX415 (8MP),
+# Board: the UVision MC800S5 module (SSC378DE, 256 MB) with a Sony IMX415 (8MP),
 # sold as the Anjvision JM800S5_AF PTZ: an autofocus zoom head on the lens UART.
 # 16 MB NOR, Ethernet, microSD; device tree infinity6c-ssc378de-mc800s5. Mainline
 # U-Boot (uvision_mc800s5) in the OEM UBOOT slot (0x12000), the vendor IPL and
@@ -81,7 +81,7 @@ ROOTFS_PARTITION_KB=7168
 #
 # HAL: SUB_SOURCE="port", the substream on a scaler port of its own, as the
 # vendor firmware has it. On the encoder's main->sub cascade the encoder hung on
-# the MC-L12D2, and on the MC-A85, which has this SoC, both streams stopped at
+# the MCL12D2, and on the MCA85, which has this SoC, both streams stopped at
 # night, once at these stream sizes.
 # SCL_RING_DIV="1", a scaler->encoder ring of a whole frame (9 MB more of the
 # video memory): at the quarter-frame default the main stream lost a frame or

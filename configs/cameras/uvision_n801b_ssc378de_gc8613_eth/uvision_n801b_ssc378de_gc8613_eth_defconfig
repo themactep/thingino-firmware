@@ -1,4 +1,4 @@
-# NAME: Uvision N801B / Anpviz IPC-XD824(N), Marquis IPC-XD824 (SSC378DE, GC8613)
+# NAME: UVision N801B / Anpviz IPC-XD824(N), Marquis IPC-XD824 (SSC378DE, GC8613)
 # FRAG: soc-infinity6c core-sigmastar
 BR2_ETHERNET=y
 BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THINGINO_PATH)/configs/cameras/uvision_n801b_ssc378de_gc8613_eth/uvision_n801b_ssc378de_gc8613_eth.kernel.config"
@@ -30,9 +30,9 @@ FLASH_SIZE_MB=16
 KERNEL_PARTITION_KB=3072
 ROOTFS_PARTITION_KB=7168
 
-# Board: the Uvision N801B module (SSC378DE, 128 MB) with a GalaxyCore GC8613
+# Board: the UVision N801B module (SSC378DE, 128 MB) with a GalaxyCore GC8613
 # (8MP), sold as the Anpviz IPC-XD824(N) and Marquis IPC-XD824 turrets: the
-# MC-A85's SoC, sensor and tuning on the N803's boot set. 16 MB NOR, Ethernet,
+# MCA85's SoC, sensor and tuning on the N803's boot set. 16 MB NOR, Ethernet,
 # no microSD slot. Mainline U-Boot (anpviz_n801b) in the OEM UBOOT slot
 # (0x10000), the vendor IPL and partition table kept, and the fixed flash
 # layout. The OEM's environment, at 0x4f000, lies inside the boot partition,
@@ -50,7 +50,7 @@ ROOTFS_PARTITION_KB=7168
 # 4K main has to go without its JPEG.
 #
 # SUB_SOURCE="port": the substream has a scaler port of its own, as on the
-# MC-A85, whose encoder stopped both streams at night on the cascade (the HAL
+# MCA85, whose encoder stopped both streams at night on the cascade (the HAL
 # default). That has not been seen on this board, and the port is not shown to
 # cure it.
 #

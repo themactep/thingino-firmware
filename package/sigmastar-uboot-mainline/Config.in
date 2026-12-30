@@ -31,7 +31,7 @@ config BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_OFFSET
 	help
 	  Where the board's IPL partition table puts UBOOT: 0x20000 in
 	  the container sigmastar-uboot builds, 0x12000 on the UVision
-	  MC-A85 and MC-F46D modules.
+	  MCA85 and MCF46D modules.
 
 	  With any offset but 0x20000, the bytes before the slot in the
 	  built images are not the board's. Never write those to its

@@ -1,5 +1,5 @@
 From: Andy <andylee77@users.noreply.github.com>
-Subject: [PATCH] ARM: dts: infinity6c: add the Anpviz/UVision N803-HS5X module
+Subject: [PATCH] ARM: dts: infinity6c: add the UVision N803 module
 
 SSC378QE + Sony IMX415 (4-lane) 5X-zoom AF PTZ dome. Starts from the SSC027D
 reference (this module's OEM base) and replaces the padmux with the one decoded
@@ -9,7 +9,7 @@ IR-cut is gpio80/81 (sysfs H-bridge, no padmux). emac0 comes from the base
 dtsi (internal MII PHY). Selected with
 CONFIG_SS_DTB_NAME="infinity6c-ssc378qe-n803".
 
-The microSD node has one slot, on SDIO IP 1, as on the JL12D2: the
+The microSD node has one slot, on SDIO IP 1, as on the MCL12D2: the
 reference's other slot (IP 0) takes gpio 33, this board's alarm input, as
 its power pin.
 
@@ -19,10 +19,10 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 +++ b/arch/arm/boot/dts/infinity6c-ssc378qe-n803.dts
 @@ -0,0 +1,93 @@
 +/*
-+ * infinity6c-ssc378qe-n803.dts - Anpviz/UVision N803-HS5X 8MP PTZ module
++ * infinity6c-ssc378qe-n803.dts - UVision N803 8MP PTZ module
 + *
 + * SigmaStar SSC378QE (Infinity6C) + Sony IMX415 (MIPI 4-lane), 16 MB SPI NOR,
-+ * 256 MB DDR. A 5X-zoom AF pan/tilt dome (Anpviz PTZIP...-5X-A, "N803-HS5X").
++ * 256 MB DDR. A 5X-zoom AF pan/tilt dome, sold as the Anpviz N803-HS5X.
 + * OEM U-Boot board tag KL_LX510; OEM DTB model "INFINITY6C SSC027D-S01A".
 + *
 + * This program is free software; you can redistribute it and/or modify it
@@ -35,23 +35,23 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 + * the N803 pad map, OEM reference notes). emac0 comes from the
 + * base dtsi (internal MII PHY) -- the Ethernet signals physically route RJ45 ->
 + * PTZ base board -> SoC board, but electrically it is the i6c internal EMAC, so
-+ * the base node brings the link up unchanged, as on the MC-A85 and JL12D2.
++ * the base node brings the link up unchanged, as on the MCA85 and MCL12D2.
 + *
 + *  - PAD_PWM0 = white LED bank, driven as PWM9 (PWM9_MODE_2), not PWM0: this
 + *    does not depend on mi.ko leaving PWM0 alone. infinity6c.dtsi keeps the
 + *    dual-sensor frame-sync wave on PWM0 (vif_ds_rt_pwm_sync = <1>); PWM0 is
-+ *    routed to no pad here, so that wave drives a dead end (the MC-A85 fix).
++ *    routed to no pad here, so that wave drives a dead end (the MCA85 fix).
 + *    The OEM drives white on PWM0 directly; if the white bank misbehaves,
 + *    PWM9-on-PAD_PWM0 is the safe equivalent.
 + *  - PAD_PWM1 = IR LED bank (PWM1), as in the OEM DT.
 + *  - PAD_PM_LED0/LED1 = Ethernet link / activity LEDs.
 + *  - PAD_FUART_RX/TX = 2-wire FUART -> ttyS2 = the AF-lens MCU (57600 8N1; the
 + *    zoom/focus serial channel, driven by a lensd-style daemon -- PTZ phase 2).
-+ *  - PAD_I2C1_SCL/SDA = IMX415 sensor I2C (adapter 1), as on the MC-A85.
++ *  - PAD_I2C1_SCL/SDA = IMX415 sensor I2C (adapter 1), as on the MCA85.
 + *  - microSD, the extend-board slot: one slot, on SDIO IP 1 and pad set 1 --
 + *    PAD_SD_CLK/CMD/D0-D3, card detect on PAD_PM_SD_CDZ (0x16), power on
 + *    PAD_FUART_RTS (0x2d; the FUART runs 2-wire). These are the OEM tree's
-+ *    SDIO1 padmux lines and its slot 1, exactly, and the JL12D2's wiring. The
++ *    SDIO1 padmux lines and its slot 1, exactly, and the MCL12D2's wiring. The
 + *    OEM tree keeps the SSC027D eval board's two slots; its slot 0 (IP 0 on
 + *    the PAD_SD1_IO pads, detect PAD_SD1_IO6, power PAD_PM_GPIO9) is not wired
 + *    here: PAD_PM_GPIO9 is gpio 33, the alarm input. The base node's slot 0
@@ -70,7 +70,7 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 +#include "infinity6c-ssc027d-s01a.dts"
 +
 +/ {
-+	model = "Anpviz/UVision N803-HS5X (SSC378QE + IMX415)";
++	model = "UVision N803 (SSC378QE + IMX415)";
 +
 +	soc {
 +		padmux {

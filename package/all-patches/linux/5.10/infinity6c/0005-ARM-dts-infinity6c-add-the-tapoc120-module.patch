@@ -8,7 +8,7 @@ Full decompile of the OEM device tree.
 
 The C120 is a fixed indoor cam: SC438HAI (MIPI), 16 MB NOR, 64 MB DDR, Wi-Fi
 only (RTL8188FTV on internal USB -> rtl8188fu), a microSD slot, no PTZ/FUART and
-no Ethernet. So this board node is simpler than the JL12D2's: sensor sr0, I2C1,
+no Ethernet. So this board node is simpler than the MCL12D2's: sensor sr0, I2C1,
 microSD, and nothing else. OEM kernel model string: "INFINITY6C SSC027A-S01A".
 
 About the node:
@@ -59,7 +59,7 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 +		 *   0x3a 0x0e 0x50101   I2C1 SCL (pad 58)
 +		 *   0x3b 0x0e 0x50102   I2C1 SDA (pad 59)
 +		 *   0x12..0x14 0x30 0x201xx  SDIO1 D0-D3/CLK/CMD
-+		 *   0x2d 0x00 0x20101   SDIO1 PWR  (PAD_FUART_RTS, as on the JL12D2)
++		 *   0x2d 0x00 0x20101   SDIO1 PWR  (PAD_FUART_RTS, as on the MCL12D2)
 +		 *   0x16 0x31 0x20102   SDIO1 CDZ  (PAD_PM_SD_CDZ)
 +		 */
 +		padmux {

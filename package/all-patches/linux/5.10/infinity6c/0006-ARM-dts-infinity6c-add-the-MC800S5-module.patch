@@ -1,5 +1,5 @@
 From: Andy <andylee77@users.noreply.github.com>
-Subject: [PATCH] ARM: dts: infinity6c: add the Uvision MC800S5 module
+Subject: [PATCH] ARM: dts: infinity6c: add the UVision MC800S5 module
 
 SSC378DE + Sony IMX415 (4-lane) 8MP autofocus PTZ module, sold as the Anjvision
 JM800S5_AF. Starts from the SSC027D reference (this module's OEM base) and
@@ -15,7 +15,7 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 +++ b/arch/arm/boot/dts/infinity6c-ssc378de-mc800s5.dts
 @@ -0,0 +1,78 @@
 +/*
-+ * infinity6c-ssc378de-mc800s5.dts - Uvision MC800S5 8MP autofocus PTZ module
++ * infinity6c-ssc378de-mc800s5.dts - UVision MC800S5 8MP autofocus PTZ module
 + *
 + * SigmaStar SSC378DE (Infinity6C) + Sony IMX415 (MIPI 4-lane), 16 MB SPI NOR,
 + * 256 MB DDR. Sold as the Anjvision JM800S5_AF. OEM DTB model "INFINITY6C
@@ -31,7 +31,7 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 + *  - PAD_PWM0 = the module's white LED output. This camera has no white LED.
 + *    The pad is muxed to PWM9, not PWM0, all the same: infinity6c.dtsi keeps
 + *    the dual-sensor frame-sync wave on PWM0 (vif_ds_rt_pwm_sync = <1>), and
-+ *    this keeps that wave off the pad, as on the MC-A85.
++ *    this keeps that wave off the pad, as on the MCA85.
 + *  - PAD_PWM1 = the module's IR LED output (PWM1). This camera's LED board does
 + *    not follow it: it lights the IR LEDs by itself in the dark.
 + *  - PAD_PM_LED0/LED1 = Ethernet link / activity LEDs.
