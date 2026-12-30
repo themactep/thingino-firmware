@@ -39,6 +39,7 @@ Implemented in tree:
 - third narrow stream OSD settings now include `/settings/streams/{0,1}/osd/brightness/enabled` and `/osd/brightness/format`
 - remaining prudynt-backed stream OSD settings now include top-level `font-path`, `font-size`, `start-delay`, and `stroke-size`, plus the remaining `brightness`, `time`, `uptime`, `usertext`, `logo`, and `privacy` leaf paths for streams `0` and `1`
 - first narrow send2 settings now include `/settings/motion/outputs/send2/{email,ftp,gphotos,mqtt,ntfy,storage,telegram,webhook}` plus `/settings/send2/services/{service}/send-photo` and `/send-video`
+- `/settings/motion/outputs/speaker` (raptor) turns the speaker sound on motion on or off
 - first storage settings now include `/settings/storage/{autostart,channel,device-path,duration,filename,mount}`, runtime storage now includes `/runtime/storage`, and recorder runtime now includes `/runtime/recording`
 - narrow stream writes now cover enabled, audio-enabled, width, height, fps, bitrate, format, and mode for streams `0` and `1`
 - reboot action now exists at `/actions/reboot`
