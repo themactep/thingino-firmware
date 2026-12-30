@@ -8,7 +8,7 @@ QEMU_INGENIC_ARCH = aarch64
 endif
 
 QEMU_INGENIC_SOURCE = qemu-system-mipsel-linux-$(QEMU_INGENIC_ARCH).tar.gz
-QEMU_INGENIC_SITE = https://github.com/gtxaspec/qemu/releases/download/$(QEMU_INGENIC_VERSION)
+QEMU_INGENIC_SITE = https://github.com/thingino/qemu/releases/download/$(QEMU_INGENIC_VERSION)
 
 HOST_QEMU_INGENIC_DEPENDENCIES = host-patchelf
 

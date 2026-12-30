@@ -1,7 +1,7 @@
 # Running Images in QEMU
 
 `scripts/qemu-dev` boots a thingino firmware image under the
-[Ingenic QEMU fork](https://github.com/gtxaspec/qemu) and keeps it running
+[Ingenic QEMU fork](https://github.com/thingino/qemu) and keeps it running
 in the background, so a change can be tried without a camera. Each command
 is a plain shell command with a plain exit status, so it works the same
 typed by hand, run from a script, or used by a coding agent; nothing needs
