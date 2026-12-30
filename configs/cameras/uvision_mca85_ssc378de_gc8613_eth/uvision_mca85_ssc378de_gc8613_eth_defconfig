@@ -6,7 +6,7 @@ BR2_PACKAGE_DROPBEAR=y
 BR2_PACKAGE_SIGMASTAR_SDK_SDCARD=y
 BR2_PACKAGE_SIGMASTAR_UBOOT=y
 BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE=y
-BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_DEFCONFIG="anpviz_b8a83"
+BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_DEFCONFIG="uvision_mca85"
 BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_OFFSET=0x12000
 BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_SIZE=0x1c000
 BR2_PACKAGE_THINGINO_RAPTOR_SUB_SOURCE="port"
@@ -35,7 +35,7 @@ ROOTFS_PARTITION_KB=7168
 # Board: the UVision MCA85 module (SSC378DE, 128 MB) with a GalaxyCore GC8613
 # (8MP), sold as the Anpviz IPC-D3B83B-S turret and IPC-B8A83WD-S bullet.
 # 16 MB NOR, Ethernet; microSD on SDIO1 in the bullet (the turret's housing
-# has no slot, and the modules find no card). Mainline U-Boot (anpviz_b8a83)
+# has no slot, and the modules find no card). Mainline U-Boot (uvision_mca85)
 # in the OEM UBOOT slot (0x12000), the vendor IPL and partition table kept,
 # and the fixed flash layout.
 #

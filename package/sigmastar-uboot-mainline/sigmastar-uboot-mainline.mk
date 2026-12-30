@@ -6,7 +6,7 @@
 
 # Mainline U-Boot with the Infinity6C port: thingino/thingino-uboot, branch
 # sigmastar-infinity6c, on the U-Boot base of gtxaspec's ingenic-t-series.
-SIGMASTAR_UBOOT_MAINLINE_VERSION = c27f78d7677c0c500467c370a5aef7abbbd5b282
+SIGMASTAR_UBOOT_MAINLINE_VERSION = 6d5c96f98246a007564810536987c33f1cba3ae3
 SIGMASTAR_UBOOT_MAINLINE_SITE = https://github.com/thingino/thingino-uboot
 SIGMASTAR_UBOOT_MAINLINE_SITE_METHOD = git
 SIGMASTAR_UBOOT_MAINLINE_LICENSE = GPL-2.0+
