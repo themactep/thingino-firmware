@@ -150,7 +150,7 @@ such file names its kernel through Buildroot symbols instead.
 
 Kernel versions: `3.10.14`, `4.4.94`, `7.4`.
 Kernel source: `github.com/gtxaspec/thingino-linux`; 7.4 (mainline) from
-`github.com/gtxaspec/linux`, branch `ingenic-<family>-7.4`.
+`github.com/thingino/thingino-linux`, branch `ingenic-7.4`.
 
 ## Streamers
 
