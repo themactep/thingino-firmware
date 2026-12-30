@@ -1,0 +1,7 @@
+# 4 KiB erase sectors: the data partition is only a few 64 KiB blocks, most of
+# which jffs2 would keep in reserve.
+CONFIG_MTD_SPI_NOR_USE_4K_SECTORS=y
+# The NFS client and the bridge are about 300K of modules the camera
+# does not use, and the 8 MB layout has no room for them.
+# CONFIG_NFS_FS is not set
+# CONFIG_BRIDGE is not set
