@@ -182,6 +182,16 @@ static int send_json_error(int fd, int status, const char *status_text, const ch
     return send_response(fd, status, status_text, "application/json", body, (size_t)body_len);
 }
 
+/* Seconds that no clock setting moves: during a boot the first NTP answer sets
+ * the time ahead by minutes or years. */
+static time_t monotonic_seconds(void)
+{
+    struct timespec now;
+
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec;
+}
+
 static int capture_command(char *const argv[], const char *stdin_path, char **output, size_t *output_len)
 {
     int pipe_fd[2];
@@ -219,14 +229,14 @@ static int capture_command(char *const argv[], const char *stdin_path, char **ou
         _exit(127);
     }
     close(pipe_fd[1]);
-    started = time(NULL);
+    started = monotonic_seconds();
     for (;;) {
         char chunk[4096];
         ssize_t bytes_read;
         fd_set fds;
         struct timeval tv;
 
-        if (time(NULL) - started >= AGENTCTL_CAPTURE_TIMEOUT_SEC) {
+        if (monotonic_seconds() - started >= AGENTCTL_CAPTURE_TIMEOUT_SEC) {
             kill(pid, SIGKILL);
             waitpid(pid, &status, 0);
             free(buffer);
