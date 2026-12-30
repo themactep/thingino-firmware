@@ -16,6 +16,10 @@ config RAPTOR_ENV_DEV_WEBCAM
 	string
 	option env="RAPTOR_DEV_WEBCAM"
 
+config RAPTOR_ENV_DEV_WEBCAM_7
+	string
+	option env="RAPTOR_DEV_WEBCAM_7"
+
 config RAPTOR_ENV_DEV_DASHCAM
 	string
 	option env="RAPTOR_DEV_DASHCAM"
@@ -343,6 +347,11 @@ config RAPTOR_STREAM0_NR_VBS
 	string "nr_vbs (default 2)"
 	default ""
 
+config RAPTOR_STREAM0_ON_DEMAND
+	string "on_demand (default false)"
+	default "true" if (RAPTOR_ENV_DEV_WEBCAM_7 = "y")
+	default ""
+
 choice
 	prompt "ivdc (default false)"
 	default RAPTOR_STREAM0_IVDC_DEFAULT
@@ -465,6 +474,11 @@ config RAPTOR_STREAM1_INIT_QP
 
 config RAPTOR_STREAM1_NR_VBS
 	string "nr_vbs (default 2)"
+	default ""
+
+config RAPTOR_STREAM1_ON_DEMAND
+	string "on_demand (default false)"
+	default "true" if (RAPTOR_ENV_DEV_WEBCAM_7 = "y")
 	default ""
 
 choice
@@ -848,7 +862,7 @@ endchoice
 
 choice
 	prompt "idle (default true)"
-	default RAPTOR_JPEG_IDLE_FALSE if (RAPTOR_ENV_DEV_WEBCAM = "y")
+	default RAPTOR_JPEG_IDLE_FALSE if (RAPTOR_ENV_DEV_WEBCAM = "y" && RAPTOR_ENV_DEV_WEBCAM_7 != "y")
 	default RAPTOR_JPEG_IDLE_DEFAULT
 
 config RAPTOR_JPEG_IDLE_DEFAULT
