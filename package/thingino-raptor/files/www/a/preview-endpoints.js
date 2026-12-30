@@ -134,7 +134,13 @@
 
   async function init() {
     await loadApiKey();
-    render(await loadRtspUrls());
+    var complete = false;
+    agentWait.then(function () {
+      if (!complete) render([]); // those that need no agent
+    });
+    var rtspUrls = await loadRtspUrls();
+    complete = true;
+    render(rtspUrls);
   }
 
   init();
