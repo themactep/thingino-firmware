@@ -1,0 +1,38 @@
+config BR2_PACKAGE_THINGINO_STARCHY
+	bool "starchy (offline text-to-speech)"
+	depends on BR2_THINGINO_AUDIO
+	help
+	  English text-to-speech that runs on the camera, with no
+	  internet access. Writes raw PCM:
+
+	    starchy "Motion detected." | play -s -r 16000
+
+	  With the raptor streamer, tell uses it instead of the online
+	  service.
+
+	  https://github.com/thingino/starchy
+
+if BR2_PACKAGE_THINGINO_STARCHY
+
+choice
+	prompt "Voice"
+	default BR2_PACKAGE_THINGINO_STARCHY_KANTI
+
+config BR2_PACKAGE_THINGINO_STARCHY_KANTI
+	bool "Kanti Tiny (small)"
+	help
+	  About 260 KB of flash and 1.2 to 2.2 MB of RAM while
+	  speaking. More mistakes on rare words and names.
+
+config BR2_PACKAGE_THINGINO_STARCHY_MICRO_VOCA
+	bool "Micro-Voca"
+	help
+	  About 2.5 MB of flash and 9 to 11 MB of RAM while speaking.
+	  Better with rare words and names.
+
+endchoice
+
+endif
+
+comment "starchy needs audio support"
+	depends on !BR2_THINGINO_AUDIO

@@ -93,6 +93,7 @@ Versions are extracted from package `.mk` files.
 | `thingino-rtsp-server` | Added | `-` | `n/a` | `1.0.0` |
 | `thingino-sounds` | Added | `-` | `n/a` | `n/a` |
 | `thingino-ssl` | Added | `-` | `n/a` | `n/a` |
+| `thingino-starchy` | Added | `-` | `n/a` | `f9d17d9a4fb31c8355be1e7bc915d7b8c737886c` |
 | `thingino-streamer` | Added | `-` | `n/a` | `n/a` |
 | `thingino-system` | Added | `-` | `n/a` | `n/a` |
 | `thingino-sysupgrade` | Added | `-` | `n/a` | `n/a` |
