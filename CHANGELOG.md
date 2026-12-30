@@ -12,6 +12,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   revision is now polled (two equal valid reads, `rev_poll_ms`, default 20 ms,
   0 = single vendor read), kept per sensor, and the set is written with
   read-back and one retry. Host test: package/ingenic-sdk/tests/sc5336-t41-revision.sh.
+- T10-T31 kernel 3.10.14: a signal no longer ends a started IPU op (patch
+  0123). The next op wrote STOP and RESET into the running one, which hung a
+  T31 camera until the watchdog reset it; a kill hung a T21 the same way
+  (Lu-Fi/openimp#2640).
 - thingino-button / kernel 3.10: a lost key release can no longer arm the
   20 s factory reset. XBurst1 GPIO both-edge emulation re-arms until the pin
   level is stable, gpio-keys re-checks a pressed key every 50 ms, and
