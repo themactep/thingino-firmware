@@ -1018,6 +1018,24 @@ endef
 endif
 endif
 
+################ SMALL RAM #########################
+
+# 7.4 with 64 MB of RAM or less. A smaller log buffer or port table size from
+# a profile's kernel.fragment stays.
+THINGINO_KOPT_SMALL_RAM := $(if $(filter y,$(KERNEL_VERSION_7)),$(shell test $(or $(SOC_RAM_MB),999) -le 64 && echo y))
+
+ifeq ($(THINGINO_KOPT_SMALL_RAM),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_SMALL_RAM
+	$(call KCONFIG_ENABLE_OPT,CONFIG_SLUB_TINY)
+	$(call KCONFIG_SET_OPT,CONFIG_ZSMALLOC_CHAIN_SIZE,4)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_SQUASHFS_FILE_CACHE)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_SQUASHFS_FILE_DIRECT)
+	$(Q)grep -qxE 'CONFIG_INET_TABLE_PERTURB_ORDER=[0-9]' $(@D)/.config || { $(call KCONFIG_MUNGE_DOT_CONFIG,CONFIG_INET_TABLE_PERTURB_ORDER,CONFIG_INET_TABLE_PERTURB_ORDER=10); }
+	$(Q)grep -qxE 'CONFIG_LOG_BUF_SHIFT=1[0-4]' $(@D)/.config || { $(call KCONFIG_MUNGE_DOT_CONFIG,CONFIG_LOG_BUF_SHIFT,CONFIG_LOG_BUF_SHIFT=15); }
+	$(call KCONFIG_DISABLE_OPT,CONFIG_DYNAMIC_DEBUG)
+endef
+endif
+
 ####################################################
 #This is required for BR to successfully concatenate the kernel options when used with modules
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
@@ -1088,6 +1106,7 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_NO_ETHERNET)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_V4L2_SENSOR)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_NO_USB)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_SMALL_RAM)
 endef
 
 define THINGINO_KOPT_INSTALL_TARGET_CMDS
