@@ -50,24 +50,39 @@ thingino_send2_wait_stable_file() {
 	[ -s "$_path" ]
 }
 
+# recording.storage_path, or where rmr records without one: on the largest card
+# partition of at least 512 MB. Nothing if the card has only smaller ones.
 thingino_send2_raptor_storage_path() {
 	path=$(raptorctl config get recording storage_path 2>/dev/null | tr -d '\r\n"')
 	case "$path" in
-		"" | /tmp/raptor/capture.*) path=/mnt/mmcblk0p1/raptor ;;
+		"" | /tmp/raptor/capture.*) ;;
+		*)
+			printf '%s' "$path"
+			return 0
+			;;
 	esac
-	printf '%s' "$path"
+	# shellcheck disable=SC2046  # one word per mount point
+	set -- $(awk '$1 ~ "^/dev/mmcblk" && $2 ~ "^/mnt/" { print $2 }' /proc/mounts)
+	[ $# -gt 0 ] || {
+		printf '/mnt/mmcblk0p1/raptor'
+		return 0
+	}
+	df -kP "$@" 2>/dev/null |
+		awk 'NR > 1 && $2 >= 524288 && $2 > n { n = $2; p = $NF "/raptor" } END { printf "%s", p }'
 }
 
 thingino_send2_raptor_newest_clip() {
 	# Motion clips land under {storage_path}/clips/YYYY-MM-DD/HH-MM-SS.mp4
 	base=${CLIP_STORAGE:-$(thingino_send2_raptor_storage_path)}
 	clips="$base/clips"
-	[ -d "$clips" ] || return 1
+	[ -n "$base" ] && [ -d "$clips" ] || return 1
 	newest=""
 	newest_mtime=0
 	# BusyBox find often lacks -printf; walk dated subdirs instead.
 	for f in "$clips"/*/*.mp4 "$clips"/*.mp4; do
 		[ -f "$f" ] || continue
+		# HH-MM-SS_tag.mp4 is a further stream of the clip HH-MM-SS.mp4
+		case "${f##*/}" in *_*) continue ;; esac
 		mtime=$(stat -c %Y "$f" 2>/dev/null || echo 0)
 		if [ "$mtime" -ge "$newest_mtime" ]; then
 			newest=$f
@@ -142,39 +157,79 @@ thingino_send2_raptor_rmr_run() {
 	return 1
 }
 
+# Whether there is RAM for a clip of $1 seconds. On a 32 MB T23N a capture with
+# less than 5 MB of free memory and file cache stalls the camera, or resets it.
+CLIP_RAM_RESERVE_KB=5200
+thingino_send2_raptor_clip_fits() {
+	_need=$CLIP_RAM_RESERVE_KB
+	if [ "$CLIP_TMPFS" = yes ]; then
+		# rvd's own defaults, unless a bitrate is set
+		case "${CLIP_STREAM:-$(thingino_send2_raptor_cfg_get stream)}" in
+			1 | *sub) _stream=stream1 _bps=1000000 ;;
+			*) _stream=stream0 _bps=3000000 ;;
+		esac
+		_set=$(raptorctl config get "$_stream" bitrate 2>/dev/null | tr -d '\r\n"')
+		case "$_set" in
+			"" | *[!0-9]*) ;;
+			*) _bps=$_set ;;
+		esac
+		_need=$(awk -v n="$_need" -v b="$_bps" -v s="$1" 'BEGIN { print int(n + b / 8192 * s) }')
+	fi
+	# the figure swings by some 100 kB from one second to the next
+	for _try in 1 2 3; do
+		[ "$_try" = 1 ] || sleep 1
+		_room=$(awk '/^(MemFree|Cached):/ { n += $2 } /^Shmem:/ { n -= $2 } END { print n + 0 }' /proc/meminfo)
+		[ "$_room" -lt "$_need" ] || return 0
+	done
+	return 1
+}
+
 # Pick a storage base and mode that actually yield a clip. rmr writes clips
-# only in motion/both mode, and only on an existing writable storage dir (it
-# refuses to create one on the rootfs); otherwise use tmpfs.
+# only in motion/both mode, and only on writable storage; otherwise use tmpfs.
 thingino_send2_raptor_clip_target() {
 	CLIP_STORAGE=$(thingino_send2_raptor_storage_path)
 	CLIP_TMPFS=no
-	if [ ! -d "$CLIP_STORAGE" ] || [ ! -w "$CLIP_STORAGE" ]; then
+	# As rmr does: create it on mounted media, never on the rootfs.
+	_dir=/$CLIP_STORAGE
+	while [ -n "$_dir" ] && [ ! -d "$_dir" ]; do _dir=${_dir%/*}; done
+	[ "$(stat -c %d "${_dir:-/}")" = "$(stat -c %d /)" ] ||
+		mkdir -p "$CLIP_STORAGE" 2>/dev/null
+	[ ! -d "$CLIP_STORAGE" ] || mkdir -p "$CLIP_STORAGE/clips" 2>/dev/null
+	# root may write everywhere, says "-w", on a read-only card too
+	if _probe=$(mktemp "$CLIP_STORAGE/clips/.send2.XXXXXX" 2>/dev/null); then
+		rm -f -- "$_probe"
+	else
 		# Per-capture dir: rmr refuses to create the storage, and sweeping the
 		# shared /tmp/raptor would delete recordings that were not ours.
 		mkdir -p /tmp/raptor 2>/dev/null
 		CLIP_STORAGE=$(mktemp -d /tmp/raptor/capture.XXXXXX 2>/dev/null) || CLIP_STORAGE=
 		[ -n "$CLIP_STORAGE" ] || return 1
+		mkdir -p "$CLIP_STORAGE/clips"
 		CLIP_TMPFS=yes
 	fi
-	mkdir -p "$CLIP_STORAGE/clips" 2>/dev/null
 
 	# With recording off, motion mode: rmr then writes the clip and nothing else.
 	CLIP_MODE=motion
-	CLIP_DROP=$CLIP_TMPFS
+	CLIP_DROP=yes
 	[ "$CLIP_TMPFS" = no ] && [ "$CLIP_RECORDING" = yes ] || return 0
 	CLIP_MODE=$(thingino_send2_raptor_cfg_get mode)
 	case "$CLIP_MODE" in
-		motion | both) ;;
+		motion | both) CLIP_DROP=no ;;
 		*)
 			# continuous recording goes on beside the clip
 			CLIP_MODE=both
-			CLIP_DROP=yes
 			;;
 	esac
 }
 
-# Capture one clip into $1; the caller holds the service lock. rmr runs on a
-# copy of raptor.conf in RAM: a setting on flash would outlive a reset meanwhile.
+# Name clip $1 as $2 in /tmp without a second copy in RAM: a hard link to a clip
+# in /tmp, a symlink to one on the storage.
+thingino_send2_raptor_clip_link() {
+	ln -f "$1" "$2" 2>/dev/null || ln -sf "$1" "$2"
+}
+
+# Capture one clip as $1; the caller holds the service lock. rmr runs on a copy
+# of raptor.conf in RAM: a setting on flash would outlive a reset meanwhile.
 thingino_send2_raptor_capture() {
 	_out=$1
 	_duration=${2:-${SEND2_CLIP_SECS:-10}}
@@ -208,14 +263,26 @@ thingino_send2_raptor_capture() {
 		/tmp/raptor/capture.*) CLIP_RECORDING=no ;;
 	esac
 	thingino_send2_raptor_clip_target || return 1
+	# only the first of the streams that rmr records, without its tag
+	CLIP_STREAM=$(thingino_send2_raptor_cfg_get streams | tr -d ' ')
+	CLIP_STREAM=${CLIP_STREAM%%,*}
+	CLIP_STREAM=${CLIP_STREAM%%:*}
+	thingino_send2_raptor_clip_fits "$_duration" || {
+		echo "send2: too little free RAM to record a video clip" >&2
+		return 1
+	}
 
 	if [ "$_up" = no ] || [ "$CLIP_RECORDING" = no ] || [ "$CLIP_DROP" = yes ]; then
 		CLIP_CONF=$(mktemp /run/send2-rmr.XXXXXX) || return 1
-		# a section may appear twice; the last value of a key counts
+		# A section may appear twice; the last value of a key counts. Small
+		# buffers: a new rmr has no earlier footage, and RAM may be short.
 		{
 			cat /etc/raptor.conf &&
-				printf '\n[recording]\nenabled = true\nmode = %s\nstorage_path = %s\n' \
-					"$CLIP_MODE" "$CLIP_STORAGE"
+				printf '\n[recording]\nenabled = true\nmode = %s\nstorage_path = %s\nprebuffer_sec = 0\n' \
+					"$CLIP_MODE" "$CLIP_STORAGE" &&
+				# continuous recording keeps its streams and its write buffer
+				{ [ "$CLIP_MODE" = both ] ||
+					printf 'streams = %s\nwrite_buffer_kb = 256\n' "$CLIP_STREAM"; }
 		} >"$CLIP_CONF" || return 1
 		thingino_send2_raptor_rmr_run "$CLIP_CONF" || {
 			echo "send2: raptor recorder (rmr) is not available" >&2
@@ -224,6 +291,15 @@ thingino_send2_raptor_capture() {
 	fi
 
 	_before=$(thingino_send2_raptor_newest_clip 2>/dev/null || true)
+	_size=$(stat -c %s "$_before" 2>/dev/null)
+	if [ -n "$CLIP_CONF" ]; then
+		# Without a pre-buffer the clip begins at once, and what comes before
+		# the next keyframe cannot be decoded: ask for one.
+		(
+			sleep 0.2 2>/dev/null || sleep 1
+			raptorctl rvd request-idr
+		) >/dev/null 2>&1 8>&- 9>&- &
+	fi
 	# "rmr start|stop" are process verbs; test-motion sends the clip commands
 	raptorctl test-motion "$_duration" >/dev/null 2>&1 || {
 		echo "send2: failed to record a raptor clip" >&2
@@ -232,7 +308,10 @@ thingino_send2_raptor_capture() {
 	# Allow the muxer to close the segment.
 	sleep 1
 	CLIP_TMP=$(thingino_send2_raptor_newest_clip 2>/dev/null || true)
-	if [ -z "$CLIP_TMP" ] || [ "$CLIP_TMP" = "$_before" ]; then
+	# With a clip of rmd's open, "start" changes nothing and "stop" closes that
+	# one: the same file, longer. It has the motion that the alert is about.
+	if [ -z "$CLIP_TMP" ] ||
+		{ [ "$CLIP_TMP" = "$_before" ] && [ "$(stat -c %s "$CLIP_TMP" 2>/dev/null)" = "$_size" ]; }; then
 		CLIP_TMP=""
 		echo "send2: raptor clip capture failed (is recording storage writable?)" >&2
 		return 1
@@ -241,7 +320,14 @@ thingino_send2_raptor_capture() {
 		echo "send2: raptor clip did not finish writing" >&2
 		return 1
 	}
-	cp "$CLIP_TMP" "$_out"
+	thingino_send2_raptor_clip_link "$CLIP_TMP" "$_out" || return 1
+	# a throwaway clip on the storage goes once it is sent
+	if [ "$CLIP_DROP" = yes ] && [ -L "$_out" ]; then
+		for _f in "$CLIP_TMP" "${CLIP_TMP%.mp4}"_*.mp4; do
+			[ ! -f "$_f" ] || add_to_garbage "$_f"
+		done
+		CLIP_DROP=no
+	fi
 }
 
 # The capture with the clip lock held: one rmr serves every service.
@@ -255,7 +341,7 @@ thingino_send2_raptor_capture_locked() {
 }
 
 thingino_send2_raptor_capture_end() {
-	[ "$CLIP_DROP" = yes ] && [ -n "$CLIP_TMP" ] && rm -f -- "$CLIP_TMP"
+	[ "$CLIP_DROP" = yes ] && [ -n "$CLIP_TMP" ] && rm -f -- "$CLIP_TMP" "${CLIP_TMP%.mp4}"_*.mp4
 	if [ -n "$CLIP_CONF$CLIP_STOPPED" ]; then
 		# Not an rmr that someone else started meanwhile: only one on this
 		# capture's config, or one that it stopped and that is still exiting.
@@ -312,6 +398,9 @@ copy_photo() {
 }
 
 copy_video() {
+	# raptor-motion could not record one: do not try again for each service
+	[ "$SEND2_SKIP_VIDEO" = "true" ] && return 1
+
 	# Use existing video from motion if available
 	if [ -n "$MOTION_VIDEO_FILE" ] && [ -f "$MOTION_VIDEO_FILE" ]; then
 		# Create atomically (see copy_photo): the name can't be a planted symlink.
@@ -329,7 +418,7 @@ copy_video() {
 		return
 	fi
 
-	# Clip lands under storage_path/clips/; copy into a /tmp name for send2*.
+	# Clip lands under storage_path/clips/; link it to a /tmp name for send2*.
 	local tmpfile
 	tmpfile="$(mktemp -u /tmp/send2_clip.XXXXXX)"
 	local duration=${SEND2_CLIP_SECS:-10}
