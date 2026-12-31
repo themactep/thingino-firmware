@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck disable=SC2018,SC2019,SC2086,SC2154,SC3043  # tr a-z/A-Z on ASCII values; deliberate IFS word-splits into positional params; agent_read assigns; BusyBox ash has local
+# shellcheck disable=SC2016,SC2018,SC2019,SC2086,SC2154,SC3043  # awk programs in single quotes; tr a-z/A-Z on ASCII values; deliberate IFS word-splits into positional params; agent_read assigns; BusyBox ash has local
 
 AGENT_CONFIG="${AGENT_CONFIG:-/etc/raptor.conf}"
 THINGINO_AGENT_SEND2_CONFIG="${THINGINO_AGENT_SEND2_CONFIG:-/etc/send2.json}"
@@ -289,7 +289,8 @@ agent_config_file_preload() {
 			k = substr(line, 1, i - 1)
 			if ((s ~ /^stream[0-9]$/ && (k == "nr_vbs" || k == "profile")) ||
 				(s == "rtsp" && k ~ /^endpoint_/) ||
-				(s == "audio" && k == "enabled") || (s == "motion" && k == "cooldown_sec"))
+				(s == "audio" && k == "enabled") || (s == "motion" && k == "cooldown_sec") ||
+				(s == "osd" && k == "privacy_color"))
 				print s " " line
 		}' "$AGENT_CONFIG" 2>/dev/null)$AGENT_NL
 }
@@ -2483,7 +2484,10 @@ agent_print_osd_setting() {
 		return 0
 	fi
 
-	agent_conf "$section" "$config_key"
+	case "$response_key" in
+		cover_color) agent_conf_staged "$section" "$config_key" ;;
+		*) agent_conf "$section" "$config_key" ;;
+	esac
 	case "$value_type" in
 		bool)
 			agent_to_bool "$value"
