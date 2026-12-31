@@ -71,6 +71,51 @@ dt_read_u32() {
 	printf '%d\n' "$((16#$bytes))"
 }
 
+# Kernel status LED name for a light type, when the board wires it as a
+# gpio-leds device (e.g. Wyze Pan v4 wires the white floodlight as the
+# led_w status LED). Returns the label registered in /sys/class/leds.
+get_leds_name() {
+	case "$1" in
+		white | flood) echo "led_w" ;;
+		*) return 1 ;;
+	esac
+}
+
+# Kernel status LED sysfs path for this light type, when present.
+leds_path() {
+	local name
+	name=$(get_leds_name "$type") || return 1
+	local dir="/sys/class/leds/$name"
+	[ -d "$dir" ] || return 1
+	printf '%s\n' "$dir"
+}
+
+# Drive the kernel status LED directly (gpio-leds keeps the pin claimed,
+# so userspace cannot export it). 1 = on, 0 = off.
+leds_set() {
+	local dir value="$2"
+	dir=$(leds_path) || return 1
+	[ "$value" = "1" ] && value=255 || value=0
+	echo "$value" >"$dir/brightness" 2>/dev/null
+}
+
+leds_get() {
+	local dir level
+	dir=$(leds_path) || return 1
+	[ -r "$dir/brightness" ] || return 1
+	read -r level <"$dir/brightness"
+	[ "$level" -gt 0 ] 2>/dev/null && printf '1' || printf '0'
+}
+
+# Write a light pin; falls back to the kernel status LED when the pin
+# cannot be exported because gpio-leds keeps it claimed.
+gpio_write() {
+	if gpio set "$1" "$2" 2>/dev/null; then
+		return 0
+	fi
+	leds_set "$type" "$2"
+}
+
 get_dt_pin() {
 	local type="$1" prop
 	case "$type" in
@@ -107,6 +152,8 @@ ric_ir() {
 }
 
 # The level of $pin, as "gpio value" reads it, without starting a process.
+# Falls back to the kernel status LED when the pin is claimed by the
+# gpio-leds driver (userspace export would fail with EBUSY).
 read_pin() {
 	level=
 	case "$pin" in
@@ -118,11 +165,19 @@ read_pin() {
 	gpio_dir=/sys/class/gpio/gpio$pin
 	exported=
 	if [ ! -d "$gpio_dir" ]; then
-		echo "$pin" >/sys/class/gpio/export
-		exported=1
+		echo "$pin" >/sys/class/gpio/export 2>/dev/null || exported=failed
+		[ "$exported" = "failed" ] || exported=1
 	fi
-	[ -f "$gpio_dir/value" ] && read -r level <"$gpio_dir/value"
-	[ -z "$exported" ] || echo "$pin" >/sys/class/gpio/unexport
+	if [ -f "$gpio_dir/value" ]; then
+		read -r level <"$gpio_dir/value"
+	elif [ "$exported" = "failed" ]; then
+		local leds_name
+		leds_name=$(get_leds_name "$type" 2>/dev/null) &&
+			[ -f "/sys/class/leds/$leds_name/brightness" ] &&
+			read -r level <"/sys/class/leds/$leds_name/brightness" &&
+			[ "$level" -gt 0 ] 2>/dev/null && level=1 || level=0
+	fi
+	[ -z "$exported" ] || [ "$exported" = "failed" ] || echo "$pin" >/sys/class/gpio/unexport
 } 2>/dev/null
 
 # pin_<type> and low_<type> from one read of the gpio object, one key a line.
@@ -185,6 +240,8 @@ print_states() {
 			[ "$low" != true ] || pin_on=0
 			read_pin
 			[ "$level" = "$pin_on" ] && state=1 || state=0
+		elif leds_path >/dev/null 2>&1; then
+			state=$(leds_get)
 		fi
 		printf '%s%s' "$sep" "$state"
 		sep=' '
@@ -221,7 +278,7 @@ case "$type" in
 	white | flood)
 		ric_bank=""
 		pin=$(get_config_pin "$type")
-		if [ -z "$pin" ] && [ "gpio" != "$mode" ]; then
+		if [ -z "$pin" ] && [ "gpio" != "$mode" ] && [ -z "$(leds_path)" ]; then
 			echo "GPIO pin for $type light is not defined" >&2
 			exit 1
 		fi
@@ -240,7 +297,12 @@ else
 	pin_off=0
 fi
 
+
 read_level() {
+	if [ -z "$pin" ]; then
+		leds_get
+		return
+	fi
 	read_pin
 	if [ "$level" = "$pin_on" ]; then
 		printf '1'
@@ -253,8 +315,10 @@ case "$mode" in
 	0 | off)
 		if [ -n "$ric_bank" ] && ric_ir "$ric_bank" off; then
 			:
+		elif [ -z "$pin" ] && leds_set "$type" 0; then
+			:
 		else
-			gpio set "$pin" "$pin_off"
+			gpio_write "$pin" "$pin_off"
 			case "$type" in
 				white | flood) set_white_enable 0 ;;
 			esac
@@ -263,11 +327,13 @@ case "$mode" in
 	1 | on)
 		if [ -n "$ric_bank" ] && ric_ir "$ric_bank" on; then
 			:
+		elif [ -z "$pin" ] && leds_set "$type" 1; then
+			:
 		else
 			case "$type" in
 				white | flood) set_white_enable 1 ;;
 			esac
-			gpio set "$pin" "$pin_on"
+			gpio_write "$pin" "$pin_on"
 		fi
 		;;
 	~ | toggle)
@@ -278,14 +344,16 @@ case "$mode" in
 		fi
 		if [ -n "$ric_bank" ] && ric_ir "$ric_bank" "$want"; then
 			:
+		elif [ -z "$pin" ] && leds_set "$type" "$([ "$want" = "on" ] && echo 1 || echo 0)"; then
+			:
 		else
 			case "$type" in
 				white | flood)
 					if [ "$want" = "on" ]; then
 						set_white_enable 1
-						gpio set "$pin" "$pin_on"
+						gpio_write "$pin" "$pin_on"
 					else
-						gpio set "$pin" "$pin_off"
+						gpio_write "$pin" "$pin_off"
 						set_white_enable 0
 					fi
 					;;
