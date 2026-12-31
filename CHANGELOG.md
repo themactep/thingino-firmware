@@ -4,6 +4,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- Kernel 3.10.14 / 4.4.94, all SoCs with an IPU driver: the IPU buffer lock
+  (IOCTL_IPU_BUF_LOCK) is released when its owner closes /dev/ipu or is
+  killed, and its wait no longer blocks the unlock (3.10.14 patch 0129,
+  soc/t32 0023, soc/t33 0019; 4.4.94 soc/t32 0012, soc/t41 0015;
+  Lu-Fi/openimp#2641).
 - sc5336 (T41) sensor: deterministic chip-revision timing set at stream on
   (ingenic-sdk patch 0009). `sensor_s_stream` read 0x3040 right after stream on,
   before the sensor answers reliably, so the revision-dependent timing set
