@@ -277,6 +277,7 @@ set_mac_if_needed() {
 	@if !WIFI_ATBM6461@
 	@if !WIFI_ATBM6441@
 	if [ -n "$wlan_mac" ] && ip link show dev "$IFACE" >/dev/null 2>&1; then
+		ip link show dev "$IFACE" | grep -qi "ether $wlan_mac " && return 0
 		echo "Bring interface $IFACE down"
 		ip link set dev "$IFACE" down
 		echo "Set MAC address to $wlan_mac"
@@ -301,8 +302,7 @@ start() {
 		exit 1
 	fi
 
-	# The interface can appear after boot (mdev calls this again when it
-	# does); only the MAC has to be set at that point.
+	# Never reset a radio that is up; only the MAC may be missing.
 	if ip link show dev "$IFACE" >/dev/null 2>&1; then
 		echo "$IFACE is already present"
 		set_mac_if_needed
@@ -445,12 +445,16 @@ case "$1" in
 	stop)
 		stop
 		;;
+	mac)
+		# S38 calls this for an interface that appeared after start
+		set_mac_if_needed
+		;;
 	restart)
 		stop
 		start
 		;;
 	*)
-		echo "Usage: $0 {start|stop|restart}"
+		echo "Usage: $0 {start|stop|restart|mac}"
 		exit 1
 		;;
 esac

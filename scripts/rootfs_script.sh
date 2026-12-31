@@ -47,8 +47,8 @@ fi
 # it: the MODALIAS rule first and not final, the storage rules only where
 # automount is installed, and a last catch-all that leaves the nodes devtmpfs
 # made alone (mdev's default would chmod them all to 0660, /dev/null too).
-# The ra0 and wlan0 hooks were never reachable here and stay out: wlan0 would
-# now fire S36wireless in the middle of the module phase.
+# The wlan0 hook stays in: S36wireless pulses a USB radio, so wlan0 can come
+# back after S38 has given up on it. The ra0 hook is not used here.
 if grep -q "^KERNEL_VERSION_7=y" "$BR2_CONFIG"; then
 	mdev_conf="${TARGET_DIR}/etc/mdev.conf"
 	{
@@ -57,6 +57,9 @@ if grep -q "^KERNEL_VERSION_7=y" "$BR2_CONFIG"; then
 		echo '-$MODALIAS=.* 0:0 660 @modprobe -qb "$MODALIAS"'
 		if [ -x "${TARGET_DIR}/usr/lib/mdev/automount" ]; then
 			grep -E '^(mmcblk|sd)' "$mdev_conf"
+		fi
+		if [ -x "${TARGET_DIR}/usr/lib/mdev/wlan0" ]; then
+			grep '^wlan0 ' "$mdev_conf"
 		fi
 		echo '.* 0:0 660 !'
 	} >"${mdev_conf}.new"

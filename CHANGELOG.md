@@ -4,6 +4,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- Kernel 7.x: a USB Wi-Fi radio that comes back after its power reset gets the
+  wireless stack and the configured MAC address (the wlan0 mdev rule stays in;
+  Lu-Fi/openimp#2655).
+
 - wyze cam4: describe the red/blue status LEDs in the device tree so the
   stock `led` tool finds them, and drive the white flood enable (GPIO 47)
   with `gpio.white` (48) from `light`.
