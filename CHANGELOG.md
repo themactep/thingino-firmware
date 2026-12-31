@@ -4,6 +4,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- daynight: a left-over process of the script no longer blocks every later
+  switch. A process older than 60 s is logged and ignored, the control flags
+  are read once per switch and `daynight read` starts no helper
+  (Lu-Fi/openimp#2622).
 - kernel 7 / T31 sensors: every T31 sensor dtsi now claims the CIM MCLK pin
   (PA15, pinctrl group "cim-mclk", defined once in the thingino-t31 leaf DTS
   by kernel patch 0007) for the sensor node. Before, only the
