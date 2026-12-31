@@ -823,10 +823,15 @@
 		compatible = "gpio-leds";
 
 		/*
-		 * Status LEDs. gpb = phandle 0x05, cells = <pin flags extra>,
-		 * flags 0x01 = GPIO_ACTIVE_LOW. Polarity is MIXED on this board:
-		 * red/blue are active low (vendor factoryShell drives LED_ON=0),
-		 * white is active high (verified on HW).
+		 * Status LEDs (red/blue). gpb = phandle 0x05, cells =
+		 * <pin flags extra>, flags 0x01 = GPIO_ACTIVE_LOW. Both are
+		 * active low (vendor factoryShell drives LED_ON=0).
+		 *
+		 * The WHITE light is NOT here: it is the floodlight lamp, not
+		 * a status LED. It is driven from userspace via gpio.white in
+		 * thingino.json (light white / motion white light). A led_w
+		 * node would make leds-gpio claim gpio 43 (PB11), and the
+		 * userspace export would then fail with EBUSY.
 		 *
 		 * These live here rather than in the BR2_THINGINO_LED_*_GPIO
 		 * defconfig options: that path generates thingino_leds.h into
@@ -845,11 +850,6 @@
 		led_b {
 			label = "led_b";
 			gpios = <0x05 0x1d 0x01 0x00>;	/* PB29 = gpio 61, active low */
-		};
-
-		led_w {
-			label = "led_w";
-			gpios = <0x05 0x0b 0x00 0x00>;	/* PB11 = gpio 43, active high */
 		};
 	};
 
