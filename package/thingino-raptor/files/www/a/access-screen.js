@@ -67,11 +67,11 @@
     const userinfo = auth ? `${auth}@` : "";
     const rtspTarget = formatHostWithPort(host, data.rtsp_port, [554]);
     const onvifTarget = formatHostWithPort(host, data.onvif_port, [80, 443]);
-    document.getElementById("url-onvif").textContent =
+    document.getElementById("url-onvif").value =
       `onvif://${userinfo}${onvifTarget}/onvif/device_service`;
-    document.getElementById("url-rtsp-main").textContent =
+    document.getElementById("url-rtsp-main").value =
       `rtsp://${userinfo}${rtspTarget}/${data.endpoint_main}`;
-    document.getElementById("url-rtsp-sub").textContent =
+    document.getElementById("url-rtsp-sub").value =
       `rtsp://${userinfo}${rtspTarget}/${data.endpoint_sub}`;
   }
 
