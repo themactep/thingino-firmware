@@ -114,7 +114,7 @@ start() {
 		if [ -z "$MOTION_VIDEO_FILE" ]; then
 			MOTION_VIDEO_FILE="$(mktemp /tmp/motion_XXXXXX 2>/dev/null)"
 			if [ -n "$MOTION_VIDEO_FILE" ]; then
-				if ! (thingino_send2_raptor_capture "$MOTION_VIDEO_FILE" "$CLIP_SECS"); then
+				if ! thingino_send2_raptor_capture_locked "$MOTION_VIDEO_FILE" "$CLIP_SECS"; then
 					rm -f "$MOTION_VIDEO_FILE"
 					MOTION_VIDEO_FILE=""
 				fi
