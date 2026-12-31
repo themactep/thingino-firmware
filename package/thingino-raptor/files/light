@@ -91,10 +91,13 @@ leds_path() {
 }
 
 # Drive the kernel status LED directly (gpio-leds keeps the pin claimed,
-# so userspace cannot export it). 1 = on, 0 = off.
+# so userspace cannot export it). Values are logical: 1 = lit, 0 = off,
+# independent of how the underlying pin is wired.
 leds_set() {
-	local dir value="$2"
+	local dir type value="$2"
+	type="$1"
 	dir=$(leds_path) || return 1
+	printf 'none' >"$dir/trigger" 2>/dev/null
 	[ "$value" = "1" ] && value=255 || value=0
 	echo "$value" >"$dir/brightness" 2>/dev/null
 }
@@ -108,12 +111,14 @@ leds_get() {
 }
 
 # Write a light pin; falls back to the kernel status LED when the pin
-# cannot be exported because gpio-leds keeps it claimed.
+# cannot be exported because gpio-leds keeps it claimed. $2 stays
+# electrical (pin_on/pin_off); the LED backend is logical, and "lit"
+# equals the active level, so translate against pin_on.
 gpio_write() {
 	if gpio set "$1" "$2" 2>/dev/null; then
 		return 0
 	fi
-	leds_set "$type" "$2"
+	leds_set "$type" "$([ "$2" = "$pin_on" ] && echo 1 || echo 0)"
 }
 
 get_dt_pin() {
@@ -176,6 +181,10 @@ read_pin() {
 			[ -f "/sys/class/leds/$leds_name/brightness" ] &&
 			read -r level <"/sys/class/leds/$leds_name/brightness" &&
 			[ "$level" -gt 0 ] 2>/dev/null && level=1 || level=0
+		# LEDs report logical brightness; the caller compares against
+		# the electrical pin_on, so flag the logical source here and
+		# let the comparison sites normalize.
+		level="$level/leds"
 	fi
 	[ -z "$exported" ] || [ "$exported" = "failed" ] || echo "$pin" >/sys/class/gpio/unexport
 } 2>/dev/null
@@ -239,7 +248,11 @@ print_states() {
 			pin_on=1
 			[ "$low" != true ] || pin_on=0
 			read_pin
-			[ "$level" = "$pin_on" ] && state=1 || state=0
+			case "$level" in
+				*"/leds") [ "${level%/leds}" = 1 ] && state=1 || state=0 ;;
+				"$pin_on") state=1 ;;
+				*) state=0 ;;
+			esac
 		elif leds_path >/dev/null 2>&1; then
 			state=$(leds_get)
 		fi
@@ -297,18 +310,17 @@ else
 	pin_off=0
 fi
 
-
 read_level() {
 	if [ -z "$pin" ]; then
 		leds_get
 		return
 	fi
 	read_pin
-	if [ "$level" = "$pin_on" ]; then
-		printf '1'
-	else
-		printf '0'
-	fi
+	case "$level" in
+		*"/leds") [ "${level%/leds}" = 1 ] && printf '1' || printf '0' ;;
+		"$pin_on") printf '1' ;;
+		*) printf '0' ;;
+	esac
 }
 
 case "$mode" in
