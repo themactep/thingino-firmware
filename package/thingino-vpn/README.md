@@ -56,4 +56,5 @@ Each VPN solution has its own configuration files:
 
 - **WireGuard**: Configuration via `/etc/wireguard/`
 - **ZeroTier-One**: Configuration via `/var/lib/zerotier-one/`
-- **Tailscale**: Configuration via Tailscale CLI and web interface
+- **Tailscale**: Service settings in `/etc/tailscale.json`, login via the Web UI or the Tailscale CLI.
+  See [docs/thingino/services/tailscale.md](../../docs/thingino/services/tailscale.md)

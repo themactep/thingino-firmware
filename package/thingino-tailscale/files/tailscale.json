@@ -1,0 +1,8 @@
+{
+  "tailscale": {
+    "enabled": false,
+    "hostname": "",
+    "login_server": "",
+    "tun": false
+  }
+}

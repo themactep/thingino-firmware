@@ -181,6 +181,8 @@ Default manifest (`/etc/cfg-backup.list`):
 /etc/timps.conf /etc/onvif.json       # streamer and ONVIF settings
 /etc/raptor.conf                      # raptor streamer settings
 /etc/prudynt.user.json                # prudynt settings over the image core
+/etc/tailscale.json                   # Tailscale service settings
+/etc/tailscale/tailscaled.state       # Tailscale login (private keys)
 /etc/hostname                         # camera name
 ```
 

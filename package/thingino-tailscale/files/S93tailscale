@@ -1,0 +1,98 @@
+#!/bin/sh
+
+# shellcheck source=/dev/null
+. /etc/init.d/lib-log
+
+DAEMON="/usr/bin/tailscaled"
+CONFIG_FILE="/etc/tailscale.json"
+STATE_DIR="/etc/tailscale"
+PIDFILE="/run/tailscale-supervisor.pid"
+SYNC_FLAG="/run/sync_success"
+
+get_value() {
+	jct "$CONFIG_FILE" get "tailscale.$1" 2>/dev/null
+}
+
+is_supervised() {
+	[ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null
+}
+
+wait_for_clock() {
+	tries=60
+	while [ ! -f "$SYNC_FLAG" ] && [ "$tries" -gt 0 ]; do
+		tries=$((tries - 1))
+		sleep 5
+	done
+}
+
+# Runs in the background, started by start()
+supervise() {
+	# Out of memory: take Tailscale before the streamer
+	echo 900 >/proc/self/oom_score_adj
+
+	if [ "$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)" -lt 131072 ]; then
+		export GOGC=20 GOMEMLIMIT=25MiB
+	fi
+
+	tun="userspace-networking"
+	if [ "true" = "$(get_value tun)" ]; then
+		modprobe tun 2>/dev/null
+		[ -c /dev/net/tun ] && tun="tailscale0"
+	fi
+
+	wait_for_clock
+
+	while :; do
+		"$DAEMON" --tun="$tun" --statedir="$STATE_DIR" \
+			--no-logs-no-support 2>&1 | logger -t tailscaled
+		logger -t tailscaled "exited, restarting in 30 seconds"
+		sleep 30
+	done
+}
+
+start() {
+	log -c 15 "Starting Tailscale"
+
+	if [ "true" != "$(get_value enabled)" ] && [ "force" != "$1" ]; then
+		log -c 240 -e "- Tailscale disabled"
+		return 0
+	fi
+
+	if is_supervised || pidof tailscaled >/dev/null; then
+		log -c 160 -e "Tailscale already running" >&2
+		return 1
+	fi
+
+	mkdir -p "$STATE_DIR"
+	chmod 700 "$STATE_DIR"
+	start-stop-daemon -S -b -m -p "$PIDFILE" -x /bin/sh -- "$0" supervise
+}
+
+stop() {
+	log -c 15 "Stopping Tailscale"
+	start-stop-daemon -K -q -p "$PIDFILE" 2>/dev/null
+	rm -f "$PIDFILE"
+	killall -q tailscaled
+	return 0
+}
+
+case "$1" in
+	start | force)
+		start "$1"
+		;;
+	stop)
+		stop
+		;;
+	restart)
+		stop
+		sleep 2
+		start force
+		;;
+	supervise)
+		supervise
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart|force}" >&2
+		exit 1
+		;;
+esac
