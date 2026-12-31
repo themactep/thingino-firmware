@@ -4,6 +4,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- Kernel 3.10.14 (T10, T20, T21, T23, T30): soc_vpu checks only the node
+  pointers an ioctl uses; a job whose caller left the unused ones
+  uninitialised is encoded again (patch 0128; Lu-Fi/openimp#2624).
 - sc5336 (T41) sensor: deterministic chip-revision timing set at stream on
   (ingenic-sdk patch 0009). `sensor_s_stream` read 0x3040 right after stream on,
   before the sensor answers reliably, so the revision-dependent timing set
