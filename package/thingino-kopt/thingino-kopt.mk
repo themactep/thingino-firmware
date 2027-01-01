@@ -1129,9 +1129,11 @@ define THINGINO_KOPT_INSTALL_TARGET_CMDS
 endef
 
 # The SLIP line discipline is attached from userspace; busybox carries the
-# applet only when the kopt asks for it.
+# applet only when the kopt asks for it. The same for hwclock, with which
+# timectl writes a manually set time to an I2C clock chip (7.x).
 define THINGINO_KOPT_BUSYBOX_CONFIG_FIXUPS
 	$(if $(filter y,$(BR2_PACKAGE_THINGINO_KOPT_SLIP)),$(call KCONFIG_ENABLE_OPT,CONFIG_SLATTACH))
+	$(if $(filter yy,$(BR2_PACKAGE_THINGINO_KOPT_RTC_I2C)$(KERNEL_VERSION_7)),$(call KCONFIG_ENABLE_OPT,CONFIG_HWCLOCK))
 endef
 
 $(eval $(generic-package))
