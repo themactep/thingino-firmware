@@ -10,7 +10,7 @@ and real `t23.dtsi`) are complete on `feature/kernel-7`.
 | M0 Recon | done |
 | M1 T23 CGU + real `t23.dtsi` | done |
 | M2 T23 pinctrl + timers + GPIO/SD | pending |
-| M3 open-tx-isp T23 on Linux 7.3.9 | in progress (M3.1/M3.2 done) |
+| M3 open-tx-isp T23 on Linux 7.3.11 | in progress (M3.1/M3.2 done) |
 | M4 SC1A4T mainline sensor driver | pending |
 | M5 Board profile + WiFi/audio/motors | pending |
 | M6 Hardware validation | pending |
@@ -24,14 +24,14 @@ and real `t23.dtsi`) are complete on `feature/kernel-7`.
   MMC0/SDIO on the T23.
 - Keep this independent of M3, but needed before sensor/board hardware tests.
 
-## M3 - open-tx-isp T23 on Linux 7.3.9
+## M3 - open-tx-isp T23 on Linux 7.3.11
 
 Order of work:
 
 - [x] **M3.1 Build path and 7.x compile**
   - Enable `t23 && KERNEL_VERSION_7` in `package/open-tx-isp/Config.in`.
   - In `package/open-tx-isp/open-tx-isp.mk`, build only `driver/t23` on
-    7.3.9 (no `sensor-src/t23`); add a `CONFIG_TX_ISP_T23_V4L2` switch.
+    7.3.11 (no `sensor-src/t23`); add a `CONFIG_TX_ISP_T23_V4L2` switch.
   - Add a T23 kernel-7 compatibility layer (`tx_isp_t23_kernel_compat.h`
     / `tx_isp_t23_compat.c`, modelled on T41's compat files) covering:
     `__ioremap`, `ioremap_nocache`, `__pgprot`/old `remap_pfn_range`,
@@ -39,7 +39,7 @@ Order of work:
     `proc_create_data` with `proc_ops`, `i2c_new_device`, `timeval`/
     `do_gettimeofday`/`getrawmonotonic`, `strlcpy`, `dma_cache_sync`,
     `dma_sync_single_for_device` and platform-driver callback signatures.
-  - Compile `driver/t23` as `tx-isp-t23.ko` against the T23 7.3.9 kernel
+  - Compile `driver/t23` as `tx-isp-t23.ko` against the T23 7.3.11 kernel
     tree.
   - Done: `0056-t23-kernel-7x-compat.patch` (compat shim, proc_ops
     translation, copy_from_user size-check bypass, source-level API fixes).
@@ -55,7 +55,7 @@ Order of work:
     `0x13200000`, MIPI PHY `0x10022000`, MIPI CSI `0x10023000`.
   - Wire the private ispmem region (`get_isp_priv_mem` has no mainline
     provider yet) and confirm `rmem=` bootarg handling for frame buffers
-    (`/dev/rmem` already exists in the 7.3.9 tree).
+    (`/dev/rmem` already exists in the 7.3.11 tree).
   - Done: `0057-t23-clocks-irqs-ispmem.patch` (clock aliases, IRQ
     mapping, ispmem/ispmem= parser, clock-parent rewrite, modern
     `struct resource` conversion, IRQ flag cleanup). `tx-isp-t23.ko`

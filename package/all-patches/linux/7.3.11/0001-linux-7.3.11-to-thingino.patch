@@ -1775,13 +1775,13 @@ index d8e5ef302..707034201 100644
  	{ .compatible = "ingenic,x2000-phy", .data = &x2000_soc_info },
  	{ /* sentinel */ }
 diff --git a/drivers/pinctrl/pinctrl-ingenic.c b/drivers/pinctrl/pinctrl-ingenic.c
-index 1aa6a6dc1..11318a69f 100644
+index d9848b13a..9a279f854 100644
 --- a/drivers/pinctrl/pinctrl-ingenic.c
 +++ b/drivers/pinctrl/pinctrl-ingenic.c
 @@ -112,6 +112,7 @@ enum jz_version {
  	ID_X1500,
- 	ID_X1600,
  	ID_X1830,
+ 	ID_X1600,
 +	ID_T31,
  	ID_X2000,
  	ID_X2100,
@@ -1794,7 +1794,7 @@ index 1aa6a6dc1..11318a69f 100644
  	IS_ENABLED(CONFIG_MACH_X2000) << ID_X2000 |
  	IS_ENABLED(CONFIG_MACH_X2100) << ID_X2100;
  
-@@ -2823,6 +2825,125 @@ static const struct ingenic_chip_info x1830_chip_info = {
+@@ -2829,6 +2831,125 @@ static const struct ingenic_chip_info x1830_chip_info = {
  	.access_table = &x1830_access_table,
  };
  
@@ -1920,7 +1920,7 @@ index 1aa6a6dc1..11318a69f 100644
  static const u32 x2000_pull_ups[5] = {
  	0x0003ffff, 0xffffffff, 0x1ff0ffff, 0xc7fe3f3f, 0x8fff003f,
  };
-@@ -4655,6 +4776,10 @@ static const struct of_device_id ingenic_pinctrl_of_matches[] = {
+@@ -4660,6 +4781,10 @@ static const struct of_device_id ingenic_pinctrl_of_matches[] = {
  		.compatible = "ingenic,x1830-pinctrl",
  		.data = IF_ENABLED(CONFIG_MACH_X1830, &x1830_chip_info)
  	},

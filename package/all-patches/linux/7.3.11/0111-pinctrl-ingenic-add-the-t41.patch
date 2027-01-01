@@ -42,7 +42,7 @@ Signed-off-by: Paul Philippov <paul@themactep.com>
 +	ID_T41,
  	ID_X1000,
  	ID_X1500,
- 	ID_X1600,
+ 	ID_X1830,
 @@ -2972,6 +2977,212 @@
  	.access_table = &t31_access_table,
  };

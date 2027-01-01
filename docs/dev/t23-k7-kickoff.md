@@ -1,6 +1,6 @@
 # T23 -> kernel 7.x (k7) kickoff
 
-Goal: bring the Ingenic **T23** SoC up on the mainline **7.3.9** kernel and port
+Goal: bring the Ingenic **T23** SoC up on the mainline **7.3.11** kernel and port
 the Jooan A2R-U camera (`jooan_a2r_t23n_sc1a4t_atbm6012bx`) as the first
 validated board, without regressing T20/T31/T41.
 
@@ -8,10 +8,10 @@ validated board, without regressing T20/T31/T41.
 
 - Worktree: `/home/paul/thingino/firmware/feature-k7-feature-t23-k7`
 - Branch: `feature/t23-k7`, based on `feature/kernel-7` @ `b0d962d34`
-  (kernel 7.3.9 baseline). Sync with
+  (kernel 7.3.11 baseline). Sync with
   `scripts/worktree.sh sync feature/kernel-7` (never `make update`).
 - Host env (already exported on this machine, keep them in every shell):
-  - `BR2_DL_DIR=/home/paul/output/.cache/thingino/dl` (has `linux-7.3.9.tar.xz`)
+  - `BR2_DL_DIR=/home/paul/output/.cache/thingino/dl` (has `linux-7.3.11.tar.xz`)
   - `THINGINO_USER_DIR=/home/paul/.thingino/user`
 - Always pass `CAMERA=` and `IP=`:
   `CAMERA=jooan_a2r_t23n_sc1a4t_atbm6012bx IP=192.168.88.33 ...`.
@@ -31,11 +31,11 @@ validated board, without regressing T20/T31/T41.
   Ethernet recovery path — do not flash until the image is proven in QEMU and
   serial/WiFi recovery is understood.
 
-## Current k7 (7.3.9) state — all gaps
+## Current k7 (7.3.11) state — all gaps
 
-The patch series on 7.3.9 has **placeholder** T23 support only:
+The patch series on 7.3.11 has **placeholder** T23 support only:
 
-- `package/all-patches/linux/7.3.9/0053-mips-ingenic-add-remaining-machines.patch`
+- `package/all-patches/linux/7.3.11/0053-mips-ingenic-add-remaining-machines.patch`
   adds `MACH_T23`, `MACH_T23_PRIMARY` and `thingino-t23.dtb`, but
   `arch/mips/boot/dts/ingenic/t23.dtsi` is only `#include "t31.dtsi"`; the
   patch message says the per-SoC clock/pinctrl/timer drivers still have to
@@ -53,12 +53,12 @@ The patch series on 7.3.9 has **placeholder** T23 support only:
   T23 + k7. `open-tx-isp`'s `driver/t23/` is the unported vendor 3.10 source
   (49 files); there are T31/T20/T41 7.x compatibility patches (0042/0043/0044/
   0052) but none for T23.
-- No mainline SC1A4T V4L2 driver in the 7.3.9 patch stack, no
+- No mainline SC1A4T V4L2 driver in the 7.3.11 patch stack, no
   `configs/sensors/t23/` dir, and `SENSOR_DTSI_FILE` in `thingino.mk` only
   covers `t20 t31 t41`.
 - `package/wifi-atbm6012b` is already 7.x-ready (atbm-wifi `kernel-7.x`
   branch + 7.3 mac80211 patch).
-- `board/ingenic/xburst1/kernel/7.3.9/t23.generic.config` exists (copy of
+- `board/ingenic/xburst1/kernel/7.3.11/t23.generic.config` exists (copy of
   the 7.3.6 one; olddefconfig only adds `CONFIG_VDSO_UNALIGNED_PACKED=y`).
   It selects `MACH_T23` and `INGENIC_OST` but no CGU/pinctrl driver yet.
 
@@ -84,11 +84,11 @@ Implemented in the `feature-k7` worktree on branch `feature/kernel-7`:
 
 Validated:
 
-- Kernel 7.3.9 built for `jooan_a2r_t23n_sc1a4t_atbm6012bx` with the patches
+- Kernel 7.3.11 built for `jooan_a2r_t23n_sc1a4t_atbm6012bx` with the patches
   applying cleanly; `t23-cgu.o` and `thingino-t23.dtb` were produced.
 - QEMU boot on `ingenic-t23 t23n`: kernel reaches full userspace/init and a
   root shell. UART, TCU/OST, SFC/MTD, I2C, MMC and PDMA probe; `/proc/uptime`
-  advances and `uname -a` reports Linux 7.3.9.
+  advances and `uname -a` reports Linux 7.3.11.
 
 Notes for the next session:
 
@@ -109,7 +109,7 @@ Notes for the next session:
 
 Roadmap: `docs/dev/t23-k7-isp-roadmap.md`.
 
-- `package/open-tx-isp`: enabled T23 + 7.3.9 (`Config.in`), T23 builds
+- `package/open-tx-isp`: enabled T23 + 7.3.11 (`Config.in`), T23 builds
   only `driver/t23` (`open-tx-isp.mk`), and two new patches:
   - `0056-t23-kernel-7x-compat.patch` — kernel 7.x compat shim,
     proc_ops translation, symbol/source fixes.
@@ -161,7 +161,7 @@ Roadmap: `docs/dev/t23-k7-isp-roadmap.md`.
   sensor name without an `i2c_driver`, reports the real I2C address and
   adapter, and the bridge takes the media-bus code from the sensor format.
 - ATBM6012BX firmware name is now a basename (`atbm6012bx_fw.bin`), so
-  `wlan0` associates and obtains DHCP on kernel 7.3.9.
+  `wlan0` associates and obtains DHCP on kernel 7.3.11.
 - T23 VPU/Helix support: `thingino-soc-vpu` builds the Helix backend with
   `VPU_HELIX_ID` and the T23 88-byte `channel_node` ioctl ABI; open
   `t31_ipu` provides `/dev/ipu` with the ahb1 gate optional.
@@ -182,8 +182,8 @@ Roadmap: `docs/dev/t23-k7-isp-roadmap.md`.
     regs, gain LUT, MIPI geometry, timing)
   - vendor IQ: `build/ingenic-sdk-*/sensor-iq/t23/sc1a4t.bin` (also
     `sc1a4t-jooan_a6m.bin`)
-- open-tx-isp source: `.../build/open-tx-isp-*/driver/t23/` (in any 7.3.9
-  build tree; e.g. the s37i 7.3.9 output) and `sensor-src/` layout.
+- open-tx-isp source: `.../build/open-tx-isp-*/driver/t23/` (in any 7.3.11
+  build tree; e.g. the s37i 7.3.11 output) and `sensor-src/` layout.
 - Skills/docs worth reading first: `open-sensor-drivers`, `sensor-timing`,
   `docs/dev/sensor-timing-porting-guide.md`,
   `docs/dev/t31-mainline-sensor-drivers.md`,
@@ -191,7 +191,7 @@ Roadmap: `docs/dev/t23-k7-isp-roadmap.md`.
 
 ## Suggested milestones
 
-0. **Recon** [done] — verify the T23 machine/DTB even builds on 7.3.9; compare
+0. **Recon** [done] — verify the T23 machine/DTB even builds on 7.3.11; compare
    the vendor `soc-t23/common/clk` register layout with `t31-cgu.c` to decide
    whether T23 is a T31 derivative with different dividers/gates or a new CGU.
    Collect the clock tree, reset/gate bits, PLL rates and pin mux from the
@@ -238,6 +238,6 @@ python3 scripts/qemu-dev up <image> --no-wait --net none --name t23
 ```
 
 Keep changes surgical and in new numbered patches (`package/all-patches/linux/
-7.3.9/0169+`, `package/open-tx-isp/0056+`); do not edit existing patches
-unless a kernel-7.3.9 backport requires it. Do not commit or push until the
+7.3.11/0169+`, `package/open-tx-isp/0056+`); do not edit existing patches
+unless a kernel-7.3.11 backport requires it. Do not commit or push until the
 user asks.
