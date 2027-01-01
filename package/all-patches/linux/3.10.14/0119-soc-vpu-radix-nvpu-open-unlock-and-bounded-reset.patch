@@ -1,0 +1,140 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc_vpu/radix, jz_nvpu: open: drop the lock on -EBUSY, bound the reset
+
+Port of 0098 (helix) to the two other backends.
+
+vpu_open() returned -EBUSY with vpu->slock held and interrupts off when
+OPCR_IDLE is set. It also ran the full stop-ack poll, up to 0x7fff * 20 us
+= 655 ms, under two irqsave locks.
+
+Unlock before returning, and bound the poll in vpu_open() to 1 ms.
+soc_channel_run() and soc_channel_start() reset the core again with the
+full timeout and interrupts enabled right after the open.
+
+The real stop-ack time of the NVPU was not measured; QEMU acks at once.
+If the ack needs more than 1 ms, the bounded poll in vpu_open() gives up,
+logs "wait stop ack timeout" and skips the reset pulse. The open itself
+still succeeds, and the full-timeout reset that follows does the work.
+The NVPU also clears its completion per job. So the worst case is one
+log line at each stream start.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+ drivers/video/soc_vpu/jz_nvpu/jz_nvpu.c | 23 +++++++++++++++++++----
+ drivers/video/soc_vpu/radix/radix.c     | 23 +++++++++++++++++++----
+ 2 files changed, 38 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/video/soc_vpu/jz_nvpu/jz_nvpu.c b/drivers/video/soc_vpu/jz_nvpu/jz_nvpu.c
+index ca12cdca..33f12f0b 100644
+--- a/drivers/video/soc_vpu/jz_nvpu/jz_nvpu.c
++++ b/drivers/video/soc_vpu/jz_nvpu/jz_nvpu.c
+@@ -45,10 +45,17 @@ int vpu_clk_gate_enable(int id)
+ }
+ #endif
+ 
+-static long vpu_reset(struct device *dev)
++/*
++ * Bound for the stop-ack poll when the caller has interrupts disabled, as in
++ * helix.c: 50 * 20 us = 1 ms instead of 0x7fff * 20 us = 655 ms.
++ * soc_channel_run() and soc_channel_start() reset the core again, with the
++ * full timeout and interrupts enabled, right after the open.
++ */
++#define VPU_RESET_ATOMIC_LOOPS	50
++
++static long __vpu_reset(struct device *dev, int timeout)
+ {
+ 	struct jz_vpu *vpu = dev_get_drvdata(dev);
+-	int timeout = 0x7fff;
+ 	unsigned int srbc = cpm_inl(CPM_SRBC);
+ 
+ 	cpm_set_bit(CPM_VPU_STP(vpu->vpu.idx), CPM_SRBC);
+@@ -68,14 +75,22 @@ static long vpu_reset(struct device *dev)
+ }
+ 
+ 
++static long vpu_reset(struct device *dev)
++{
++	return __vpu_reset(dev, 0x7fff);
++}
++
+ static long vpu_open(struct device *dev)
+ {
+ 	struct jz_vpu *vpu = dev_get_drvdata(dev);
+ 	unsigned long slock_flag = 0;
+ 
+ 	spin_lock_irqsave(&vpu->slock, slock_flag);
+-	if (cpm_inl(CPM_OPCR) & OPCR_IDLE)
++	if (cpm_inl(CPM_OPCR) & OPCR_IDLE) {
++		/* never return with the lock held and interrupts off */
++		spin_unlock_irqrestore(&vpu->slock, slock_flag);
+ 		return -EBUSY;
++	}
+ 
+     clk_enable(vpu->clk);
+ #ifdef CONFIG_BOARD_T10_FPGA
+@@ -92,7 +107,7 @@ static long vpu_open(struct device *dev)
+ 			"mtc0  $2, $16,  7  \n\t"
+ 			"nop                  \n\t");
+ 
+-	vpu_reset(dev);
++	__vpu_reset(dev, VPU_RESET_ATOMIC_LOOPS);
+ 	enable_irq(vpu->irq);
+ 	vpu->vpu_status = VPU_STATUS_OPEN;
+ 	spin_unlock_irqrestore(&vpu->slock, slock_flag);
+diff --git a/drivers/video/soc_vpu/radix/radix.c b/drivers/video/soc_vpu/radix/radix.c
+index 380435a2..6d591fcb 100644
+--- a/drivers/video/soc_vpu/radix/radix.c
++++ b/drivers/video/soc_vpu/radix/radix.c
+@@ -35,10 +35,17 @@ struct jz_vpu_radix {
+ 	unsigned int        cmpx;
+ };
+ 
+-static long vpu_reset(struct device *dev)
++/*
++ * Bound for the stop-ack poll when the caller has interrupts disabled, as in
++ * helix.c: 50 * 20 us = 1 ms instead of 0x7fff * 20 us = 655 ms.
++ * soc_channel_run() and soc_channel_start() reset the core again, with the
++ * full timeout and interrupts enabled, right after the open.
++ */
++#define VPU_RESET_ATOMIC_LOOPS	50
++
++static long __vpu_reset(struct device *dev, int timeout)
+ {
+ 	struct jz_vpu_radix *vpu = dev_get_drvdata(dev);
+-	int timeout = 0x7fff;
+ 	unsigned int srbc = cpm_inl(CPM_SRBC);
+ 
+ 	cpm_set_bit(CPM_RADIX_STP(vpu->vpu.idx), CPM_SRBC);
+@@ -57,14 +64,22 @@ static long vpu_reset(struct device *dev)
+ 	return 0;
+ }
+ 
++static long vpu_reset(struct device *dev)
++{
++	return __vpu_reset(dev, 0x7fff);
++}
++
+ static long vpu_open(struct device *dev)
+ {
+ 	struct jz_vpu_radix *vpu = dev_get_drvdata(dev);
+ 	unsigned long slock_flag = 0;
+ 
+ 	spin_lock_irqsave(&vpu->slock, slock_flag);
+-	if (cpm_inl(CPM_OPCR) & OPCR_IDLE)
++	if (cpm_inl(CPM_OPCR) & OPCR_IDLE) {
++		/* never return with the lock held and interrupts off */
++		spin_unlock_irqrestore(&vpu->slock, slock_flag);
+ 		return -EBUSY;
++	}
+ 
+     clk_enable(vpu->clk);
+ 	clk_enable(vpu->ahb1_gate);
+@@ -78,7 +93,7 @@ static long vpu_open(struct device *dev)
+ 			"mtc0  $2, $16,  7  \n\t"
+ 			"nop                  \n\t");
+ 
+-	vpu_reset(dev);
++	__vpu_reset(dev, VPU_RESET_ATOMIC_LOOPS);
+ 	enable_irq(vpu->irq);
+ 	vpu->vpu_status = VPU_STATUS_OPEN;
+ 	spin_unlock_irqrestore(&vpu->slock, slock_flag);

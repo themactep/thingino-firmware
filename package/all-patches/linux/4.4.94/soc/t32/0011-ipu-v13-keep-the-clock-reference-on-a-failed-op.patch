@@ -1,0 +1,22 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] ipu: keep the clock reference of the open file on a failed op
+
+ipu_open() takes the IPU clock and ipu_release() drops it.  The error path of
+ipu_start() dropped it as well: after a failed op the clock was off for the
+still open file, and the close dropped it a second time.  Same fix as in
+3.10.14 soc/t32 0011.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
++++ b/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
+@@ -1004,7 +1004,7 @@ err_ipu_set_osdx_buffer:
+ err_ipu_set_bg_buffer:
+ err_ipu_set_osd_chx_route:
+ err_ipu_set_bg_route:
+-	clk_disable_unprepare(ipu->clk);
++	/* the clock reference belongs to the open file (ipu_open / ipu_release) */
+ err_cmd:
+ 	return ret;
+ }

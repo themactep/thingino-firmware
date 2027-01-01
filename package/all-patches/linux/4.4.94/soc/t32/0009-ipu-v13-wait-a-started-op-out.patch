@@ -1,0 +1,46 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] ipu: wait a started op out
+
+The op wait was interruptible: any signal to the caller failed the op while
+the engine still used the buffers, and the next op reset the running engine.
+A late interrupt of a timed-out op ended the next one at once.
+
+A started op takes about 0.4 ms, so wait for it without looking at signals;
+the 2 s limit stays.  Clear the completion before each start.
+
+The engine is not aborted, because T32 does not survive that: after a RESET
+into a running op every later op timed out until a reboot, and a repeated
+STOP, as the vendor T40 driver writes it, hung the SoC.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
++++ b/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
+@@ -968,6 +968,8 @@ static int ipu_start(struct jz_ipu *ipu,
+ 	}
+ 
+ 	__clear_ipu_out_end();
++	/* a late interrupt of a timed-out op does not end this one */
++	reinit_completion(&ipu->done_ipu);
+ 	__ipu_enable_irq();
+ 
+ 	ipu_reg_write(ipu, IPU_REG_CTRL, 0xffffffff);
+@@ -981,13 +983,11 @@ static int ipu_start(struct jz_ipu *ipu,
+ #endif
+ 	IPU_DEBUG("ipu_start\n");
+ 
+-	ret = wait_for_completion_interruptible_timeout(&ipu->done_ipu, msecs_to_jiffies(2000));
+-	if (ret < 0) {
+-		printk("ipu: done_ipu wait_for_completion_interruptible_timeout err %d\n", ret);
+-		goto err_ipu_wait_for_done;
+-	} else if (ret == 0 ) {
++	/* no signal ends a started op: a reset or STOP of a running engine hangs it */
++	ret = wait_for_completion_timeout(&ipu->done_ipu, msecs_to_jiffies(2000));
++	if (ret == 0) {
+ 		ret = -1;
+-		printk("ipu: done_ipu wait_for_completion_interruptible_timeout timeout %d\n", ret);
++		printk("ipu: done_ipu wait timeout %d\n", ret);
+ 		ipu_dump_info(ipu);
+ 		goto err_ipu_wait_for_done;
+ 	} else {

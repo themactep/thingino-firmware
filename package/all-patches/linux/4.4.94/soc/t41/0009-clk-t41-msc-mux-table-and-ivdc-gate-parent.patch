@@ -1,0 +1,38 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] clk: t41: MSC mux has four inputs, IVDC gate parent
+
+MSC0CDR / MSC1CDR bits 31:30 select 0 SCLKA, 1 MPLL, 2 VPLL, 3 EXCLK (vendor
+kernel 1.2.6 clk-t41.c and sdhci-ingenic.c, U-Boot 1.2.6 get_msc_rate).  The
+table had three entries with "ext" at 2.
+
+This corrects the table only.  clk_set_parent() in sdhci-ingenic.c still
+fails with -EBUSY (the mux has CLK_SET_PARENT_GATE and is in use since
+probe), so the identification clock comes from SCLKA with the largest
+divider, about 1.1 MHz instead of 400 kHz, with and without this patch.
+
+gate_ivdc named a parent that does not exist ("div_ivdc"); the vendor table
+has div_ispa.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/clk/ingenic/clk-t41.c
++++ b/drivers/clk/ingenic/clk-t41.c
+@@ -78,7 +78,7 @@
+ PNAME(mux_table_0)	= {"stop",	    "ext",		"apll"};
+ PNAME(mux_table_1)	= {"stop",	    "sclka",	"mpll"};
+ PNAME(mux_table_2)	= {"sclka",	    "mpll",		"vpll", };
+-PNAME(mux_table_3)	= {"sclka", 	"mpll",		"ext"};
++PNAME(mux_table_3)	= {"sclka", 	"mpll",		"vpll",		"ext"};
+ 
+ static unsigned int ingenic_mux_table[] = {0, 1, 2, 3};
+ 
+@@ -206,7 +206,7 @@
+ 	GATE(CLK_GATE_HASH,	    "gate_hash",		"div_ahb2",	    CPM_CLKGR,       2,  0,			        CLK_GATE_SET_TO_DISABLE),
+ 	GATE(CLK_GATE_EFUSE,	"gate_efuse",		"div_ahb2",	    CPM_CLKGR,       1,  0,			        CLK_GATE_HIWORD_MASK),
+ 	GATE(CLK_GATE_NEMC,	    "gate_nemc",		"div_ahb2",	    CPM_CLKGR,       0,  0, 		        CLK_GATE_SET_TO_DISABLE),
+-	GATE(CLK_GATE_IVDC,	    "gate_ivdc",		"div_ivdc",	    CPM_CLKGR1,      17, 0,  		        CLK_GATE_SET_TO_DISABLE),
++	GATE(CLK_GATE_IVDC,	    "gate_ivdc",		"div_ispa",	    CPM_CLKGR1,      17, 0,  		        CLK_GATE_SET_TO_DISABLE),
+ 	GATE(CLK_GATE_CPU,	    "gate_cpu",		    "div_cpu",	    CPM_CLKGR1,      16, 0,  		        CLK_GATE_SET_TO_DISABLE),
+ 	GATE(CLK_GATE_APB0,	    "gate_apb0",		"div_ahb0",	    CPM_CLKGR1,      15, CLK_IGNORE_UNUSED,	CLK_GATE_SET_TO_DISABLE),
+ 	GATE(CLK_GATE_RJPEG,	"gate_rjpeg",		"div_ispa",     CPM_CLKGR1,      14, 0, 			    CLK_GATE_SET_TO_DISABLE),

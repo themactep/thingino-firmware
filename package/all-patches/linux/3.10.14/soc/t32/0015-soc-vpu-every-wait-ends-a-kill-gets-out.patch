@@ -1,0 +1,314 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc-vpu: every wait ends, a kill gets out at once (t32)
+
+On top of soc/t32 0001-0014.
+
+Every wait of the driver (Helix and Radix job waits, free channel, free VPU)
+was interruptible and jumped back to itself on -ERESTARTSYS.  With a signal
+pending the wait returns at once, so a streamer killed during a job that
+does not finish spun in the kernel for good and held /dev/soc_vpu.
+
+- The waits are killable: bounded by the job's mdelay, and only a fatal
+  signal ends them early.
+- A killed task gives its running job 100 ms to finish (the normal case, the
+  core then ends in a clean state).  If the job still runs, the core is
+  reset and the call returns -EIO (a killed request wait: -EINTR); for a Radix job from the IVDC the IVDC
+  is reset too, as after its timeout interrupt.
+- A request for a busy VPU id burnt the CPU in udelay(2000), up to 500 times
+  in a row.  It sleeps now until a VPU comes back (for at most 1 s, as
+  before) and stops on a fatal signal, as in 3.10.14/0103.
+
+Same class as 3.10.14/0097 and 0102 (Lu-Fi/openimp#1612).
+
+Limit: at less than 10 fps an IVDC job may need more than the 100 ms, so a
+kill can reset the IVDC although the job is healthy.  Only a second process
+that sends IVDC jobs for the picture of another one could notice.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/soc_vpu/helix/helix.c
++++ b/drivers/video/soc_vpu/helix/helix.c
+@@ -172,8 +172,7 @@ static long vpu_wait_complete(struct device *dev, struct channel_node * const cn
+ 	unsigned int v1_status = 0;
+ 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+ 
+-hard_vpu_wait_restart:
+-	ret = wait_for_completion_interruptible_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
++	ret = vpu_wait_job(&vpu->done, cnode->mdelay);
+ 	if (ret > 0) {
+ 		dev_dbg(vpu->vpu.dev, "[%d:%d] wait complete finish\n", current->tgid, current->pid);
+ 		if (vpu->bslen > 0) {
+@@ -196,8 +195,12 @@ hard_vpu_wait_restart:
+ 			ret = VPU_RET_JPEG_BSLESS;
+ 		}
+ 	} else if (ret == -ERESTARTSYS) {
+-		dev_dbg(vpu->vpu.dev, "[%d:%d]:fun:%s,line:%d vpu is interrupt\n", current->tgid, current->pid, __func__, __LINE__);
+-		goto hard_vpu_wait_restart;
++		/* killed and the job still runs: stop the core, its buffers go away */
++		dev_warn(dev, "[%d:%d] killed during a job, core stopped\n", current->tgid, current->pid);
++		if (vpu_reset(dev) < 0)
++			dev_warn(dev, "vpu reset failed\n");
++		vpu->bslen = 0;
++		ret = -EINTR;
+ 	} else {
+ 		dev_warn(dev, "[%d:%d] wait_for_completion timeout\n", current->tgid, current->pid);
+ 		dev_warn(dev, "ret = %ld, sensor id = %d\n", ret, cnode->sensor_id);
+@@ -219,8 +222,7 @@ static long vpu_wait_bs_complete(struct device *dev, struct channel_node * const
+ 	unsigned int v1_status = 0;
+ 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+ 
+-hard_vpu_wait_bs_restart:
+-	ret = wait_for_completion_interruptible_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
++	ret = vpu_wait_job(&vpu->done, cnode->mdelay);
+ 	vpu_status = vpu->status;
+ 	if (ret > 0) {
+ 		dev_dbg(vpu->vpu.dev, "[%d:%d] wait bs complete finish\n", current->tgid, current->pid);
+@@ -244,8 +246,12 @@ hard_vpu_wait_bs_restart:
+ 			}
+ 		}
+ 	} else if (ret == -ERESTARTSYS) {
+-		dev_dbg(vpu->vpu.dev, "[%d:%d]:fun:%s,line:%d vpu is interrupt\n", current->tgid, current->pid, __func__, __LINE__);
+-		goto hard_vpu_wait_bs_restart;
++		/* killed and the job still runs: stop the core, its buffers go away */
++		dev_warn(dev, "[%d:%d] killed during a job, core stopped\n", current->tgid, current->pid);
++		if (vpu_reset(dev) < 0)
++			dev_warn(dev, "vpu reset failed\n");
++		vpu->bslen = 0;
++		ret = -EINTR;
+ 	} else {
+ 		dev_warn(dev, "[%d:%d] wait_for_completion timeout\n", current->tgid, current->pid);
+ 		dev_warn(dev, "ret = %ld, sensor id = %d\n", ret, cnode->sensor_id);
+--- a/drivers/video/soc_vpu/radix/radix.c
++++ b/drivers/video/soc_vpu/radix/radix.c
+@@ -283,8 +283,7 @@ static long vpu_wait_complete(struct device *dev, struct channel_node * const cn
+ 	long ret = 0;
+ 	unsigned int v0_status = 0;
+ 	struct jz_vpu_radix *vpu = dev_get_drvdata(dev);
+-hard_vpu_wait_restart:
+-	ret = wait_for_completion_interruptible_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
++	ret = vpu_wait_job(&vpu->done, cnode->mdelay);
+ 	if (ret > 0) {
+ 		dev_dbg(vpu->vpu.dev, "[%d:%d] wait complete finish\n", current->tgid, current->pid);
+ 		if (vpu->bslen > 0) {
+@@ -303,8 +302,14 @@ hard_vpu_wait_restart:
+ 			}
+ 		}
+ 	} else if (ret == -ERESTARTSYS) {
+-		dev_dbg(vpu->vpu.dev, "[%d:%d]:fun:%s,line:%d vpu is interrupt\n", current->tgid, current->pid, __func__, __LINE__);
+-		goto hard_vpu_wait_restart;
++		/* killed and the job still runs: stop the core, its buffers go away */
++		dev_warn(dev, "[%d:%d] killed during a job, core stopped\n", current->tgid, current->pid);
++		if (cnode->frame_type == FRAME_TYPE_IVDC)
++			writel(0x3, vpu->iomem_ivdc+0x0);	/* as after the IVDC timeout interrupt */
++		if (vpu_reset(dev) < 0)
++			dev_warn(dev, "vpu reset failed\n");
++		vpu->bslen = 0;
++		ret = -EINTR;
+ 	} else {
+ 		dev_warn(dev, "[%d:%d] wait_for_completion timeout\n", current->tgid, current->pid);
+ 		dev_warn(dev, "vpu_stat = %x\n", vpu_readl(vpu, RADIX_CFGC_BASE + RADIX_REG_CFGC_STAT));
+@@ -327,8 +332,7 @@ static long vpu_wait_bs_complete(struct device *dev, struct channel_node * const
+ 	unsigned int v0_status = 0;
+ 	struct jz_vpu_radix *vpu = dev_get_drvdata(dev);
+ 
+-hard_vpu_wait_bs_restart:
+-	ret = wait_for_completion_interruptible_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
++	ret = vpu_wait_job(&vpu->done, cnode->mdelay);
+ 	vpu_stat = vpu->status;
+ 	if (ret > 0) {
+ 		dev_dbg(vpu->vpu.dev, "[%d:%d] wait complete finish\n", current->tgid, current->pid);
+@@ -352,8 +356,14 @@ hard_vpu_wait_bs_restart:
+ 			}
+ 		}
+ 	} else if (ret == -ERESTARTSYS) {
+-		dev_dbg(vpu->vpu.dev, "[%d:%d]:fun:%s,line:%d vpu is interrupt\n", current->tgid, current->pid, __func__, __LINE__);
+-		goto hard_vpu_wait_bs_restart;
++		/* killed and the job still runs: stop the core, its buffers go away */
++		dev_warn(dev, "[%d:%d] killed during a job, core stopped\n", current->tgid, current->pid);
++		if (cnode->frame_type == FRAME_TYPE_IVDC)
++			writel(0x3, vpu->iomem_ivdc+0x0);	/* as after the IVDC timeout interrupt */
++		if (vpu_reset(dev) < 0)
++			dev_warn(dev, "vpu reset failed\n");
++		vpu->bslen = 0;
++		ret = -EINTR;
+ 	} else {
+ 		dev_warn(dev, "[%d:%d] wait_for_bs_completion timeout\n", current->tgid, current->pid);
+ 		dev_warn(dev, "vpu_stat = %x\n", vpu_readl(vpu, RADIX_CFGC_BASE + RADIX_REG_CFGC_STAT));
+--- a/drivers/video/soc_vpu/soc_vpu.c
++++ b/drivers/video/soc_vpu/soc_vpu.c
+@@ -1,6 +1,8 @@
+ 
+ #include <linux/init.h>
+ #include <linux/module.h>
++#include <linux/delay.h>
++#include <linux/sched.h>
+ #include <linux/fs.h>
+ #include <linux/mm.h>
+ #include <linux/slab.h>
+@@ -347,8 +349,7 @@ static long soc_channel_request(struct soc_channel *sc, long usr_arg)
+ 		goto err_copy_from_user;
+ 	}
+ 	fclist = list_entry(sc->fclist_head, struct free_channel_list, fclist_head);
+-find_channel_try_point:
+-	ret = wait_for_completion_interruptible_timeout(&fclist->cdone, msecs_to_jiffies(cnode.mdelay));
++	ret = wait_for_completion_killable_timeout(&fclist->cdone, msecs_to_jiffies(cnode.mdelay));
+ 	if (ret > 0) {
+ 		spin_lock_irqsave(&fclist->slock, fcflag);
+ 		if (list_empty(&fclist->fclist_head)) {
+@@ -390,8 +391,7 @@ find_channel_try_point:
+ 			goto err_copy_to_user;
+ 		}
+ 	} else if (ret == -ERESTARTSYS) {
+-		dev_dbg(sc->mdev.this_device, "[fun:%s,line:%d] fclist wait is interrupt, ingnore this info\n", __func__, __LINE__);
+-		goto find_channel_try_point;
++		return -EINTR;	/* fatal signal, nothing taken yet */
+ 	} else {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] fclist is empty\n", __func__, __LINE__);
+ 		return -EBUSY;
+@@ -418,18 +418,39 @@ err_copy_from_user:
+ 	return ret;
+ }
+ 
++/* is a VPU with this id on the free list? */
++static bool soc_vpu_id_free(struct free_vpu_list *fvlist, int vpu_id)
++{
++	unsigned long flags;
++	struct vpu_list *vl;
++	bool found = false;
++
++	spin_lock_irqsave(&fvlist->slock, flags);
++	list_for_each_entry(vl, &fvlist->fvlist_head, list) {
++		struct vpu *v = list_entry(vl->vlist, struct vpu, vlist);
++
++		if ((v->vpu_id & vpu_id) == vpu_id) {
++			found = true;
++			break;
++		}
++	}
++	spin_unlock_irqrestore(&fvlist->slock, flags);
++
++	return found;
++}
++
+ static long soc_vpu_request(struct soc_channel *sc, struct channel_node *cnode)
+ {
+ 	long ret = 0;
+ 	unsigned long fvflag = 0, vlflag = 0;
+ 	struct free_vpu_list *fvlist = NULL;
+ 	struct vpu_list *vlist = NULL;
+-	volatile int find_vpu_try_times = 0;
++	unsigned long find_deadline = 0;
+ 
+ 	fvlist = list_entry(sc->fvlist_head, struct free_vpu_list, fvlist_head);
+ 
+ find_vpu_try_point:
+-	ret = wait_for_completion_interruptible_timeout(&fvlist->vdone, msecs_to_jiffies(cnode->mdelay));
++	ret = wait_for_completion_killable_timeout(&fvlist->vdone, msecs_to_jiffies(cnode->mdelay));
+ 	if (ret > 0) {
+ 		struct vpu *vpu = NULL;
+ 		spin_lock_irqsave(&fvlist->slock, fvflag);
+@@ -458,10 +479,17 @@ find_vpu_try_point:
+ 				vlist = vlist_ptr;
+ 				vpu = vpu_ptr;
+ 			} else {
+-				if (find_vpu_try_times++ < FIND_VPU_TRY_TIME_THRESHOLD) {
++				if (!find_deadline)
++					find_deadline = (jiffies + msecs_to_jiffies(FIND_VPU_WAIT_MS)) | 1;
++				if (time_before(jiffies, find_deadline)) {
+ 					complete(&fvlist->vdone);
+ 					spin_unlock_irqrestore(&fvlist->slock, fvflag);
+-					udelay(2000);
++					/* short sleeps, so that a kill gets out */
++					wait_event_timeout(fvlist->vwq,
++							   soc_vpu_id_free(fvlist, cnode->vpu_id),
++							   msecs_to_jiffies(50));
++					if (fatal_signal_pending(current))
++						return -EINTR;
+ 					goto find_vpu_try_point;
+ 				} else {
+ 					spin_unlock_irqrestore(&fvlist->slock, fvflag);
+@@ -501,8 +529,7 @@ find_vpu_try_point:
+ 		cnode->workphase = WORKING;
+ 		spin_unlock_irqrestore(&fvlist->slock, fvflag);
+ 	} else if (ret == -ERESTARTSYS) {
+-		dev_dbg(sc->mdev.this_device, "[fun:%s,line:%d] fvlist wait is interrupt, ingnore this info\n", __func__, __LINE__);
+-		goto find_vpu_try_point;
++		return -EINTR;	/* fatal signal, nothing taken yet */
+ 	} else {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] fvlist is empty\n", __func__, __LINE__);
+ 		return -EBUSY;
+@@ -515,6 +542,7 @@ err_vpu_open:
+ 	list_add_tail(cnode->vlist, &fvlist->fvlist_head);
+ 	complete(&fvlist->vdone);
+ 	spin_unlock_irqrestore(&fvlist->slock, fvflag);
++	wake_up_all(&fvlist->vwq);
+ 	cnode->vlist = NULL;
+ err_not_find_request_vpu:
+ err_fvlist_empty:
+@@ -537,6 +565,7 @@ static long soc_vpu_release_internal(struct soc_channel *sc, struct vpu_list *vl
+ 				complete(&fvlist->vdone);
+ 				vlist->phase = RELASE_VPU;
+ 				spin_unlock_irqrestore(&fvlist->slock, fvflag);
++				wake_up_all(&fvlist->vwq);
+ 			}
+ 		}
+ 	}
+@@ -1449,6 +1478,7 @@ static int __init soc_channel_init(void)
+ 	/* 3. init fvlist */
+ 	INIT_LIST_HEAD(&fvlist->fvlist_head);
+ 	init_completion(&fvlist->vdone);
++	init_waitqueue_head(&fvlist->vwq);
+ 	for (i = 0; i < vpu_node_num; i++) {
+ 		list_add_tail(&vpu_list[i].list, &fvlist->fvlist_head);
+ 		complete(&fvlist->vdone);
+--- a/drivers/video/soc_vpu/soc_vpu.h
++++ b/drivers/video/soc_vpu/soc_vpu.h
+@@ -3,7 +3,11 @@
+ 
+ #include <linux/types.h>
+ #include <linux/completion.h>
++#include <linux/errno.h>
++#include <linux/jiffies.h>
++#include <linux/kernel.h>
+ #include <linux/spinlock.h>
++#include <linux/wait.h>
+ #include <linux/miscdevice.h>
+ #define SOC_VPU_VERSION		"1.0.0-03203fd46d"
+ 
+@@ -68,6 +72,27 @@ enum vpu_phase {
+ #define FIND_VPU_TRY_TIME_THRESHOLD (5000)
+ #endif
+ 
++/* how long a killed task lets its running job finish before the core is stopped */
++#define VPU_KILL_GRACE_MS	100
++
++/*
++ * Wait for a job: > 0 done, 0 timeout, -ERESTARTSYS fatal signal and the job
++ * still runs (the caller stops the core).  Other signals do not end the wait.
++ */
++static inline long vpu_wait_job(struct completion *done, unsigned int mdelay)
++{
++	long ret = wait_for_completion_killable_timeout(done, msecs_to_jiffies(mdelay));
++
++	if (ret == -ERESTARTSYS &&
++	    wait_for_completion_timeout(done, msecs_to_jiffies(min_t(unsigned int, mdelay, VPU_KILL_GRACE_MS))))
++		ret = 1;
++
++	return ret;
++}
++
++/* longest wait for a VPU id that is busy */
++#define FIND_VPU_WAIT_MS (FIND_VPU_TRY_TIME_THRESHOLD * 2)
++
+ struct vpu_list {
+ 	struct list_head	list;		/* the list of this struct list */
+ 	struct list_head	*vlist;		/* the list of vpu list to be register */
+@@ -81,6 +106,7 @@ struct vpu_list {
+ struct free_vpu_list {
+ 	struct list_head	fvlist_head;
+ 	struct completion	vdone;		/* channel complete */
++	wait_queue_head_t	vwq;		/* a VPU went back to the list */
+ 	spinlock_t		slock;		/* done lock */
+ };
+ 

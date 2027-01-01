@@ -1,0 +1,25 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc-vpu: a failed request does not lose a VPU (t32)
+
+soc_vpu_request() takes one count from the free list, then looks for the
+requested VPU id.  When it gave up because that id stayed busy (one hung
+job is enough) it returned -EBUSY without giving the count back.  The next
+request then found the free list "empty" although a VPU was free, and that
+VPU was lost until the device was closed.
+
+Give the count back.  Lu-Fi/openimp#1680.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_vpu/soc_vpu.c
++++ b/drivers/video/ingenic_vpu/soc_vpu.c
+@@ -493,6 +493,8 @@ find_vpu_try_point:
+ 						return -EINTR;
+ 					goto find_vpu_try_point;
+ 				} else {
++					/* no VPU was taken: give the count back */
++					complete(&fvlist->vdone);
+ 					spin_unlock_irqrestore(&fvlist->slock, fvflag);
+ 					ret = -EBUSY;
+ 					dev_err(sc->mdev.this_device, "[fun:%s,line:%d] can't find cnode->vpu_id = %d\n", __func__, __LINE__, cnode->vpu_id);

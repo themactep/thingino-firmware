@@ -1,0 +1,26 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc-vpu: radix: the IVDC timeout interrupt wakes the waiter (t33)
+
+When the ISP delivers no frame, the Radix raises its timeout interrupt after
+5 s.  The handler masked the interrupts and stored the status, but it did
+not wake the waiting job, which then sat out the rest of its mdelay (20 s),
+and the IVDC stayed stuck.
+
+Reset the IVDC and complete the job, as the T32 driver (SDK 2.1.0) does in
+the same branch.  Lu-Fi/openimp#1612.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/soc_vpu/radix/radix.c
++++ b/drivers/video/soc_vpu/radix/radix.c
+@@ -445,6 +445,9 @@ static irqreturn_t vpu_interrupt(int irq, void *dev)
+ 	} else if ((vpu_stat & RADIX_CFGC_INTE_TIMEOUT) && vpu->is_ivdc) {
+ 		vpu->bslen = 0;
+ 		vpu->status = vpu_stat;
++		/* no ISP frame: reset the IVDC and wake the waiter, as the T32 driver does */
++		writel(0x3, vpu->iomem_ivdc+0x0);
++		complete(&vpu->done);
+ 	} else if (vpu_stat == 0) {
+ 		//TODO put vpu debug info into /proc/jz/vpu/vpu_info
+ 		//printk(KERN_DEBUG"[%s][%d] status=%d\n", __func__, __LINE__, vpu_stat);
