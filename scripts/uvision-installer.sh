@@ -18,7 +18,7 @@ BOARDS="
 uvision_mca85_ssc378de_gc8613_eth    mc  0x8000000   0x4600000  378DE  MCA85_V0
 uvision_mcf46d_ssc377d_gc4653_eth    mc  0x8000000   0x4600000  377D   MCF46D_V4
 uvision_mcl12d2_ssc377d_imx335_eth   mc  0x8000000   0x4750000  377D   MCL12D2_V100
-uvision_mc800s5_ssc378de_imx415_eth  mc  0x10000000  0x9600000  378DE  MC800S5_V100
+uvision_mc800s5_ssc378qe_imx415_eth  mc  0x10000000  0x9600000  378DE  MC800S5_V100
 uvision_n801b_ssc378de_gc8613_eth    n   0x8000000   0x4600000  gc8613
 uvision_n803_ssc378qe_imx415_eth     n   0x10000000  0xa600000  imx415
 "

@@ -13,7 +13,7 @@ The install runs Thingino under the vendor's U-Boot after step 1, and step 2 rep
 | MCL12D2 | MC | Jennov JL12D2 | `uvision_mcl12d2_ssc377d_imx335_eth` | SSC377D, 128 MB |
 | MCF46D | MC | Anpviz IPC-B8A63WD-S | `uvision_mcf46d_ssc377d_gc4653_eth` | SSC377D, 128 MB |
 | MCA85 | MC | Anpviz IPC-D3B83B-S, IPC-B8A83WD-S | `uvision_mca85_ssc378de_gc8613_eth` | SSC378DE, 128 MB |
-| MC800S5 | MC | Anjvision JM800S5_AF | `uvision_mc800s5_ssc378de_imx415_eth` | SSC378DE, 256 MB |
+| MC800S5 | MC | Anjvision JM800S5_AF | `uvision_mc800s5_ssc378qe_imx415_eth` | SSC378QE, 256 MB |
 | N801B | N | Anpviz IPC-XD824(N), Marquis IPC-XD824 | `uvision_n801b_ssc378de_gc8613_eth` | SSC378DE, 128 MB |
 | N803 | N | Anpviz N803-HS5X PTZ | `uvision_n803_ssc378qe_imx415_eth` | SSC378QE, 256 MB |
 
@@ -44,9 +44,9 @@ On the N boards the page shows the software version (`V1.0.4.x`), one image acro
 | MCL12D2 | `JL12D2_AF_V100` | SSC377D | `MCL12D2_V100` |
 | MCF46D | `YMF46D_IRC_N_AF_V4` | SSC377D | `MCF46D_V4` |
 | MCA85 | `YMA85_IRCN_AF_V0` | SSC378DE | `MCA85_V0` |
-| MC800S5 | `JM800S5_AF_V100` | SSC378DE | `MC800S5_V100` |
+| MC800S5 | `JM800S5_AF_V100` | SSC378QE | `MC800S5_V100` |
 
-The two things to match are the leading name (`JL12D2`, `YMF46D`, `YMA85`, `JM800S5`) and the trailing `_V<n>`; the middle (`_IRC_N_AF` and the like) is the brand's and differs between cameras of a board. The match is by substring: the installer file for a board carries the rootfs version `<camera token>_THINGINO` (so `MCF46D_V4_THINGINO`), and the upgrade page accepts it because the camera's own token (`MCF46D_V4`, the last column) is contained in that string. All four rows are read off units — an MCF46D, MCA85, MCL12D2 and MC800S5.
+The two things to match are the leading name (`JL12D2`, `YMF46D`, `YMA85`, `JM800S5`) and the trailing `_V<n>`; the middle (`_IRC_N_AF` and the like) is the brand's and differs between cameras of a board. The match is by substring: the installer file for a board carries the rootfs version `<camera token>_THINGINO` (so `MCF46D_V4_THINGINO`), and the upgrade page accepts it because the camera's own token (`MCF46D_V4`, the last column) is contained in that string. All four rows are read off units — an MCF46D, MCA85, MCL12D2 and MC800S5. The MC800S5's firmware calls its SoC 378DE in the kernel's version string (`MSTAR_I6C_LINUX_378DE`), and its file has to do the same.
 
 **N family.** The `nsd` firmware is one multi-sensor image: the version page shows the software version (`V1.0.4.12` and the like) but not the board, and its upgrade header is the same on both N boards. So a file is told apart by the camera itself: N801B is an 8 MP turret with a GC8613, N803 an 8 MP PTZ dome with an IMX415, and the file's own script refuses to write if the camera's RAM or sensor is not the one it is for. It stops before it touches the flash, with a message on the serial console, and the camera stays on the vendor's firmware. So a wrong N file does not harm the camera, but pick the right one by the model all the same.
 
@@ -98,7 +98,7 @@ Download the file of the camera's board, and its checksum, from the [`uvision-in
 | MCL12D2 | [`installer-uvision_mcl12d2_ssc377d_imx335_eth.bin`](https://github.com/themactep/thingino-firmware/releases/download/uvision-installer/installer-uvision_mcl12d2_ssc377d_imx335_eth.bin) |
 | MCF46D | [`installer-uvision_mcf46d_ssc377d_gc4653_eth.bin`](https://github.com/themactep/thingino-firmware/releases/download/uvision-installer/installer-uvision_mcf46d_ssc377d_gc4653_eth.bin) |
 | MCA85 | [`installer-uvision_mca85_ssc378de_gc8613_eth.bin`](https://github.com/themactep/thingino-firmware/releases/download/uvision-installer/installer-uvision_mca85_ssc378de_gc8613_eth.bin) |
-| MC800S5 | [`installer-uvision_mc800s5_ssc378de_imx415_eth.bin`](https://github.com/themactep/thingino-firmware/releases/download/uvision-installer/installer-uvision_mc800s5_ssc378de_imx415_eth.bin) |
+| MC800S5 | [`installer-uvision_mc800s5_ssc378qe_imx415_eth.bin`](https://github.com/themactep/thingino-firmware/releases/download/uvision-installer/installer-uvision_mc800s5_ssc378qe_imx415_eth.bin) |
 | N801B | [`installer-uvision_n801b_ssc378de_gc8613_eth.bin`](https://github.com/themactep/thingino-firmware/releases/download/uvision-installer/installer-uvision_n801b_ssc378de_gc8613_eth.bin) |
 | N803 | [`installer-uvision_n803_ssc378qe_imx415_eth.bin`](https://github.com/themactep/thingino-firmware/releases/download/uvision-installer/installer-uvision_n803_ssc378qe_imx415_eth.bin) |
 
@@ -211,6 +211,6 @@ Do not use the full image (`thingino-<camera>.bin`) of this build for anything: 
 - an `ANJOY888` file for the MC map, with version strings that hold the board's. `make --like vendor.bin` takes the strings from an upgrade file of the vendor's for the same camera and hardware version; `--kernel-version` and `--rootfs-version` give them by hand.
 - an `ABUF` file for the N map, whose script writes the flash and carries the MAC. `--sensor` names the camera's sensor, which the script checks on the camera.
 
-It refuses a kernel that does not force a command line of its own for one of the two maps, a damaged kernel, a rootfs that is cut short, and a part larger than its partition. It does not check the memory sizes in an MC command line, or which build the rootfs is from: a release's rootfs would write its U-Boot settings over the kernel at its first start. `scripts/uvisionpack.py verify FILE` checks a file, the vendor's `ANJOY888` files too.
+It refuses a kernel that does not force a command line of its own for one of the two maps, a damaged kernel, a rootfs that is cut short, a part larger than its partition, and version strings that name another SoC than the kernel's device tree (but for the MC800S5's 378DE). It does not check the memory sizes in an MC command line, or which build the rootfs is from: a release's rootfs would write its U-Boot settings over the kernel at its first start. `scripts/uvisionpack.py verify FILE` checks a file, the vendor's `ANJOY888` files too.
 
 The `uvision-installer` workflow builds the file of every board whose profile is in the tree and, with `publish`, replaces those of the release.

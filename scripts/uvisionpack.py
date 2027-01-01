@@ -140,7 +140,11 @@ put() {
 
 # The kernel first, and its read-back is the gate: the mounted rootfs is left
 # alone unless the kernel is in.
-put /dev/mtd2 "$K" @KERNEL_BLOCKS@ @KERNEL_MD5@ || stop "The kernel could not be written"
+put /dev/mtd2 "$K" @KERNEL_BLOCKS@ @KERNEL_MD5@ || {
+	say "The kernel could not be written, and the vendor's is erased."
+	say "The camera needs its serial console or a flash programmer to start again."
+	exit 1
+}
 put /dev/mtd3 "$R" @ROOTFS_BLOCKS@ @ROOTFS_MD5@ || say "The rootfs may be incomplete"
 # The unit's MAC, in the last block of the rootfs partition, for the first boot.
 echo "eth.mac=$mac" | dd of=/dev/mtd3 bs=64k seek=@MAC_BLOCK@ conv=sync 2>/dev/null
@@ -292,15 +296,21 @@ def check_cmdline(cmdline):
     return fmt
 
 
-def check_soc(data, kver):
+# The vendor's MC800S5 firmware calls the SoC 378DE, and the module has an
+# SSC378QE. Every other board's version string has its own SoC.
+MC800S5_SOC = ('SSC378QE', '378DE', 'MC800S5_')
+
+
+def check_soc(data, kver, rver):
     """The model in the kernel's device tree, refused if it names another SoC
-    than the version string does."""
+    than the version string does: the letters after the number tell the RAM."""
     m = re.search(rb'[ -~]+ \((SSC\w+) \+ [ -~]+\)', data)
     if not m:
         return 'no model found'
     model, soc = m.group().decode(), m.group(1).decode()
     want = re.search(r'LINUX_(\d\w+)', kver or '')
-    if want and 'SSC' + want.group(1) != soc:
+    mc800s5 = want and (soc, want.group(1), (rver or '')[:8]) == MC800S5_SOC
+    if want and 'SSC' + want.group(1) != soc and not mc800s5:
         raise ValueError(f'the kernel is for {model}, and the version string {kver!r} for another SoC')
     return model
 
@@ -337,7 +347,7 @@ def make_anjoy(args, kernel, rootfs):
         kver, rver = kver or info['kernel'][3], rver or info['rootfs'][3]
     if not kver or not rver:
         raise ValueError('give --like, or both --kernel-version and --rootfs-version')
-    return (anjoy_pack(kernel, rootfs, version(kver), version(rver), like), kver,
+    return (anjoy_pack(kernel, rootfs, version(kver), version(rver), like), kver, rver,
             f'kernel {len(kernel)} ({kver}), rootfs {len(rootfs)} ({rver})')
 
 
@@ -350,7 +360,7 @@ def make_abuf(args, kernel, rootfs, cmdline):
     if not ram:
         raise ValueError("the kernel's command line does not have LX_MEM")
     ram = int(ram.group(1), 16)
-    return (abuf_pack(abuf_install(kernel, rootfs, ram, args.sensor)), None,
+    return (abuf_pack(abuf_install(kernel, rootfs, ram, args.sensor)), None, None,
             f'kernel {len(kernel)}, rootfs {len(rootfs)}, for 0x{ram:x} of RAM and the {args.sensor}')
 
 
@@ -361,10 +371,10 @@ def cmd_make(args):
     cmdline = kernel_cmdline(data)
     fmt = check_cmdline(cmdline)
     if fmt == 'ABUF':
-        img, kver, what = make_abuf(args, kernel, rootfs, cmdline)
+        img, kver, rver, what = make_abuf(args, kernel, rootfs, cmdline)
     else:
-        img, kver, what = make_anjoy(args, kernel, rootfs)
-    model = check_soc(data, kver)
+        img, kver, rver, what = make_anjoy(args, kernel, rootfs)
+    model = check_soc(data, kver, rver)
     check_squashfs(rootfs)
     room = {name: VENDOR_MAPS[fmt][name][1] for name in ('kernel', 'rootfs')}
     if fmt == 'ABUF':
@@ -406,6 +416,7 @@ def verify_abuf(img, check):
     if ABUF_INSTALL in sums:
         for name in (ABUF_KERNEL, ABUF_ROOTFS):
             check(f'the script has the md5 of {name}', sums.get(name, '-').encode() in script)
+        print('  the rest of the script is not checked')
     else:
         print('  the format has no checksum of the data: only its structure is checked')
 
