@@ -124,7 +124,7 @@ detect_sdcard() {
 	local dev block base sys_block blocks sector
 	for dev in /sys/bus/mmc/devices/*; do
 		[ -d "$dev" ] || continue
-		if grep -q 'SD$' "$dev/type" 2>/dev/null; then
+		if grep -qE '^(SD|MMC)$' "$dev/type" 2>/dev/null; then
 			for block in "$dev"/block/*; do
 				[ -d "$block" ] || continue
 				base="$(basename "$block")"
