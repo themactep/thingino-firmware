@@ -21,6 +21,10 @@ An RTC RAM channel (record, heartbeat, kmsg_dump log tail) is included but
 off by default (diag_rtcram=1): a warm reboot with the RTC RAM switched on
 hung the board once.
 
+The alive write never waits with IRQs off (Lu-Fi/openimp#2552): it sleeps
+between the steps, and after 3 failed writes in a row a round only looks at
+WRDY until the RTC answers again. The death records keep the busy wait.
+
 /proc/diag_lastpanic shows the decoded record; S02resetcause logs it.
 gate_rtc is kept enabled (no RTC driver on these images claims it).
 
@@ -75,7 +79,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
  			printk("set RECOVERY_SIGNATURE\n");
 --- /dev/null
 +++ b/arch/mips/xburst2/common/diag_lastpanic.c
-@@ -0,0 +1,830 @@
+@@ -0,0 +1,894 @@
 +/*
 + * Reset-surviving record of the last kernel death (diagnostics only,
 + * CONFIG_JZ_DIAG_LASTPANIC, T41 kernel 4.4.94, Lu-Fi/openimp#952).
@@ -195,7 +199,7 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +static u32 prev_loglen;
 +
 +static struct {
-+	u32 armed, writes, alive;
++	u32 armed, writes, alive, skipped, misses;
 +} arm;
 +
 +/* status of the last RTCSAR write attempt (shown in /proc) */
@@ -317,14 +321,6 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +	}
 +	if (!locked)
 +		local_irq_save(fl);
-+	if (reg == D_RTCSAR && (val >> 28) == R_ALIVE && rec.valid) {
-+		/* a death record came in meanwhile: never overwrite it */
-+		if (locked)
-+			spin_unlock_irqrestore(&rtc_lock, fl);
-+		else
-+			local_irq_restore(fl);
-+		return -1;
-+	}
 +	lw.n++;
 +	lw.reg = reg;
 +	lw.val = val;
@@ -367,6 +363,65 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +	else
 +		local_irq_restore(fl);
 +	return lw.rc;
++}
++
++/*
++ * The same sequence for the alive word: one look per step, IRQs off only for
++ * that look, sleep in between (#2552: the busy wait held CPU0 for 100 ms on a
++ * board without RTC crystal). Never waits for the lock and gives up as soon
++ * as a death record is there. Process context only.
++ */
++static int rtc_write_sleep(u32 reg, u32 val, int budget_ms)
++{
++	unsigned long fl, t0 = jiffies, end = t0 + msecs_to_jiffies(budget_ms);
++	int stage = 1, last;
++
++	for (;;) {
++		last = time_after(jiffies, end);
++		if (spin_trylock_irqsave(&rtc_lock, fl)) {
++			if (rec.valid) {
++				spin_unlock_irqrestore(&rtc_lock, fl);
++				return -1;
++			}
++			if (stage == 1) {
++				lw.reg = reg;
++				lw.val = val;
++				lw.rtccr0 = rd2(D_RTCCR);
++			}
++			if (rd2(D_RTCCR) & RTCCR_WRDY) {
++				if (stage == 1) {
++					DREG(D_WENR) = 0xa55a;
++					stage = 2;
++				} else if (stage == 2) {
++					lw.wenr = rd2(D_WENR);
++					if (lw.wenr & WENR_WEN) {
++						DREG(reg) = val;
++						stage = 4;
++					}
++				} else {
++					lw.rb = rd2(reg);
++					if (lw.rb == val)
++						stage = 0;
++				}
++			}
++			lw.stage = stage;
++			if (!stage || last) {
++				lw.n++;
++				lw.rc = stage ? -1 : 0;
++				if (stage)
++					lw.fail++;
++				else
++					lw.ok++;
++				lw.t_ms = jiffies_to_msecs(jiffies - t0);
++				spin_unlock_irqrestore(&rtc_lock, fl);
++				return stage ? -1 : 0;
++			}
++			spin_unlock_irqrestore(&rtc_lock, fl);
++		} else if (last) {
++			return -1;
++		}
++		usleep_range(1000, 2000);
++	}
 +}
 +
 +/* ---- RTC RAM channel ---- */
@@ -680,7 +735,8 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +	seq_printf(m, "errorepc %pS\n", (void *)boot.errorepc);
 +	/* CPU1 is not touched by the boot ROM/SPL: its ErrorEPC is its pc at the reset */
 +	seq_printf(m, "errorepc1 0x%08x %pS\n", boot.errorepc1, (void *)boot.errorepc1);
-+	seq_printf(m, "arm armed=%u writes=%u alive=%u\n", arm.armed, arm.writes, arm.alive);
++	seq_printf(m, "arm armed=%u writes=%u alive=%u skipped=%u\n",
++		   arm.armed, arm.writes, arm.alive, arm.skipped);
 +	/* the RTC RAM record is authoritative when it was there at boot */
 +	if (boot.ram_prev) {
 +		u32 r = prev[RR_REASON] & 0xf;
@@ -839,7 +895,11 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 + * without a panic it tells how long the watchdog had not been fed. Stops
 + * once a death/restart record was written. (#952 pre-armed WEN here;
 + * #1038: every write now unlocks itself like the vendor.)
++ * An RTC that does not answer: after ALIVE_MISSES failed writes in a row a
++ * round is only one look at WRDY, no write is tried until it is up (#2552).
 + */
++#define ALIVE_MISSES	3
++#define ALIVE_BUDGET_MS	1000
 +static void diag_arm_fn(struct work_struct *w);
 +static DECLARE_DELAYED_WORK(diag_arm_work, diag_arm_fn);
 +
@@ -855,13 +915,21 @@ Signed-off-by: Lu-Fi <lutz@fiebach.de>
 +{
 +	if (rec.valid)
 +		return;	/* a death/restart record owns RTCSAR now */
++	if (arm.misses >= ALIVE_MISSES && !(rd2(D_RTCCR) & RTCCR_WRDY)) {
++		arm.skipped++;
++		goto again;
++	}
 +	arm.writes++;
-+	arm.armed = !rtc_write(D_RTCSAR, alive_word(), 100);
-+	if (arm.armed) {
++	arm.armed = !rtc_write_sleep(D_RTCSAR, alive_word(), ALIVE_BUDGET_MS);
++	if (!arm.armed) {
++		arm.misses++;
++	} else {
++		arm.misses = 0;
 +		arm.alive++;
 +		if (!boot.clr_rb && boot.rtcsar)
 +			boot.clr_rb = 1;	/* previous record replaced */
 +	}
++again:
 +	schedule_delayed_work(&diag_arm_work, 10 * HZ);
 +}
 +
