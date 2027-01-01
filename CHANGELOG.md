@@ -17,6 +17,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   address, length or direction. rmem accepts whole-cache flushes at any address
   again, as before patch 0101. A refused flush leaves a line in the log
   (Lu-Fi/openimp#2139, #2619).
+- T10-T31 kernel 3.10.14: a signal no longer ends a started IPU op (patch
+  0123). The next op wrote STOP and RESET into the running one, which hung a
+  T31 camera until the watchdog reset it; a kill hung a T21 the same way
+  (Lu-Fi/openimp#2640).
 - thingino-button / kernel 3.10: a lost key release can no longer arm the
   20 s factory reset. XBurst1 GPIO both-edge emulation re-arms until the pin
   level is stable, gpio-keys re-checks a pressed key every 50 ms, and

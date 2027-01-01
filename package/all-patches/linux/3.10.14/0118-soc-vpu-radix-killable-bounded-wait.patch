@@ -1,0 +1,49 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc_vpu/radix: killable bounded job wait
+
+The Radix (H.265, T30) job wait is interruptible and restarts itself on
+-ERESTARTSYS with a fresh timeout. With a fatal signal pending the wait
+returns at once, so a killed streamer whose job hangs spins in the kernel
+and the timeout recovery never runs.
+
+Use one killable wait bounded by the job timeout, as helix.c and jz_nvpu.c
+do since 0097 and 0102: a fatal signal stops the core and returns -EINTR,
+a timeout resets the core and returns -1 as before.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+ drivers/video/soc_vpu/radix/radix.c | 17 +++++++++++++----
+ 1 file changed, 13 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/video/soc_vpu/radix/radix.c b/drivers/video/soc_vpu/radix/radix.c
+index 8f6607a9..380435a2 100644
+--- a/drivers/video/soc_vpu/radix/radix.c
++++ b/drivers/video/soc_vpu/radix/radix.c
+@@ -406,14 +406,23 @@ static long vpu_wait_complete(struct device *dev, struct channel_node * const cn
+ 	long ret = 0;
+ 	struct jz_vpu_radix *vpu = dev_get_drvdata(dev);
+ 
+-hard_vpu_wait_restart:
+-	ret = wait_for_completion_interruptible_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
++	/*
++	 * One killable wait bounded by the job timeout, as in helix.c and
++	 * jz_nvpu.c: the interruptible wait restarted on every -ERESTARTSYS
++	 * and spun while a signal stayed pending.
++	 */
++	ret = wait_for_completion_killable_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
+ 	if (ret > 0) {
+ 		dev_dbg(vpu->vpu.dev, "[%d:%d] wait complete finish\n", current->tgid, current->pid);
+ 		ret = 0;
+ 	} else if (ret == -ERESTARTSYS) {
+-		dev_dbg(vpu->vpu.dev, "[%d:%d]:fun:%s,line:%d vpu is interrupt\n", current->tgid, current->pid, __func__, __LINE__);
+-		goto hard_vpu_wait_restart;
++		/* fatal signal: stop the core, its buffers go away with the task */
++		dev_dbg(vpu->vpu.dev, "[%d:%d] fatal signal, stopping the core\n", current->tgid, current->pid);
++		if (vpu_reset(dev) < 0) {
++			dev_warn(dev, "vpu reset failed\n");
++		}
++		vpu->bslen = 0;
++		ret = -EINTR;
+ 	} else {
+ 		dev_warn(dev, "[%d:%d] wait_for_completion timeout\n", current->tgid, current->pid);
+ 		dev_warn(dev, "vpu_stat = %x\n", vpu_readl(vpu, RADIX_CFGC_BASE + RADIX_REG_CFGC_STAT));

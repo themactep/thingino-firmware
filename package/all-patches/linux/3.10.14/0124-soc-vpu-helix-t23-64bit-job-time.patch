@@ -1,0 +1,28 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc_vpu/helix: t23: 64-bit job time
+
+The IVDC job age is computed from ts.tv_sec * 1000 in a 32-bit long. It
+overflows after 24.86 days of uptime, the age then looks huge and every
+IVDC job that carries a time stamp is cancelled with a printk per frame.
+
+Multiply in 64 bit. User space passes a 64-bit time in milliseconds
+(OpenIMP and the vendor library), so nothing depended on the wrap.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+ drivers/video/soc_vpu/helix/helix.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/video/soc_vpu/helix/helix.c b/drivers/video/soc_vpu/helix/helix.c
+index 4c0bd49d..f9ed3f73 100644
+--- a/drivers/video/soc_vpu/helix/helix.c
++++ b/drivers/video/soc_vpu/helix/helix.c
+@@ -232,7 +232,7 @@ static long vpu_start(struct device *dev, const struct channel_node * const cnod
+ 
+ 		struct timespec ts;
+ 		getrawmonotonic(&ts);
+-		uint64_t time =  ts.tv_sec*1000 + ts.tv_nsec / 1000 / 1000;
++		uint64_t time = (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000 / 1000;
+ 		if (cnode->time > 0) {
+ 			if ((time - cnode->time) > timeoffset) {
+ 				spin_unlock_irqrestore(&vpu->slock, slock_flag);
