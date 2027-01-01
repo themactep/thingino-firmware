@@ -1,0 +1,129 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] helix: an error interrupt ends the job (t41)
+
+On top of soc/t41 0006.
+
+- An error interrupt (output buffer full, resolution, ACFG) masks all
+  sources but did not wake the waiter.  The job then sat there for its
+  whole timeout and was handled as a hung one: for an IVDC job every later
+  IVDC job got -EIO until the next open.  The handler completes the job
+  now, the length register is not read, and the call returns the error at
+  once.  The IVDC read of the job is ended (0x88 / 0x90 = 0); IVDC jobs are
+  only refused afterwards when there is no stop ack.  3.10.14 does the same
+  since patch 0102.
+- The interrupt is requested with IRQ_NOAUTOEN.  It was requested first and
+  disabled afterwards, so a pending one could read the Helix registers with
+  the clocks off.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_vpu/helix/helix.c
++++ b/drivers/video/ingenic_vpu/helix/helix.c
+@@ -8,6 +8,7 @@
+ #include <soc/cpm.h>
+ #include <asm/delay.h>
+ #include <linux/interrupt.h>
++#include <linux/irq.h>
+ #include <linux/delay.h>
+ #include <linux/ktime.h>
+ #include <linux/moduleparam.h>
+@@ -317,21 +318,29 @@
+ 	void __iomem *ivdc = NULL;
+ 	bool ack;
+ 
+-	if (timed_out && cnode->frame_type == FRAME_TYPE_IVDC) {
+-		vpu->ivdc_failed = true;
++	/*
++	 * A job that ended with an error interrupt is not hung: end its IVDC
++	 * read (0x88 / 0x90) and go on.  Only a timeout, or no stop ack after
++	 * that, makes later IVDC jobs fail until the next open.
++	 */
++	if (cnode->frame_type == FRAME_TYPE_IVDC) {
++		if (timed_out)
++			vpu->ivdc_failed = true;
+ 		ivdc = vpu->ivdc;
+ 	}
+ 	if (ivdc) {
+-		helix_ivdc_log(vpu, ivdc, "timeout");
++		helix_ivdc_log(vpu, ivdc, timed_out ? "timeout" : "job error");
+ 		if (steps & IVDC_TMO_VPU1_STOP) {
+ 			writel(0, ivdc + 0x88);
+ 			writel(0, ivdc + 0x90);
+ 		}
+-		if (steps & IVDC_TMO_REG84) {
++		if (timed_out && (steps & IVDC_TMO_REG84)) {
+ 			writel(0, ivdc + 0x84);
+ 		}
+ 	}
+ 	ack = helix_stop_ack(vpu);
++	if (!ack && ivdc)
++		vpu->ivdc_failed = true;
+ 	if (!ack && ivdc && (steps & IVDC_TMO_BLOCK_RESET)) {
+ 		cpm_clear_bit(CPM_HELIX_STP, CPM_SRBC);
+ 		writel(3, ivdc);
+@@ -425,6 +434,7 @@
+ static long vpu_wait_complete(struct device *dev, struct channel_node * const cnode)
+ {
+ 	long ret = 0, bsreadcnt = 3;
++	bool failed;
+ 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+ 
+ 	/*
+@@ -434,11 +444,13 @@
+ 	 * for good and the recovery below never ran.
+ 	 */
+ 	ret = wait_for_completion_timeout(&vpu->done, msecs_to_jiffies(cnode->mdelay));
+-	if ((ret > 0) && (cnode->codecdir == HWJPEGDEC)) {
++	/* error interrupt: the length register holds no result */
++	failed = (ret > 0) && !(vpu->status & SCH_STAT_ENDFLAG);
++	if ((ret > 0) && !failed && (cnode->codecdir == HWJPEGDEC)) {
+ 		vpu->bslen = vpu_readl(vpu, REG_JPGC_MCUS);
+ 		vpu->cmpx = 0;
+ 	}
+-	while ((bsreadcnt-- > 0) && (ret > 0) && (vpu->bslen == 0)) {
++	while ((bsreadcnt-- > 0) && (ret > 0) && !failed && (vpu->bslen == 0)) {
+ 		/* T41 just need jpeg
+ 		if (cnode->codecdir == HWJPEGDEC) {
+ 			vpu->bslen = vpu_readl(vpu, REG_JPGC_MCUS);
+@@ -460,14 +472,14 @@
+ 			continue;
+ 		}
+ 	}
+-	if ((ret > 0) && vpu->bslen) {
++	if ((ret > 0) && !failed && vpu->bslen) {
+ 		ret = 0;
+ 		dev_dbg(vpu->vpu.dev, "[%d:%d] wait complete finish\n", current->tgid, current->pid);
+ 	} else {
+ 		/* the first line goes out before any register access */
+ 		dev_warn(dev, "[%d:%d] wait_for_completion %s (frame type %d)\n",
+ 			 current->tgid, current->pid,
+-			 ret ? "done, no length" : "timeout", cnode->frame_type);
++			 failed ? "job error" : ret ? "done, no length" : "timeout", cnode->frame_type);
+ 		helix_timeout_recover(vpu, cnode, ret == 0);
+ 		ret = -1;
+ 	}
+@@ -536,6 +548,8 @@
+ 			vpu->bslen = 0;
+ 			vpu->status = vpu_stat;
+ 			vpu->cmpx = 0;
++			/* all sources are masked now, nothing else would wake the waiter */
++			complete(&vpu->done);
+ 		}
+ 	}
+ 
+@@ -639,12 +653,13 @@
+ 	mutex_init(&vpu->mutex);
+ 	init_completion(&vpu->done);
+ 
++	/* off until open: the handler reads registers and the clocks are off here */
++	irq_set_status_flags(vpu->irq, IRQ_NOAUTOEN);
+ 	ret = request_irq(vpu->irq, vpu_interrupt, IRQF_DISABLED, vpu->name, vpu);
+ 	if (ret < 0) {
+ 		dev_err(&pdev->dev, "request_irq failed\n");
+ 		goto err_vpu_request_irq;
+ 	}
+-	disable_irq_nosync(vpu->irq);
+ 
+ 	vpu->vpu_status = VPU_STATUS_CLOSE;
+ 	vpu->vpu.dev = &pdev->dev;

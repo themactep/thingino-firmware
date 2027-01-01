@@ -1,0 +1,128 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] ipu_v13: regions reach the right and bottom edge of the picture (t41)
+
+A region that touches the right or bottom edge was cut at width - 1 /
+height - 1: one column or row of a privacy mask stayed visible.  It is cut
+at the picture size now, like in the T40 and T32 drivers.
+
+A region with nothing left in the picture was drawn with 100x100 pixels; its
+channel stays off now.
+
+Also: the check after devm_clk_get("gate_ahb0") tested the other clock, and
+GET_PBUFF cleared a NULL pointer when the 2 MiB block was not available.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
++++ b/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
+@@ -482,6 +482,14 @@
+ 	return isrgb;
+ }
+ 
++/* Visible length of a region that starts at pos; the picture ends at bg. */
++static unsigned int ipu_osd_clip(unsigned int pos, unsigned int len, unsigned int bg)
++{
++	if (pos >= bg)
++		return 0;
++	return len < bg - pos ? len : bg - pos;
++}
++
+ static int _ipu_set_osd_chx_route(struct jz_ipu *ipu, struct ipu_param *ip, int ch)
+ {
+ 	unsigned int isrgb = 0;
+@@ -503,8 +511,8 @@
+ 			fmt	= ip->osd_ch0_fmt;
+ 			posx  = ip->osd_ch0_pos_x;
+ 			posy  = ip->osd_ch0_pos_y;
+-            srcw  = ((ip->bg_w-1) > (ip->osd_ch0_pos_x + ip->osd_ch0_src_w)) ? (ip->osd_ch0_src_w) : (ip->bg_w-1-ip->osd_ch0_pos_x);
+-            srch  = ((ip->bg_h-1) > (ip->osd_ch0_pos_y + ip->osd_ch0_src_h)) ? (ip->osd_ch0_src_h) : (ip->bg_h-1-ip->osd_ch0_pos_y);
++            srcw  = ipu_osd_clip(ip->osd_ch0_pos_x, ip->osd_ch0_src_w, ip->bg_w);
++            srch  = ipu_osd_clip(ip->osd_ch0_pos_y, ip->osd_ch0_src_h, ip->bg_h);
+ 			para  = ip->osd_ch0_para;
+ 			bak_argb  = ip->osd_ch0_bak_argb;
+             src_stride = ip->osd_ch0_src_w;
+@@ -513,8 +521,8 @@
+ 			fmt	= ip->osd_ch1_fmt;
+ 			posx  = ip->osd_ch1_pos_x;
+ 			posy  = ip->osd_ch1_pos_y;
+-            srcw  = ((ip->bg_w-1) > (ip->osd_ch1_pos_x + ip->osd_ch1_src_w)) ? (ip->osd_ch1_src_w) : (ip->bg_w-1-ip->osd_ch1_pos_x);
+-            srch  = ((ip->bg_h-1) > (ip->osd_ch1_pos_y + ip->osd_ch1_src_h)) ? (ip->osd_ch1_src_h) : (ip->bg_h-1-ip->osd_ch1_pos_y);
++            srcw  = ipu_osd_clip(ip->osd_ch1_pos_x, ip->osd_ch1_src_w, ip->bg_w);
++            srch  = ipu_osd_clip(ip->osd_ch1_pos_y, ip->osd_ch1_src_h, ip->bg_h);
+ 			para  = ip->osd_ch1_para;
+ 			bak_argb  = ip->osd_ch1_bak_argb;
+             src_stride = ip->osd_ch1_src_w;
+@@ -523,8 +531,8 @@
+ 			fmt	= ip->osd_ch2_fmt;
+ 			posx  = ip->osd_ch2_pos_x;
+ 			posy  = ip->osd_ch2_pos_y;
+-            srcw  = ((ip->bg_w-1) > (ip->osd_ch2_pos_x + ip->osd_ch2_src_w)) ? (ip->osd_ch2_src_w) : (ip->bg_w-1-ip->osd_ch2_pos_x);
+-            srch  = ((ip->bg_h-1) > (ip->osd_ch2_pos_y + ip->osd_ch2_src_h)) ? (ip->osd_ch2_src_h) : (ip->bg_h-1-ip->osd_ch2_pos_y);
++            srcw  = ipu_osd_clip(ip->osd_ch2_pos_x, ip->osd_ch2_src_w, ip->bg_w);
++            srch  = ipu_osd_clip(ip->osd_ch2_pos_y, ip->osd_ch2_src_h, ip->bg_h);
+ 			para  = ip->osd_ch2_para;
+ 			bak_argb  = ip->osd_ch2_bak_argb;
+             src_stride = ip->osd_ch2_src_w;
+@@ -533,8 +541,8 @@
+ 			fmt	= ip->osd_ch3_fmt;
+ 			posx  = ip->osd_ch3_pos_x;
+ 			posy  = ip->osd_ch3_pos_y;
+-            srcw  = ((ip->bg_w-1) > (ip->osd_ch3_pos_x + ip->osd_ch3_src_w)) ? (ip->osd_ch3_src_w) : (ip->bg_w-1-ip->osd_ch3_pos_x);
+-            srch  = ((ip->bg_h-1) > (ip->osd_ch3_pos_y + ip->osd_ch3_src_h)) ? (ip->osd_ch3_src_h) : (ip->bg_h-1-ip->osd_ch3_pos_y);
++            srcw  = ipu_osd_clip(ip->osd_ch3_pos_x, ip->osd_ch3_src_w, ip->bg_w);
++            srch  = ipu_osd_clip(ip->osd_ch3_pos_y, ip->osd_ch3_src_h, ip->bg_h);
+ 			para  = ip->osd_ch3_para;
+ 			bak_argb  = ip->osd_ch3_bak_argb;
+             src_stride = ip->osd_ch3_src_w;
+@@ -550,6 +558,11 @@
+ 		printk("ipu: osd fmt err fmt = %d\n", fmt);
+ 		return -1;
+ 	}
++	if (!srcw || !srch) {
++		/* nothing of it is in the picture: channel off (was 100x100 pixels) */
++		ipu_reg_write(ipu, IPU_OSD_CH0_PARA+4*ch, 0);
++		return 0;
++	}
+ 	IPU_DEBUG("ipu: ch = %d, isrgb=%d, posx=%d, posy=%d, srcw=%d, srch=%d, para=%d src_stride= %d\n",
+ 			ch, isrgb, posx, posy, srcw, srch, para, src_stride);
+ 	if (isrgb == 1) {
+@@ -561,16 +574,12 @@
+ 		ipu_reg_write(ipu, IPU_OSD_IN_CH0_UV_STRIDE+0x10*ch, src_stride);
+ 	}
+ 
+-    if((srcw > 0) && (srch > 0)) {
+-		if (isrgb == 1)
+-			ipu_reg_write(ipu, IPU_OSD_CH0_GS+4*ch, (srcw << 16 << 2) | (srch << 0));
+-		else if (isrgb == 2)       //The format is RGBA1555
+-			ipu_reg_write(ipu, IPU_OSD_CH0_GS+4*ch, (srcw << 16 << 1) | (srch << 0));
+-		else
+-			ipu_reg_write(ipu, IPU_OSD_CH0_GS+4*ch, (srcw << 16) | (srch << 0));
+-	}
++	if (isrgb == 1)
++		ipu_reg_write(ipu, IPU_OSD_CH0_GS+4*ch, (srcw << 16 << 2) | (srch << 0));
++	else if (isrgb == 2)       //The format is RGBA1555
++		ipu_reg_write(ipu, IPU_OSD_CH0_GS+4*ch, (srcw << 16 << 1) | (srch << 0));
+ 	else
+-		ipu_reg_write(ipu, IPU_OSD_CH0_GS+4*ch, (100 << 16) | (100 << 0));
++		ipu_reg_write(ipu, IPU_OSD_CH0_GS+4*ch, (srcw << 16) | (srch << 0));
+ 
+ 	ipu_reg_write(ipu, IPU_OSD_CH0_POS+4*ch, (posx << 16) | (posy << 0));
+ 
+@@ -918,6 +927,7 @@
+ 				if (!ipu->pbuf.vaddr_alloc) {
+ 					printk("ipu kmalloc is error\n");
+ 					ret = -ENOMEM;
++					break;
+ 				}
+ 				memset((void*)(ipu->pbuf.vaddr_alloc), 0x00, size);
+ 				ipu->pbuf.size = size;
+@@ -1095,7 +1105,7 @@
+ 		goto err_get_ipu_clk;
+ 	}
+ 	ipu->ahb0_gate = devm_clk_get(ipu->dev, "gate_ahb0");
+-	if (IS_ERR(ipu->clk)) {
++	if (IS_ERR(ipu->ahb0_gate)) {
+ 		dev_err(&pdev->dev, "ipu ahb0 clk get failed!\n");
+ 		ret = -EINVAL;
+ 		goto err_get_ahb0_clk;

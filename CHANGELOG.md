@@ -4,6 +4,35 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- T41 kernel 4.4.94: a killed streamer leaves every VPU wait at once (free
+  channel, free VPU, Helix and Radix job); a running Helix job gets 100 ms to
+  finish, then goes through the timeout recovery. A failed request for a busy
+  VPU id does not lose a VPU (soc/t41 patch 0011; Lu-Fi/openimp#1612, #1680).
+- T41 kernel 4.4.94: the cache flush ioctls of soc_vpu, ipu, dbox and i2d
+  check address, length and direction instead of an oops or BUG; whole-cache
+  flushes pass unchanged. Closing a second file no longer gives a running VPU
+  away; a signal no longer ends a running IPU op (soc/t41 patches 0012-0014;
+  Lu-Fi/openimp#2139, #2172, #2639).
+- T41 kernel 4.4.94: OSD and privacy mask regions of the IPU reach the last
+  column and row of the picture; an empty region draws nothing instead of
+  100x100 pixels (soc/t41 patch 0010; Lu-Fi/openimp#2451).
+- T41 kernel 4.4.94: MSC0 / MSC1 clock mux table with four inputs as in the
+  vendor 1.2.6 kernel (VPLL at select 2, EXCLK at 3), table only: the SD
+  driver does not switch the mux yet. The IVDC gate has its real parent
+  (soc/t41 patch 0009; Lu-Fi/openimp#2165).
+- T41 kernel 4.4.94: a Helix error interrupt ends the JPEG job at once instead
+  of after its timeout, and does not switch off IVDC JPEG until the next open;
+  soc_vpu only accepts its own node pointers from userspace (soc/t41 patches
+  0007, 0008; Lu-Fi/openimp#2164).
+- T41 kernel: review follow-up to the Helix hung-job fix (linux 4.4.94
+  soc/t41 patch 0006, Lu-Fi/openimp#1278, #1320). Stop ack bound 200 ms (was
+  20 ms; vendor about 655 ms), longest ack in `helix.stop_ack_max_us`;
+  a new job clears the old length/status, so a stale length is never
+  reported as output; clocks are prepared at probe, so open/release no
+  longer sleep under spinlocks, and the IVDC window is mapped once.
+  Documented: the IVDC block reset (no stop ack after the VPU1 release)
+  resets the whole IVDC, so a concurrent IVDC-direct H.264/H.265 stream
+  needs a restart.
 - T32 kernel 4.4.94: the VPU, IPU and cache flush fixes of the T32 3.10.14
   kernel (soc/t32 patches 0005-0011; Lu-Fi/openimp#1612, #1680, #2172, #2139, #2639,
   #2642).
