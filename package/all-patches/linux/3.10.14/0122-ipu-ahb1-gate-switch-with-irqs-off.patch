@@ -1,0 +1,95 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] jz_ipu: switch the AHB1 gate with interrupts off
+
+The use count of the Ingenic clock framework (clk->source->count) has no
+lock, only the CLKGR write is locked. Since 0011 two contexts switch the
+AHB1 source: the IPU op in preemptible process context, and the encoder
+(helix / radix open and release) with interrupts off.
+
+  IPU: clk_disable(): count 1 -> 0, preempted before the gate write
+  encoder: vpu_open(): count 0, opens the gate, count = 1
+  IPU: closes the gate
+
+The gate is now closed with a use count of 1. Later clk_enable() calls do
+not open it, so encoder and IPU DMA stall until the VPU is released.
+
+Do the IPU calls with interrupts off as the encoder does. These SoCs are
+uniprocessor, so count and gate then change in one step. The AHB1 gate op
+only writes CLKGR and does not sleep. T23 has no ahb1_gate member and is
+not affected.
+
+The window is narrow: a few instructions in clk_disable(), and the
+encoder must open inside it, so it can only show at a stream start. It
+needs an IPU op that ends while no encoder channel holds the VPU. It was
+found by reading the code and has not been reproduced. T31 is not hit:
+its encoder module takes the AHB1 clock at probe and holds it until
+remove, so the use count never reaches 0 there.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+ drivers/video/jz_ipu/jz_ipu_v13.c | 31 +++++++++++++++++++++++++------
+ 1 file changed, 25 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/video/jz_ipu/jz_ipu_v13.c b/drivers/video/jz_ipu/jz_ipu_v13.c
+index fba823d8..caba0f61 100644
+--- a/drivers/video/jz_ipu/jz_ipu_v13.c
++++ b/drivers/video/jz_ipu/jz_ipu_v13.c
+@@ -813,6 +813,28 @@ static int ipu_program_op(struct jz_ipu *ipu, struct ipu_param *ip)
+ 	return 0;
+ }
+ 
++#ifndef CONFIG_SOC_T23
++/*
++ * The use count of the Ingenic clock framework has no lock, and the encoder
++ * (soc_vpu) switches the same AHB1 source with interrupts off.  Do the same
++ * here: a preemption between "count--" and the gate write could leave the
++ * gate closed with a use count of 1.  Uniprocessor, so this is enough.
++ */
++static void ipu_ahb1_gate(struct jz_ipu *ipu, int on)
++{
++	unsigned long flags;
++
++	if (!ipu->ahb1_gate)
++		return;
++	local_irq_save(flags);
++	if (on)
++		clk_enable(ipu->ahb1_gate);
++	else
++		clk_disable(ipu->ahb1_gate);
++	local_irq_restore(flags);
++}
++#endif
++
+ static int ipu_start(struct jz_ipu *ipu, struct ipu_param *ipu_param)
+ {
+ 	int ret = 0;
+@@ -856,8 +878,7 @@ static int ipu_start(struct jz_ipu *ipu, struct ipu_param *ipu_param)
+ 	 * Hold the gate for the op on every SoC that has it.
+ 	 */
+ #ifndef CONFIG_SOC_T23	/* T23: the IPU sits on AHB0, no ahb1_gate member */
+-	if (ipu->ahb1_gate)
+-		clk_enable(ipu->ahb1_gate);
++	ipu_ahb1_gate(ipu, 1);
+ #endif
+ 	ret = ipu_program_op(ipu, ip);
+ 	if (ret)
+@@ -967,8 +988,7 @@ static int ipu_start(struct jz_ipu *ipu, struct ipu_param *ipu_param)
+     IPU_DEBUG("ipu: exit ipu_start %d\n", current->pid);
+ 
+ #ifndef CONFIG_SOC_T23
+-	if (ipu->ahb1_gate)
+-		clk_disable(ipu->ahb1_gate);
++	ipu_ahb1_gate(ipu, 0);
+ #endif
+ 
+     return 0;
+@@ -976,8 +996,7 @@ static int ipu_start(struct jz_ipu *ipu, struct ipu_param *ipu_param)
+ err_ipu_wait_for_done:
+ err_ipu_set_bg_route:
+ #ifndef CONFIG_SOC_T23
+-	if (ipu->ahb1_gate)
+-		clk_disable(ipu->ahb1_gate);
++	ipu_ahb1_gate(ipu, 0);
+ #endif
+ err_cmd:
+ 	return ret;
