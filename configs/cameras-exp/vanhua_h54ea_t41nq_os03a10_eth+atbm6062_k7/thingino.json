@@ -1,0 +1,8 @@
+{
+  "emmc": {},
+  "gpio": {
+    "ircut": "50 49",
+    "speaker": 63,
+    "wlan": 62
+  }
+}
