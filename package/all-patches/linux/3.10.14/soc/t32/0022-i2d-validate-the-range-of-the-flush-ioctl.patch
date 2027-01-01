@@ -1,0 +1,31 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] i2d: validate the range of the cache flush ioctl (t32)
+
+IOCTL_I2D_BUF_FLUSH_CACHE handed the address and length of the caller to
+dma_cache_sync(): length 0 ends in BUG(), an unmapped or kernel address is
+an oops.  Use the helper of 0018.
+
+Lu-Fi/openimp#2139.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_i2d/ingenic_i2d.c
++++ b/drivers/video/ingenic_i2d/ingenic_i2d.c
+@@ -34,6 +34,7 @@
+ #include <linux/completion.h>
+ #include <linux/time.h>
+ #include <soc/base.h>
++#include "../ingenic_user_flush.h"
+ #include "ingenic_i2d.h"
+ 
+ //#define TIMEOUT_TEST
+@@ -444,7 +445,7 @@ static long i2d_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ 				}
+ 				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_TO_DEVICE);
+ 				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_FROM_DEVICE);
+-				dma_cache_sync(NULL, fc.addr, fc.size, DMA_BIDIRECTIONAL);
++				ret = ingenic_user_flush((unsigned long)fc.addr, fc.size, DMA_BIDIRECTIONAL);
+ 			}
+ 			break;
+ 		default:

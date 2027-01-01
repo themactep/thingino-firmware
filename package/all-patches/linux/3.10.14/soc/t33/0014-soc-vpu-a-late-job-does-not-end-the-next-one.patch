@@ -1,0 +1,54 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc-vpu: a late job does not end the next one (t33)
+
+A job's completion, length and status stayed as the last interrupt had left
+them, and a timeout does not stop the core.  A job that finished after its
+caller had given up completed the next one at once with the old length, and
+every following job was off by one until the device was closed.
+
+Clear the state and the latched interrupt before a start.  Every job begins
+with a core reset, so nothing of the new job is lost.
+
+Same as 3.10.14/0099 and 0120 (Lu-Fi/openimp#2172, D-2).
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/soc_vpu/helix/helix.c
++++ b/drivers/video/soc_vpu/helix/helix.c
+@@ -131,6 +131,15 @@ static long vpu_start(struct device *dev, const struct channel_node * const cnod
+ 	int i = 0;
+ 	struct jz_vpu_helix *vpu = dev_get_drvdata(dev);
+ 	struct jpeg_reg_info *chn = (struct jpeg_reg_info *)phys_to_virt((unsigned long)cnode->dma_addr);
++	unsigned long flags;
++
++	/* the core was reset: drop what an abandoned job left behind */
++	spin_lock_irqsave(&vpu->slock, flags);
++	vpu_writel(vpu, JPEG_INTR_CLR, 0x1f);
++	INIT_COMPLETION(vpu->done);
++	vpu->bslen = 0;
++	vpu->status = 0;
++	spin_unlock_irqrestore(&vpu->slock, flags);
+ 
+ 	//jpeg v1.2
+ 	if (cnode->codecdir == HWJPEGENC) {
+--- a/drivers/video/soc_vpu/radix/radix.c
++++ b/drivers/video/soc_vpu/radix/radix.c
+@@ -250,8 +250,17 @@ static long vpu_release(struct device *dev)
+ static long vpu_start(struct device *dev, const struct channel_node * const cnode)
+ {
+ 	struct jz_vpu_radix *vpu = dev_get_drvdata(dev);
++	unsigned long flags;
+ 
+ 	vpu_writel(vpu, RADIX_CFGC_BASE  + RADIX_REG_CFGC_GLB_CTRL, (0<<22) | (((1<<16) - 1) & 0xffff));
++	/* the core was reset: drop what an abandoned job left behind */
++	spin_lock_irqsave(&vpu->slock, flags);
++	vpu_writel(vpu, RADIX_CFGC_BASE + RADIX_REG_CFGC_INTR_EN, 0x0);
++	vpu_writel(vpu, RADIX_CFGC_BASE + RADIX_REG_CFGC_INTR_CLR, 0x7ff);
++	INIT_COMPLETION(vpu->done);
++	vpu->bslen = 0;
++	vpu->status = 0;
++	spin_unlock_irqrestore(&vpu->slock, flags);
+ 	vpu_writel(vpu, RADIX_CFGC_BASE  + RADIX_REG_CFGC_INTR_EN, RADIX_CFGC_INTE_IVDCRST | RADIX_CFGC_INTE_AMCERR | RADIX_CFGC_INTE_BSFULL | RADIX_CFGC_INTE_ENDF | RADIX_CFGC_INTE_TIMEOUT);
+ 	vpu_writel(vpu, RADIX_CFGC_BASE + RADIX_REG_CFGC_VTYPE, cnode->vtype);
+ 	/* enable timeout ctrl and set vpu timeout thrd to 1s */

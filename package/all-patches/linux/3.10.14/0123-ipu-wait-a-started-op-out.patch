@@ -1,0 +1,46 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] ipu: wait a started op out
+
+The op wait was interruptible. A signal left the engine running, and the
+next op, a restarted ioctl (SA_RESTART) or another caller, wrote STOP and
+RESET into the running one. On T31 this hung the whole SoC within 100
+signals; the hardware watchdog had to reset it, with the CPU stuck right
+behind the two register writes in ipu_program_op(). A kill hung a T21 the
+same way.
+
+A started op takes less than 1 ms, so wait for it without looking at signals.
+The 100 ms limit and the recovery of an op that never ends stay as they are.
+The AHB1 gate is no longer dropped under a running op either.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/jz_ipu/jz_ipu_v13.c
++++ b/drivers/video/jz_ipu/jz_ipu_v13.c
+@@ -930,7 +930,12 @@ static int ipu_start(struct jz_ipu *ipu,
+ #endif
+ 		IPU_DEBUG("ipu_start\n");
+ 
+-		ret = wait_for_completion_interruptible_timeout(&ipu->done_ipu,
++		/*
++		 * No signal ends a started op: the caller would restart the
++		 * ioctl, and STOP + RESET into the running engine hangs the
++		 * SoC (T31).  An op takes less than 1 ms.
++		 */
++		ret = wait_for_completion_timeout(&ipu->done_ipu,
+ 				msecs_to_jiffies(IPU_DONE_TIMEOUT_MS));
+ 		if (ret > 0) {
+ 			/* completed normally */
+@@ -943,12 +948,6 @@ static int ipu_start(struct jz_ipu *ipu,
+ 			break;
+ 		}
+ 
+-		if (ret < 0) {
+-			/* interrupted by a signal: not a hardware fault, no retry */
+-			printk("ipu: done_ipu wait_for_completion_interruptible_timeout err %d\n", ret);
+-			goto err_ipu_wait_for_done;
+-		}
+-
+ 		/* ret == 0: completion timed out - the engine wedged mid-frame */
+ 		ipu->wedge_total++;
+ 		ipu->wedge_streak++;

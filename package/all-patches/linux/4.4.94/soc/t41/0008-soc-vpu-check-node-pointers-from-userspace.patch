@@ -1,0 +1,201 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc_vpu: check the node pointers that come back from userspace (t41)
+
+The vendor code uses channel_node.vlist / .clist, init_buf_info.clist and
+the suspend / resume argument as kernel pointers without a check; a wrong
+value oopses the kernel.  Only addresses of our own nodes are accepted now,
+as on 3.10.14 since patch 0102.  /dev/soc_vpu is root only.
+
+Only what an ioctl needs is checked.  RUN and START set the vlist themselves
+and take the clist only for the address of a flush that covers the whole
+cache, so both fields may be uninitialised there.
+
+- IOCTL_CHANNEL_FLUSH_CACHE refuses a direction that hits BUG() in the
+  MIPS cache code and an address that wraps; length 0 does nothing.
+- The resume ioctl tests ops->resume (was ops->suspend).
+- dmmu_map() returns 0 on an error; the test was "< 0" on an unsigned value.
+- The list of the private TLB manager is initialised, the release walks it.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_vpu/soc_vpu.c
++++ b/drivers/video/ingenic_vpu/soc_vpu.c
+@@ -21,6 +21,48 @@ static struct channel_list channel_list[CONFIG_CHANNEL_NODE_NUM];
+ static int vpu_node_num = 0;
+ static struct vpu_list vpu_list[CONFIG_VPU_NODE_NUM];
+ struct soc_channel *soc_channel = NULL;
++/*
++ * channel_node.vlist / .clist, init_buf_info.clist and the suspend / resume argument are kernel pointers that make a
++ * round trip through userspace: only our own nodes are accepted (as on 3.10.14, patch 0102).
++ */
++static struct vpu_list *soc_vpu_find_vlist(const struct list_head *node)
++{
++	int i;
++
++	for (i = 0; i < vpu_node_num; i++)
++		if (node == &vpu_list[i].list && vpu_list[i].vlist)
++			return &vpu_list[i];
++	return NULL;
++}
++
++static struct channel_list *soc_vpu_find_clist(const struct list_head *node)
++{
++	int i;
++
++	for (i = 0; i < CONFIG_CHANNEL_NODE_NUM; i++)
++		if (node == &channel_list[i].list)
++			return &channel_list[i];
++	return NULL;
++}
++
++/*
++ * A job ioctl works on the vlist of START; it never reads the clist, so that
++ * may be anything.  RELEASE takes both, NULL passes.
++ */
++static long soc_vpu_check_cnode(struct soc_channel *sc, const struct channel_node *cnode, bool job)
++{
++	bool vlist_ok = soc_vpu_find_vlist(cnode->vlist) || (!job && !cnode->vlist);
++	bool clist_ok = job || !cnode->clist || soc_vpu_find_clist(cnode->clist);
++
++	if (!vlist_ok || !clist_ok) {
++		dev_err_ratelimited(sc->mdev.this_device, "[%d:%d] invalid vpu/channel node %p/%p\n",
++				    current->tgid, current->pid, cnode->vlist, cnode->clist);
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
+ /*
+  * Vpu_register needn't lock because there are only
+  * one process using it at the register context.
+@@ -271,8 +313,10 @@ static int channel_tlb_map_one_vaddr(struct device *dev, struct channel_list *cl
+ 		ret = dmmu_map_user_mem((void *)buf_info->alloc_vaddr, buf_info->alloc_size);
+ #endif
+ 		tlbbase = dmmu_map(dev, buf_info->alloc_vaddr, buf_info->alloc_size);
+-		if(tlbbase < 0)
++		if (!tlbbase) {
++			ret = -EINVAL;
+ 			goto err_dmmu_map_user_mem;
++		}
+ 		p->tlbbase = tlbbase;
+ 	}
+ 
+@@ -628,6 +672,8 @@ static long soc_channel_release(struct soc_channel *sc, long usr_arg)
+ 		ret = -EINVAL;
+ 		goto err_copy_from_user;
+ 	}
++	if ((ret = soc_vpu_check_cnode(sc, &cnode, false)) < 0)
++		goto err_copy_from_user;
+ 
+ 	soc_vpu_release(sc, &cnode);
+ 	if (cnode.clist) {
+@@ -756,8 +802,9 @@ err_wait_complete:
+ 
+ static long soc_channel_flush_cache_all(struct soc_channel *sc, struct channel_node *cnode)
+ {
+-	struct channel_list *clist = list_entry(cnode->clist, struct channel_list, list);
+-	void *vir_addr = clist->tlb_flag == true ? (void *)cnode->dma_addr : phys_to_virt((unsigned long)cnode->dma_addr);
++	/* the size covers the whole cache, the address does not matter */
++	struct channel_list *clist = soc_vpu_find_clist(cnode->clist);
++	void *vir_addr = clist && clist->tlb_flag == true ? (void *)cnode->dma_addr : phys_to_virt((unsigned long)cnode->dma_addr);
+ 	size_t vir_size = (1024 << 10);	/* need more than 512K */
+ 
+ 	dma_cache_sync(NULL, vir_addr, vir_size, WBACK_INV);
+@@ -775,6 +822,7 @@ static long soc_channel_run(struct soc_channel *sc, long usr_arg)
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] copy_from_user failed\n", __func__, __LINE__);
+ 		goto err_copy_from_user;
+ 	}
++	cnode.vlist = NULL;	/* set by soc_vpu_request() */
+ 
+ 	if ((ret = soc_vpu_request(sc, &cnode)) < 0) {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] request vpu failed\n", __func__, __LINE__);
+@@ -826,6 +874,7 @@ static long soc_channel_start(struct soc_channel *sc, long usr_arg)
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] copy_from_user failed\n", __func__, __LINE__);
+ 		goto err_copy_from_user;
+ 	}
++	cnode.vlist = NULL;	/* set by soc_vpu_request() */
+ 
+ 	if ((ret = soc_vpu_request(sc, &cnode)) < 0) {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] request vpu failed\n", __func__, __LINE__);
+@@ -871,6 +920,8 @@ static long soc_channel_wait_complete(struct soc_channel *sc, long usr_arg)
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] copy_from_user failed\n", __func__, __LINE__);
+ 		goto err_copy_from_user;
+ 	}
++	if ((ret = soc_vpu_check_cnode(sc, &cnode, true)) < 0)
++		goto err_copy_from_user;
+ 
+ 	if ((ret = soc_vpu_wait_complete(sc, &cnode)) < 0) {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] start vpu on failed\n", __func__, __LINE__);
+@@ -906,6 +957,11 @@ static long soc_channel_flush_cache(struct soc_channel *sc, long usr_arg)
+ 	if (copy_from_user(&info, (void *)usr_arg, sizeof(info))) {
+ 		return -EFAULT;
+ 	}
++	/* a direction of 3 or more and a length of 0 hit BUG() in the MIPS cache code */
++	if (!valid_dma_direction(info.dir) || info.addr + info.len < info.addr)
++		return -EINVAL;
++	if (!info.len)
++		return 0;
+ 
+ 	dma_cache_sync(NULL, (void *)info.addr, info.len, info.dir);
+ 	dev_dbg(sc->mdev.this_device, "[%d:%d] flush cache\n", current->tgid, current->pid);
+@@ -929,7 +985,11 @@ static long soc_channel_buf_init(struct soc_channel *sc, long usr_arg)
+ 		goto warn_tlb_needed_false;
+ 	}
+ 
+-	clist = list_entry(binfo.clist, struct channel_list, list);
++	clist = soc_vpu_find_clist(binfo.clist);
++	if (!clist) {
++		ret = -EINVAL;
++		goto err_copy_from_user;
++	}
+ 
+ 	if (clist->tlb_flag == false) {
+ 		if ((ret = channel_tlb_init(sc->mdev.this_device, clist)) < 0) {
+@@ -1003,7 +1063,11 @@ static long soc_channel_vpu_suspend(struct soc_channel *sc, long usr_arg)
+ 		goto err_copy_from_user;
+ 	}
+ 
+-	vlist = list_entry(vpu_list, struct vpu_list, list);
++	vlist = soc_vpu_find_vlist(vpu_list);
++	if (!vlist) {
++		ret = -EINVAL;
++		goto err_copy_from_user;
++	}
+ 	vpu = list_entry(vlist->vlist, struct vpu, vlist);
+ 	if (vpu->dev && vpu->ops && vpu->ops->suspend) {
+ 		ret = vpu->ops->suspend(vpu->dev);
+@@ -1038,9 +1102,13 @@ static long soc_channel_vpu_resume(struct soc_channel *sc, long usr_arg)
+ 		goto err_copy_from_user;
+ 	}
+ 
+-	vlist = list_entry(vpu_list, struct vpu_list, list);
++	vlist = soc_vpu_find_vlist(vpu_list);
++	if (!vlist) {
++		ret = -EINVAL;
++		goto err_copy_from_user;
++	}
+ 	vpu = list_entry(vlist->vlist, struct vpu, vlist);
+-	if (vpu->dev && vpu->ops && vpu->ops->suspend) {
++	if (vpu->dev && vpu->ops && vpu->ops->resume) {
+ 		ret = vpu->ops->resume(vpu->dev);
+ 		if (ret < 0) {
+ 			dev_err(sc->mdev.this_device, "[fun:%s,line:%d] vpu resume failed\n", __func__, __LINE__);
+@@ -1073,7 +1141,7 @@ static long soc_channel_private_tlb(struct soc_channel *sc, long usr_arg)
+ 		return -1;
+ 	}
+ 
+-	clist = list_entry(binfo.clist, struct channel_list, list);
++	clist = soc_vpu_find_clist(binfo.clist);
+ 	if(clist == NULL) {
+ 		dev_warn(sc->mdev.this_device, "[fun:%s,line:%d] get clist is false\n", __func__, __LINE__);
+ 		return -1;
+@@ -1087,6 +1155,7 @@ static long soc_channel_private_tlb(struct soc_channel *sc, long usr_arg)
+ 					dev_warn(sc->mdev.this_device, "[fun:%s,line:%d] tlb manager alloc is error\n", __func__, __LINE__);
+ 					return -1;
+ 				}
++				INIT_LIST_HEAD(&clist->tlb_pidmanager->vaddr_list);	/* walked at the release */
+ 			}
+ 			clist->tlb_pidmanager->private_tlbbase = binfo.buf_info.alloc_paddr;
+ 			clist->private_tlb_flag = true;
