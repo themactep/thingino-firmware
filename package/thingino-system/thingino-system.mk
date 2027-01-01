@@ -80,6 +80,8 @@ define THINGINO_SYSTEM_INSTALL_TARGET_CMDS
 	if [ "$(BR2_THINGINO_SDCARD)" = "y" ] || [ "$(BR2_THINGINO_DEV_DASHCAM)" = "y" ]; then \
 		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/formatsd \
 			$(TARGET_DIR)/usr/sbin/formatsd; \
+		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/mmc-system-disk \
+			$(TARGET_DIR)/usr/sbin/mmc-system-disk; \
 	fi
 	if [ "$(BR2_THINGINO_SDCARD)" = "y" ]; then \
 		$(INSTALL) -D -m 0755 $(THINGINO_SYSTEM_PKGDIR)/files/envfromcard \

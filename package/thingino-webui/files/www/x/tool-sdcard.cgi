@@ -131,6 +131,7 @@ detect_sdcard() {
 				case "$base" in
 					*boot*) continue ;;
 				esac
+				mmc-system-disk "$base" 2>/dev/null && continue
 				sd_device="$base"
 				break
 			done
