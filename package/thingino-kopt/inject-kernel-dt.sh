@@ -497,6 +497,9 @@ i2c_groups = {
     1: (("PA16_PA17", "i2c1-data-a"), ("PB25_PB26", "i2c1-data-b")),
     2: (("PB20_PB21", "i2c2-data-b1"), ("PB27_PB28", "i2c2-data-b2")),
 }
+# the T10, T20 and T30 have one I2C1 pad pair (PB25/PB26), in an unsuffixed group
+if re.search(r'"ingenic,t[123]0-pinctrl"', tree):
+    i2c_groups[1] = (("PB25_PB26", "i2c1-data"),)
 i2c_nodes, i2c_pins = [], []
 for n in (1, 2):
     if not re.search(r"^BR2_PACKAGE_THINGINO_KOPT_I2C_BUS%d=y$" % n, cfg, re.M):
