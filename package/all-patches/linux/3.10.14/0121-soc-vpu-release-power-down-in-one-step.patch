@@ -1,0 +1,66 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc_vpu: release and power down a VPU in one step, keep the free-list count
+
+soc_vpu_release() put the VPU on the free list, dropped vlist->slock and
+took it again to power the VPU down for a CLOSE request. A waiter woken in
+between owns the VPU by then: its job runs on a gated core, and because the
+phase is back at INIT_VPU its own release does not return the VPU to the
+free list. The VPU is lost until reboot. Do both under one lock.
+
+soc_vpu_request() consumes one count of vdone per attempt. The "can't find
+vpu_id" exit did not give it back although no VPU was taken, so every such
+call lowered the number of usable VPUs by one.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+---
+ drivers/video/soc_vpu/soc_vpu.c | 22 ++++++++--------------
+ 1 file changed, 8 insertions(+), 14 deletions(-)
+
+diff --git a/drivers/video/soc_vpu/soc_vpu.c b/drivers/video/soc_vpu/soc_vpu.c
+index 16a443f6..db280eab 100644
+--- a/drivers/video/soc_vpu/soc_vpu.c
++++ b/drivers/video/soc_vpu/soc_vpu.c
+@@ -538,6 +538,8 @@ find_vpu_try_point:
+ 						return -EINTR;
+ 					goto find_vpu_try_point;
+ 				} else {
++					/* the VPU that woke us stays free: give its token back */
++					complete(&fvlist->vdone);
+ 					spin_unlock_irqrestore(&fvlist->slock, fvflag);
+ 					ret = -EBUSY;
+ 					dev_err(sc->mdev.this_device, "[fun:%s,line:%d] can't find cnode->vpu_id = %d\n", __func__, __LINE__, cnode->vpu_id);
+@@ -626,19 +628,6 @@ static void soc_vpu_put_free_locked(struct soc_channel *sc, struct vpu_list *vli
+ 	}
+ }
+ 
+-static long soc_vpu_release_internal(struct soc_channel *sc, struct vpu_list *vlist)
+-{
+-	unsigned long vlflag = 0;
+-
+-	if (vlist) {
+-		spin_lock_irqsave(&vlist->slock, vlflag);
+-		soc_vpu_put_free_locked(sc, vlist);
+-		spin_unlock_irqrestore(&vlist->slock, vlflag);
+-	}
+-
+-	return 0;
+-}
+-
+ static long soc_vpu_release(struct soc_channel *sc, struct channel_node *cnode)
+ {
+ 	struct vpu_list *vlist = NULL;
+@@ -648,8 +637,13 @@ static long soc_vpu_release(struct soc_channel *sc, struct channel_node *cnode)
+ 	if (cnode->vlist) {
+ 		vlist = list_entry(cnode->vlist, struct vpu_list, list);
+ 		vpu = list_entry(vlist->vlist, struct vpu, vlist);
+-		soc_vpu_release_internal(sc, vlist);
++		/*
++		 * One critical section for "back to the free list" and "power
++		 * down": a waiter woken in between took the VPU, its job then ran
++		 * on a gated core and the VPU never came back to the free list.
++		 */
+ 		spin_lock_irqsave(&vlist->slock, vlflag);
++		soc_vpu_put_free_locked(sc, vlist);
+ 		if ((cnode->workphase == CLOSE) && ((vlist->user_cnt > 0) && (--vlist->user_cnt == 0))) {
+ 			if (vpu->ops->release) {
+ 				vpu->ops->release(vpu->dev);
