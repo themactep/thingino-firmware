@@ -99,6 +99,10 @@
 #                   ms419xx-motor package. On a gpio bus whose pins include the
 #                   generic board's card detect pin, the detect is dropped
 #                   (broken-cd) unless the profile has gpio.mmc_cd.
+#   emmc          - a top-level object: MSC0 carries a soldered eMMC instead of
+#                   a card slot. The host becomes non-removable and MMC only
+#                   (no-sd, no-sdio) and gpio.mmc_cd is ignored. The generic
+#                   board's clock limit stays.
 #   bus-width     - how many SD data lines the board routes, passed in (the
 #                   same BR2_PACKAGE_THINGINO_KOPT_MMC0_1BIT fact U-Boot gets).
 #   dmic          - "1" when the profile has a digital microphone
@@ -395,6 +399,14 @@ if isinstance(pin, int) and not isinstance(pin, bool) and pin >= 0:
 # ---- gpio.mmc_cd and bus-width on the card slot ---------------------------
 cd = g.get("mmc_cd")
 msc0 = []
+emmc = root.get("emmc")
+if isinstance(emmc, dict):
+    msc0 += ["/delete-property/ broken-cd;", "non-removable;", "no-sd;", "no-sdio;",
+             "cap-mmc-highspeed;"]
+    say("eMMC on msc0")
+    if cd is not None:
+        say("gpio.mmc_cd ignored, an eMMC has no card detect")
+        cd = None
 if isinstance(cd, int) and not isinstance(cd, bool) and cd >= 0:
     b = bank(cd)
     blk = re.search(r"^&msc0\s*\{(.*?)^\};", tree, re.M | re.S)
