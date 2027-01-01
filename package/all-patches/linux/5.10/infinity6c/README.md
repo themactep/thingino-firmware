@@ -29,7 +29,7 @@ it from its camera's kernel config fragment
   `infinity6c-ssc377-tapoc120`, for
   `tplink_tapo_c120_ssc377_sc438hai_rtl8188ftv`.
 - `0006-ARM-dts-infinity6c-add-the-MC800S5-module.patch`:
-  `infinity6c-ssc378de-mc800s5`, for `uvision_mc800s5_ssc378de_imx415_eth`.
+  `infinity6c-ssc378qe-mc800s5`, for `uvision_mc800s5_ssc378qe_imx415_eth`.
 
 Two boards that share an include each keep their own `.dts`, so a change to
 one board's lights or model cannot reach the other.
