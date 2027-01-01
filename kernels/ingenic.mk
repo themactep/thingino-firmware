@@ -68,7 +68,7 @@ KERNEL_SITE := https://github.com/thingino/thingino-linux
 
 ifneq ($(filter t10 t20 t21 t23 t30 t31 t32 t33 t40 t41 a1,$(SOC_FAMILY)),)
 KERNEL_BRANCH := ingenic-7.4
-KERNEL_HASH   := 584e44339b04955dbda4af58928588c708013dc3
+KERNEL_HASH   := 9b69d78d468851acf8309dc93cd23ddb8a687016
 endif
 
 endif
