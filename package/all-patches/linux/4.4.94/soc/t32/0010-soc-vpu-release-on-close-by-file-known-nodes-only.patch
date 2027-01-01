@@ -1,0 +1,410 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc_vpu: release on close by file, accept known nodes only (t32)
+
+Port of 3.10.14 0100 and of the node check of 0102.
+
+close() released every VPU and channel whose last requester was the closing
+thread, tested without vlist->slock.  A VPU could be given away and powered
+down while a job of another file ran on it, and could be put on the free list
+twice; the next walk of that list never ends, with interrupts off.  Remember
+the file of the request, decide under the lock, never add a listed node.
+
+channel_node.vlist / .clist and init_buf_info.clist are kernel pointers that
+come back from user space.  Accept only the nodes of our own tables, -EINVAL
+otherwise.  Only what an ioctl uses is checked: RUN and START set the vlist
+themselves, so a caller may leave it uninitialised as before, and only
+RELEASE reads the clist.
+
+Lu-Fi/openimp#2172.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_vpu/soc_vpu.c
++++ b/drivers/video/ingenic_vpu/soc_vpu.c
+@@ -42,6 +42,52 @@ struct soc_channel *soc_channel = NULL;
+  * one process using it at the register context.
+  * if think like so, this function is so simple.
+  */
++/*
++ * channel_node.vlist / .clist and init_buf_info.clist are kernel pointers that
++ * make a round trip through user space: accept our own nodes only.
++ */
++static struct vpu_list *soc_vpu_find_vlist(const struct list_head *node)
++{
++	int i;
++
++	for (i = 0; i < vpu_node_num; i++) {
++		if ((node == &vpu_list[i].list) && vpu_list[i].vlist)
++			return &vpu_list[i];
++	}
++
++	return NULL;
++}
++
++static struct channel_list *soc_vpu_find_clist(const struct list_head *node)
++{
++	int i;
++
++	for (i = 0; i < CONFIG_CHANNEL_NODE_NUM; i++) {
++		if (node == &channel_list[i].list)
++			return &channel_list[i];
++	}
++
++	return NULL;
++}
++
++/*
++ * A job ioctl works on the vlist of START; it never reads the clist, so that
++ * may be anything.  RELEASE takes both, NULL passes.
++ */
++static long soc_vpu_check_cnode(struct soc_channel *sc, const struct channel_node *cnode, bool job)
++{
++	bool vlist_ok = soc_vpu_find_vlist(cnode->vlist) || (!job && !cnode->vlist);
++	bool clist_ok = job || !cnode->clist || soc_vpu_find_clist(cnode->clist);
++
++	if (!vlist_ok || !clist_ok) {
++		dev_err_ratelimited(sc->mdev.this_device, "[%d:%d] invalid vpu/channel node %p/%p\n",
++				    current->tgid, current->pid, cnode->vlist, cnode->clist);
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
+ int vpu_register(struct list_head *vlist)
+ {
+ 	if (!vlist)
+@@ -337,7 +383,7 @@ static int channel_tlb_unmap_all_vaddr(struct device *dev, struct channel_list *
+ }
+ #endif
+ 
+-static long soc_channel_request(struct soc_channel *sc, long usr_arg)
++static long soc_channel_request(struct soc_channel *sc, struct file *file, long usr_arg)
+ {
+ 	struct channel_node cnode;
+ 	long ret = 0;
+@@ -384,6 +430,7 @@ static long soc_channel_request(struct soc_channel *sc, long usr_arg)
+ 		clist->phase = REQUEST_CHANNEL;
+ 		clist->tgid = current->tgid;
+ 		clist->pid = current->pid;
++		clist->file = file;
+ 		cnode.channel_id = clist->id;
+ 		spin_unlock_irqrestore(&clist->slock, clflag);
+ 
+@@ -406,6 +453,7 @@ err_copy_to_user:
+ 	clist->phase = INIT_CHANNEL;
+ 	clist->tgid = -1;
+ 	clist->pid = -1;
++	clist->file = NULL;
+ 	spin_unlock_irqrestore(&clist->slock, clflag);
+ err_tlb_deinit:
+ err_tlb_unmap_all_vaddr:
+@@ -441,7 +489,7 @@ static bool soc_vpu_id_free(struct free_vpu_list *fvlist, int vpu_id)
+ 	return found;
+ }
+ 
+-static long soc_vpu_request(struct soc_channel *sc, struct channel_node *cnode)
++static long soc_vpu_request(struct soc_channel *sc, struct channel_node *cnode, struct file *file)
+ {
+ 	long ret = 0;
+ 	unsigned long fvflag = 0, vlflag = 0;
+@@ -526,6 +574,7 @@ find_vpu_try_point:
+ 		}
+ 		vlist->tgid = current->tgid;
+ 		vlist->pid = current->pid;
++		vlist->file = file;
+ 		vlist->phase = REQUEST_VPU;
+ 		spin_unlock_irqrestore(&vlist->slock, vlflag);
+ 
+@@ -553,28 +602,29 @@ err_fvlist_empty:
+ 	return ret;
+ }
+ 
+-static long soc_vpu_release_internal(struct soc_channel *sc, struct vpu_list *vlist)
++/* put a requested VPU back to the free list; called with vlist->slock held */
++static void soc_vpu_release_locked(struct soc_channel *sc, struct vpu_list *vlist)
+ {
+-	unsigned long fvflag = 0, vlflag = 0;
+-	struct vpu *vpu = NULL;
+-	struct free_vpu_list *fvlist = NULL;
++	struct free_vpu_list *fvlist = list_entry(sc->fvlist_head, struct free_vpu_list, fvlist_head);
++	unsigned long fvflag;
+ 
+-	if (vlist) {
+-		vpu = list_entry(vlist->vlist, struct vpu, vlist);
+-		fvlist = list_entry(sc->fvlist_head, struct free_vpu_list, fvlist_head);
+-		if (vlist->phase >= OPEN_VPU) {
+-			if (vlist->phase < RELASE_VPU) {
+-				spin_lock_irqsave(&fvlist->slock, fvflag);
+-				list_add_tail(&vlist->list, &fvlist->fvlist_head);
+-				complete(&fvlist->vdone);
+-				vlist->phase = RELASE_VPU;
+-				spin_unlock_irqrestore(&fvlist->slock, fvflag);
+-				wake_up_all(&fvlist->vwq);
+-			}
+-		}
+-	}
++	if (vlist->phase < OPEN_VPU || vlist->phase >= RELASE_VPU)
++		return;
+ 
+-	return 0;
++	spin_lock_irqsave(&fvlist->slock, fvflag);
++	/*
++	 * list_add_tail() of a listed node makes it point to itself: the next
++	 * walk of the list would never end, with interrupts off.
++	 */
++	if (list_empty(&vlist->list)) {
++		list_add_tail(&vlist->list, &fvlist->fvlist_head);
++		complete(&fvlist->vdone);
++	} else {
++		WARN_ONCE(1, "soc_vpu: vpu released twice\n");
++	}
++	vlist->phase = RELASE_VPU;
++	spin_unlock_irqrestore(&fvlist->slock, fvflag);
++	wake_up_all(&fvlist->vwq);
+ }
+ 
+ static long soc_vpu_release(struct soc_channel *sc, struct channel_node *cnode)
+@@ -587,7 +637,7 @@ static long soc_vpu_release(struct soc_channel *sc, struct channel_node *cnode)
+ 		vlist = list_entry(cnode->vlist, struct vpu_list, list);
+ 		vpu = list_entry(vlist->vlist, struct vpu, vlist);
+ 		spin_lock_irqsave(&vlist->slock, vlflag);
+-		soc_vpu_release_internal(sc, vlist);
++		soc_vpu_release_locked(sc, vlist);
+ 		if ((cnode->workphase == CLOSE) && ((vlist->user_cnt > 0) && (--vlist->user_cnt == 0))) {
+ 			if (vpu->ops->release) {
+ 				vpu->ops->release(vpu->dev);
+@@ -629,18 +679,24 @@ static long soc_channel_release_internal(struct soc_channel *sc, struct channel_
+ err_tlb_deinit:
+ err_tlb_unmap_all_vaddr:
+ 
++		/* test and clear in one step: ioctl and close, or two threads */
++		spin_lock_irqsave(&clist->slock, clflag);
+ 		if (clist->phase >= REQUEST_CHANNEL) {
+-			spin_lock_irqsave(&clist->slock, clflag);
+ 			clist->phase = INIT_CHANNEL;
+ 			clist->tgid = -1;
+ 			clist->pid = -1;
+-			spin_unlock_irqrestore(&clist->slock, clflag);
++			clist->file = NULL;
+ 
+ 			spin_lock_irqsave(&fclist->slock, fcflag);
+-			list_add_tail(&clist->list, &fclist->fclist_head);
+-			complete(&fclist->cdone);
++			if (list_empty(&clist->list)) {
++				list_add_tail(&clist->list, &fclist->fclist_head);
++				complete(&fclist->cdone);
++			} else {
++				WARN_ONCE(1, "soc_vpu: channel released twice\n");
++			}
+ 			spin_unlock_irqrestore(&fclist->slock, fcflag);
+ 		}
++		spin_unlock_irqrestore(&clist->slock, clflag);
+ 	}
+ 
+ 	return 0;
+@@ -657,6 +713,8 @@ static long soc_channel_release(struct soc_channel *sc, long usr_arg)
+ 		ret = -EINVAL;
+ 		goto err_copy_from_user;
+ 	}
++	if ((ret = soc_vpu_check_cnode(sc, &cnode, false)) < 0)
++		goto err_copy_from_user;
+ 
+ 	soc_vpu_release(sc, &cnode);
+ 	if (cnode.clist) {
+@@ -798,7 +856,7 @@ static long soc_channel_flush_cache_all(struct soc_channel *sc, struct channel_n
+ 	return 0;
+ }
+ 
+-static long soc_channel_run(struct soc_channel *sc, long usr_arg)
++static long soc_channel_run(struct soc_channel *sc, struct file *file, long usr_arg)
+ {
+ 	struct channel_node cnode;
+ 	long ret = 0;
+@@ -807,8 +865,9 @@ static long soc_channel_run(struct soc_channel *sc, long usr_arg)
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] copy_from_user failed\n", __func__, __LINE__);
+ 		goto err_copy_from_user;
+ 	}
++	cnode.vlist = NULL;	/* set by soc_vpu_request() */
+ 
+-	if ((ret = soc_vpu_request(sc, &cnode)) < 0) {
++	if ((ret = soc_vpu_request(sc, &cnode, file)) < 0) {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] request vpu failed\n", __func__, __LINE__);
+ 		goto  err_vpu_request;
+ 	}
+@@ -852,7 +911,7 @@ err_copy_from_user:
+ 	return ret;
+ }
+ 
+-static long soc_channel_start(struct soc_channel *sc, long usr_arg)
++static long soc_channel_start(struct soc_channel *sc, struct file *file, long usr_arg)
+ {
+ 	struct channel_node cnode;
+ 	long ret = 0;
+@@ -862,8 +921,9 @@ static long soc_channel_start(struct soc_channel *sc, long usr_arg)
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] copy_from_user failed\n", __func__, __LINE__);
+ 		goto err_copy_from_user;
+ 	}
++	cnode.vlist = NULL;	/* set by soc_vpu_request() */
+ 
+-	if ((ret = soc_vpu_request(sc, &cnode)) < 0) {
++	if ((ret = soc_vpu_request(sc, &cnode, file)) < 0) {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] request vpu failed\n", __func__, __LINE__);
+ 		goto  err_vpu_request;
+ 	}
+@@ -907,6 +967,8 @@ static long soc_channel_wait_complete(struct soc_channel *sc, long usr_arg)
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] copy_from_user failed\n", __func__, __LINE__);
+ 		goto err_copy_from_user;
+ 	}
++	if ((ret = soc_vpu_check_cnode(sc, &cnode, true)) < 0)
++		goto err_copy_from_user;
+ 
+ 	if ((ret = soc_vpu_wait_complete(sc, &cnode)) < 0) {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] start vpu on failed\n", __func__, __LINE__);
+@@ -965,7 +1027,11 @@ static long soc_channel_buf_init(struct soc_channel *sc, long usr_arg)
+ 		goto warn_tlb_needed_false;
+ 	}
+ 
+-	clist = list_entry(binfo.clist, struct channel_list, list);
++	clist = soc_vpu_find_clist(binfo.clist);
++	if (!clist) {
++		ret = -EINVAL;
++		goto err_copy_from_user;
++	}
+ 
+ 	if (clist->tlb_flag == false) {
+ 		if ((ret = channel_tlb_init(sc->mdev.this_device, clist)) < 0) {
+@@ -1039,7 +1105,11 @@ static long soc_channel_vpu_suspend(struct soc_channel *sc, long usr_arg)
+ 		goto err_copy_from_user;
+ 	}
+ 
+-	vlist = list_entry(vpu_list, struct vpu_list, list);
++	vlist = soc_vpu_find_vlist(vpu_list);
++	if (!vlist) {
++		ret = -EINVAL;
++		goto err_copy_from_user;
++	}
+ 	vpu = list_entry(vlist->vlist, struct vpu, vlist);
+ 	if (vpu->dev && vpu->ops && vpu->ops->suspend) {
+ 		ret = vpu->ops->suspend(vpu->dev);
+@@ -1074,7 +1144,11 @@ static long soc_channel_vpu_resume(struct soc_channel *sc, long usr_arg)
+ 		goto err_copy_from_user;
+ 	}
+ 
+-	vlist = list_entry(vpu_list, struct vpu_list, list);
++	vlist = soc_vpu_find_vlist(vpu_list);
++	if (!vlist) {
++		ret = -EINVAL;
++		goto err_copy_from_user;
++	}
+ 	vpu = list_entry(vlist->vlist, struct vpu, vlist);
+ 	if (vpu->dev && vpu->ops && vpu->ops->suspend) {
+ 		ret = vpu->ops->resume(vpu->dev);
+@@ -1109,7 +1183,7 @@ static long soc_channel_private_tlb(struct soc_channel *sc, long usr_arg)
+ 		return -1;
+ 	}
+ 
+-	clist = list_entry(binfo.clist, struct channel_list, list);
++	clist = soc_vpu_find_clist(binfo.clist);
+ 	if(clist == NULL) {
+ 		dev_warn(sc->mdev.this_device, "[fun:%s,line:%d] get clist is false\n", __func__, __LINE__);
+ 		return -1;
+@@ -1173,6 +1247,8 @@ static long soc_channel_set_bsfull_reg(struct soc_channel *sc, long usr_arg)
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] copy_from_user failed\n", __func__, __LINE__);
+ 		goto err_copy_from_user;
+ 	}
++	if ((ret = soc_vpu_check_cnode(sc, &cnode, true)) < 0)
++		goto err_copy_from_user;
+ 
+ 	soc_channel_flush_cache_all(sc, &cnode);
+ 
+@@ -1230,6 +1306,8 @@ static long soc_channel_wait_bsfull_complete(struct soc_channel *sc, long usr_ar
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] copy_from_user failed\n", __func__, __LINE__);
+ 		goto err_copy_from_user;
+ 	}
++	if ((ret = soc_vpu_check_cnode(sc, &cnode, true)) < 0)
++		goto err_copy_from_user;
+ 
+ 	if ((ret = soc_vpu_wait_bs_complete(sc, &cnode)) < 0) {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] wait bs complete failed\n", __func__, __LINE__);
+@@ -1298,11 +1376,18 @@ static int soc_channel_vpu_release(struct inode *inode, struct file *file)
+ 	spin_unlock_irqrestore(&sc->cnt_slock, scflag);
+ 
+ 	for (i = 0; i < vpu_node_num; i++) {
+-		if ((((vpu_list[i].tgid == current->tgid) && (vpu_list[i].pid == current->pid))
+-					|| (last_release == true)) && (vpu_list[i].user_cnt > 0)) {
+-			struct vpu *vpu = list_entry(vpu_list[i].vlist, struct vpu, vlist);
+-			spin_lock_irqsave(&vpu_list[i].slock, vlflag);
+-			soc_vpu_release_internal(sc, &vpu_list[i]);
++		struct vpu *vpu = list_entry(vpu_list[i].vlist, struct vpu, vlist);
++		bool mine;
++
++		/*
++		 * Decide under the lock and by file: a request of another thread
++		 * or process may take the VPU at any time.  No ioctl of this file
++		 * runs here, so what it still holds is not in use.
++		 */
++		spin_lock_irqsave(&vpu_list[i].slock, vlflag);
++		mine = vpu_list[i].file == file;
++		if ((mine || (last_release == true)) && (vpu_list[i].user_cnt > 0)) {
++			soc_vpu_release_locked(sc, &vpu_list[i]);
+ 			if ((((vpu_list[i].user_cnt > 0) && (--vpu_list[i].user_cnt == 0)) || (last_release == true)) && (vpu->ops->release)) {
+ 				vpu->ops->release(vpu->dev);
+ 				vpu_list[i].phase = INIT_VPU;
+@@ -1310,13 +1395,14 @@ static int soc_channel_vpu_release(struct inode *inode, struct file *file)
+ 				vpu_list[i].tgid = -1;
+ 				vpu_list[i].pid = -1;
+ 			}
+-			spin_unlock_irqrestore(&vpu_list[i].slock, vlflag);
+ 		}
++		if (mine)
++			vpu_list[i].file = NULL;
++		spin_unlock_irqrestore(&vpu_list[i].slock, vlflag);
+ 	}
+ 
+ 	for (i = 0; i < CONFIG_CHANNEL_NODE_NUM; i++) {
+-		if (((channel_list[i].tgid == current->tgid) && (channel_list[i].pid == current->pid))
+-			|| (last_release == true)) {
++		if ((channel_list[i].file == file) || (last_release == true)) {
+ 			soc_channel_release_internal(sc, &channel_list[i]);
+ 		}
+ 	}
+@@ -1358,16 +1444,16 @@ static long soc_channel_ioctl(struct file *file, unsigned int cmd, unsigned long
+ 
+ 	switch (cmd) {
+ 	case IOCTL_CHANNEL_REQ:
+-		ret = soc_channel_request(sc, arg);
++		ret = soc_channel_request(sc, file, arg);
+ 		break;
+ 	case IOCTL_CHANNEL_REL:
+ 		ret = soc_channel_release(sc, arg);
+ 		break;
+ 	case IOCTL_CHANNEL_RUN:
+-		ret = soc_channel_run(sc, arg);
++		ret = soc_channel_run(sc, file, arg);
+ 		break;
+ 	case IOCTL_CHANNEL_START:
+-		ret = soc_channel_start(sc, arg);
++		ret = soc_channel_start(sc, file, arg);
+ 		break;
+ 	case IOCTL_CHANNEL_WAIT_COMPLETE:
+ 		ret = soc_channel_wait_complete(sc, arg);
+--- a/drivers/video/ingenic_vpu/soc_vpu.h
++++ b/drivers/video/ingenic_vpu/soc_vpu.h
+@@ -43,6 +43,7 @@ struct channel_list {
+ 	struct list_head		list;
+ 	int				id;
+ 	enum channel_phase		phase;
++	struct file		*file;		/* file of the request */
+ 	spinlock_t			slock;
+ 	pid_t				tgid;		/* current process id */
+ 	pid_t				pid;		/* current thread id */
+@@ -100,6 +101,7 @@ struct vpu_list {
+ 	int			user_cnt;	/* the child vpu use times */
+ 	pid_t			tgid;		/* current process id */
+ 	pid_t			pid;		/* current thread id */
++	struct file		*file;		/* file of the last request */
+ 	spinlock_t		slock;
+ };
+ 

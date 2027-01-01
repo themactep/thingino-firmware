@@ -1,0 +1,218 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc_vpu, ipu, i2d: validate the range of the cache flush ioctls (t32)
+
+The cache flush ioctls handed the address and length of the caller to
+dma_cache_sync(): length 0 and an unknown direction (soc_vpu) end in BUG(),
+an unmapped or kernel address faults without a fixup (oops).
+
+New helper drivers/video/ingenic_user_flush.h, same as in 4.4.94 soc/t41.
+A bad direction is -EINVAL and length 0 does nothing.  From the size of the
+larger cache on, the stock kernel writes back the whole cache and never uses
+the address: such a call passes unchanged with any address.  Stock libimp
+relies on that: 2.2.0 asks for 1 MiB and more before a job, 1.0.6 hands over a
+length for H.264 and H.265 that it never set.  A shorter flush needs a
+start that is mapped (-EFAULT otherwise) and is cut to the mappings that follow
+the start without a gap.
+
+rmem uses the helper too: since 0003 it refused a whole-cache flush at an
+address that is not mapped, and cut one that runs past its mapping.
+
+A refused flush leaves a line in the log, at most one per minute and driver.
+
+Lu-Fi/openimp#2172, #2139.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/misc/rmem.c
++++ b/drivers/misc/rmem.c
+@@ -19,6 +19,7 @@
+ #include <linux/module.h>
+ #include <linux/mm.h>
+ #include <linux/syscalls.h>
++#include "../video/ingenic_user_flush.h"
+ 
+ #define RMEM_MAGIC			'r'
+ #define RMEM_CMD_FLUSH_CACHE		_IOWR(RMEM_MAGIC, 0, struct rmem_flush_cache_info)
+@@ -54,49 +55,12 @@ static int rmem_release(struct inode *inode, struct file *filp)
+ static long rmem_cmd_flush_cache(long arg)
+ {
+ 	struct rmem_flush_cache_info info;
+-	struct mm_struct *mm = current->mm;
+-	struct vm_area_struct *vma;
+-	unsigned long addr, end;
+ 
+ 	if (copy_from_user(&info, (void *)arg, sizeof(info))) {
+ 		return -EFAULT;
+ 	}
+ 
+-	/* dma_cache_sync() hits BUG_ON() for DMA_NONE (3) and BUG() for any
+-	 * other unknown direction. */
+-	if (!valid_dma_direction(info.dir))
+-		return -EINVAL;
+-	if (!info.len)
+-		return 0;
+-
+-	addr = info.addr;
+-	end = addr + info.len;
+-	if (end < addr || end > TASK_SIZE || !mm)
+-		return -EFAULT;
+-
+-	/* The cache instructions run on the caller's virtual address. A hole,
+-	 * a PROT_NONE mapping or a kernel address faults in kernel mode without
+-	 * a fixup and oopses, so flush only the accessible mappings that run
+-	 * contiguously from the start address and refuse a start that is not
+-	 * mapped. mmap_sem is dropped before the cache operation because a
+-	 * page fault there takes it again. */
+-	down_read(&mm->mmap_sem);
+-	while (addr < end) {
+-		vma = find_vma(mm, addr);
+-		if (!vma || vma->vm_start > addr ||
+-		    !(vma->vm_flags & (VM_READ | VM_WRITE)))
+-			break;
+-		addr = vma->vm_end;
+-	}
+-	up_read(&mm->mmap_sem);
+-	if (addr == info.addr)
+-		return -EFAULT;
+-	if (addr < end)
+-		info.len = addr - info.addr;
+-
+-	dma_cache_sync(NULL, (void *)info.addr, info.len, info.dir);
+-
+-	return 0;
++	return ingenic_user_flush(info.addr, info.len, info.dir);
+ }
+ 
+ static long rmem_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+--- a/drivers/video/ingenic_i2d/ingenic_i2d.c
++++ b/drivers/video/ingenic_i2d/ingenic_i2d.c
+@@ -34,6 +34,7 @@
+ #include <linux/completion.h>
+ #include <linux/time.h>
+ #include <soc/base.h>
++#include "../ingenic_user_flush.h"
+ #include "ingenic_i2d.h"
+ 
+ //#define TIMEOUT_TEST
+@@ -444,7 +445,7 @@ static long i2d_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ 				}
+ 				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_TO_DEVICE);
+ 				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_FROM_DEVICE);
+-				dma_cache_sync(NULL, fc.addr, fc.size, DMA_BIDIRECTIONAL);
++				ret = ingenic_user_flush((unsigned long)fc.addr, fc.size, DMA_BIDIRECTIONAL);
+ 			}
+ 			break;
+ 		default:
+--- a/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
++++ b/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
+@@ -34,6 +34,7 @@
+ #include <linux/delay.h>
+ #include <linux/completion.h>
+ #include <linux/time.h>
++#include "../ingenic_user_flush.h"
+ #include "ingenic_regs_v13.h"
+ #include "ingenic_ipu_v13.h"
+ 
+@@ -1067,7 +1068,7 @@ long ipu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ 				}
+ 				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_TO_DEVICE);
+ 				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_FROM_DEVICE);
+-				dma_cache_sync(NULL, fc.addr, fc.size, DMA_TO_DEVICE);
++				ret = ingenic_user_flush((unsigned long)fc.addr, fc.size, DMA_TO_DEVICE);
+ 			}
+ 			break;
+ 		default:
+--- /dev/null
++++ b/drivers/video/ingenic_user_flush.h
+@@ -0,0 +1,71 @@
++#ifndef __INGENIC_USER_FLUSH_H__
++#define __INGENIC_USER_FLUSH_H__
++
++#include <linux/dma-mapping.h>
++#include <linux/mm.h>
++#include <linux/ratelimit.h>
++#include <linux/sched.h>
++#include <asm/cpu-info.h>
++
++/*
++ * Cache flush for an address, length and direction that come from user space.
++ *
++ * dma_cache_sync() ends in BUG() for an unknown direction and for length 0,
++ * and its cache instructions fault without a fixup on an address that is not
++ * mapped or belongs to the kernel.  Rule for all users of this file: bad
++ * direction -EINVAL, length 0 does nothing, start not mapped -EFAULT, and the
++ * range is cut to the mappings that follow the start without a gap.  From the
++ * size of the larger cache on, the whole cache is written back and the address
++ * is never used; such calls pass unchanged.
++ *
++ * A caller may drop the error, so a refused flush also leaves a line in the
++ * log, at most one per minute.
++ */
++static inline long ingenic_user_flush_refused(unsigned long start, unsigned long len, int dir, long err)
++{
++	static DEFINE_RATELIMIT_STATE(rs, 60 * HZ, 1);
++
++	if (__ratelimit(&rs))
++		pr_warn("%s[%d]: cache flush refused: addr %08lx len %08lx dir %d (%ld)\n",
++			current->comm, task_pid_nr(current), start, len, dir, err);
++
++	return err;
++}
++
++static inline long ingenic_user_flush(unsigned long start, unsigned long len, int dir)
++{
++	const struct cpuinfo_mips *c = &cpu_data[0];
++	unsigned long l1 = c->dcache.sets * c->dcache.ways * c->dcache.linesz;
++	unsigned long l2 = c->scache.sets * c->scache.ways * c->scache.linesz;
++	unsigned long whole = max(l1, l2);
++	struct mm_struct *mm = current->mm;
++	struct vm_area_struct *vma;
++	unsigned long addr = start, end = start + len;
++
++	if (!valid_dma_direction(dir))
++		return ingenic_user_flush_refused(start, len, dir, -EINVAL);
++	if (!len)
++		return 0;
++	if (!whole || len < whole) {
++		if (end < start || end > TASK_SIZE || !mm)
++			return ingenic_user_flush_refused(start, len, dir, -EFAULT);
++		down_read(&mm->mmap_sem);
++		while (addr < end) {
++			vma = find_vma(mm, addr);
++			if (!vma || vma->vm_start > addr || !(vma->vm_flags & (VM_READ | VM_WRITE)))
++				break;
++			addr = vma->vm_end;
++		}
++		/* dropped before the flush: a page fault there takes it again */
++		up_read(&mm->mmap_sem);
++		if (addr == start)
++			return ingenic_user_flush_refused(start, len, dir, -EFAULT);
++		if (addr < end)
++			len = addr - start;
++	}
++	dma_cache_sync(NULL, (void *)start, len, dir);
++
++	return 0;
++}
++
++#endif
+--- a/drivers/video/ingenic_vpu/soc_vpu.c
++++ b/drivers/video/ingenic_vpu/soc_vpu.c
+@@ -23,6 +23,7 @@
+ #include <linux/interrupt.h>
+ #endif
+ 
++#include "../ingenic_user_flush.h"
+ #include "soc_vpu.h"
+ 
+ //static struct timeval start, end;
+@@ -942,7 +943,7 @@ static long soc_channel_flush_cache(struct soc_channel *sc, long usr_arg)
+ 		return -EFAULT;
+ 	}
+ 
+-	dma_cache_sync(NULL, (void *)info.addr, info.len, info.dir);
++	ret = ingenic_user_flush(info.addr, info.len, info.dir);
+ 	dev_dbg(sc->mdev.this_device, "[%d:%d] flush cache\n", current->tgid, current->pid);
+ 
+ 	return ret;
