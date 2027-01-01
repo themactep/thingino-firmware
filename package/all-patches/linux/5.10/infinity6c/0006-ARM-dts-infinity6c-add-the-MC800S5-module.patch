@@ -1,23 +1,23 @@
 From: Andy <andylee77@users.noreply.github.com>
 Subject: [PATCH] ARM: dts: infinity6c: add the UVision MC800S5 module
 
-SSC378DE + Sony IMX415 (4-lane) 8MP autofocus PTZ module, sold as the Anjvision
+SSC378QE + Sony IMX415 (4-lane) 8MP autofocus PTZ module, sold as the Anjvision
 JM800S5_AF. Starts from the SSC027D reference (this module's OEM base) and
 replaces the padmux with the module's: the two light outputs, Ethernet LEDs, the
 2-wire FUART to the zoom/focus and pan/tilt controller (ttyS2), the IMX415 on
 I2C1, and one microSD slot on SDIO IP 1. The day/night pins, gpio80/81, need no
 padmux. emac0 comes from the base dtsi (internal MII PHY). Selected with
-CONFIG_SS_DTB_NAME="infinity6c-ssc378de-mc800s5".
+CONFIG_SS_DTB_NAME="infinity6c-ssc378qe-mc800s5".
 
 Signed-off-by: Andy <andylee77@users.noreply.github.com>
 ---
 --- /dev/null
-+++ b/arch/arm/boot/dts/infinity6c-ssc378de-mc800s5.dts
++++ b/arch/arm/boot/dts/infinity6c-ssc378qe-mc800s5.dts
 @@ -0,0 +1,78 @@
 +/*
-+ * infinity6c-ssc378de-mc800s5.dts - UVision MC800S5 8MP autofocus PTZ module
++ * infinity6c-ssc378qe-mc800s5.dts - UVision MC800S5 8MP autofocus PTZ module
 + *
-+ * SigmaStar SSC378DE (Infinity6C) + Sony IMX415 (MIPI 4-lane), 16 MB SPI NOR,
++ * SigmaStar SSC378QE (Infinity6C) + Sony IMX415 (MIPI 4-lane), 16 MB SPI NOR,
 + * 256 MB DDR. Sold as the Anjvision JM800S5_AF. OEM DTB model "INFINITY6C
 + * SSC027D-S01A".
 + *
@@ -45,13 +45,13 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 + * entry; the head on ttyS2 moves the IR-cut. emac0 (the internal PHY) comes from
 + * the base dtsi.
 + *
-+ * Selected with CONFIG_SS_DTB_NAME="infinity6c-ssc378de-mc800s5".
++ * Selected with CONFIG_SS_DTB_NAME="infinity6c-ssc378qe-mc800s5".
 + */
 +
 +#include "infinity6c-ssc027d-s01a.dts"
 +
 +/ {
-+	model = "UVision MC800S5 (SSC378DE + IMX415)";
++	model = "UVision MC800S5 (SSC378QE + IMX415)";
 +
 +	soc {
 +		padmux {
