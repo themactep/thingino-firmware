@@ -84,6 +84,12 @@ case "$1" in
 		;;
 esac
 
+# before anything is unmounted or repartitioned
+if ! command -v "$MKFS" >/dev/null; then
+	echo -c 160 -e "$MKFS is missing, card left untouched" >&2
+	exit 1
+fi
+
 device_name="$(awk -F= '/DEVNAME/{print $2}' /sys/bus/mmc/devices/*/block/*/uevent)"
 if [ -z "$device_name" ]; then
 	echo -c 160 -e "No SD card device found" >&2

@@ -246,6 +246,10 @@ format_sdcard() {
 		"") fs="fat32" ;;
 		*) json_error 422 "Filesystem '$fs' is not supported." ;;
 	esac
+	local mkfs="mkfs.vfat"
+	[ "$fs" = "exfat" ] && mkfs="mkfs.exfat"
+	command -v "$mkfs" >/dev/null 2>&1 ||
+		json_error 501 "This firmware cannot format $fs ($mkfs is missing). The card was not changed." "501 Not Implemented"
 	if ! LAST_FORMAT_OUTPUT=$(formatsd "$fs" 2>&1); then
 		json_error 500 "Formatting failed: $LAST_FORMAT_OUTPUT" "500 Internal Server Error"
 	fi
