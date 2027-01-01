@@ -29,4 +29,12 @@ define THINGINO_MMC_INSTALL_TARGET_CMDS
 		$(TARGET_DIR)/usr/sbin/mmc
 endef
 
+# formatsd needs mkfs.exfat only, not the rest of exfatprogs
+ifeq ($(KERNEL_VERSION_7),y)
+define THINGINO_MMC_TRIM_EXFATPROGS
+	rm -f $(addprefix $(TARGET_DIR)/usr/sbin/,dump.exfat exfat2img exfatlabel fsck.exfat tune.exfat)
+endef
+EXFATPROGS_POST_INSTALL_TARGET_HOOKS += THINGINO_MMC_TRIM_EXFATPROGS
+endif
+
 $(eval $(generic-package))
