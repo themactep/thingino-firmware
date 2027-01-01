@@ -1036,6 +1036,16 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_SMALL_RAM
 endef
 endif
 
+# The 7.4 config enables both SIMD units on every SoC and each one adds register
+# state to every task (MXU2 0.5 KiB, MXU3 2.3 KiB). MXU3 is an XBurst2 unit;
+# MXU2 is an XBurst1 one that the T21 and T23 do not have.
+ifeq ($(KERNEL_VERSION_7),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_MXU
+	$(if $(filter t21 t23 t40 t41 a1,$(SOC_FAMILY)),$(call KCONFIG_DISABLE_OPT,CONFIG_INGENIC_XBURST_MXU2))
+	$(if $(filter-out t40 t41 a1,$(SOC_FAMILY)),$(call KCONFIG_DISABLE_OPT,CONFIG_INGENIC_XBURST_MXU3))
+endef
+endif
+
 ####################################################
 #This is required for BR to successfully concatenate the kernel options when used with modules
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
@@ -1066,6 +1076,7 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_SPI)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_PWM)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_SPI1_PB2)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_MXU)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_UART0)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_UART2)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_SLIP)
