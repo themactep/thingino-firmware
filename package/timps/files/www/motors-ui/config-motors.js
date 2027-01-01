@@ -28,13 +28,17 @@
   }
 
   function escapeHtml(value) {
-    return String(value).replace(/[&<>"']/g, (ch) => ({
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;",
-    })[ch]);
+    return String(value).replace(
+      /[&<>"']/g,
+      (ch) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[ch],
+    );
   }
 
   function normalizePreviewControlMode(value) {
@@ -210,9 +214,7 @@
     if (joystickSensitivityEl) {
       const parsed = parseFloat(config.joystick_sensitivity);
       joystickSensitivityEl.value =
-        Number.isFinite(parsed) && parsed >= 0.05 && parsed <= 4
-          ? parsed
-          : 2;
+        Number.isFinite(parsed) && parsed >= 0.05 && parsed <= 4 ? parsed : 2;
     }
     updateJoystickSensitivityInputs();
     const dragStepsEl = $("#drag_steps_per_frame");
@@ -359,7 +361,9 @@
     }
 
     const previewControlMode = formData.get("preview_control_mode");
-    if (normalizePreviewControlMode(previewControlMode) !== previewControlMode) {
+    if (
+      normalizePreviewControlMode(previewControlMode) !== previewControlMode
+    ) {
       errors.push(
         "Preview PTZ controls must be step, continuous, joystick or drag",
       );
@@ -539,7 +543,8 @@
 
       const nameInput = document.createElement("input");
       nameInput.type = "text";
-      nameInput.className = "form-control form-control-sm flex-grow-1 preset-name";
+      nameInput.className =
+        "form-control form-control-sm flex-grow-1 preset-name";
       nameInput.value = p.description || "";
       nameInput.maxLength = 64;
       nameInput.placeholder = `Preset ${p.id}`;
@@ -647,16 +652,12 @@
         const message = payload && payload.error && payload.error.message;
         throw new Error(message || `HTTP ${res.status}`);
       }
-      const status =
-        (payload.message && payload.message.status) || "OK";
+      const status = (payload.message && payload.message.status) || "OK";
       showAlert("success", status, 3000);
       await loadPresets();
     } catch (err) {
       console.error(`Preset action ${action} failed`, err);
-      showAlert(
-        "danger",
-        `Preset action failed: ${err.message || err}`,
-      );
+      showAlert("danger", `Preset action failed: ${err.message || err}`);
     }
   }
 

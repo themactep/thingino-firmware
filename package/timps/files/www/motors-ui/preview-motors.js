@@ -86,8 +86,7 @@ const motorWs = (function () {
       const timer = setTimeout(() => {
         try {
           ws.close();
-        } catch (err) {
-        }
+        } catch (err) {}
         reject(new Error("connect timeout"));
       }, MOTOR_WS_CONNECT_TIMEOUT_MS);
 
@@ -104,8 +103,7 @@ const motorWs = (function () {
                 interval_ms: pushIntervalMs,
               }),
             );
-          } catch (err) {
-          }
+          } catch (err) {}
         }
         syncPositionTransport();
         syncControlAvailability();
@@ -327,8 +325,7 @@ const motorPositionStream = (function () {
     if (!es) return;
     try {
       es.close();
-    } catch (err) {
-    }
+    } catch (err) {}
     es = null;
   }
 
@@ -367,7 +364,6 @@ const motorPositionStream = (function () {
 })();
 
 syncPositionTransport = motorPositionStream.sync;
-
 
 document.addEventListener("DOMContentLoaded", async function () {
   const uiConfig = window.thinginoUIConfig || {};
@@ -427,7 +423,10 @@ document.addEventListener("DOMContentLoaded", async function () {
       motorWs.connect().then((ws) => {
         syncPositionTransport();
         syncControlAvailability();
-        if (ws) console.info("motors: PTZ socket was down while visible - reconnected");
+        if (ws)
+          console.info(
+            "motors: PTZ socket was down while visible - reconnected",
+          );
       });
     }, 15000);
   }
@@ -501,24 +500,34 @@ document.addEventListener("DOMContentLoaded", async function () {
 
     $$(".jst a.s").forEach((el) => {
       const stopHandler = () => stopContinuousMove();
-      el.addEventListener("pointerdown", (ev) => {
-        ev.preventDefault();
-        if (el.setPointerCapture && ev.pointerId !== undefined) {
-          el.setPointerCapture(ev.pointerId);
-        }
-        startContinuousMove(el.dataset.dir);
-      }, { signal });
+      el.addEventListener(
+        "pointerdown",
+        (ev) => {
+          ev.preventDefault();
+          if (el.setPointerCapture && ev.pointerId !== undefined) {
+            el.setPointerCapture(ev.pointerId);
+          }
+          startContinuousMove(el.dataset.dir);
+        },
+        { signal },
+      );
       el.addEventListener("pointerup", stopHandler, { signal });
       el.addEventListener("pointerleave", stopHandler, { signal });
       el.addEventListener("pointercancel", stopHandler, { signal });
       el.addEventListener("lostpointercapture", stopHandler, { signal });
-      el.addEventListener("contextmenu", (ev) => ev.preventDefault(), { signal });
+      el.addEventListener("contextmenu", (ev) => ev.preventDefault(), {
+        signal,
+      });
     });
 
     window.addEventListener("blur", stopContinuousMove, { signal });
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) stopContinuousMove();
-    }, { signal });
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (document.hidden) stopContinuousMove();
+      },
+      { signal },
+    );
 
     if (signal) signal.addEventListener("abort", stopContinuousMove);
   }
@@ -566,9 +575,7 @@ document.addEventListener("DOMContentLoaded", async function () {
       // un-hide before measuring, or a hidden row reports a zero box and stays hidden
       if (panEl) panEl.style.display = "";
       if (tiltEl) tiltEl.style.display = "";
-      const panReach = panEl
-        ? GAP + panEl.getBoundingClientRect().height
-        : 0;
+      const panReach = panEl ? GAP + panEl.getBoundingClientRect().height : 0;
       const tiltReach = tiltEl ? GAP + tiltEl.getBoundingClientRect().width : 0;
 
       const reserved = Math.min(
@@ -714,46 +721,59 @@ document.addEventListener("DOMContentLoaded", async function () {
       }
     }
 
-    stick.addEventListener("pointerdown", (ev) => {
-      ev.preventDefault();
-      const box = stick.getBoundingClientRect();
-      radius = box.width / 2;
-      centre = { x: box.left + radius, y: box.top + box.height / 2 };
-      dragging = true;
-      stick.classList.add("dragging");
-      // guarded: setPointerCapture can throw NotFoundError
-      try {
-        if (stick.setPointerCapture && ev.pointerId !== undefined) {
-          stick.setPointerCapture(ev.pointerId);
+    stick.addEventListener(
+      "pointerdown",
+      (ev) => {
+        ev.preventDefault();
+        const box = stick.getBoundingClientRect();
+        radius = box.width / 2;
+        centre = { x: box.left + radius, y: box.top + box.height / 2 };
+        dragging = true;
+        stick.classList.add("dragging");
+        // guarded: setPointerCapture can throw NotFoundError
+        try {
+          if (stick.setPointerCapture && ev.pointerId !== undefined) {
+            stick.setPointerCapture(ev.pointerId);
+          }
+        } catch (err) {}
+        if (!motorWs.isOpen()) {
+          dragging = false;
+          stick.classList.remove("dragging");
+          setControlAvailability(false);
+          return;
         }
-      } catch (err) {
-      }
-      if (!motorWs.isOpen()) {
-        dragging = false;
-        stick.classList.remove("dragging");
-        setControlAvailability(false);
-        return;
-      }
-      updateFromPointer(ev);
-      sendVector();
-    }, { signal });
+        updateFromPointer(ev);
+        sendVector();
+      },
+      { signal },
+    );
 
-    stick.addEventListener("pointermove", (ev) => {
-      if (!dragging) return;
-      ev.preventDefault();
-      updateFromPointer(ev);
-      queueVector();
-    }, { signal });
+    stick.addEventListener(
+      "pointermove",
+      (ev) => {
+        if (!dragging) return;
+        ev.preventDefault();
+        updateFromPointer(ev);
+        queueVector();
+      },
+      { signal },
+    );
 
     ["pointerup", "pointercancel", "lostpointercapture"].forEach((name) =>
       stick.addEventListener(name, endDrag, { signal }),
     );
-    stick.addEventListener("contextmenu", (ev) => ev.preventDefault(), { signal });
+    stick.addEventListener("contextmenu", (ev) => ev.preventDefault(), {
+      signal,
+    });
 
     window.addEventListener("blur", endDrag, { signal });
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) endDrag();
-    }, { signal });
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (document.hidden) endDrag();
+      },
+      { signal },
+    );
 
     if (signal)
       signal.addEventListener("abort", () => {
@@ -932,70 +952,88 @@ document.addEventListener("DOMContentLoaded", async function () {
       sent = null;
     }
 
-    surface.addEventListener("pointerdown", (ev) => {
-      if (!ev.isPrimary) return;
-      if (ev.pointerType === "mouse" && ev.button !== 0) return;
-      ev.preventDefault();
-      if (!motorWs.isOpen()) {
-        setControlAvailability(false);
-        return;
-      }
-      // guarded: setPointerCapture can throw NotFoundError
-      try {
-        if (surface.setPointerCapture && ev.pointerId !== undefined) {
-          surface.setPointerCapture(ev.pointerId);
+    surface.addEventListener(
+      "pointerdown",
+      (ev) => {
+        if (!ev.isPrimary) return;
+        if (ev.pointerType === "mouse" && ev.button !== 0) return;
+        ev.preventDefault();
+        if (!motorWs.isOpen()) {
+          setControlAvailability(false);
+          return;
         }
-      } catch (err) {
-      }
-      dragging = true;
-      moved = 0;
-      sent = null;
-      vectorMode = false;
-      surface.classList.add("dragging");
-      anchor = { x: ev.clientX, y: ev.clientY };
-      pointer = anchor;
-      armed = latch();
-      if (!armed) {
-        fallbackTimer = setTimeout(() => {
-          fallbackTimer = null;
-          if (!dragging) return;
-          armed = latch();
-          vectorMode = !armed;
-          recompute();
-          sendNow();
-        }, FALLBACK_MS);
-      }
-      recompute();
-    }, { signal });
+        // guarded: setPointerCapture can throw NotFoundError
+        try {
+          if (surface.setPointerCapture && ev.pointerId !== undefined) {
+            surface.setPointerCapture(ev.pointerId);
+          }
+        } catch (err) {}
+        dragging = true;
+        moved = 0;
+        sent = null;
+        vectorMode = false;
+        surface.classList.add("dragging");
+        anchor = { x: ev.clientX, y: ev.clientY };
+        pointer = anchor;
+        armed = latch();
+        if (!armed) {
+          fallbackTimer = setTimeout(() => {
+            fallbackTimer = null;
+            if (!dragging) return;
+            armed = latch();
+            vectorMode = !armed;
+            recompute();
+            sendNow();
+          }, FALLBACK_MS);
+        }
+        recompute();
+      },
+      { signal },
+    );
 
-    surface.addEventListener("pointermove", (ev) => {
-      if (!dragging || !ev.isPrimary) return;
-      ev.preventDefault();
-      pointer = { x: ev.clientX, y: ev.clientY };
-      moved = Math.max(moved, Math.hypot(pointer.x - anchor.x, pointer.y - anchor.y));
-      recompute();
-      if (!armed && !vectorMode) return;
-      if (
-        sent &&
-        Math.abs(target.x - sent.x) < MIN_DELTA_STEPS &&
-        Math.abs(target.y - sent.y) < MIN_DELTA_STEPS
-      ) {
-        return;
-      }
-      queueSend();
-    }, { signal });
+    surface.addEventListener(
+      "pointermove",
+      (ev) => {
+        if (!dragging || !ev.isPrimary) return;
+        ev.preventDefault();
+        pointer = { x: ev.clientX, y: ev.clientY };
+        moved = Math.max(
+          moved,
+          Math.hypot(pointer.x - anchor.x, pointer.y - anchor.y),
+        );
+        recompute();
+        if (!armed && !vectorMode) return;
+        if (
+          sent &&
+          Math.abs(target.x - sent.x) < MIN_DELTA_STEPS &&
+          Math.abs(target.y - sent.y) < MIN_DELTA_STEPS
+        ) {
+          return;
+        }
+        queueSend();
+      },
+      { signal },
+    );
 
     surface.addEventListener("pointerup", () => endDrag(true), { signal });
     ["pointercancel", "lostpointercapture"].forEach((name) =>
       surface.addEventListener(name, () => endDrag(false), { signal }),
     );
-    surface.addEventListener("contextmenu", (ev) => ev.preventDefault(), { signal });
-    surface.addEventListener("dragstart", (ev) => ev.preventDefault(), { signal });
+    surface.addEventListener("contextmenu", (ev) => ev.preventDefault(), {
+      signal,
+    });
+    surface.addEventListener("dragstart", (ev) => ev.preventDefault(), {
+      signal,
+    });
 
     window.addEventListener("blur", () => endDrag(false), { signal });
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) endDrag(false);
-    }, { signal });
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        if (document.hidden) endDrag(false);
+      },
+      { signal },
+    );
 
     if (signal)
       signal.addEventListener("abort", () => {
@@ -1040,9 +1078,7 @@ document.addEventListener("DOMContentLoaded", async function () {
   window.previewMotors = window.previewMotors || {};
   window.previewMotors.applyControlMode = applyControlMode;
   document.addEventListener("preview-motors:control-mode", (ev) => {
-    applyControlMode(
-      (ev.detail && ev.detail.mode) || getPreviewControlMode(),
-    );
+    applyControlMode((ev.detail && ev.detail.mode) || getPreviewControlMode());
   });
 
   $(".jst a.b").onclick = (ev) => {
