@@ -17,18 +17,35 @@ json_escape() {
 
 read_post_data() {
 	if [ -n "$CONTENT_LENGTH" ] && [ "$CONTENT_LENGTH" -gt 0 ]; then
+		# POST_<key> for each key=value pair of the form body: a key must
+		# be a shell name, and the value is assigned, never evaluated.
+		local body pair key value
 		body=$(dd bs=1 count="$CONTENT_LENGTH" 2>/dev/null)
-		eval "$(printf '%s' "$body" | awk -F'&' '{
-      for (i=1; i<=NF; i++) {
-        split($i, kv, "=")
-        key = kv[1]
-        value = kv[2]
-        gsub(/\+/, " ", value)
-        gsub(/%([0-9A-Fa-f]{2})/, "\\x\\1", value)
-        printf "POST_%s=\"%s\"\n", key, value
-      }
-    }')"
+		local IFS='&' noglob=
+		case $- in *f*) noglob=1 ;; esac
+		set -f
+		for pair in $body; do
+			key=${pair%%=*}
+			case "$key" in
+				'' | *[!A-Za-z0-9_]*) continue ;;
+			esac
+			value=
+			case "$pair" in
+				*=*) value=${pair#*=} ;;
+			esac
+			case "$value" in
+				*[%+]*) value=$(urldecode "$value") ;;
+			esac
+			eval "POST_$key=\$value"
+		done
+		[ -n "$noglob" ] || set +f
 	fi
+}
+
+# Decode a form value ('+' a space, %XX a byte; a NUL or a final newline is
+# lost). Backslashes are doubled first, so printf %b expands only %XX.
+urldecode() {
+	printf '%b' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/+/ /g; s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"
 }
 
 http_200() {
@@ -68,6 +85,16 @@ json_ok() {
 			;;
 	esac
 	exit 0
+}
+
+# A whole number of at most 9 digits, no leading zero (the kernel reads the
+# steps as hmaxstep=0900, octal); empty too when $2 is set.
+is_count() {
+	case "$1" in
+		'') [ -n "$2" ] ;;
+		*[!0-9]* | 0?*) return 1 ;;
+		*) [ ${#1} -le 9 ] ;;
+	esac
 }
 
 motors_set_value() {
@@ -141,14 +168,32 @@ handle_post() {
 			[ -z "$gpio_tilt_1" ] || [ -z "$gpio_tilt_2" ] || [ -z "$gpio_tilt_3" ] || [ -z "$gpio_tilt_4" ]; then
 			json_error "All motor GPIO pins are required"
 		fi
+		# S59motor evaluates each pin (set_motor_phases): a number, or -1
+		# for a phase with no motor
+		for pin in "$gpio_pan_1" "$gpio_pan_2" "$gpio_pan_3" "$gpio_pan_4" \
+			"$gpio_tilt_1" "$gpio_tilt_2" "$gpio_tilt_3" "$gpio_tilt_4"; do
+			case "$pin" in
+				-1) ;;
+				*) is_count "$pin" || json_error "Motor GPIO pins must be numbers or -1" ;;
+			esac
+		done
 	fi
 
-	if [ "0$steps_pan_value" -le 0 ] || [ "0$steps_tilt_value" -le 0 ]; then
+	# Whole numbers: S59motor passes the steps and position on unquoted, and
+	# json-motor-params.cgi prints these into its JSON as numbers
+	if ! is_count "$steps_pan_value" || [ "$steps_pan_value" -eq 0 ] ||
+		! is_count "$steps_tilt_value" || [ "$steps_tilt_value" -eq 0 ]; then
 		json_error "Motor max steps must be positive"
 	fi
-
-	if [ "0$accel_pan_value" -lt 0 ] || [ "0$accel_tilt_value" -lt 0 ]; then
-		json_error "Motor acceleration must be zero or positive"
+	if ! is_count "$speed_pan_value" empty || ! is_count "$speed_tilt_value" empty; then
+		json_error "Motor speeds must be whole numbers"
+	fi
+	if ! is_count "$accel_pan_value" || ! is_count "$accel_tilt_value"; then
+		json_error "Motor acceleration must be a whole number"
+	fi
+	if ! is_count "${pos_0_x#-}" empty || ! is_count "${pos_0_y#-}" empty ||
+		[ "${pos_0_x%0}" = - ] || [ "${pos_0_y%0}" = - ]; then
+		json_error "Motor initial position must be whole numbers"
 	fi
 
 	case "$motion_driver_value" in
