@@ -349,6 +349,20 @@ define THINGINO_WEBUI_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(THINGINO_WEBUI_PKGDIR)/files/www/x/wifi-scan.cgi \
 		$(TARGET_DIR)/var/www/x/wifi-scan.cgi
 
+	# temperature page, where the kernel has the sensor's thermal zone
+	if [ "$(BR2_PACKAGE_THINGINO_KOPT_THERMAL)" = "y" ]; then \
+		$(INSTALL) -D -m 0755 $(THINGINO_WEBUI_PKGDIR)/files/S49thermal-webui \
+			$(TARGET_DIR)/etc/init.d/S49thermal-webui; \
+		$(INSTALL) -D -m 0644 $(THINGINO_WEBUI_PKGDIR)/files/www/info-temperature.html \
+			$(TARGET_DIR)/var/www/info-temperature.html; \
+		$(INSTALL) -D -m 0644 $(THINGINO_WEBUI_PKGDIR)/files/www/a/info-temperature.js \
+			$(TARGET_DIR)/var/www/a/info-temperature.js; \
+		$(INSTALL) -D -m 0755 $(THINGINO_WEBUI_PKGDIR)/files/www/x/json-temperature.cgi \
+			$(TARGET_DIR)/var/www/x/json-temperature.cgi; \
+		$(INSTALL) -D -m 0644 $(THINGINO_WEBUI_PKGDIR)/files/thermal.webui.json \
+			$(TARGET_DIR)/var/www/a/plugins/thermal.webui.json; \
+	fi
+
 	# Paranoid mode: install local vendor assets (CDN rewriting happens in
 	# finalize hook so plugin pages installed later are also processed)
 	@if grep -q "^BR2_PACKAGE_THINGINO_WEBUI_PARANOID=y" $(BR2_CONFIG); then \
