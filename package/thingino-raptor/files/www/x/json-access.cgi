@@ -98,12 +98,18 @@ update_credentials() {
 	raptorctl config set rtsp password "$new_password" >/dev/null 2>&1
 	raptorctl config save >/dev/null 2>&1 || json_error "500 Internal Server Error" "Saving /etc/raptor.conf failed" "save_failed"
 
-	# rsd reads the credential pair once at startup; restart the stack so
-	# the new credentials take effect on RTSP immediately.
+	# rsd reads the credential pair once at startup; restart the RTSP stack so
+	# the new credentials take effect immediately. wsd_simple_server also reads
+	# the pair once at startup (load_streamer_auth() in its conf parsing), and
+	# S31raptor does not touch it - restart it too when the onvif package is
+	# installed, so one save really updates both services.
 	if command -v agentctl >/dev/null 2>&1; then
 		agentctl restart-streamer >/dev/null 2>&1
 	elif [ -x /etc/init.d/S31raptor ]; then
 		/etc/init.d/S31raptor restart >/dev/null 2>&1
+	fi
+	if [ -x /etc/init.d/S96onvif_discovery ]; then
+		/etc/init.d/S96onvif_discovery restart >/dev/null 2>&1
 	fi
 
 	emit_json "" '{"status":"ok"}'
