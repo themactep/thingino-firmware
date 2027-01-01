@@ -1,0 +1,49 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc_vpu, ipu: validate the range of the cache flush ioctls (t32)
+
+IOCTL_CHANNEL_FLUSH_CACHE and IOCTL_IPU_BUF_FLUSH_CACHE handed the address
+and length of the caller to dma_cache_sync(), like the rmem ioctl did: an
+unmapped or kernel address is an oops, a direction of 3 or above (soc_vpu)
+and length 0 end in BUG().  Use the helper of 0018.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
++++ b/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
+@@ -34,6 +34,7 @@
+ #include <linux/delay.h>
+ #include <linux/completion.h>
+ #include <linux/time.h>
++#include "../ingenic_user_flush.h"
+ #include "ingenic_regs_v13.h"
+ #include "ingenic_ipu_v13.h"
+ 
+@@ -1069,7 +1070,7 @@ long ipu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ 				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_TO_DEVICE);
+ 				//dma_sync_single_for_device(NULL, fc.addr, fc.size, DMA_FROM_DEVICE);
+ 				//dma_cache_sync(NULL, fc.addr, fc.size, DMA_BIDIRECTIONAL);
+-				dma_cache_sync(NULL, fc.addr, fc.size, DMA_TO_DEVICE);
++				ret = ingenic_user_flush((unsigned long)fc.addr, fc.size, DMA_TO_DEVICE);
+ 			}
+ 			break;
+ 		default:
+--- a/drivers/video/soc_vpu/soc_vpu.c
++++ b/drivers/video/soc_vpu/soc_vpu.c
+@@ -22,6 +22,7 @@
+ #include <linux/interrupt.h>
+ #endif
+ 
++#include "../ingenic_user_flush.h"
+ #include "soc_vpu.h"
+ 
+ //static struct timeval start, end;
+@@ -941,7 +942,7 @@ static long soc_channel_flush_cache(struct soc_channel *sc, long usr_arg)
+ 		return -EFAULT;
+ 	}
+ 
+-	dma_cache_sync(NULL, (void *)info.addr, info.len, info.dir);
++	ret = ingenic_user_flush(info.addr, info.len, info.dir);
+ 	dev_dbg(sc->mdev.this_device, "[%d:%d] flush cache\n", current->tgid, current->pid);
+ 
+ 	return ret;
