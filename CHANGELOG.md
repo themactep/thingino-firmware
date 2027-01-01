@@ -4,6 +4,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- T21 kernel 3.10.14: the last-panic record works on boards without a 32 kHz
+  crystal (patch 0127). The RTC clock comes from EXCLK there; before, no record
+  was ever written on the PC420 (Lu-Fi/openimp#1083). The
+  driver waits for the clock after the boot, not in it (Lu-Fi/openimp#2643).
 - sc5336 (T41) sensor: deterministic chip-revision timing set at stream on
   (ingenic-sdk patch 0009). `sensor_s_stream` read 0x3040 right after stream on,
   before the sensor answers reliably, so the revision-dependent timing set

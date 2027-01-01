@@ -1,0 +1,151 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] diag_lastpanic: T21 boards without a 32 kHz crystal keep a record
+
+On the PC420 the RTC clock stands still: RTCSR does not count, RTCCR.WRDY
+never returns after the unlock and no record reaches RTCSAR. The boot-time
+clear fails, the driver closes the channel, and the panic writes nothing.
+
+When the boot-time clear of RTCSAR fails, select the divided EXCLK as the RTC
+clock (RTCCR.SELEXC, writable at any time). The clock needs up to a second to
+start, and the unlock written before is lost: WRDY stays 0 until an unlock is
+written with a running clock. A delayed work waits for RTCSR to count (at most
+5 s, nothing in the boot path), unlocks again, repeats the clear and opens the
+channel for the panic path.
+
+Do the clear on every boot, so that an RTC that cannot be written shows up
+there and not at the panic. T21 only; other SoCs keep their clock.
+
+Checked on the PC420 with an image: a planned panic was read back after the
+boot, channel open after 3 and 4 polls. A plain watchdog reset leaves no
+record.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/arch/mips/xburst/common/diag_lastpanic.c
++++ b/arch/mips/xburst/common/diag_lastpanic.c
+@@ -64,6 +64,7 @@
+ #include <linux/irqflags.h>
+ #include <linux/bootmem.h>
+ #include <linux/pfn.h>
++#include <linux/workqueue.h>
+ #include <asm/mipsregs.h>
+ #include <asm/ptrace.h>
+ #include <asm/irq_regs.h>
+@@ -73,11 +74,15 @@
+ #define DREG(a)		(*(volatile u32 *)(0xa0000000 | (a)))
+ #define D_RSR		0x10000008
+ #define D_RTCCR		0x10003000
++#define D_RTCSR		0x10003004
+ #define D_RTCSAR	0x10003008
+ #define D_WENR		0x1000303c
+ 
+ #define RTCCR_WRDY	(1 << 7)
+ #define RTCCR_AE	(1 << 2)
++#define RTCCR_SELEXC	(1 << 1)	/* RTC clock = divided EXCLK */
++#define D_OPCR		0x10000024
++#define OPCR_ERCS	(1 << 2)	/* must be 0 for SELEXC */
+ #define WENR_WEN	(1u << 31)
+ 
+ #define W_RESTART	(1u << 27)
+@@ -129,6 +134,7 @@
+ 	int clr_rc;
+ 	u32 clr_rb;
+ 	int rtc_stuck;	/* boot-time clear failed: RTCSAR is not writable, its word is stale */
++	u32 polls;	/* T21 on EXCLK: waits for the clock after the boot */
+ } boot;
+ 
+ /* status of the last RTC write attempt (shown in /proc, no console needed) */
+@@ -274,6 +280,57 @@
+ 	return -1;
+ }
+ 
++/* consume the last record; a failed clear closes the channel (its word is stale) */
++static void rtc_clear(void)
++{
++	boot.clr_rc = rtc_write(D_RTCSAR, 0);
++	boot.clr_rb = DREG(D_RTCSAR);
++	boot.rtc_stuck = !!boot.clr_rc;
++	rtc_present = !boot.clr_rc;
++}
++
++#ifdef CONFIG_SOC_T21
++/*
++ * T21 board without a 32 kHz crystal: RTCSR stands still, no write ends.
++ * SELEXC is the one RTC bit that needs no unlock and no RTC clock; every
++ * reset clears it, RTCSAR stays.  An unlock written before is lost and WRDY
++ * stays 0 until the next one, written with a running clock: a work waits for
++ * RTCSR to count (about 1 s, too long for the boot) and repeats the clear.
++ */
++#define RTC_POLL	(HZ / 10)
++#define RTC_POLLS	50	/* 5 s */
++static void rtc_late(struct work_struct *work);
++static DECLARE_DELAYED_WORK(rtc_work, rtc_late);
++
++static void rtc_late(struct work_struct *work)
++{
++	static u32 sec;
++	u32 now = DREG(D_RTCSR);
++
++	if (boot.polls++ && now != sec) {
++		DREG(D_WENR) = 0xa55a;
++		rtc_clear();
++	}
++	sec = now;
++	if (!rtc_present && boot.polls < RTC_POLLS) {
++		schedule_delayed_work(&rtc_work, RTC_POLL);
++		return;
++	}
++	pr_info("diag_lastpanic: RTC on EXCLK: polls=%u clear_rc=%d stage=%u cr=0x%08x wenr=0x%08x\n",
++		boot.polls, boot.clr_rc, lw.stage, DREG(D_RTCCR), lw.wenr);
++}
++
++static void rtc_use_exclk(void)
++{
++	if (DREG(D_OPCR) & OPCR_ERCS)
++		return;
++	DREG(D_RTCCR) = DREG(D_RTCCR) | RTCCR_SELEXC;
++	schedule_delayed_work(&rtc_work, RTC_POLL);
++}
++#else
++static void rtc_use_exclk(void) { }
++#endif
++
+ static void make_word(u32 payload24)
+ {
+ 	rec.word = ((rec.reason & 0xf) << 28) | (up_bucket(rec.up_s) << 24) |
+@@ -651,9 +708,10 @@
+ 	seq_printf(m, "raw rtcsar=0x%08x rtccr=0x%08x rsr=0x%08x errorepc=0x%08x c0_epc=0x%08x c0_entrylo0=0x%08x c0_entrylo1=0x%08x c0_entryhi=0x%08x\n",
+ 		   boot.rtcsar, boot.rtccr, boot.rsr, boot.errorepc,
+ 		   boot.epc, boot.elo0, boot.elo1, boot.entryhi);
+-	seq_printf(m, "rtc early_sar=0x%08x early_cr=0x%08x early_wrdy=%u late_sar=0x%08x late_cr=0x%08x clear_rc=%d clear_rb=0x%08x\n",
++	seq_printf(m, "rtc early_sar=0x%08x early_cr=0x%08x early_wrdy=%u late_sar=0x%08x late_cr=0x%08x clear_rc=%d clear_rb=0x%08x polls=%u\n",
+ 		   boot.rtcsar_early, boot.rtccr_early, boot.wrdy_early,
+-		   boot.rtcsar_late, boot.rtccr_late, boot.clr_rc, boot.clr_rb);
++		   boot.rtcsar_late, boot.rtccr_late, boot.clr_rc, boot.clr_rb,
++		   boot.polls);
+ 	seq_printf(m, "lastwrite n=%u ok=%u fail=%u skip_ae=%u stage=%u rc=%d reg=0x%08x val=0x%08x rb=0x%08x cr0=0x%08x cr1=0x%08x wenr=0x%08x now_sar=0x%08x now_cr=0x%08x\n",
+ 		   lw.n, lw.ok, lw.fail, lw.skip_ae, lw.stage, lw.rc, lw.reg, lw.val,
+ 		   lw.rb, lw.rtccr0, lw.rtccr1, lw.wenr, DREG(D_RTCSAR), DREG(D_RTCCR));
+@@ -765,16 +823,14 @@
+ 	boot.rtcsar_late = DREG(D_RTCSAR);
+ 	if (boot.rtcsar_late != boot.rtcsar_early)
+ 		boot.rtcsar = boot.rtcsar_late;	/* early read was not valid: decode the late one */
+-	if (rtc_present && boot.rtcsar_late) {
+-		boot.clr_rc = rtc_write(D_RTCSAR, 0);
+-		boot.clr_rb = DREG(D_RTCSAR);
++	/* always: an RTC that cannot be written shows up here, not at the panic */
++	if (rtc_present) {
++		rtc_clear();
+ 		/* T21 PC420 (#1083): RTCCR.WRDY is set at boot, but after the
+ 		 * WENR unlock it never returns (RTCSR does not count), so no
+ 		 * write lands and the old word would be decoded on every boot */
+-		if (boot.clr_rc) {
+-			boot.rtc_stuck = 1;
+-			rtc_present = 0;
+-		}
++		if (boot.clr_rc)
++			rtc_use_exclk();
+ 	}
+ 	register_die_notifier(&diag_die_nb);
+ 	atomic_notifier_chain_register(&panic_notifier_list, &diag_panic_nb);
