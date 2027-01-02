@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: steadramon <866195+steadramon@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 10:52:26 +0000
+Subject: [PATCH] motor-daemon: home one axis at a time
+
+Enhanced homing drives pan and tilt together through all its phases, so
+both motors draw current at the same time for several seconds and can
+grind against their end stops together. Every boot does this while the
+streamer and WiFi are starting. On cameras with a weak 5 V supply the
+combined load can be enough to brown the board out.
+
+Split every homing move into a pan move followed by a tilt move. The
+phases, their lengths and their timeouts are unchanged. Homing takes
+longer by the tilt travel: 12.7 s instead of 9.8 s on a Cinnado D1.
+
+Signed-off-by: steadramon <866195+steadramon@users.noreply.github.com>
+---
+ src/motor-daemon.c | 30 ++++++++++++++++++++++--------
+ 1 file changed, 22 insertions(+), 8 deletions(-)
+
+diff --git a/src/motor-daemon.c b/src/motor-daemon.c
+index 293a26b..a2d0967 100644
+--- a/src/motor-daemon.c
++++ b/src/motor-daemon.c
+@@ -1244,6 +1244,24 @@ static void dispatch_profiled_move(int xsteps, int ysteps, int speed,
+     syslog(LOG_DEBUG, "%s (sync fallback)", log_tag);
+ }
+ 
++// One homing move, one axis at a time: pan first, then tilt. Homing is the
++// heaviest load the motors put on the supply (both axes run into their end
++// stops and stall there), and on cameras with a weak 5V rail two motors at
++// once can brown the board out. Costs the tilt travel in extra time.
++static int homing_move(int dx, int dy, int stepspeed, int timeout_ms) {
++  if (dx != 0) {
++    motor_steps(dx, 0, stepspeed);
++    if (wait_until_idle(timeout_ms, 100) != 0)
++      return -1;
++  }
++  if (dy != 0) {
++    motor_steps(0, dy, stepspeed);
++    if (wait_until_idle(timeout_ms, 100) != 0)
++      return -1;
++  }
++  return 0;
++}
++
+ // Perform two-phase homing using relative moves and busy polling
+ // Phase 1: rotate halfway to one side;
+ // Phase 2: full way back to the opposite side
+@@ -1315,8 +1333,7 @@ static int enhanced_homing_daemon(int stepspeed) {
+       status.y);
+     syslog(LOG_DEBUG, "Enhanced homing phase 1: dx=%d dy=%d speed=%d", half_x,
+       half_y, stepspeed);
+-    motor_steps(half_x, half_y, stepspeed);
+-  if (wait_until_idle(t1_ms, 100) != 0) {
++  if (homing_move(half_x, half_y, stepspeed, t1_ms) != 0) {
+     syslog(LOG_DEBUG,
+            "Timeout waiting for enhanced homing phase 1 to complete.");
+     return -1;
+@@ -1330,8 +1347,7 @@ static int enhanced_homing_daemon(int stepspeed) {
+       status.y);
+     syslog(LOG_DEBUG, "Enhanced homing phase 2: dx=%d dy=%d speed=%d", -full_x,
+       -full_y, stepspeed);
+-    motor_steps(-full_x, -full_y, stepspeed);
+-  if (wait_until_idle(t2_ms, 100) != 0) {
++  if (homing_move(-full_x, -full_y, stepspeed, t2_ms) != 0) {
+     syslog(LOG_DEBUG,
+            "Timeout waiting for enhanced homing phase 2 to complete.");
+     return -1;
+@@ -1345,8 +1361,7 @@ static int enhanced_homing_daemon(int stepspeed) {
+       status.y);
+     syslog(LOG_DEBUG, "Enhanced homing phase 3: dx=%d dy=%d speed=%d", half_x,
+       half_y, stepspeed);
+-    motor_steps(half_x, half_y, stepspeed);
+-  if (wait_until_idle(t3_ms, 100) != 0) {
++  if (homing_move(half_x, half_y, stepspeed, t3_ms) != 0) {
+     syslog(LOG_DEBUG,
+            "Timeout waiting for enhanced homing center move to complete.");
+     return -1;
+@@ -1370,8 +1385,7 @@ static int enhanced_homing_daemon(int stepspeed) {
+              "delta=%d,%d",
+              status.x, status.y, center_x, center_y, corr_dx, corr_dy);
+       physical_delta_to_steps(&corr_dx, &corr_dy);
+-      motor_steps(corr_dx, corr_dy, stepspeed);
+-      if (wait_until_idle(t3_ms, 100) != 0) {
++      if (homing_move(corr_dx, corr_dy, stepspeed, t3_ms) != 0) {
+         syslog(LOG_DEBUG,
+                "Timeout waiting for enhanced homing center correction.");
+         return -1;
+-- 
+2.39.2 (Apple Git-143)
+
