@@ -4,6 +4,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- watchdog: run busybox `watchdog` with `-F` so that the pid file written by
+  `start-stop-daemon` names the running process and `K99watchdog stop` ends it.
+
 - daynight: a left-over process of the script no longer blocks every later
   switch. A process older than 60 s (`DAYNIGHT_TIMEOUT`) is logged and ended
   together with its helpers, so it cannot switch anything later. The control
