@@ -57,6 +57,10 @@ print_config_schema() {
 	printf '"privacy":{'
 	printf '"enabled":{"type":"boolean"},'
 	printf '"channel":{"type":"string","enum":["all"]}'
+	if [ "$(agent_name)" = raptor ]; then
+		printf ',"on_boot":{"type":"boolean","write_supported":true}'
+		printf ',"park":{"type":"boolean","write_supported":true}'
+	fi
 	printf '},'
 	printf '"audio":{'
 	printf '"mic_enabled":{"type":"boolean","write_supported":true},'

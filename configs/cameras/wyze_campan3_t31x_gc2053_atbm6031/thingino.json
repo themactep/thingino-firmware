@@ -21,6 +21,8 @@
     "invert_x": false,
     "invert_y": false,
     "is_spi": false,
+    "privacy_x": -1,
+    "privacy_y": 0,
     "presets": [
       {
         "id": 0,
