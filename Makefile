@@ -335,10 +335,13 @@ HOST_DIR = $(OUTPUT_DIR)/host
 ifeq ($(SKIP_CAMERA_SELECTION),)
 # board.mk reads only the camera defconfig. Read the user local.fragment files
 # on top, as .config gets them, so thingino.mk derives the ISP module
-# parameters from the same values. "# X is not set" undefines X.
-$(foreach _f,$(THINGINO_USER_FRAGMENT_FILES),\
-  $(foreach _v,$(shell sed -n 's/^# \([A-Za-z0-9_]*\) is not set$$/\1/p' $(_f)),$(eval undefine $(_v)))\
-  $(eval include $(_f)))
+# parameters from the same values. As in Kconfig, "# X is not set" undefines X,
+# "#" and "$" in a value are plain text and other lines do not count.
+_space := $(subst x,,x x)
+$(foreach _l,$(if $(strip $(THINGINO_USER_FRAGMENT_FILES)),$(shell sed -n \
+	-e 's/^\# \([A-Za-z0-9_]*\) is not set$$/undefine@SP@\1/p' \
+	-e '/^[A-Za-z0-9_]*=/{s/[$$]/&&/g;s/\#/\\&/g;s/ /@SP@/g;p}' \
+	$(THINGINO_USER_FRAGMENT_FILES))),$(eval $(subst @SP@,$(_space),$(_l))))
 include $(BR2_EXTERNAL)/thingino.mk
 endif
 
