@@ -1,7 +1,7 @@
 #!/bin/bash
 
-OWNER="themactep"
-REPO="thingino-firmware"
+OWNER="thingino"
+REPO="firmware"
 
 echo "Downloading buildroot-dl cache..."
 

@@ -168,7 +168,7 @@
           },
           {
             label: "Thingino Wiki",
-            href: "https://github.com/themactep/thingino-firmware/wiki",
+            href: "https://github.com/thingino/firmware/wiki",
             target: "_blank",
             rel: "noreferrer noopener",
             trackActive: false,

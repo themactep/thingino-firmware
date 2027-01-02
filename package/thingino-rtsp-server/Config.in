@@ -14,4 +14,4 @@ config BR2_PACKAGE_THINGINO_RTSP_SERVER
 	  - Compatible with prudynt integration
 	  - Authentication support
 
-	  https://github.com/themactep/thingino-firmware
+	  https://github.com/thingino/firmware

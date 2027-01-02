@@ -1,7 +1,7 @@
 # SEI Overlay Tool
 
 Extracts embedded SEI (Supplemental Enhancement Information) JSON metadata from
-[prudynt](https://github.com/themactep/thingino-firmware)-recorded MP4 files and
+[prudynt](https://github.com/thingino/firmware)-recorded MP4 files and
 either burns it as on-screen display into a new video, or exports it as a
 standalone ASS / SRT subtitle file.
 
@@ -173,7 +173,7 @@ orientation.
 
 ## See also
 
-- [Thingino firmware](https://github.com/themactep/thingino-firmware)
-- [Prudynt streamer](https://github.com/themactep/thingino-firmware) (OSD / SEI implementation)
+- [Thingino firmware](https://github.com/thingino/firmware)
+- [Prudynt streamer](https://github.com/thingino/firmware) (OSD / SEI implementation)
 - [OSD element types](osd-sei-metadata-plan.md)
 - [ASS subtitle format](http://www.tcax.org/docs/ass-specs.htm)

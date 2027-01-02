@@ -220,6 +220,6 @@ echo 'continue' >> debug.gdb
 ## Useful Resources
 
 - [GDB Manual](https://sourceware.org/gdb/documentation/)
-- [Thingino Documentation](https://github.com/themactep/thingino-firmware)
+- [Thingino Documentation](https://github.com/thingino/firmware)
 - MIPS Architecture Reference
 - Ingenic T31 SDK Documentation

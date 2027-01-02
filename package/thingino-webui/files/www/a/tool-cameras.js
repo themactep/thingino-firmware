@@ -2,8 +2,7 @@
   "use strict";
 
   const endpoint = "/x/json-cameras.cgi";
-  const commitBaseUrl =
-    "https://github.com/themactep/thingino-firmware/commit/";
+  const commitBaseUrl = "https://github.com/thingino/firmware/commit/";
   const refreshButton = $("#cameras-refresh");
   const spinner = $("#cameras-spinner");
   const content = $("#cameras-content");

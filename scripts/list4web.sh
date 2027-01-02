@@ -2,7 +2,7 @@
 # shellcheck disable=SC2086
 # Camera names use [a-z0-9_] only; echo output is safe unquoted.
 
-GH_URL_BASE="https://github.com/themactep/thingino-firmware/releases/latest/download"
+GH_URL_BASE="https://github.com/thingino/firmware/releases/latest/download"
 
 set -euo pipefail
 

@@ -1,5 +1,5 @@
 # Thingino Firmware
-# https://github.com/themactep/thingino-firmware
+# https://github.com/thingino/firmware
 
 include Makefile.guided
 

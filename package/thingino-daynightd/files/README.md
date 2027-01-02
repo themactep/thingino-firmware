@@ -319,4 +319,4 @@ Contributions are welcome! Please ensure:
 For issues and questions:
 - Thingino Discord: https://discord.gg/xDmqS944zr
 - Thingino Telegram: https://t.me/thingino
-- GitHub Issues: https://github.com/themactep/thingino-firmware/issues
+- GitHub Issues: https://github.com/thingino/firmware/issues

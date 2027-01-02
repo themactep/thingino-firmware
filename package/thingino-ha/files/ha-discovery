@@ -263,7 +263,7 @@ if ha_entity_enabled ota; then
 	# state (both published retained by ha-state); install runs a full
 	# upgrade via sysupgrade -f -B, preserving the camera config.
 	ha_pub_disc update firmware \
-		"{\"name\":\"Firmware\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_firmware_update\",\"state_topic\":\"${ST}/firmware_version/state\",\"latest_version_topic\":\"${ST}/firmware_latest/state\",\"command_topic\":\"${ST}/firmware/set\",\"payload_install\":\"UPDATE\",\"title\":\"Thingino Firmware\",\"device_class\":\"firmware\",\"release_url\":\"https://github.com/themactep/thingino-firmware/releases\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
+		"{\"name\":\"Firmware\",\"unique_id\":\"thingino_${HA_CAMERA_ID}_firmware_update\",\"state_topic\":\"${ST}/firmware_version/state\",\"latest_version_topic\":\"${ST}/firmware_latest/state\",\"command_topic\":\"${ST}/firmware/set\",\"payload_install\":\"UPDATE\",\"title\":\"Thingino Firmware\",\"device_class\":\"firmware\",\"release_url\":\"https://github.com/thingino/firmware/releases\",\"availability\":${AVAIL_JSON},\"device\":${DEVICE_JSON}}"
 else
 	ha_clear_disc update firmware
 	ha_clear_disc sensor firmware_latest

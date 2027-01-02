@@ -116,7 +116,7 @@ endif
 # source tree layout. Binaries are split per U-Boot version in
 # files/<version>/, mirroring package/all-patches/uboot/<version>/; a
 # version without a files subdirectory simply has nothing to restore.
-# https://github.com/themactep/thingino-firmware/issues/1299
+# https://github.com/thingino/firmware/issues/1299
 ifeq ($(BR2_THINGINO_UBOOT_VERSION_2013_07),y)
 THINGINO_UBOOT_BINARIES_VERSION := 2013.07
 else ifeq ($(BR2_THINGINO_UBOOT_VERSION_2026_10),y)

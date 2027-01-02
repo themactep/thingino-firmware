@@ -4,7 +4,7 @@ config BR2_PACKAGE_THINGINO_WEBUI
 	help
 	  Thingino Web UI (HTML, JS, CSS, Auburn shell CGI).
 	  Requires a web server to be selected.
-	  https://github.com/themactep/thingino-firmware
+	  https://github.com/thingino/firmware
 
 config BR2_PACKAGE_THINGINO_WEBUI_PARANOID
 	bool "Paranoid mode — bundle assets locally, no CDN"

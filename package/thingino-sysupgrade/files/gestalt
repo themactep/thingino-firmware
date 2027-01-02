@@ -1,8 +1,8 @@
 #!/bin/sh
 # shellcheck disable=SC2086,SC2162,SC2329,SC3043
 
-OWNER="themactep"
-REPO="thingino-firmware"
+OWNER="thingino"
+REPO="firmware"
 BASE_REPO_URL="https://api.github.com/repos/$OWNER/$REPO/contents/configs"
 
 PROD_MODULE_LIST="$BASE_REPO_URL/modules"

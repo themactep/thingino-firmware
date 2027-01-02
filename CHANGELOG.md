@@ -1,6 +1,6 @@
 # Changelog
 
-please refer to https://github.com/themactep/thingino-firmware/activity
+please refer to https://github.com/thingino/firmware/activity
 
 ## Unreleased
 

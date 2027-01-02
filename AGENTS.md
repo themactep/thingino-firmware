@@ -15,7 +15,7 @@
 
 **BR2_EXTERNAL** tree for Ingenic SoC IP cameras. Extends Buildroot
 (`buildroot/` + `linux/` are git submodules). Forked from
-[themactep/thingino-firmware](https://github.com/themactep/thingino-firmware).
+[thingino/firmware](https://github.com/thingino/firmware).
 
 ## Build commands
 
