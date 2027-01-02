@@ -4,7 +4,7 @@
 
 Use GitHub's private vulnerability reporting:
 
-https://github.com/themactep/thingino-firmware/security/advisories/new
+https://github.com/thingino/firmware/security/advisories/new
 
 Do not open a public issue for a vulnerability. Do not post details in
 Discussions, chat, or social media before a fix is available.

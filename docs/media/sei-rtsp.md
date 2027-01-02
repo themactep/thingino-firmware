@@ -187,5 +187,5 @@ explicitly:
 ## See also
 
 - [`sei-overlay.py`](sei-overlay.py) — Offline SEI overlay for MP4 files
-- [Thingino firmware documentation](https://github.com/themactep/thingino-firmware)
+- [Thingino firmware documentation](https://github.com/thingino/firmware)
 - [prudynt streamer](https://github.com/gtxaspec/prudynt)

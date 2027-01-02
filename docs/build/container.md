@@ -167,8 +167,8 @@ The container mounts two directories:
 
 ```bash
 # Clone repository
-git clone --recurse-submodules https://github.com/themactep/thingino-firmware.git
-cd thingino-firmware
+git clone --recurse-submodules https://github.com/thingino/firmware.git
+cd firmware
 
 # Build in container (image pulled automatically)
 ./build-container.sh build
@@ -318,5 +318,5 @@ repository (see Air-Gapped Builds above).
 - [Buildroot Manual](https://buildroot.org/downloads/manual/manual.html)
 - [Podman Documentation](https://docs.podman.io/)
 - [Docker Documentation](https://docs.docker.com/)
-- [Thingino Firmware](https://github.com/themactep/thingino-firmware)
+- [Thingino Firmware](https://github.com/thingino/firmware)
 - [Thingino Builder Image](https://github.com/themactep/thingino-builder-image)

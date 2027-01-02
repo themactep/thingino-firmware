@@ -198,7 +198,7 @@ show_manual() {
 	echo
 	printf "${YELLOW}Markdown Documentation:${NC}\n"
 	echo "  • Source: package/prudynt-t/files/REMOTE_DEBUGGING_MANUAL.md"
-	echo "  • GitHub: https://github.com/themactep/thingino-firmware"
+	echo "  • GitHub: https://github.com/thingino/firmware"
 	echo "  • Local: Check your thingino-firmware source directory"
 	echo
 	printf "${GREEN}QUICK REFERENCE${NC}\n"

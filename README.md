@@ -44,8 +44,8 @@ Thank you for using Thingino! For questions or contributions, please join our Di
 ### Building
 
 ```
-git clone --recurse-submodules https://github.com/themactep/thingino-firmware
-cd thingino-firmware
+git clone --recurse-submodules https://github.com/thingino/firmware
+cd firmware
 make update
 make
 ```
@@ -55,8 +55,8 @@ Read [Building from sources][7] article for more info.
 ### Building in a Container
 
 ```
-git clone --recurse-submodules https://github.com/themactep/thingino-firmware
-cd thingino-firmware
+git clone --recurse-submodules https://github.com/thingino/firmware
+cd firmware
 ./build-container.sh
 ```
 
@@ -87,15 +87,15 @@ Read [Building in a container](docs/build/container.md) for more info.
 [![firmware-stable][12]][9]
 
 [0]: https://thingino.com/
-[1]: https://github.com/themactep/thingino-firmware/wiki
+[1]: https://github.com/thingino/firmware/wiki
 [3]: https://discord.gg/xDmqS944zr
 [4]: https://t.me/thingino
 [5]: https://buildroot.org/downloads/manual/manual.html
 [6]: https://nightly.buildroot.org/manual.pdf
-[7]: https://github.com/themactep/thingino-firmware/wiki/Building-from-sources
-[8]: https://github.com/themactep/thingino-firmware/actions/workflows/toolchain.yaml
-[9]: https://github.com/themactep/thingino-firmware/actions/workflows/firmware.yaml
+[7]: https://github.com/thingino/firmware/wiki/Building-from-sources
+[8]: https://github.com/thingino/firmware/actions/workflows/toolchain.yaml
+[9]: https://github.com/thingino/firmware/actions/workflows/firmware.yaml
 [10]: https://github.com/user-attachments/assets/5e74827c-47f9-4ea0-b523-d12a199a9974
-[11]: https://github.com/themactep/thingino-firmware/actions/workflows/toolchain-x86_64.yaml/badge.svg
-[12]: https://github.com/themactep/thingino-firmware/actions/workflows/firmware-stable.yml/badge.svg
+[11]: https://github.com/thingino/firmware/actions/workflows/toolchain-x86_64.yaml/badge.svg
+[12]: https://github.com/thingino/firmware/actions/workflows/firmware-stable.yml/badge.svg
 [13]: http://github.com/gtxaspec/raptor

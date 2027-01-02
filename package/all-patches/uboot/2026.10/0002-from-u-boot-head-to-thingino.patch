@@ -99,7 +99,7 @@ index 0000000000..9cc20ffa87
 +
 +      - name: Fetch thingino ${{ matrix.arch }} toolchain (gh)
 +        run: |
-+          gh release download toolchain-x86_64 -R themactep/thingino-firmware \
++          gh release download toolchain-x86_64 -R thingino/firmware \
 +            --pattern "$TOOLCHAIN_TARBALL" --dir "$RUNNER_TEMP" --clobber
 +          mkdir -p "$RUNNER_TEMP/toolchain"
 +          tar -xzf "$RUNNER_TEMP/$TOOLCHAIN_TARBALL" -C "$RUNNER_TEMP/toolchain"
@@ -274,7 +274,7 @@ index 0000000000..884d4d1d79
 +
 +      - name: Fetch thingino ${{ matrix.arch }} toolchain (gh)
 +        run: |
-+          gh release download toolchain-x86_64 -R themactep/thingino-firmware \
++          gh release download toolchain-x86_64 -R thingino/firmware \
 +            --pattern "$TOOLCHAIN_TARBALL" --dir "$RUNNER_TEMP" --clobber
 +          mkdir -p "$RUNNER_TEMP/toolchain"
 +          tar -xzf "$RUNNER_TEMP/$TOOLCHAIN_TARBALL" -C "$RUNNER_TEMP/toolchain"

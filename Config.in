@@ -263,7 +263,7 @@ menuconfig BR2_THINGINO_PACKAGES
 	  Includes thingino-pkg, which can download and install
 	  bundle packages (.tpb files) without reflashing firmware.
 
-	  https://github.com/themactep/thingino-firmware
+	  https://github.com/thingino/firmware
 
 if BR2_THINGINO_PACKAGES
 source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-pkg/Config.in"

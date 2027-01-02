@@ -168,7 +168,7 @@ defaults
 <div class="d-flex flex-wrap gap-2">
 <a class="btn btn-outline-primary" href="run.cgi?cmd=<%= $cmd_test %>">Test upload now</a>
 <a class="btn btn-outline-secondary" href="run.cgi?cmd=<%= $cmd_restart %>">Restart service</a>
-<a class="btn btn-outline-dark" href="https://github.com/themactep/thingino-firmware/blob/stable/docs/thingino/services/prusa-connect.md" target="_blank">Documentation</a>
+<a class="btn btn-outline-dark" href="https://github.com/thingino/firmware/blob/stable/docs/thingino/services/prusa-connect.md" target="_blank">Documentation</a>
 </div>
 </div>
 </div>

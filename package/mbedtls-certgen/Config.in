@@ -16,4 +16,4 @@ config BR2_PACKAGE_MBEDTLS_CERTGEN
 	  - Configurable validity periods
 	  - Minimal memory footprint
 
-	  https://github.com/themactep/thingino-firmware
+	  https://github.com/thingino/firmware

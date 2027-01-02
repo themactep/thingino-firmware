@@ -772,8 +772,8 @@ ssh root@CAMERA_IP "cat /etc/thingino-api.key"
 
 ## Additional Resources
 
-- **Thingino Wiki**: https://github.com/themactep/thingino-firmware/wiki
-- **Issue Tracker**: https://github.com/themactep/thingino-firmware/issues
+- **Thingino Wiki**: https://github.com/thingino/firmware/wiki
+- **Issue Tracker**: https://github.com/thingino/firmware/issues
 - **Community Forum**: https://t.me/thingino
 
 ---
