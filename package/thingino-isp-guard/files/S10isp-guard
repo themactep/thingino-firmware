@@ -65,7 +65,8 @@ suppress() {
 release() {
 	# umount fails on a file without a mount; /proc/mounts writes a space as \040
 	for f in /etc/init.d/S95timps /etc/modules.d/*; do
-		[ -e "$f" ] && umount "$f" 2>/dev/null
+		[ -e "$f" ] || continue
+		while umount "$f" 2>/dev/null; do :; done
 	done
 	rm -f /run/isp-guard.reason
 }

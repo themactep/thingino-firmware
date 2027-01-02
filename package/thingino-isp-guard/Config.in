@@ -16,7 +16,7 @@ config BR2_PACKAGE_THINGINO_ISP_GUARD
 
 	  Meant for development and bring-up of the open stack. Do not
 	  enable it on cameras that must keep streaming through repeated
-	  power loss: a second power loss before a boot counts as stable
-	  leaves the streamer off until someone clears the guard. A boot is
-	  stable after five minutes with the ISP in use, or after fifteen
-	  minutes when no process opens the ISP.
+	  power loss: one power loss before a boot counts as stable makes
+	  the next boot leave the streamer off until someone clears the
+	  guard. A boot is stable after five minutes with the ISP in use,
+	  or after fifteen minutes when no process opens the ISP.
