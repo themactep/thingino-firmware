@@ -4,6 +4,14 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- thingino-core: a failing user `thingino.user.json` import now prints a
+  build warning that its settings are not in the image (`jct` exits 0 on
+  files it cannot parse, so an `Error:` on stderr counts as a failure).
+  The build goes on.
+- F01datetime keeps a clock that is at or after the build time (RTC or
+  coprocessor) instead of resetting it to the build time.
+- thingino-isp-guard: `S10isp-guard load` releases module files with a space
+  in the name and files that were covered twice; clearer help text.
 - thingino-isp-guard: new optional package `BR2_PACKAGE_THINGINO_ISP_GUARD`
   (default off, needs the open ISP stack). `/etc/init.d/S10isp-guard` is a
   crash-loop guard: a boot that crashes or resets before it ran 300 s with
