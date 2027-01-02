@@ -21,7 +21,13 @@ define WIFI_ATBM6062CU_LINUX_CONFIG_FIXUPS
 	$(call KCONFIG_ENABLE_OPT,CONFIG_WEXT_PRIV)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_CFG80211)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_MAC80211)
-	$(call KCONFIG_ENABLE_OPT,CONFIG_DYNAMIC_DEBUG)
+	# On 3.10, lib/hexdump.c exports print_hex_dump_bytes only when
+	# CONFIG_DYNAMIC_DEBUG is not set (#if !defined(CONFIG_DYNAMIC_DEBUG)).
+	# The prebuilt blob links against that symbol, so enabling dynamic debug
+	# makes the driver fail to load:
+	#   atbm606x_bt_usb: Unknown symbol print_hex_dump_bytes (err 0)
+	# and the provisioning AP never comes up.
+	$(call KCONFIG_DISABLE_OPT,CONFIG_DYNAMIC_DEBUG)
 	# The prebuilt blob is built against a kernel with CONFIG_XFRM=y; on 3.10
 	# that adds sk_policy[2] to struct sock, so without it the blob misreads
 	# socket structs and oopses. Enable the IPsec framework (and the ESP pieces

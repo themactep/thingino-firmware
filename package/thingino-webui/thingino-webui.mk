@@ -373,6 +373,19 @@ endef
 # also already run by this point.  Paranoid mode rewrites to the full local set,
 # the default to the reduced offline set.
 define THINGINO_WEBUI_OFFLINE_REWRITE
+	# Stage the vendor assets in this rootfs pre-hook, next to the CDN -> local
+	# rewrite. The staging in INSTALL_TARGET_CMDS does not survive into the
+	# filesystem image, so the rewritten pages point at /a/vendor/* paths that
+	# do not exist and uhttpd answers them with its HTML error handler (200,
+	# 198 B, text/html): an unstyled UI and a player that never starts.
+	if [ ! -d "$(TARGET_DIR)/var/www/a/vendor" ]; then \
+		if grep -q "^BR2_PACKAGE_THINGINO_WEBUI_PARANOID=y" $(BR2_CONFIG); then \
+			cp -r "$(THINGINO_WEBUI_PKGDIR)/files/www/a/vendor" "$(TARGET_DIR)/var/www/a/"; \
+		else \
+			cp -r "$(THINGINO_WEBUI_PKGDIR)/files/www/a/vendor-lite" "$(TARGET_DIR)/var/www/a/vendor"; \
+		fi; \
+		printf "thingino-webui: vendor assets staged for the offline UI\n"; \
+	fi
 	if grep -q "^BR2_PACKAGE_THINGINO_WEBUI_PARANOID=y" $(BR2_CONFIG); then \
 		python3 "$(THINGINO_WEBUI_PKGDIR)/scripts/apply_paranoid_mode.py" "$(TARGET_DIR)/var/www" || true; \
 	else \
