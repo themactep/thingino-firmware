@@ -54,7 +54,7 @@ Decisions:
 
 - `mbedtls`: wpa_supplicant 2.12 has no mbedtls backend. The OpenWrt
   hostapd patches 110-149 add it (`package/thingino-wpa_supplicant/mbedtls-patches/`,
-  OpenWrt 571bfe73483f99db2f062eea13222155ab0ee35c, by Glenn Strauss,
+  OpenWrt 571bfe73483f99db2f062eea13222155ab0ee35c, by Glenn Strauss, David Bauer and Karsten Sperling,
   BSD-3-Clause like hostap). Only the hostapd/ and tests/ hunks are dropped,
   because the release tarball has neither tree. The patches are applied only
   with this backend. mbedtls is already on most images (libcurl, uhttpd).
