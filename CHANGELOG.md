@@ -4,6 +4,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- S03mac (Ingenic): a Wi-Fi-only board has no eth.mac, so S03mac ran on
+  its first boot and replaced a wlan.mac from the user json layer with the
+  serial-derived address (wlan0 came up on another MAC and got another DHCP
+  lease). S03mac now keeps a wlan.mac that is already set and only derives
+  one when it is missing.
 - wpa_supplicant: new light build option for 8 MB flash images,
   `BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT` (default off). It builds from a
   short feature list: nl80211 (+WEXT when a driver selects it), WPA2-PSK, AP
