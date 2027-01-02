@@ -15,6 +15,7 @@ TZ_MAX=67
 NTP_DEFAULT_FILE="/etc/default/ntp.conf"
 NTP_WORKING_FILE="/tmp/ntp.conf"
 NTP_SOURCE_FILE="/etc/ntp.source"
+NTP_SYNC_FILE="/run/sync_success"
 
 usage() {
 	echo "Usage: $0 <command> [args]" >&2
@@ -25,7 +26,7 @@ usage() {
 	echo "  set-timezone-custom <name> <posix-tz>" >&2
 	echo "  remove-timezone-custom <name>" >&2
 	echo "  set-ntp <srv>... [--source user|dhcp]" >&2
-	echo "  set-time <date>             manual clock hint, then NTP reconcile" >&2
+	echo "  set-time <date>             manual clock hint, ignored once NTP is in sync" >&2
 	echo "  pin-timezone                keep the current timezone, ignore DHCP" >&2
 	echo "  unpin-timezone              allow DHCP to change the timezone again" >&2
 	echo "  sync                        one-shot NTP sync" >&2
@@ -402,6 +403,14 @@ cmd_set_time() {
 	if [ -z "$1" ]; then
 		echo "timectl: set-time requires a date" >&2
 		return 1
+	fi
+
+	# NTP outranks a manual hint. Some NVRs push their time over ONVIF every
+	# few seconds, and one that sends real UTC would step the clock by the
+	# timezone offset each time, only for ntpd to step it back.
+	if [ -f "$NTP_SYNC_FILE" ] && pidof ntpd >/dev/null; then
+		echo "timectl: clock is synchronized by NTP, ignoring '$1'" >&2
+		return 0
 	fi
 
 	if ! date -s "$1" >/dev/null 2>&1; then
