@@ -49,15 +49,6 @@ start() {
 
 	# shellcheck disable=SC2086
 	start_daemon $DAEMON_ARGS
-
-	if [ "true" = "$wlanap_enabled" ]; then
-		echo -c 240 -e "- WLAN AP mode. Skip sync time"
-	elif [ -f /run/portal_mode ]; then
-		echo -c 240 -e "- Portal mode. Skip sync time"
-	else
-		echo -c 240 -e "- Sync time"
-		ntpd -q -N &
-	fi
 }
 
 stop() {
