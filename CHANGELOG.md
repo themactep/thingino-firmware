@@ -4,6 +4,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased (Lu-Fi fork)
 
+- daynight: a left-over process of the script no longer blocks every later
+  switch. A process older than 60 s is logged and ignored, the control flags
+  are read once per switch and `daynight read` starts no helper
+  (Lu-Fi/openimp#2622).
+
 - T41 kernel: review follow-up to the Helix hung-job fix (linux 4.4.94
   soc/t41 patch 0004, Lu-Fi/openimp#1278). Stop ack bound 200 ms (was
   20 ms; vendor about 655 ms), longest ack in `helix.stop_ack_max_us`;
