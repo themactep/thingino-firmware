@@ -11,7 +11,7 @@ de_onvif_groups() {
 	_list=",${1:-$2},"
 	_g=
 	case "$_list" in *,person,*) _g="$_g person" ;; esac
-	case "$_list" in *,bicycle,* | *,car,* | *,motorcycle,* | *,bus,* | *,truck,*) _g="$_g vehicle" ;; esac
+	case "$_list" in *,bicycle,* | *,car,* | *,motorcycle,* | *,bus,* | *,truck,* | *,vehicle,*) _g="$_g vehicle" ;; esac
 	case "$_list" in *,cat,* | *,dog,*) _g="$_g pet" ;; esac
 	echo "$_g"
 }

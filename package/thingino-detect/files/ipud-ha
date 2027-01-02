@@ -56,6 +56,10 @@ disc_on() {
 	av="\"availability\":[{\"topic\":\"${HA_AVAIL_TOPIC}\"},{\"topic\":\"${T}/status\"}],\"availability_mode\":\"all\""
 	want=
 	ha_pub_begin
+	# as detectd: "car" also takes a model's one class for all vehicles
+	if [ -n "$report" ] && in_list "$report" car && ! in_list "$labels" car; then
+		report="$report,vehicle"
+	fi
 	for l in $(echo "$labels" | tr ',' ' '); do
 		[ -n "$report" ] && ! in_list "$report" "$l" && continue
 		case "$l" in *[!a-zA-Z0-9_-]* | "") continue ;; esac
