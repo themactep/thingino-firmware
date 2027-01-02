@@ -374,11 +374,11 @@ if [ "$ota_due" = "1" ]; then
 
 	check_ok=0
 	if [ "$should_check" = "1" ] && command -v curl >/dev/null 2>&1; then
-		fetched=$(curl -sI --max-time 10 --tls-max 1.2 \
-			"https://github.com/themactep/thingino-firmware/releases/latest" \
+		fetched=$(curl -sIL --max-time 10 --tls-max 1.2 \
+			"https://github.com/thingino/firmware/releases/latest" \
 			2>/dev/null | tr -d '\r' |
-			awk 'BEGIN { IGNORECASE=1 } /^Location:/ { print; exit }' |
-			sed 's#.*/tag/##' | tr -cd '[:alnum:]._+-')
+			sed -n 's#^[Ll]ocation: .*/releases/tag/##p' |
+			tail -n 1 | tr -cd '[:alnum:]._+-')
 		if [ -n "$fetched" ]; then
 			latest="$fetched"
 			check_ok=1
