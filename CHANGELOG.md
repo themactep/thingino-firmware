@@ -4,6 +4,19 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- fw_ota.sh: the SD card is probed with a real write + fsync before the
+  firmware is staged on it, and a failed SD upload is retried once via
+  /tmp. The staging logic is now `upload_firmware()` with a regression test
+  (`scripts/test_fw_ota_staging.sh`).
+- sysupgrade: the partial-download helpers (`get_image_offset`,
+  `get_mtd_size`, `get_mtd_dev`) are defined before `handle_payload`, so
+  `-r` and `-k` downloads no longer stop with "not found". `-b` downloads
+  the whole boot partition of the camera and refuses a release with another
+  boot size.
+- rootfs: the NOR `fw_env.config` env size follows the U-Boot version
+  (0x8000 for 2013.07, else 0x10000); stale files with tabs or a sector-size
+  field are rewritten.
+
 - kernel 7 / T31 sensors: every T31 sensor dtsi now claims the CIM MCLK pin
   (PA15, pinctrl group "cim-mclk", defined once in the thingino-t31 leaf DTS
   by kernel patch 0007) for the sensor node. Before, only the
