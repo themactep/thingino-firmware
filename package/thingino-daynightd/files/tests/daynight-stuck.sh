@@ -22,7 +22,9 @@ cat >"$work/bin/light" <<EOF
 trap '' TERM
 [ "\$2" != gpio ] || [ ! -e $work/hang ] || {
 	touch $work/hanging
-	sleep 20
+	sleep 20 &
+	echo \$! >$work/sleeper
+	wait
 	echo late >>$work/calls
 }
 [ "\$2" = gpio ] && echo 38 || echo "light \$*" >>$work/calls
@@ -61,11 +63,14 @@ daynight night 2>/dev/null
 check "a young switch still blocks" "$?" 1
 DAYNIGHT_TIMEOUT=abc daynight night 2>/dev/null
 check "a limit that is no number means 60 s" "$?" 1
+DAYNIGHT_TIMEOUT=00 daynight night 2>/dev/null
+check "a limit of 00 means 60 s" "$?" 1
 sleep 6
 daynight night 2>/dev/null
 check "an old one does not block" "$? $(mode)" "0 night"
 sleep 1
 check "the old one and its helper are gone" "$(others)" 0
+check "its helper's child is gone too" "$(kill -0 "$(cat "$work/sleeper")" 2>/dev/null && echo alive || echo gone)" gone
 check "the old one was logged" "$(grep -q 'logger.*ending stuck' "$work/calls" && echo yes)" yes
 : >"$work/calls"
 sleep 18
