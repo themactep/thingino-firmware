@@ -6,7 +6,10 @@
     "led_r": 39,
     "led_w": 48,
     "mmc_cd": 58,
-    "mmc_power": 61,
+    "mmc_power": {
+      "pin": 61,
+      "active_low": true
+    },
     "speaker": 63,
     "spk_en": 63,
     "white_light_en": 47,
