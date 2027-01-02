@@ -19,6 +19,14 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   field are rewritten. On a camera with a 2026.x U-Boot the shipped size
   changes from 0x8000 to 0x10000; an env written with the old size is read
   as invalid until it is written again.
+- thingino-isp-guard: new optional package `BR2_PACKAGE_THINGINO_ISP_GUARD`
+  (default off, needs the open ISP stack). `/etc/init.d/S10isp-guard` is a
+  crash-loop guard: a boot that crashes or resets before it ran 300 s with
+  the ISP in use makes the next boot skip the ISP and sensor modules and
+  timps, so the camera stays reachable. U-Boot variable
+  `isp_open=auto|manual|off`; `S10isp-guard clear` re-arms it. Planned
+  reboots, flash-ota and a new firmware image do not count as crashes.
+  Ported from the aperto branch.
 
 - watchdog: run busybox `watchdog` with `-F` so that the pid file written by
   `start-stop-daemon` names the running process and `K99watchdog stop` ends it.
