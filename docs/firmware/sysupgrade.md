@@ -184,6 +184,9 @@ Default manifest (`/etc/cfg-backup.list`):
 /etc/hostname                         # camera name
 ```
 
+When Tailscale is installed, the package appends `/etc/tailscale.json` and
+`/etc/tailscale/tailscaled.state` to the manifest.
+
 The list file itself is always included in the backup, so a restore gives you back the exact manifest that was used.
 
 `/etc/thingino.json` is not in the manifest. The image file stays in `/rom`,

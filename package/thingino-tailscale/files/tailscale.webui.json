@@ -1,0 +1,28 @@
+{
+  "name": "tailscale",
+  "label": "Tailscale VPN",
+  "apiVersion": 1,
+  "nav": [
+    {
+      "section": "ddSettings",
+      "position": "after:Web Interface",
+      "items": [
+        {
+          "label": "Tailscale VPN",
+          "href": "/config-tailscale.html"
+        }
+      ]
+    }
+  ],
+  "scripts": [],
+  "styles": [],
+  "preview": {
+    "scripts": [],
+    "html": null
+  },
+  "featureFlags": {
+    "tailscale": true
+  },
+  "cgi": ["/x/json-config-tailscale.cgi"],
+  "pages": ["/config-tailscale.html"]
+}
