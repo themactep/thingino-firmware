@@ -1,0 +1,97 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] ipu: the buffer lock has an owner
+
+IOCTL_IPU_BUF_LOCK takes a lock that only IOCTL_IPU_BUF_UNLOCK gave back.  A
+process killed in between left it taken: every later lock of any process
+waited 2 s and failed until a reboot.  Remember the open file that holds it
+and release it when that file is closed.
+
+The wait held ipu->mutex, so the unlock (or the close) it waited for could
+not run; it waits without the mutex now.  An unlock without a lock counted as
+a free place, and the next two callers both got the lock; it does nothing now.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
++++ b/drivers/video/ingenic_ipu/ingenic_ipu_v13.c
+@@ -1010,6 +1010,25 @@ err_cmd:
+ 	return ret;
+ }
+ 
++static long ipu_buf_lock(struct jz_ipu *ipu, void *owner)
++{
++	long ret = wait_for_completion_interruptible_timeout(&ipu->done_buf, msecs_to_jiffies(2000));
++
++	if (ret > 0) {
++		xchg(&ipu->buf_owner, owner);
++		return 0;
++	}
++	printk("ipu: buffer lock wait %s %ld\n", ret ? "err" : "timeout", ret);
++	return ret ? ret : -1;
++}
++
++/* owner: who held the lock until now; NULL: nobody, so an unlock too many does not let two in */
++static void ipu_buf_unlock(struct jz_ipu *ipu, void *owner)
++{
++	if (owner)
++		complete(&ipu->done_buf);
++}
++
+ long ipu_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+ {
+ 	int ret = 0;
+@@ -1030,6 +1049,10 @@ long ipu_ioctl(struct file *filp, unsign
+ 		return -EFAULT;
+ 	}
+ 
++	/* the wait must not keep the owner from its unlock, an op or the close */
++	if (cmd == IOCTL_IPU_BUF_LOCK)
++		return ipu_buf_lock(ipu, filp ? (void *)filp : ipu);
++
+ 	mutex_lock(&ipu->mutex);
+ 
+ 	switch (cmd) {
+@@ -1044,20 +1067,8 @@ long ipu_ioctl(struct file *filp, unsign
+ 				printk("ipu: error ipu start ret = %d\n", ret);
+ 			}
+ 			break;
+-		case IOCTL_IPU_BUF_LOCK:
+-			ret = wait_for_completion_interruptible_timeout(&ipu->done_buf, msecs_to_jiffies(2000));
+-			if (ret < 0) {
+-				printk("ipu: done_buf wait_for_completion_interruptible_timeout err %d\n", ret);
+-			} else if (ret == 0 ) {
+-				printk("ipu: done_buf wait_for_completion_interruptible_timeout timeout %d\n", ret);
+-				ret = -1;
+-				ipu_dump_info(ipu);
+-			} else {
+-				ret = 0;
+-			}
+-			break;
+ 		case IOCTL_IPU_BUF_UNLOCK:
+-			complete(&ipu->done_buf);
++			ipu_buf_unlock(ipu, xchg(&ipu->buf_owner, NULL));
+ 			break;
+ 		case IOCTL_IPU_BUF_FLUSH_CACHE:
+ 			{
+@@ -1113,6 +1124,10 @@ static int ipu_release(struct inode *ino
+ 
+ 	IPU_DEBUG("ipu: %s	pid: %d, tgid: %d filp: %p\n",
+ 			__func__, current->pid, current->tgid, filp);
++	/* a killed owner gives the buffer lock back */
++	if (cmpxchg(&ipu->buf_owner, (void *)filp, NULL) == filp)
++		ipu_buf_unlock(ipu, filp);
++
+ 	mutex_lock(&ipu->mutex);
+ 
+ 	clk_disable_unprepare(ipu->clk);
+--- a/drivers/video/ingenic_ipu/ingenic_ipu_v13.h
++++ b/drivers/video/ingenic_ipu/ingenic_ipu_v13.h
+@@ -187,6 +187,7 @@ struct jz_ipu {
+ 	struct mutex mutex;
+ 	struct completion done_ipu;
+ 	struct completion done_buf;
++	void *buf_owner;	/* open file that holds the buffer lock */
+ };
+ 
+ struct ipu_flush_cache_para
