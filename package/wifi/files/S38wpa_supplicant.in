@@ -449,6 +449,9 @@ start() {
 	rm -f "$WLAN_WAIT_FLAG"
 	echo "Found $IFACE interface"
 
+	# A radio that appeared after S36 still has its own MAC address
+	[ -x /etc/init.d/S36wireless ] && /etc/init.d/S36wireless mac
+
 	# Interface is present but disabled
 	if grep -q "^#auto $IFACE" $WLAN_INT_FILE; then
 		echo "$IFACE manually disabled" >&2

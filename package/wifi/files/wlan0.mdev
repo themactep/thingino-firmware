@@ -1,9 +1,8 @@
 #!/bin/sh
 # wlan0 appeared. The boot pass may have run before the radio finished
-# booting, so set the MAC now, and start the supplicant/portal that the
-# boot pass skipped when it found no interface.
-
-[ -x /etc/init.d/S36wireless ] && /etc/init.d/S36wireless start
+# booting: start the supplicant/portal that it skipped when it found no
+# interface. S38 sets the MAC. Without the flag the boot pass is still to
+# come; S36wireless start must not run here, it could reset the radio.
 
 [ -f /run/wlan_wait ] || exit 0
 rm -f /run/wlan_wait

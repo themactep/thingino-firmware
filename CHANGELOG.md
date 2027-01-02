@@ -4,6 +4,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- Kernel 7.x: a USB Wi-Fi radio that comes back after its power reset gets the
+  wireless stack and the configured MAC address (the wlan0 mdev rule stays in;
+  Lu-Fi/openimp#2655).
 - wpa_supplicant: new light build option for 8 MB flash images,
   `BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT` (default off). It builds from a
   short feature list: nl80211 (+WEXT when a driver selects it), WPA2-PSK, AP
