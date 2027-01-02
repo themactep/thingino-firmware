@@ -301,7 +301,8 @@ agent_config_file_preload() {
 			k = substr(line, 1, i - 1)
 			if ((s ~ /^stream[0-9]$/ && k ~ /^(nr_vbs|profile|width|height)$/) ||
 				(s == "rtsp" && k ~ /^endpoint_/) ||
-				(s == "audio" && k == "enabled") || (s == "motion" && k == "cooldown_sec"))
+				(s == "audio" && k == "enabled") || (s == "motion" && k == "cooldown_sec") ||
+				(s == "osd" && k == "privacy_color"))
 				print s " " line
 		}' "$AGENT_CONFIG" 2>/dev/null)$AGENT_NL
 }
@@ -2510,7 +2511,10 @@ agent_print_osd_setting() {
 		return 0
 	fi
 
-	agent_conf "$section" "$config_key"
+	case "$response_key" in
+		cover_color) agent_conf_staged "$section" "$config_key" ;;
+		*) agent_conf "$section" "$config_key" ;;
+	esac
 	case "$value_type" in
 		bool)
 			agent_to_bool "$value"
