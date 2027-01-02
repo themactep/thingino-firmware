@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck disable=SC2018,SC2019,SC2086,SC2154,SC3043  # tr a-z/A-Z on ASCII values; deliberate IFS word-splits into positional params; agent_read assigns; BusyBox ash has local
+# shellcheck disable=SC2016,SC2018,SC2019,SC2086,SC2154,SC3043  # awk programs in single quotes; tr a-z/A-Z on ASCII values; deliberate IFS word-splits into positional params; agent_read assigns; BusyBox ash has local
 
 AGENT_CONFIG="${AGENT_CONFIG:-/etc/raptor.conf}"
 THINGINO_AGENT_SEND2_CONFIG="${THINGINO_AGENT_SEND2_CONFIG:-/etc/send2.json}"
@@ -267,6 +267,18 @@ agent_config_file_value() {
 		END { print v }' "$AGENT_CONFIG" 2>/dev/null
 }
 
+# agent_stream_size_listed <id> <w> <h>: the size is one the profile lists for
+# the stream (stream-choices.js, written at build from
+# BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM<id>_RESOLUTIONS).
+agent_stream_size_listed() {
+	_sl=$(sed -n "s/^ *stream$1: {resolutions: \[\([^]]*\)\].*/\1/p" \
+		"${AGENT_STREAM_CHOICES:-/var/www/a/stream-choices.js}" 2>/dev/null | tr 'X' 'x')
+	case "$_sl" in
+		*"\"$2x$3\""*) return 0 ;;
+	esac
+	return 1
+}
+
 agent_config_file_bool() {
 	value=$(agent_config_file_value "$1" "$2" | tr 'A-Z' 'a-z')
 	case "$value" in
@@ -287,9 +299,10 @@ agent_config_file_preload() {
 		substr(line, 1, 1) == "[" { s = substr(line, 2, length(line) - 2); next }
 		(i = index(line, "=")) > 1 {
 			k = substr(line, 1, i - 1)
-			if ((s ~ /^stream[0-9]$/ && (k == "nr_vbs" || k == "profile")) ||
+			if ((s ~ /^stream[0-9]$/ && k ~ /^(nr_vbs|profile|width|height)$/) ||
 				(s == "rtsp" && k ~ /^endpoint_/) ||
-				(s == "audio" && k == "enabled") || (s == "motion" && k == "cooldown_sec"))
+				(s == "audio" && k == "enabled") || (s == "motion" && k == "cooldown_sec") ||
+				(s == "osd" && k == "privacy_color"))
 				print s " " line
 		}' "$AGENT_CONFIG" 2>/dev/null)$AGENT_NL
 }
@@ -331,7 +344,7 @@ agent_config_save() {
 }
 
 # Building agent JSON is slow in busybox sh on a loaded SoC (GET /config
-# 1.5-3 s, /runtime/all about 2 s), and the web UI waits on it. Cached
+# 1.5-3 s, /runtime/all about 2 s), and a client waits on it. Cached
 # answers live in AGENT_CACHE_DIR (tmpfs). One is served at once while it is
 # newer than raptor.conf and younger than its max age, which bounds how
 # stale a client can see it. Once older than its fresh age it is rebuilt in
@@ -1382,9 +1395,9 @@ agent_print_runtime_recording() {
 	printf ',"current_directory":null,"current_name_template":null,"loop":null}'
 }
 
-# agent_print_stream_int <name> <stream> <config key> <rvd field>
+# agent_print_stream_int <name> <stream> <config key> <rvd field> [getter]
 agent_print_stream_int() {
-	agent_stream_field "$2" "$3"
+	"${5:-agent_conf}" "stream$2" "$3"
 	[ -n "$value" ] || agent_stream_live "$2" "$4"
 	printf '"%s":%s,' "$1" "${value:-null}"
 }
@@ -1396,8 +1409,8 @@ agent_print_stream_config() {
 	printf '"enabled":%s,' "$value"
 	agent_stream_audio_enabled staged
 	printf '"audio_enabled":%s,' "$value"
-	agent_print_stream_int width "$stream_id" width w
-	agent_print_stream_int height "$stream_id" height h
+	agent_print_stream_int width "$stream_id" width w agent_conf_staged
+	agent_print_stream_int height "$stream_id" height h agent_conf_staged
 	agent_print_stream_int fps "$stream_id" fps fps
 	agent_print_stream_int bitrate "$stream_id" bitrate bitrate
 	agent_print_stream_int gop "$stream_id" gop gop
@@ -2047,6 +2060,21 @@ agent_get_runtime_live() {
 			agent_print_runtime_streaming_service
 			printf '\n'
 			;;
+		endpoints)
+			# The streams' RTSP URLs alone, for the preview's link list.
+			printf '{"streams":['
+			for _ep_id in 0 1; do
+				[ "$_ep_id" = 0 ] || printf ','
+				printf '{"id":%s,"rtsp_endpoint":' "$_ep_id"
+				agent_rtsp_endpoint "$_ep_id"
+				agent_json_string_or_null "$value"
+				printf ',"rtsp_url":'
+				agent_stream_rtsp_url "$_ep_id"
+				agent_json_string_or_null "$value"
+				printf '}'
+			done
+			printf ']}\n'
+			;;
 		streams/0)
 			agent_print_stream_runtime 0
 			printf '\n'
@@ -2483,7 +2511,10 @@ agent_print_osd_setting() {
 		return 0
 	fi
 
-	agent_conf "$section" "$config_key"
+	case "$response_key" in
+		cover_color) agent_conf_staged "$section" "$config_key" ;;
+		*) agent_conf "$section" "$config_key" ;;
+	esac
 	case "$value_type" in
 		bool)
 			agent_to_bool "$value"
@@ -3025,13 +3056,13 @@ agent_get_setting() {
 		streams/[01]/width)
 			stream_id=${path#streams/}
 			stream_id=${stream_id%/width}
-			agent_stream_field "$stream_id" width
+			agent_conf_staged "stream$stream_id" width
 			agent_print_setting_leaf width "$value"
 			;;
 		streams/[01]/height)
 			stream_id=${path#streams/}
 			stream_id=${stream_id%/height}
-			agent_stream_field "$stream_id" height
+			agent_conf_staged "stream$stream_id" height
 			agent_print_setting_leaf height "$value"
 			;;
 		streams/[01]/fps)
@@ -3579,29 +3610,79 @@ agent_set_setting() {
 			agent_config_save
 			agent_print_setting_restart "$path" audio_enabled "$value"
 			;;
-		streams/[01]/width)
-			stream_id=${path#streams/}
-			stream_id=${stream_id%/width}
-			value=$(agent_setting_value "$body_file" width) || return 1
-			agent_validate_int "$value" || return 1
-			agent_read height agent_stream_field "$stream_id" height
-			[ -n "$height" ] || height=1080
-			agent_ctl rvd set-resolution "$stream_id" "$value" "$height" >/dev/null 2>&1 || return 1
-			agent_config_set "stream$stream_id" width "$value" || return 1
-			agent_config_save
-			agent_print_setting_update "$path" width "$value"
-			;;
-		streams/[01]/height)
-			stream_id=${path#streams/}
-			stream_id=${stream_id%/height}
-			value=$(agent_setting_value "$body_file" height) || return 1
-			agent_validate_int "$value" || return 1
-			agent_read width agent_stream_field "$stream_id" width
-			[ -n "$width" ] || width=1920
-			agent_ctl rvd set-resolution "$stream_id" "$width" "$value" >/dev/null 2>&1 || return 1
-			agent_config_set "stream$stream_id" height "$value" || return 1
-			agent_config_save
-			agent_print_setting_update "$path" height "$value"
+		streams/[01]/width | streams/[01]/height)
+			# Own names: agent-lib's helpers set path, file, field and value as
+			# globals, which would change what the reply names.
+			_sz_path=$path
+			_sz_id=${path#streams/}
+			_sz_key=${_sz_id#*/}
+			_sz_id=${_sz_id%/*}
+			_sz_value=$(agent_setting_value "$body_file" "$_sz_key") || return 1
+			agent_validate_int "$_sz_value" || return 1
+			# The body may carry the other side too, so a size goes as one change:
+			# sent apart, each half is tried with the other's old value, a size
+			# the encoder may refuse.
+			# Without it, the other side is the one the next start reads: the
+			# file's (a size may be staged there), else the running stream's.
+			_sz_sect=stream$_sz_id
+			if [ "$_sz_key" = width ]; then
+				_sz_w=$_sz_value
+				_sz_h=$(agent_json_config_value "$body_file" height)
+				[ -n "$_sz_h" ] || _sz_h=$(agent_config_file_value "$_sz_sect" height)
+				[ -n "$_sz_h" ] || agent_read _sz_h agent_stream_field "$_sz_id" height
+				[ -n "$_sz_h" ] || _sz_h=1080
+			else
+				_sz_h=$_sz_value
+				_sz_w=$(agent_json_config_value "$body_file" width)
+				[ -n "$_sz_w" ] || _sz_w=$(agent_config_file_value "$_sz_sect" width)
+				[ -n "$_sz_w" ] || agent_read _sz_w agent_stream_field "$_sz_id" width
+				[ -n "$_sz_w" ] || _sz_w=1920
+			fi
+			agent_validate_int "$_sz_w" || return 1
+			agent_validate_int "$_sz_h" || return 1
+			# rvd's own bounds (32-4096): a size it refuses outright is not kept
+			# for the next start either, which reads the file unchecked.
+			for _sz_v in "$_sz_w" "$_sz_h"; do
+				case "$_sz_v" in
+					*[!0-9]* | 0*)
+						echo "width and height must be 32-4096" >&2
+						return 1
+						;;
+				esac
+				if [ "$_sz_v" -lt 32 ] || [ "$_sz_v" -gt 4096 ]; then
+					echo "width and height must be 32-4096" >&2
+					return 1
+				fi
+			done
+			if _sz_reply=$(agent_ctl rvd set-resolution "$_sz_id" "$_sz_w" "$_sz_h" 2>/dev/null); then
+				agent_config_set "$_sz_sect" width "$_sz_w" || return 1
+				agent_config_set "$_sz_sect" height "$_sz_h" || return 1
+				agent_config_save
+				agent_print_setting_update "$_sz_path" "$_sz_key" "$_sz_value"
+			else
+				# rvd answers "init failed" and keeps the old size when it cannot
+				# rebuild the stream at the new one live: on the Infinity6C a larger
+				# main than the encoder's ring pool was made for, which cannot grow
+				# while the substream is on it. The next start sizes the pool for
+				# it, so the size waits for that. The same answer comes from a size
+				# the encoder never takes, which would stop the next start, so only
+				# a size of the profile's list is kept; anything else is an error.
+				case "$_sz_reply" in
+					*'init failed'*) ;;
+					*)
+						echo "set-resolution: ${_sz_reply:-raptorctl failed}" >&2
+						return 1
+						;;
+				esac
+				if ! agent_stream_size_listed "$_sz_id" "$_sz_w" "$_sz_h"; then
+					echo "set-resolution: ${_sz_w}x${_sz_h} cannot be applied live and is not one of the profile's sizes" >&2
+					return 1
+				fi
+				agent_config_set "$_sz_sect" width "$_sz_w" || return 1
+				agent_config_set "$_sz_sect" height "$_sz_h" || return 1
+				agent_config_save
+				agent_print_setting_restart "$_sz_path" "$_sz_key" "$_sz_value"
+			fi
 			;;
 		streams/[01]/fps)
 			stream_id=${path#streams/}

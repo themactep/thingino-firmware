@@ -77,7 +77,7 @@ define THINGINO_UHTTPD_INSTALL_CONFIG
 		$(TARGET_DIR)/etc/init.d/S60uhttpd
 	$(INSTALL) -D -m 0644 $(THINGINO_UHTTPD_PKGDIR)/files/uhttpd \
 		$(TARGET_DIR)/etc/default/uhttpd
-	$(if $(BR2_THINGINO_LOW_MEMORY),$(SED) 's/ -n 20 / -n 4 /' $(TARGET_DIR)/etc/default/uhttpd)
+	$(if $(BR2_THINGINO_LOW_MEMORY),$(SED) 's/UHTTPD_MAX_CGI=6/UHTTPD_MAX_CGI=4/' $(TARGET_DIR)/etc/init.d/S60uhttpd)
 endef
 
 THINGINO_UHTTPD_POST_INSTALL_TARGET_HOOKS += THINGINO_UHTTPD_INSTALL_CONFIG

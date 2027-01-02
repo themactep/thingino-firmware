@@ -407,6 +407,9 @@ config BR2_PACKAGE_THINGINO_KOPT_RTC_I2C
 	  I2C bus, e.g. echo pcf8563 0x51 > /sys/bus/i2c/devices/i2c-0/new_device
 	  on a 3.10 kernel.
 
+	  On 7.x the device tree gets a PCF8563 on I2C1 when that bus is
+	  enabled, and the kernel takes the time from it.
+
 config BR2_PACKAGE_THINGINO_KOPT_SPI
 	bool "SPI master"
 	depends on BR2_PACKAGE_THINGINO_KOPT

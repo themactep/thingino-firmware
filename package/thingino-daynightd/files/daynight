@@ -9,22 +9,119 @@
 echo_info() { echo -c 240 -e "- $1" >&2; }
 echo_error() { echo -c 160 -e "$1" >&2; }
 
+# A switch takes seconds. A process older than this is a left-over.
+SWITCH_TIMEOUT="${DAYNIGHT_TIMEOUT:-60}"
+case "$SWITCH_TIMEOUT" in
+	*[!0-9]* | 0*) SWITCH_TIMEOUT=60 ;;
+esac
+
+# <pid>: its parent and start time (clock ticks), "ppid:start"
+proc_info() {
+	local line
+	read -r line 2>/dev/null <"/proc/$1/stat" || return 1
+	# the name in parentheses may hold spaces
+	# shellcheck disable=SC2086 # split into fields
+	set -- ${line##*) }
+	[ "$1" != Z ] || return 1
+	echo "$2:${20}"
+}
+
+# <pid>: true for this script and its callers
+is_caller() {
+	local p=$$ info
+	while [ "$p" -gt 1 ]; do
+		[ "$p" = "$1" ] && return 0
+		info=$(proc_info "$p") || return 1
+		p=${info%:*}
+	done
+	return 1
+}
+
+# <pid> <start>: end it and its helpers, TERM first, then KILL
+end_process() {
+	local list="$1:$2" p info sig left desc changed
+
+	# the start time guards against a reused PID, also for the tree scan
+	info=$(proc_info "$1") || return 0
+	[ "${info#*:}" = "$2" ] || return 0
+
+	for p in /proc/[0-9]*; do
+		p=${p#/proc/}
+		info=$(proc_info "$p") || continue
+		[ "${info%:*}" = "$1" ] && list="$list $p:${info#*:}"
+	done
+
+	# deeper descendants are killed only after their parents are gone, so a
+	# helper that ignores TERM cannot wake on a child's death and act
+	changed=1
+	while [ "$changed" = 1 ]; do
+		changed=0
+		for p in /proc/[0-9]*; do
+			p=${p#/proc/}
+			info=$(proc_info "$p") || continue
+			case " $list $desc " in *" $p:"*) continue ;; esac
+			case " $list $desc " in
+				*" ${info%:*}:"*)
+					desc="$desc $p:${info#*:}"
+					changed=1
+					;;
+			esac
+		done
+	done
+
+	for sig in TERM KILL; do
+		left=
+		for p in $list; do
+			# the start time guards against a reused PID
+			info=$(proc_info "${p%:*}") || continue
+			[ "${info#*:}" = "${p#*:}" ] || continue
+			kill -"$sig" "${p%:*}" 2>/dev/null && left=1
+		done
+		[ -n "$left" ] || break
+		[ "$sig" = KILL ] || sleep 1
+	done
+
+	for p in $desc; do
+		info=$(proc_info "${p%:*}") || continue
+		[ "${info#*:}" = "${p#*:}" ] || continue
+		kill -KILL "${p%:*}" 2>/dev/null || continue
+	done
+}
+
 singleton() {
 	if [ -z "$1" ]; then
 		echo_error "Program name is missing"
 		exit 1
 	fi
 
-	local appname pids
+	local appname pids old pid now info
 	appname=$(basename "$1")
-	pids=$(pidof -o %PPID "$appname")
+	now=$(cut -d. -f1 /proc/uptime)
+	pids=
+	old=
+	for pid in $(pidof -o %PPID "$appname"); do
+		is_caller "$pid" && continue
+		info=$(proc_info "$pid") || continue
+		if [ $((now - ${info#*:} / 100)) -lt "$SWITCH_TIMEOUT" ]; then
+			pids="$pids $pid"
+		else
+			old="$old $pid:${info#*:}"
+		fi
+	done
 	if [ -n "$pids" ]; then
-		echo_error "$appname is already running with PIDs $pids. Exiting"
+		echo_error "$appname is already running with PIDs$pids. Exiting"
 		exit 1
 	fi
+	for pid in $old; do
+		logger -t "$appname" "ending stuck process ${pid%:*}"
+		end_process "${pid%:*}" "${pid#*:}"
+	done
 }
 
-singleton "$0"
+# only a switch needs to be alone
+case "$1" in
+	night | day | ~ | toggle) singleton "$0" ;;
+esac
 
 # --- Config paths ---
 
@@ -48,10 +145,6 @@ populate_light_gpio() {
 	printf '%s\n' "$value"
 }
 
-[ -n "$gpio_ir850" ] || gpio_ir850=$(populate_light_gpio ir850)
-[ -n "$gpio_ir940" ] || gpio_ir940=$(populate_light_gpio ir940)
-[ -n "$gpio_white" ] || gpio_white=$(populate_light_gpio white)
-
 # --- Load control flags from thingino.json ---
 
 load_controls() {
@@ -68,7 +161,6 @@ load_controls() {
 # --- Control guard functions ---
 
 controls_ircut() {
-	load_controls
 	[ "true" = "$day_night_ircut" ] || {
 		echo_info "IR-CUT filter not enabled"
 		return 1
@@ -76,11 +168,11 @@ controls_ircut() {
 }
 
 controls_ir850() {
-	load_controls
 	[ "true" = "$day_night_ir850" ] || {
 		echo_info "IR LED 850nm not enabled"
 		return 1
 	}
+	[ -n "$gpio_ir850" ] || gpio_ir850=$(populate_light_gpio ir850)
 	[ -n "$gpio_ir850" ] || {
 		echo_info "IR LED 850nm not configured"
 		return 1
@@ -88,11 +180,11 @@ controls_ir850() {
 }
 
 controls_ir940() {
-	load_controls
 	[ "true" = "$day_night_ir940" ] || {
 		echo_info "IR LED 940nm not enabled"
 		return 1
 	}
+	[ -n "$gpio_ir940" ] || gpio_ir940=$(populate_light_gpio ir940)
 	[ -n "$gpio_ir940" ] || {
 		echo_info "IR LED 940nm not configured"
 		return 1
@@ -100,11 +192,11 @@ controls_ir940() {
 }
 
 controls_white() {
-	load_controls
 	[ "true" = "$day_night_white" ] || {
 		echo_info "White Light not enabled"
 		return 1
 	}
+	[ -n "$gpio_white" ] || gpio_white=$(populate_light_gpio white)
 	[ -n "$gpio_white" ] || {
 		echo_info "White Light not configured"
 		return 1
@@ -112,7 +204,6 @@ controls_white() {
 }
 
 controls_color() {
-	load_controls
 	[ "true" = "$day_night_color" ] || {
 		echo_info "Color not enabled"
 		return 1
@@ -123,6 +214,7 @@ controls_color() {
 
 switch_to_day() {
 	echo_info "Switching to day mode..."
+	load_controls
 
 	# Notify prudynt of the running mode (day) so it applies the matching
 	# ISP tuning (monochrome/color, AE strategy, IRCUT). Framerate is
@@ -161,6 +253,7 @@ switch_to_day() {
 
 switch_to_night() {
 	echo_info "Switching to night mode..."
+	load_controls
 
 	# Notify prudynt of the running mode (night) so it applies the matching
 	# ISP tuning (monochrome/color, AE strategy, IRCUT). Framerate is
