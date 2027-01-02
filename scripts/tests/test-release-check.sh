@@ -73,7 +73,10 @@ page >"$T/second"
 result "ha-state: the tag of the newest release" "$(ha_latest)" firmware-2026-12-13
 
 moved >"$T/first"
-{ found; page; } >"$T/second"
+{
+	found
+	page
+} >"$T/second"
 result "ha-state: the repository was renamed" "$(ha_latest)" firmware-2026-12-13
 
 printf 'HTTP/2 302\r\nlocation: https://github.com/login\r\n\r\n' >"$T/first"
@@ -84,6 +87,7 @@ result "ha-state: a redirect to no release" "$(ha_latest)" unknown
 : >"$T/second"
 result "ha-state: no answer" "$(ha_latest)" unknown
 
+# shellcheck disable=SC2034 # read by the latest_release_tag() below
 GITHUB_API_URL=https://api.github.com
 eval "$(sed -n '/^latest_release_tag() {/,/^}/p' \
 	"$WT/package/thingino-sysupgrade/files/sysupgrade")"
