@@ -5,8 +5,24 @@
 (function (global) {
   "use strict";
 
+  const IMAGE_CAPS = "/api/v1/capabilities/image";
+
   function preferAgent() {
     return typeof global.agentJsonRequest === "function";
+  }
+
+  // The image fields' ranges: scripts that ask together share one request, and
+  // it follows the config, as a camera with little memory cannot build both at
+  // once.
+  let imageCaps = null;
+  function getImageCaps() {
+    if (!imageCaps) {
+      imageCaps = agentRequest("/api/v1/config")
+        .catch(() => null)
+        .then(() => global.agentJsonRequest(IMAGE_CAPS, { cache: "no-store" }))
+        .finally(() => (imageCaps = null));
+    }
+    return imageCaps;
   }
 
   async function agentRequest(path, options) {
@@ -23,6 +39,7 @@
     ) {
       return global.getThinginoAgentConfig();
     }
+    if (method === "GET" && path === IMAGE_CAPS) return getImageCaps();
     if (
       method !== "GET" &&
       typeof global.invalidateThinginoAgentConfig === "function"
@@ -208,14 +225,9 @@
   function hideUnsupportedControls(root) {
     const doc = root || document;
     const unsupportedStream = ["max_gop"];
-    const unsupportedImage = [
-      "max_gop",
-      "backlight",
-      "wide_dynamic_range",
-      "tone",
-      "defog",
-      "noise_reduction",
-    ];
+    // Backlight, WDR, Highlights and Defog are the Raptor image module's: it
+    // shows each one the agent reports a value for.
+    const unsupportedImage = ["max_gop", "noise_reduction"];
     [0, 1].forEach((id) => {
       unsupportedStream.forEach((param) => {
         const el = doc.querySelector("#stream" + id + "_" + param);
