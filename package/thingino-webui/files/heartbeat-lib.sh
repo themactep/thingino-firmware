@@ -163,7 +163,12 @@ thingino_heartbeat_raptor_query() {
 		}
 		$1 == mark { from = $2; next }
 		from == "ric" { set("state", field("state", "\"[^\"]*\"")); next }
-		from == "rmr" { set("recording", field("recording", "(true|false)")); next }
+		# In motion mode rmr records only on motion, so armed counts as on.
+		from == "rmr" {
+			on = field("mode", "\"[^\"]*\"") == "\"motion\"" ? "enabled" : "recording"
+			set("recording", field(on, "(true|false)"))
+			next
+		}
 		from == "exposure" {
 			set("total_gain", field("total_gain", "-?[0-9]+(\\.[0-9]+)?"))
 			set("exposure_us", field("exposure_us", "-?[0-9]+(\\.[0-9]+)?"))
