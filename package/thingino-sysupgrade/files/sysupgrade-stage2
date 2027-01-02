@@ -103,6 +103,20 @@ takeover_watchdog() {
 	echo "Hardware watchdog is now fed from tmpfs (10s timeout)."
 }
 
+# After a failed flash: back to the old root, the RAM root detached.
+ram_root_leave() {
+	[ -d /old/proc ] || return 0
+	if cd /old && /tmp/sysupgrade/busybox pivot_root . tmp/sysupgrade/root; then
+		cd /
+		/tmp/sysupgrade/busybox umount -l /tmp/sysupgrade/root ||
+			echo "The root in RAM stays mounted at /tmp/sysupgrade/root, with /dev and /tmp bound in it: unmount it (umount -l) before removing /tmp/sysupgrade."
+		echo "Back on the old root: logins and the web UI can start again."
+		return 0
+	fi
+	cd /
+	echo "The system still runs from a root in RAM, the old one at /old: no new login (SSH, web UI or serial console) can start until the camera restarts. The tools are in /tmp/sysupgrade (PATH=/tmp/sysupgrade)."
+}
+
 disarm_watchdog() {
 	[ "true" = "$wd_active" ] || return 0
 	echo "Disarming hardware watchdog."
@@ -192,6 +206,7 @@ detach_and_flash() {
 		echo "Flashing failed after $MAX_TRIES attempts!"
 		echo "WARNING: You may need to perform a recovery flash restore before rebooting the camera!"
 		disarm_watchdog
+		ram_root_leave
 		exit 1
 	) </dev/null &
 
