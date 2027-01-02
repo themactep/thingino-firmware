@@ -19,9 +19,9 @@ send_error() {
 	send_json_response "{\"error\":{\"message\":\"$1\"}}"
 }
 
-# send2* members of a motion object, one "key":value per line
-motion_send2_members() {
-	sed 's/[,{}]/\n/g' | sed -n 's/^[[:space:]]*\("send2[a-z0-9]*"\)[[:space:]]*:[[:space:]]*\(.*[^[:space:]]\)[[:space:]]*$/\1:\2/p'
+# send2* and playonspeaker members of a motion object, one "key":value per line
+motion_output_members() {
+	sed 's/[,{}]/\n/g' | sed -n 's/^[[:space:]]*\("\(send2[a-z0-9]*\|playonspeaker\)"\)[[:space:]]*:[[:space:]]*\(.*[^[:space:]]\)[[:space:]]*$/\1:\3/p'
 }
 
 default_domain_config() {
@@ -58,7 +58,7 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
 	if [ -z "$motion_data" ] && command -v agentctl >/dev/null 2>&1; then
 		enabled=$(agentctl get-setting motion/enabled 2>/dev/null | sed -n 's/.*"enabled"[[:space:]]*:[[:space:]]*\(true\|false\).*/\1/p' | head -n 1)
 		if [ -n "$enabled" ]; then
-			flags=$(jct "$thingino_config" get motion 2>/dev/null | motion_send2_members | grep -E ':(true|false)$' | tr '\n' ',')
+			flags=$(jct "$thingino_config" get motion 2>/dev/null | motion_output_members | grep -E ':(true|false)$' | tr '\n' ',')
 			motion_data="{\"enabled\":$enabled${flags:+,${flags%,}}}"
 		fi
 	fi
@@ -135,6 +135,13 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 
 	saved=0
 
+	# Speaker config - import into send2.json (separate if so it can be
+	# combined with motion in a single request)
+	if jct "$temp_json" get speaker >/dev/null 2>&1; then
+		import_domain speaker "$config_file"
+		saved=1
+	fi
+
 	# Motion config — prefer agent when available, else prudynt.json
 	if jct "$temp_json" get motion >/dev/null 2>&1; then
 		if command -v agentctl >/dev/null 2>&1; then
@@ -150,18 +157,32 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 					;;
 			esac
 			if [ ! -f "$prudynt_config" ]; then
-				# no prudynt.json: the agent stores the send2* flags
-				for member in $(jct "$temp_json" get motion 2>/dev/null | motion_send2_members | tr -d ' "'); do
+				# no prudynt.json: the agent stores the output flags
+				for member in $(jct "$temp_json" get motion 2>/dev/null | motion_output_members | tr -d ' "'); do
 					service=${member%%:*}
-					service=${service#send2}
 					flag=${member#*:}
+					case "$service" in
+						playonspeaker)
+							service=speaker
+							output=speaker
+							# Save sends this flag every time: "off" has
+							# nothing to store unless the setting is on
+							[ "$flag" = false ] &&
+								! agentctl get-setting motion/outputs/speaker 2>/dev/null | grep -q true &&
+								continue
+							;;
+						*)
+							service=${service#send2}
+							output=send2/$service
+							;;
+					esac
 					stored=1
 					case "$flag" in
 						true | false)
 							tmp=$(mktemp /tmp/send2-motion.XXXXXX) || true
 							if [ -n "$tmp" ]; then
 								printf '{"enabled":%s}\n' "$flag" >"$tmp"
-								agentctl set-setting "motion/outputs/send2/$service" "$tmp" >/dev/null 2>&1
+								agentctl set-setting "motion/outputs/$output" "$tmp" >/dev/null 2>&1
 								stored=$?
 								rm -f "$tmp"
 							fi
@@ -186,13 +207,6 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 			fi
 		fi
 		rm -f "$motion_temp"
-		saved=1
-	fi
-
-	# Speaker config - import into send2.json (separate if so it can be
-	# combined with motion in a single request)
-	if jct "$temp_json" get speaker >/dev/null 2>&1; then
-		import_domain speaker "$config_file"
 		saved=1
 	fi
 

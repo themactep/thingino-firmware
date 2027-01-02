@@ -40,6 +40,13 @@ get_motion() {
 	printf '%s' "$val"
 }
 
+play_sound() {
+	motor_active && return
+	[ "true" = "$(get_motion playonspeaker)" ] || return
+	command -v playonspeaker >/dev/null 2>&1 || return
+	pidof playonspeaker >/dev/null 2>&1 || playonspeaker >/dev/null 2>&1
+}
+
 start() {
 	if motor_active; then
 		return 0
@@ -158,6 +165,8 @@ run_start() {
 
 case "${1:-start}" in
 	start)
+		# The sound waits for no capture, nor for an earlier motion's
+		play_sound &
 		run_start &
 		;;
 	stop)

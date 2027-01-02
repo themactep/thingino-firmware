@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck disable=SC2018,SC2019,SC2086,SC2154,SC3043  # tr a-z/A-Z on ASCII values; deliberate IFS word-splits into positional params; agent_read assigns; BusyBox ash has local
+# shellcheck disable=SC2016,SC2018,SC2019,SC2086,SC2154,SC3043  # awk programs in single quotes; tr a-z/A-Z on ASCII values; deliberate IFS word-splits into positional params; agent_read assigns; BusyBox ash has local
 
 AGENT_CONFIG="${AGENT_CONFIG:-/etc/raptor.conf}"
 THINGINO_AGENT_SEND2_CONFIG="${THINGINO_AGENT_SEND2_CONFIG:-/etc/send2.json}"
@@ -2306,6 +2306,25 @@ agent_send2_motion_set() {
 	}
 }
 
+agent_motion_speaker_enabled() {
+	agent_json_value_or "$(agent_json_config_value "$THINGINO_CONFIG_FILE" motion.playonspeaker)" false
+}
+
+agent_motion_speaker_set() {
+	command -v jct >/dev/null 2>&1 || {
+		echo "jct is not available" >&2
+		return 1
+	}
+	[ -f "$THINGINO_CONFIG_FILE" ] || {
+		echo "missing $THINGINO_CONFIG_FILE" >&2
+		return 1
+	}
+	jct "$THINGINO_CONFIG_FILE" set motion.playonspeaker "$1" >/dev/null 2>&1 || {
+		echo "failed to persist motion speaker flag" >&2
+		return 1
+	}
+}
+
 # Map canonical OSD leaf paths onto raptor's global [osd] / [osd.<element>] model.
 # Raptor OSD is mostly global; streamN only owns osd_enabled. Stream-scoped agent
 # paths still work: both streams read/write the same global element config.
@@ -2985,6 +3004,9 @@ agent_get_setting() {
 			agent_send2_service_supported "$service" || return 1
 			agent_print_setting_leaf enabled "$(agent_send2_motion_enabled "$service")"
 			;;
+		motion/outputs/speaker)
+			agent_print_setting_leaf enabled "$(agent_motion_speaker_enabled)"
+			;;
 		daynight/enabled)
 			agent_daynight_enabled
 			agent_print_setting_leaf enabled "$value"
@@ -3461,6 +3483,12 @@ agent_set_setting() {
 			value=$(agent_setting_value "$body_file" enabled) || return 1
 			agent_validate_bool "$value" || return 1
 			agent_send2_motion_set "$service" "$value" || return 1
+			agent_print_setting_update "$path" enabled "$value"
+			;;
+		motion/outputs/speaker)
+			value=$(agent_setting_value "$body_file" enabled) || return 1
+			agent_validate_bool "$value" || return 1
+			agent_motion_speaker_set "$value" || return 1
 			agent_print_setting_update "$path" enabled "$value"
 			;;
 		daynight/enabled)
