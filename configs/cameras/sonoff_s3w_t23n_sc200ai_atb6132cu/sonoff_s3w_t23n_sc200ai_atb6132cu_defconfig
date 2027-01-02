@@ -13,6 +13,8 @@ BR2_SENSOR_1_NAME="sc200ai"
 # SC200AI powers up in its 1080p60 mode; the T23 frame channel starves at that
 # rate, so pin the native 25 fps mode the streams are sized for.
 BR2_SENSOR_1_PARAMS="sensor_max_fps=25"
+# 4-bit MMC sometimes hangs in U-Boot (#1814). Works fine on Linux.
+BR2_TARGET_UBOOT_BOARDNAME="isvp_t23n_sfcnor_mmc1bit"
 BR2_THINGINO_AUDIO=y
 BR2_THINGINO_AUDIO_GPIO=7
 BR2_THINGINO_BUTTON=y
