@@ -164,7 +164,168 @@ function isPreviewBootPending() {
   );
 }
 
+// After a boot the web server answers before the agent does, and passes a 502
+// on for it. The reads of a page opened then wait for the agent together,
+// once in a page's life.
+const AgentStartMs = 60000;
+const AgentProbeMs = 2000;
+const AgentProbeMaxMs = 15000; // for the answer to one
+let agentStart = null;
+let agentStartOver = false;
+let agentGivenUp = false;
+let agentSettingsLost = false; // the page says so
+const agentReads = new Map(); // those that wait, one for each path
+const agentSettings = new Map(); // path -> "due", "there" or "failed"
+// Resolves when reads begin to wait, for what a page can do without them.
+let agentWaits;
+const agentWait = new Promise((resolve) => (agentWaits = resolve));
+
 async function agentJsonRequest(path, options = {}) {
+  const method = (options.method || "GET").toUpperCase();
+  if (method === "PATCH" && !options.action) refuseBlankSave();
+  if (method !== "GET") return agentJsonNow(path, options);
+  return trackSetting(path, () => agentJsonGet(path, options));
+}
+
+async function agentJsonGet(path, options) {
+  if (agentStartOver) return agentJsonNow(path, options);
+  if (!agentStart) {
+    try {
+      return await agentJsonSend(path, options);
+    } catch (err) {
+      if (err.status !== 502) throw err;
+    }
+    if (agentStartOver) return agentJsonNow(path, options); // a late 502
+  }
+  if (!agentStart) {
+    agentStart = waitForAgent();
+    agentStart.then(endAgentWait);
+  }
+  if (!agentReads.has(path)) {
+    agentReads.set(
+      path,
+      agentStart.then(() => agentJsonNow(path, options)),
+    );
+  }
+  return agentReads.get(path);
+}
+
+async function trackSetting(path, read) {
+  if (path.startsWith("/api/v1/runtime/")) return read();
+  if (agentSettings.get(path) !== "there") agentSettings.set(path, "due");
+  try {
+    const answer = await read();
+    agentSettings.set(path, "there");
+    if (agentSettingsLost && !settingsMissing()) {
+      agentSettingsLost = false;
+      showAgentNotice();
+    }
+    return answer;
+  } catch (err) {
+    // 400: a setting that this camera does not have
+    const none = err.status === 400 && path !== "/api/v1/config";
+    if (agentSettings.get(path) === "due")
+      agentSettings.set(path, none ? "there" : "failed");
+    throw err;
+  }
+}
+
+function settingsAre(state) {
+  return [...agentSettings.values()].includes(state);
+}
+
+function settingsMissing() {
+  return settingsAre("due") || settingsAre("failed");
+}
+
+// A page that waited and has not got its settings would save its blanks.
+function refuseBlankSave() {
+  if (!agentStart || !settingsMissing()) return;
+  const error = new Error(
+    settingsAre("failed")
+      ? "The settings were not loaded. Reload the page first."
+      : "The camera is not ready yet.",
+  );
+  error.status = 503;
+  throw error;
+}
+
+async function waitForAgent() {
+  const end = performance.now() + AgentStartMs;
+  if (busyBarTimeout) hideBusy(); // it would say that the operation timed out
+  agentWaits();
+  showAgentNotice(
+    "info",
+    "The camera is not ready yet. The settings appear when it answers.",
+  );
+  let up = false;
+  while (!up) {
+    await sleep(AgentProbeMs);
+    const left = end - performance.now();
+    if (left <= 0) break;
+    try {
+      await agentJsonSend("/api/v1/health", {
+        cache: "no-store",
+        // none before Safari 16
+        signal: AbortSignal.timeout?.(Math.min(left, AgentProbeMaxMs)),
+      });
+      up = true;
+    } catch (err) {
+      up = err.status > 0 && err.status !== 502; // no status: nobody there
+    }
+  }
+  agentStartOver = true;
+  agentGivenUp = !up;
+  if (!up) {
+    showAgentNotice(
+      "warning",
+      "The camera's agent does not answer. Reload the page to try again.",
+    );
+  }
+  return up;
+}
+
+async function endAgentWait(up) {
+  if (!up) return;
+  const end = performance.now() + AgentStartMs;
+  // some pages ask for one after the other
+  do await sleep(250);
+  while (settingsAre("due") && performance.now() < end);
+  agentSettingsLost = settingsMissing();
+  if (agentSettingsLost) {
+    showAgentNotice(
+      "warning",
+      "The settings were not loaded. Reload the page to try again.",
+    );
+  } else showAgentNotice();
+}
+
+// After the wait. An agent that comes later ends it like one in time.
+async function agentJsonNow(path, options) {
+  const answer = await agentJsonSend(path, options);
+  if (agentGivenUp) {
+    agentGivenUp = false;
+    endAgentWait(true);
+  }
+  return answer;
+}
+
+function showAgentNotice(type, text) {
+  document.getElementById("agent-notice")?.remove();
+  if (!text) return;
+  const container =
+    document.querySelector("main > .container") ||
+    document.querySelector("main") ||
+    document.body;
+  const notice = document.createElement("div");
+  notice.id = "agent-notice";
+  notice.className = `alert alert-${type} mb-3`;
+  notice.setAttribute("role", "status");
+  notice.textContent = text;
+  container.prepend(notice);
+}
+
+async function agentJsonSend(path, options = {}) {
   const requestOptions = { ...options };
   const headers = new Headers(requestOptions.headers || {});
   headers.set("Accept", "application/json");
@@ -600,6 +761,7 @@ function toggleMotion(state) {
 
   agentJsonRequest("/api/v1/settings/motion/enabled", {
     method: "PATCH",
+    action: true, // nothing of the page's fields
     body: { enabled: state },
     cache: "no-store",
   })
@@ -726,6 +888,7 @@ function toggleAudio(device, state) {
 
   agentJsonRequest(settingPath, {
     method: "PATCH",
+    action: true,
     body: { [param]: state },
     cache: "no-store",
   })
@@ -1386,6 +1549,7 @@ function ensureBusyBar() {
 }
 
 function showBusy(message) {
+  if (agentStart && !agentStartOver) return; // the page says that it waits
   const ctx = ensureBusyBar();
 
   // Clear any existing timeout

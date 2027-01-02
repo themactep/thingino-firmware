@@ -467,7 +467,8 @@ async function loadInitialData() {
 // Init on load; the promise is the page's first settings load, which
 // streamer-memory.js waits on before its own read
 window.previewReady = loadInitialData();
-window.previewReady.then(async () => {
+// The picture needs none of it and does not wait for a late agent.
+Promise.race([window.previewReady, agentWait]).then(async () => {
   // Load webui config for focus tracking settings
   let webuiConfig = {
     track_focus: false,
