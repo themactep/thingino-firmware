@@ -11,6 +11,15 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   sensor driver that probed before the module loaded (fw_devlink releases it
   at the 10 s deferred-probe timeout) got no clock and failed with -EIO
   (sc4336p "Error reading reg 0x3107: -5" on a Wuuk Y0510, Lu-Fi/openimp#1313).
+- wpa_supplicant: new light build option for 8 MB flash images,
+  `BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT` (default off). It builds from a
+  short feature list: nl80211 (+WEXT when a driver selects it), WPA2-PSK, AP
+  mode for the setup portal, bgscan simple, the control interface; no P2P,
+  WPS, autoscan, debug output or config write-back. The backend is a choice:
+  mbedtls (default, adds SAE/WPA3-Personal, OpenWrt hostapd mbedtls patches
+  110-149 by Glenn Strauss, David Bauer and Karsten Sperling) or internal (WPA2-PSK only). libnl is trimmed to
+  libnl-3 + libnl-genl-3 unless a target program links more. Builds without
+  the option are unchanged. See docs/wifi/wpa-supplicant-light.md.
 
 - thingino-button / kernel 3.10: a lost key release can no longer arm the
   20 s factory reset. XBurst1 GPIO both-edge emulation re-arms until the pin
