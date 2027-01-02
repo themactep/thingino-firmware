@@ -2318,7 +2318,12 @@ agent_print_osd_setting() {
 		return 0
 	fi
 
-	raw=$(agent_config_get "$section" "$config_key")
+	if [ "$response_key" = cover_color ]; then
+		raw=$(agent_config_file_value "$section" "$config_key")
+		[ -n "$raw" ] || raw=$(agent_config_get "$section" "$config_key")
+	else
+		raw=$(agent_config_get "$section" "$config_key")
+	fi
 	case "$value_type" in
 		bool)
 			agent_print_setting_leaf "$response_key" "$(agent_bool01_to_json "$raw" false)"
