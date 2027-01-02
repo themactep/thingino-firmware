@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck disable=SC2018,SC2019,SC2086,SC2154,SC3043  # tr a-z/A-Z on ASCII values; deliberate IFS word-splits into positional params; agent_read assigns; BusyBox ash has local
+# shellcheck disable=SC2016,SC2018,SC2019,SC2086,SC2154,SC3043  # awk programs in single quotes; tr a-z/A-Z on ASCII values; deliberate IFS word-splits into positional params; agent_read assigns; BusyBox ash has local
 
 AGENT_CONFIG="${AGENT_CONFIG:-/etc/raptor.conf}"
 THINGINO_AGENT_SEND2_CONFIG="${THINGINO_AGENT_SEND2_CONFIG:-/etc/send2.json}"
@@ -331,7 +331,7 @@ agent_config_save() {
 }
 
 # Building agent JSON is slow in busybox sh on a loaded SoC (GET /config
-# 1.5-3 s, /runtime/all about 2 s), and the web UI waits on it. Cached
+# 1.5-3 s, /runtime/all about 2 s), and a client waits on it. Cached
 # answers live in AGENT_CACHE_DIR (tmpfs). One is served at once while it is
 # newer than raptor.conf and younger than its max age, which bounds how
 # stale a client can see it. Once older than its fresh age it is rebuilt in
@@ -2046,6 +2046,21 @@ agent_get_runtime_live() {
 		services/streaming)
 			agent_print_runtime_streaming_service
 			printf '\n'
+			;;
+		endpoints)
+			# The streams' RTSP URLs alone, for the preview's link list.
+			printf '{"streams":['
+			for _ep_id in 0 1; do
+				[ "$_ep_id" = 0 ] || printf ','
+				printf '{"id":%s,"rtsp_endpoint":' "$_ep_id"
+				agent_rtsp_endpoint "$_ep_id"
+				agent_json_string_or_null "$value"
+				printf ',"rtsp_url":'
+				agent_stream_rtsp_url "$_ep_id"
+				agent_json_string_or_null "$value"
+				printf '}'
+			done
+			printf ']}\n'
 			;;
 		streams/0)
 			agent_print_stream_runtime 0
