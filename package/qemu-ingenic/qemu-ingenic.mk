@@ -1,4 +1,4 @@
-QEMU_INGENIC_VERSION = thingino-0.8.0
+QEMU_INGENIC_VERSION = thingino-0.8.1
 QEMU_INGENIC_LICENSE = GPL-2.0-or-later
 
 ifeq ($(BR2_HOSTARCH),x86_64)
