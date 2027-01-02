@@ -4,6 +4,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- Makefile: the user `local.fragment` files are read as data, not as make
+  code: a `#` inside a value no longer cuts it off, and a line that is no
+  setting no longer stops the build.
+- thingino-isp-guard: file names with a space are safe, clearer texts (the
+  same file as on feature/kernel-7).
 - watchdog: run busybox `watchdog` with `-F` so that the pid file written by
   `start-stop-daemon` names the running process and `K99watchdog stop` ends it.
 

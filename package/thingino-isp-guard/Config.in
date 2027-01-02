@@ -16,4 +16,5 @@ config BR2_PACKAGE_THINGINO_ISP_GUARD
 	  Meant for development and bring-up of the open stack. Do not
 	  enable it on cameras that must keep streaming through repeated
 	  power loss: two reboots within five minutes leave the streamer
-	  off until someone clears the guard.
+	  off until someone clears the guard (within fifteen minutes when
+	  no process opens the ISP after the first boot).
