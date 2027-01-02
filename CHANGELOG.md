@@ -26,9 +26,10 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   "log: not found" twice; it uses `echo -c` like the rest of the script.
 
 - daynight: a left-over process of the script no longer blocks every later
-  switch. A process older than 60 s is logged and ignored, the control flags
-  are read once per switch and `daynight read` starts no helper
-  (Lu-Fi/openimp#2622).
+  switch. A process older than 60 s (`DAYNIGHT_TIMEOUT`) is logged and ended
+  together with its helpers, so it cannot switch anything later. The control
+  flags are read once per switch and `daynight read` starts no helper
+  (Lu-Fi/openimp#2622, Lu-Fi/openimp#2792).
 
 - wyze cam4: describe the red/blue status LEDs in the device tree so the
   stock `led` tool finds them, and drive the white flood enable (GPIO 47)
