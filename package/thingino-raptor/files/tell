@@ -15,6 +15,10 @@ portal_is_up() {
 	return 0
 }
 
+have_starchy() {
+	command -v starchy >/dev/null
+}
+
 if [ -z "${1:-}" ]; then
 	cat >&2 <<EOF
 Usage: $0 "<phrase to say>"
@@ -25,7 +29,7 @@ EOF
 	exit 1
 fi
 
-if no_internet; then
+if { ! have_starchy || { [ "$1" = "%ip" ] && portal_is_up; }; } && no_internet; then
 	if portal_is_up; then
 		play /usr/share/sounds/configurationportalmode.opus
 	else
@@ -39,14 +43,21 @@ case "$1" in
 		iface=$(ip r | awk '/default/{print $5}' | uniq)
 		ipaddr=$(ip r | sed -nE "/$iface/s/.+src ([0-9\.]+).+?/\\1/p" | uniq)
 		phrase="IP address is $ipaddr"
+		[ -n "$ipaddr" ] || phrase="No IP address"
 		;;
 	%time)
 		phrase=$(date)
+		if have_starchy; then phrase=$(date "+%A, %B %e, %I:%M %p"); fi
 		;;
 	*)
 		phrase="$*"
 		;;
 esac
+
+if have_starchy; then
+	printf '%s\n' "$phrase" | starchy | play -s -r 16000
+	exit
+fi
 
 tmpfile=$(mktemp /tmp/tell.XXXXXX)
 trap 'rm -f "$tmpfile"' EXIT INT TERM

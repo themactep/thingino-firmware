@@ -1,0 +1,13 @@
+Zoom and focus lens on an MS41929 (ms419xx-motor, a GPIO SPI bus on PB27 to
+PB30, VD on PB31, home sensors on PB22 for the zoom and PB19 for the focus).
+
+Not measured on a board, chosen on the low side or assumed: the travel of
+both axes (330 and 1100 steps), the places of the home sensors' edges (150
+and 250 steps), that drive bit 11 lights the sensor LED, the chip's clock
+(27 MHz), the peak pulse widths (the values the board shipped with). Nothing homes at boot:
+start the search by hand with the motors tool, watching the lens.
+
+Hold peak pulse width (64), the VD line (an active high pulse, idle low) and
+the home sensors (asserted below the edge, drive bit 11 lights them) follow
+what the board shipped with and are checked against a model of the chip only,
+not against a board.

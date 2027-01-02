@@ -1,0 +1,13 @@
+# 32 MB cameras: one main stream with the web interface and SSH.
+# WebRTC, push, motion detection and the OSD daemon are left out.
+BR2_THINGINO_LOW_MEMORY=y
+# BR2_PACKAGE_THINGINO_RAPTOR_FULL is not set
+BR2_PACKAGE_THINGINO_RAPTOR_RSD=y
+BR2_PACKAGE_THINGINO_RAPTOR_RAD=y
+BR2_PACKAGE_THINGINO_RAPTOR_RHD=y
+BR2_PACKAGE_THINGINO_RAPTOR_RIC=y
+BR2_PACKAGE_THINGINO_RAPTOR_RMR=y
+
+# Every block squashfs caches is kept in kernel memory whole.
+# BR2_TARGET_ROOTFS_SQUASHFS_BS_256K is not set
+BR2_TARGET_ROOTFS_SQUASHFS_BS_64K=y

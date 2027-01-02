@@ -1,5 +1,5 @@
 # Selected by kernel. 7.x gets thingino-motors v2 (subcommand CLI, JSON line
-# protocol, gpio / vendor / gc6153 backends) with the v2 callers in files/.
+# protocol, gpio / vendor / gc6153 / ms419xx backends) with the v2 callers in files/.
 # 3.10 and 4.4 keep the single-letter motors and their callers (legacy/files)
 # exactly as before, and so do WS and timps builds on any kernel (they use
 # Lu-Fi's fork, which speaks the old CLI only).
@@ -17,7 +17,7 @@ THINGINO_MOTORS_LEGACY = y
 else ifeq ($(KERNEL_VERSION_7),y)
 THINGINO_MOTORS_SITE = https://github.com/thingino/thingino-motors.git
 THINGINO_MOTORS_SITE_BRANCH = v2
-THINGINO_MOTORS_VERSION = aa28843efb9a81a5717fd6faab2d683ad3f02099
+THINGINO_MOTORS_VERSION = 578cf20cee90d596d495116d5919707a86827361
 else
 THINGINO_MOTORS_SITE = https://github.com/thingino/thingino-motors.git
 THINGINO_MOTORS_SITE_BRANCH = main
@@ -150,7 +150,8 @@ else
 THINGINO_MOTORS_BACKENDS = \
 	$(if $(BR2_PACKAGE_THINGINO_MOTORS_BACKEND_GPIO),gpio) \
 	$(if $(BR2_PACKAGE_THINGINO_MOTORS_BACKEND_VENDOR),vendor) \
-	$(if $(BR2_PACKAGE_THINGINO_MOTORS_BACKEND_GC6153),gc6153)
+	$(if $(BR2_PACKAGE_THINGINO_MOTORS_BACKEND_GC6153),gc6153) \
+	$(if $(BR2_PACKAGE_THINGINO_MOTORS_BACKEND_MS419XX),ms419xx)
 
 # Only the backends the profile asks for are compiled in.
 define THINGINO_MOTORS_BUILD_CMDS

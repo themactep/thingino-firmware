@@ -722,14 +722,22 @@ endef
 endif
 endif
 # 7.x: the UVC function needs the V4L2 core; the camera-only media filter
-# keeps the rest of the media tree off.
+# keeps the rest of the media tree off. The gadget is a configfs one (the
+# webcam init script builds it): g_webcam has neither 1080p nor H.264.
 ifeq ($(KERNEL_VERSION_7),y)
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_GADGET_WEBCAM
 	$(call KCONFIG_SET_OPT,CONFIG_MEDIA_SUPPORT,m)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_MEDIA_SUPPORT_FILTER)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_MEDIA_CAMERA_SUPPORT)
 	$(call KCONFIG_SET_OPT,CONFIG_VIDEO_DEV,m)
-	$(call KCONFIG_SET_OPT,CONFIG_USB_G_WEBCAM,m)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_USB_G_WEBCAM)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_CONFIGFS_FS)
+	$(call KCONFIG_SET_OPT,CONFIG_USB_CONFIGFS,m)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_USB_CONFIGFS_F_UVC)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_USB_CONFIGFS_ACM)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_SOUND)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_SND)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_USB_CONFIGFS_F_UAC1)
 endef
 endif
 endif
@@ -1010,6 +1018,34 @@ endef
 endif
 endif
 
+################ SMALL RAM #########################
+
+# 7.4 with 64 MB of RAM or less. A smaller log buffer or port table size from
+# a profile's kernel.fragment stays.
+THINGINO_KOPT_SMALL_RAM := $(if $(filter y,$(KERNEL_VERSION_7)),$(shell test $(or $(SOC_RAM_MB),999) -le 64 && echo y))
+
+ifeq ($(THINGINO_KOPT_SMALL_RAM),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_SMALL_RAM
+	$(call KCONFIG_ENABLE_OPT,CONFIG_SLUB_TINY)
+	$(call KCONFIG_SET_OPT,CONFIG_ZSMALLOC_CHAIN_SIZE,4)
+	$(call KCONFIG_DISABLE_OPT,CONFIG_SQUASHFS_FILE_CACHE)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_SQUASHFS_FILE_DIRECT)
+	$(Q)grep -qxE 'CONFIG_INET_TABLE_PERTURB_ORDER=[0-9]' $(@D)/.config || { $(call KCONFIG_MUNGE_DOT_CONFIG,CONFIG_INET_TABLE_PERTURB_ORDER,CONFIG_INET_TABLE_PERTURB_ORDER=10); }
+	$(Q)grep -qxE 'CONFIG_LOG_BUF_SHIFT=1[0-4]' $(@D)/.config || { $(call KCONFIG_MUNGE_DOT_CONFIG,CONFIG_LOG_BUF_SHIFT,CONFIG_LOG_BUF_SHIFT=15); }
+	$(call KCONFIG_DISABLE_OPT,CONFIG_DYNAMIC_DEBUG)
+endef
+endif
+
+# The 7.4 config enables both SIMD units on every SoC and each one adds register
+# state to every task (MXU2 0.5 KiB, MXU3 2.3 KiB). MXU3 is an XBurst2 unit;
+# MXU2 is an XBurst1 one that the T21 and T23 do not have.
+ifeq ($(KERNEL_VERSION_7),y)
+define THINGINO_KOPT_LINUX_CONFIG_FIXUPS_MXU
+	$(if $(filter t21 t23 t40 t41 a1,$(SOC_FAMILY)),$(call KCONFIG_DISABLE_OPT,CONFIG_INGENIC_XBURST_MXU2))
+	$(if $(filter-out t40 t41 a1,$(SOC_FAMILY)),$(call KCONFIG_DISABLE_OPT,CONFIG_INGENIC_XBURST_MXU3))
+endef
+endif
+
 ####################################################
 #This is required for BR to successfully concatenate the kernel options when used with modules
 define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
@@ -1040,6 +1076,7 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_SPI)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_PWM)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_SPI1_PB2)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_MXU)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_UART0)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_UART2)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_SLIP)
@@ -1080,6 +1117,7 @@ define THINGINO_KOPT_LINUX_CONFIG_FIXUPS
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_NO_ETHERNET)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_V4L2_SENSOR)
 	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_NO_USB)
+	$(call THINGINO_KOPT_LINUX_CONFIG_FIXUPS_SMALL_RAM)
 endef
 
 define THINGINO_KOPT_INSTALL_TARGET_CMDS
@@ -1091,9 +1129,11 @@ define THINGINO_KOPT_INSTALL_TARGET_CMDS
 endef
 
 # The SLIP line discipline is attached from userspace; busybox carries the
-# applet only when the kopt asks for it.
+# applet only when the kopt asks for it. The same for hwclock, with which
+# timectl writes a manually set time to an I2C clock chip (7.x).
 define THINGINO_KOPT_BUSYBOX_CONFIG_FIXUPS
 	$(if $(filter y,$(BR2_PACKAGE_THINGINO_KOPT_SLIP)),$(call KCONFIG_ENABLE_OPT,CONFIG_SLATTACH))
+	$(if $(filter yy,$(BR2_PACKAGE_THINGINO_KOPT_RTC_I2C)$(KERNEL_VERSION_7)),$(call KCONFIG_ENABLE_OPT,CONFIG_HWCLOCK))
 endef
 
 $(eval $(generic-package))

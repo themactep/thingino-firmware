@@ -1,0 +1,83 @@
+From 845e86d44d7738fa57e3605dd1c6a55f8d68f06e Mon Sep 17 00:00:00 2001
+From: Joachim Wiberg <troglobit@gmail.com>
+Date: Wed, 2 Sep 2026 06:55:40 +0200
+Subject: [PATCH] Fix #99: survive a wall-clock jump while probing
+
+mdnsd stops answering queries on 32-bit systems if the system clock is
+set forward while it is starting up.  Buildroot's runtime test starts
+mdnsd in 1970 and the test harness then runs
+
+    date -s @1788032864
+
+before querying.  The reply to mquery -T _http._tcp is empty until mdnsd
+is restarted.
+
+Currently, all deadlines in libmdnsd are absolute gettimeofday() stamps
+compared with _tvdiff().  A 56 year delta overflows a 32-bit long and
+the sign of the result is garbage, interpreted as "not due yet" and
+nothing ever rewrites it.
+
+Fix by saturating _tvdiff() instead of letting it wrap, and normalise
+the sleep interval with a division rather than a loop so a saturated
+value cannot spin.
+
+Upstream: https://github.com/troglobit/mdnsd/commit/845e86d44d7738fa57e3605dd1c6a55f8d68f06e
+[backported to 1.2: code only, without the ChangeLog entry]
+Signed-off-by: Joachim Wiberg <troglobit@gmail.com>
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
+ libmdnsd/mdnsd.c | 23 ++++++++++++-----------
+ 1 file changed, 12 insertions(+), 11 deletions(-)
+
+diff --git a/libmdnsd/mdnsd.c b/libmdnsd/mdnsd.c
+index 04b09dd..6e00238 100644
+--- a/libmdnsd/mdnsd.c
++++ b/libmdnsd/mdnsd.c
+@@ -33,6 +33,7 @@
+ #include <stdlib.h>
+ #include <stdbool.h>
+ #include <time.h>
++#include <limits.h>
+ #include <errno.h>
+ #include <ifaddrs.h>
+ #include <arpa/inet.h>
+@@ -230,15 +231,17 @@ static bool _a_match(struct resource *r, mdns_answer_t *a)
+ 	return 0;
+ }
+ 
+-/* Compare time values easily */
++/* Microseconds from old to new, saturated so a clock jump cannot wrap it; see issue #99 */
+ static long _tvdiff(struct timeval old, struct timeval new)
+ {
+-	long udiff = 0;
++	time_t sec = new.tv_sec - old.tv_sec;
+ 
+-	if (old.tv_sec != new.tv_sec)
+-		udiff = (new.tv_sec - old.tv_sec) * 1000000;
++	if (sec >= LONG_MAX / 1000000)
++		return LONG_MAX;
++	if (sec <= LONG_MIN / 1000000)
++		return LONG_MIN;
+ 
+-	return (new.tv_usec - old.tv_usec) + udiff;
++	return (long)sec * 1000000 + (new.tv_usec - old.tv_usec);
+ }
+ 
+ static void _r_remove_list(mdns_record_t **list, mdns_record_t *r)
+@@ -1487,12 +1490,10 @@ int mdnsd_out(mdns_daemon_t *d, struct message *m, inet_addr_t *to)
+ }
+ 
+ 
+-#define RET do {				\
+-	while (d->sleep.tv_usec > 1000000) {	\
+-		d->sleep.tv_sec++;		\
+-		d->sleep.tv_usec -= 1000000;	\
+-	}					\
+-	return &d->sleep;			\
++#define RET do {						\
++	d->sleep.tv_sec += d->sleep.tv_usec / 1000000;		\
++	d->sleep.tv_usec = d->sleep.tv_usec % 1000000;		\
++	return &d->sleep;					\
+ } while (0)
+ 
+ struct timeval *mdnsd_sleep(mdns_daemon_t *d)

@@ -1,0 +1,48 @@
+{
+  "gpio": {
+    "ir940": 50,
+    "ircut": "57 58",
+    "white": 49
+  },
+  "ms419xx": {
+    "chip": "ms41929",
+    "bus": "gpio",
+    "sck": 61,
+    "mosi": 59,
+    "miso": 60,
+    "cs": 62,
+    "vd": 63,
+    "oscin": 27000000,
+    "pwm_mode": 28,
+    "pwm_resolution": 2,
+    "start_wait": 1,
+    "motors": [
+      {
+        "axis": 0,
+        "label": "zoom",
+        "travel": 330,
+        "home_position": 150,
+        "home": 54,
+        "peak_pulse_width": 160,
+        "hold_pulse_width": 64,
+        "start_excitation_wait": 4
+      },
+      {
+        "axis": 1,
+        "label": "focus",
+        "travel": 1100,
+        "home_position": 250,
+        "home": 51,
+        "peak_pulse_width": 160,
+        "hold_pulse_width": 64,
+        "start_excitation_wait": 4
+      }
+    ]
+  },
+  "motors": {
+    "driver": "ms419xx",
+    "homing": false,
+    "speed_pan": 180,
+    "speed_tilt": 180
+  }
+}

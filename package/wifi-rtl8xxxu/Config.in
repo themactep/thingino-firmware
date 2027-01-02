@@ -1,0 +1,14 @@
+config BR2_PACKAGE_WIFI_RTL8XXXU
+	bool "Realtek RTL8188FU, kernel rtl8xxxu"
+	depends on BR2_LINUX_KERNEL
+	depends on KERNEL_VERSION_7
+	select BR2_PACKAGE_LINUX_FIRMWARE
+	select BR2_PACKAGE_THINGINO_KOPT_DWC2
+	select BR2_PACKAGE_THINGINO_KOPT_DWC2_WIFI_ONLY
+	help
+	  USB Wi-Fi RTL8188FU (0bda:f179) with the mainline kernel's
+	  rtl8xxxu driver. Installs the chip's firmware, and only that one,
+	  from linux-firmware, with its licence text.
+
+comment "wifi-rtl8xxxu needs a Linux 7.x kernel"
+	depends on !BR2_LINUX_KERNEL || !KERNEL_VERSION_7

@@ -23,7 +23,7 @@ define WIFI_ATBM6062CU_LINUX_CONFIG_FIXUPS
 	# The driver builds its own mac80211 into the module and imports nothing
 	# from the kernel's, so keep the kernel's out of the image.
 	$(call KCONFIG_DISABLE_OPT,CONFIG_MAC80211)
-	$(call KCONFIG_ENABLE_OPT,CONFIG_DYNAMIC_DEBUG)
+	$(if $(THINGINO_KOPT_SMALL_RAM),,$(call KCONFIG_ENABLE_OPT,CONFIG_DYNAMIC_DEBUG))
 	$(call KCONFIG_ENABLE_OPT,CONFIG_XFRM)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_XFRM_ALGO)
 	$(call KCONFIG_ENABLE_OPT,CONFIG_INET_ESP)

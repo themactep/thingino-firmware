@@ -151,7 +151,8 @@ config BR2_PACKAGE_THINGINO_KOPT_GADGET_WEBCAM
 	bool "USB Gadget Webcam (UVC)"
 	depends on BR2_PACKAGE_THINGINO_KOPT
 	help
-	  Enable USB UVC webcam gadget (g_webcam module).
+	  Enable USB UVC webcam gadget (g_webcam module, or the configfs UVC
+	  function on 7.x).
 
 config BR2_PACKAGE_THINGINO_KOPT_JZ_MAC
 	bool "Ethernet Support"
@@ -405,6 +406,9 @@ config BR2_PACKAGE_THINGINO_KOPT_RTC_I2C
 	  one. The chip binds only once something instantiates it on an
 	  I2C bus, e.g. echo pcf8563 0x51 > /sys/bus/i2c/devices/i2c-0/new_device
 	  on a 3.10 kernel.
+
+	  On 7.x the device tree gets a PCF8563 on I2C1 when that bus is
+	  enabled, and the kernel takes the time from it.
 
 config BR2_PACKAGE_THINGINO_KOPT_SPI
 	bool "SPI master"

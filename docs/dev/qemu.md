@@ -1,7 +1,7 @@
 # Running Images in QEMU
 
 `scripts/qemu-dev` boots a thingino firmware image under the
-[Ingenic QEMU fork](https://github.com/gtxaspec/qemu) and keeps it running
+[Ingenic QEMU fork](https://github.com/thingino/qemu) and keeps it running
 in the background, so a change can be tried without a camera. Each command
 is a plain shell command with a plain exit status, so it works the same
 typed by hand, run from a script, or used by a coding agent; nothing needs
@@ -213,7 +213,9 @@ prints the ports, the web UI address with its login, and an ssh command
 line for your own use. Images without a wired interface cannot be
 reached from the host unless they come up on Wi-Fi (`--wifi`), so files
 go over the console too: a few seconds per 100 KB instead of well under a
-second, still binary-safe and checked with md5sum.
+second, still binary-safe and checked with md5sum. A copy that arrives
+wrong is repeated, three times at most, then `put` and `get` fail. Kernel
+messages that land in the middle of it are allowed for.
 
 ## SD card
 

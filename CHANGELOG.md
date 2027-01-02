@@ -4,6 +4,32 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- wpa_supplicant: new light build option for 8 MB flash images,
+  `BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT` (default off). It builds from a
+  short feature list: nl80211 (+WEXT when a driver selects it), WPA2-PSK, AP
+  mode for the setup portal, bgscan simple, the control interface; no P2P,
+  WPS, autoscan, debug output or config write-back. The backend is a choice:
+  mbedtls (default, adds SAE/WPA3-Personal, OpenWrt hostapd mbedtls patches
+  110-149 by Glenn Strauss, David Bauer and Karsten Sperling) or internal (WPA2-PSK only). libnl is trimmed to
+  libnl-3 + libnl-genl-3 unless a target program links more. Builds without
+  the option are unchanged. See docs/wifi/wpa-supplicant-light.md.
+- fw_ota.sh: on kernel 7 the copy over /sbin/sysupgrade-stage2 can fail
+  (overlay copy-up to the jffs2 upper, EIO) and the OTA died before
+  writing. Only when that copy fails, the script is now staged in /tmp and
+  bind-mounted over the old one; if that fails too, the OTA stops as
+  before.
+
+- ONVIF init scripts: master ships no `/etc/init.d/lib-log` and no `log`
+  helper. timps' S96onvif_discovery sourced it unconditionally, so the
+  script stopped at that line and WS-Discovery never started; it now falls
+  back to plain `echo` (like S93ha). S97onvif_notify printed
+  "log: not found" twice; it uses `echo -c` like the rest of the script.
+
+- daynight: a left-over process of the script no longer blocks every later
+  switch. A process older than 60 s is logged and ignored, the control flags
+  are read once per switch and `daynight read` starts no helper
+  (Lu-Fi/openimp#2622).
+
 - wyze cam4: describe the red/blue status LEDs in the device tree so the
   stock `led` tool finds them, and drive the white flood enable (GPIO 47)
   with `gpio.white` (48) from `light`.

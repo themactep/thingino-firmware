@@ -1,0 +1,8 @@
+#!/bin/sh
+
+# No sensor came up: hide the menu entry. S48webui-config rewrites the file.
+[ "$1" = start ] || exit 0
+for zone in /sys/class/thermal/thermal_zone*; do
+	[ -e "$zone" ] && exit 0
+done
+echo 'document.head.insertAdjacentHTML("beforeend","<style>a[href=\"/info-temperature.html\"]{display:none!important}</style>");' >>/var/www/a/runtime-config.js

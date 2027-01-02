@@ -1,2 +1,2 @@
-sha256  6ef40163da783ee371c73c347e70f6faafb026e83725a757e066acf7d4b48af9  qemu-system-mipsel-linux-x86_64.tar.gz
-sha256  8fec792068ef852e0f529305765ec33ee8386d3acd9a426b5a6c2bbf74d2cbe3  qemu-system-mipsel-linux-aarch64.tar.gz
+sha256  bb39a6b09ba1b7f81c77b7f25c56ae62b989fc110fee92383ea58a0838f7152e  qemu-system-mipsel-linux-x86_64.tar.gz
+sha256  0484835e42158b03c08169211990e2269dc2020261d0ee2bfe92a2db8e659255  qemu-system-mipsel-linux-aarch64.tar.gz

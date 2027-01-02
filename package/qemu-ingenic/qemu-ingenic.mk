@@ -1,4 +1,4 @@
-QEMU_INGENIC_VERSION = ingenic-0.7.46
+QEMU_INGENIC_VERSION = thingino-0.8.1
 QEMU_INGENIC_LICENSE = GPL-2.0-or-later
 
 ifeq ($(BR2_HOSTARCH),x86_64)
@@ -8,7 +8,7 @@ QEMU_INGENIC_ARCH = aarch64
 endif
 
 QEMU_INGENIC_SOURCE = qemu-system-mipsel-linux-$(QEMU_INGENIC_ARCH).tar.gz
-QEMU_INGENIC_SITE = https://github.com/gtxaspec/qemu/releases/download/$(QEMU_INGENIC_VERSION)
+QEMU_INGENIC_SITE = https://github.com/thingino/qemu/releases/download/$(QEMU_INGENIC_VERSION)
 
 HOST_QEMU_INGENIC_DEPENDENCIES = host-patchelf
 
