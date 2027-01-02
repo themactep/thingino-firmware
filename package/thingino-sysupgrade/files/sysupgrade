@@ -252,7 +252,7 @@ remote_boot_size() {
 	local probe kib
 	probe="$workdir/env-probe.bin"
 	rm -f "$probe"
-	curl -fsSL --tls-max 1.2 -r "$2-$(($2 + 4095))" -o "$probe" "$1" 2>/dev/null || return 1
+	curl -fsSL --tls-max 1.2 -r "$2-$(($2 + 65535))" -o "$probe" "$1" 2>/dev/null || return 1
 	kib=$(tr '\000' '\n' <"$probe" | sed -n 's/^mtdparts=[^:]*:\([0-9][0-9]*\)k(boot).*/\1/p' | head -n 1)
 	rm -f "$probe"
 	[ -n "$kib" ] && echo $((kib * 1024))
