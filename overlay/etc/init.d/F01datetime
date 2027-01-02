@@ -14,7 +14,7 @@ start() {
 	fi
 
 	build=$(awk -F'=' '/^BUILD_TIMESTAMP/{print $2}' "$OS_RELEASE_FILE")
-	# keep a clock that is already past the build time (RTC, coprocessor)
+	# keep a clock that is at or past the build time (RTC, coprocessor)
 	case "$build" in
 		'' | *[!0-9]*) ;;
 		*)
