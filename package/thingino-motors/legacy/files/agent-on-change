@@ -1,0 +1,11 @@
+#!/bin/sh
+# agentctl's on-change hook: motors-daemon takes its pan and tilt frame from
+# the picture flips, so reload it after they may have changed.
+case "$1:$2" in
+	set-setting:image/hflip | set-setting:image/vflip) ;;
+	apply-config:*) grep -qE '"[hv]flip"' "$2" 2>/dev/null || exit 0 ;;
+	*) exit 0 ;;
+esac
+pidof motors-daemon >/dev/null 2>&1 || exit 0
+# not waited for: the daemon answers nothing while the head is homing
+motors -R >/dev/null 2>&1 </dev/null &
