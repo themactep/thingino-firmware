@@ -25,7 +25,8 @@ watchdog_enabled=$(get_wd_enabled)
 watchdog_timeout=$(get_wd_timeout)
 
 DAEMON="/usr/sbin/watchdog"
-DAEMON_ARGS="-T ${watchdog_timeout:-60} ${watchdog_device:-/dev/watchdog}"
+# -F: stay in the foreground, start-stop-daemon -b -m records this pid
+DAEMON_ARGS="-F -T ${watchdog_timeout:-60} ${watchdog_device:-/dev/watchdog}"
 PIDFILE="/var/run/watchdog.pid"
 
 start_daemon() {
