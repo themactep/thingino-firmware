@@ -99,6 +99,10 @@
 #                   ms419xx-motor package. On a gpio bus whose pins include the
 #                   generic board's card detect pin, the detect is dropped
 #                   (broken-cd) unless the profile has gpio.mmc_cd.
+#   emmc          - a top-level object: MSC0 carries a soldered eMMC instead of
+#                   a card slot. The host becomes non-removable and MMC only
+#                   (no-sd, no-sdio) and gpio.mmc_cd is ignored. The generic
+#                   board's clock limit stays.
 #   bus-width     - how many SD data lines the board routes, passed in (the
 #                   same BR2_PACKAGE_THINGINO_KOPT_MMC0_1BIT fact U-Boot gets).
 #   dmic          - "1" when the profile has a digital microphone
@@ -111,6 +115,8 @@
 #                   generic board's &i2c1/&i2c2 get that pin group and are
 #                   enabled, and the three controllers are aliased i2c0..i2c2
 #                   so the bus numbers match the vendor kernels'.
+#   clock chip    - BR2_PACKAGE_THINGINO_KOPT_RTC_I2C with I2C1 enabled: a
+#                   PCF8563 at 0x51 on &i2c1, aliased rtc0.
 #   ethernet      - "0" when the profile has no wired Ethernet (no
 #                   BR2_ETHERNET): disables the generic board's &mac, so its
 #                   RMII pins are not muxed on a board that wires them to
@@ -393,6 +399,14 @@ if isinstance(pin, int) and not isinstance(pin, bool) and pin >= 0:
 # ---- gpio.mmc_cd and bus-width on the card slot ---------------------------
 cd = g.get("mmc_cd")
 msc0 = []
+emmc = root.get("emmc")
+if isinstance(emmc, dict):
+    msc0 += ["/delete-property/ broken-cd;", "non-removable;", "no-sd;", "no-sdio;",
+             "cap-mmc-highspeed;"]
+    say("eMMC on msc0")
+    if cd is not None:
+        say("gpio.mmc_cd ignored, an eMMC has no card detect")
+        cd = None
 if isinstance(cd, int) and not isinstance(cd, bool) and cd >= 0:
     b = bank(cd)
     blk = re.search(r"^&msc0\s*\{(.*?)^\};", tree, re.M | re.S)
@@ -497,7 +511,10 @@ i2c_groups = {
     1: (("PA16_PA17", "i2c1-data-a"), ("PB25_PB26", "i2c1-data-b")),
     2: (("PB20_PB21", "i2c2-data-b1"), ("PB27_PB28", "i2c2-data-b2")),
 }
-i2c_nodes, i2c_pins = [], []
+# the T10, T20 and T30 have one I2C1 pad pair (PB25/PB26), in an unsuffixed group
+if re.search(r'"ingenic,t[123]0-pinctrl"', tree):
+    i2c_groups[1] = (("PB25_PB26", "i2c1-data"),)
+i2c_nodes, i2c_pins, i2c_on = [], [], []
 for n in (1, 2):
     if not re.search(r"^BR2_PACKAGE_THINGINO_KOPT_I2C_BUS%d=y$" % n, cfg, re.M):
         continue
@@ -513,6 +530,7 @@ for n in (1, 2):
         continue
     i2c_pins.append("\tpins_i2c%d: i2c%d {\t/* %s */\n\t\tfunction = \"i2c%d\";\n"
                     "\t\tgroups = \"%s\";\n\t};\n" % (n, n, grp[0], n, grp[1]))
+    i2c_on.append(n)
     i2c_nodes.append("&i2c%d {\t/* BR2_PACKAGE_THINGINO_KOPT_I2C_BUS%d */\n\tstatus = \"okay\";\n"
                      "\tclock-frequency = <100000>;\n\n\tpinctrl-names = \"default\";\n"
                      "\tpinctrl-0 = <&pins_i2c%d>;\n};\n" % (n, n, n))
@@ -522,6 +540,17 @@ if i2c_nodes:
         out.append("/ {\n\taliases {\n\t\ti2c0 = &i2c0;\n\t\ti2c1 = &i2c1;\n\t\ti2c2 = &i2c2;\n\t};\n};\n")
     out.append("&pinctrl {\n" + "\n".join(i2c_pins) + "};\n")
     out.extend(i2c_nodes)
+
+# ---- the I2C clock chip: BR2_PACKAGE_THINGINO_KOPT_RTC_I2C, on I2C1 ---------
+if re.search(r"^BR2_PACKAGE_THINGINO_KOPT_RTC_I2C=y$", cfg, re.M):
+    if 1 not in i2c_on:
+        say("no I2C1 for the clock chip (BR2_PACKAGE_THINGINO_KOPT_I2C_BUS1), not described")
+    else:
+        # rtc0 is what the kernel sets the time from and writes it back to
+        out.append("/ {\n\taliases {\n\t\trtc0 = &i2c_rtc;\n\t};\n};\n")
+        out.append("&i2c1 {\n\ti2c_rtc: rtc@51 {\t/* BR2_PACKAGE_THINGINO_KOPT_RTC_I2C */\n"
+                   "\t\tcompatible = \"nxp,pcf8563\";\n\t\treg = <0x51>;\n\t};\n};\n")
+        say("PCF8563 on i2c1 as rtc0")
 
 # ---- the on-chip MAC: off on a profile without wired Ethernet ---------------
 if eth == "0":

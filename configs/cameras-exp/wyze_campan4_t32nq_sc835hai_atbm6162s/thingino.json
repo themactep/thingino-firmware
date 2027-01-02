@@ -2,7 +2,6 @@
   "gpio": {
     "led_r": 39,
     "led_b": 61,
-    "led_w": 43,
     "button_reset": 21,
     "speaker": 14,
     "ir850": 17,
@@ -11,7 +10,8 @@
     "mmc_power": {
       "pin": 46,
       "active_low": true
-    }
+    },
+    "white": 43
   },
   "motors": {
     "gpio_pan": "62 60 59 48",

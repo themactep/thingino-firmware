@@ -28,6 +28,7 @@ async function ensureMotorParams() {
     return window.motorParams;
   }
   try {
+    await window.thinginoVideoStarted;
     const response = await fetch("/x/json-motor-params.cgi");
     const motorParams = await response.json();
     window.motorParams = motorParams;
@@ -204,8 +205,13 @@ function showLivePosition(overlay) {
     try {
       const s = JSON.parse(ev.data);
       if (s.x === undefined) return;
-      label.textContent = s.x + "," + s.y + (s.busy ? " \u25cf" : "") +
-        (s.calibrated === false ? " (not calibrated)" : "") + (s.coils_on ? " (coils may be on)" : "");
+      label.textContent =
+        s.x +
+        "," +
+        s.y +
+        (s.busy ? " \u25cf" : "") +
+        (s.calibrated === false ? " (not calibrated)" : "") +
+        (s.coils_on ? " (coils may be on)" : "");
       window.motorStatus = s;
     } catch (e) {
       /* a partial or error event: keep the last position */

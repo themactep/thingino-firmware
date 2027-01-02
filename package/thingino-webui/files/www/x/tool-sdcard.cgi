@@ -124,13 +124,14 @@ detect_sdcard() {
 	local dev block base sys_block blocks sector
 	for dev in /sys/bus/mmc/devices/*; do
 		[ -d "$dev" ] || continue
-		if grep -q 'SD$' "$dev/type" 2>/dev/null; then
+		if grep -qE '^(SD|MMC)$' "$dev/type" 2>/dev/null; then
 			for block in "$dev"/block/*; do
 				[ -d "$block" ] || continue
 				base="$(basename "$block")"
 				case "$base" in
 					*boot*) continue ;;
 				esac
+				mmc-system-disk "$base" 2>/dev/null && continue
 				sd_device="$base"
 				break
 			done
@@ -246,6 +247,10 @@ format_sdcard() {
 		"") fs="fat32" ;;
 		*) json_error 422 "Filesystem '$fs' is not supported." ;;
 	esac
+	local mkfs="mkfs.vfat"
+	[ "$fs" = "exfat" ] && mkfs="mkfs.exfat"
+	command -v "$mkfs" >/dev/null 2>&1 ||
+		json_error 501 "This firmware cannot format $fs ($mkfs is missing). The card was not changed." "501 Not Implemented"
 	if ! LAST_FORMAT_OUTPUT=$(formatsd "$fs" 2>&1); then
 		json_error 500 "Formatting failed: $LAST_FORMAT_OUTPUT" "500 Internal Server Error"
 	fi

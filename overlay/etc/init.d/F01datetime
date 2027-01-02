@@ -10,7 +10,16 @@ start() {
 		exit 1
 	fi
 
-	if date -u -s "@$(awk -F'=' '/^BUILD_TIMESTAMP/{print $2}' "$OS_RELEASE_FILE")" >/dev/null; then
+	build=$(awk -F'=' '/^BUILD_TIMESTAMP/{print $2}' "$OS_RELEASE_FILE")
+
+	# Keep the time the kernel took from a clock chip, unless it is older than the build
+	if grep -qs pcf8563 /sys/class/rtc/rtc0/name && grep -qsx 1 /sys/class/rtc/rtc0/hctosys &&
+		[ "$(date -u +%s)" -gt "$build" ]; then
+		echo -c 240 -e "- $(date) (RTC)"
+		return
+	fi
+
+	if date -u -s "@$build" >/dev/null; then
 		echo -c 240 -e "- $(date) (fail-safe)"
 		[ ! -x /usr/sbin/rtc-offset ] || rtc-offset load
 	else
