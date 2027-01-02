@@ -15,10 +15,12 @@ UHTTPD_CGI_PREFIX="${UHTTPD_CGI_PREFIX:-/x}"
 # daemons: uhttpd and everything it starts inherit this score.
 echo 800 >/proc/self/oom_score_adj 2>/dev/null
 # -n: CGI scripts running at once. 20 of them ran a 64 MB camera out of
-# memory (each is a shell with its own children), so boards up to 64 MB get
-# 6; an open page holds one for its heartbeat stream.
+# memory (each is a shell with its own children), so 64 MB boards get 6: the
+# video memory leaves Linux 48 MB at most there, and more on the larger ones.
+# One client address gets half of -n. The streams of an open page have places
+# of their own: 0010-proc-streams-have-places-of-their-own.patch
 UHTTPD_MAX_CGI=20
-[ "$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)" -lt 65536 ] && UHTTPD_MAX_CGI=6
+[ "$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)" -lt 49152 ] && UHTTPD_MAX_CGI=6
 UHTTPD_COMMON_ARGS="${UHTTPD_COMMON_ARGS:--t 0 -T 15 -k 10 -n $UHTTPD_MAX_CGI -N 100}"
 UHTTPD_HTTP_LISTEN="${UHTTPD_HTTP_LISTEN:-80}"
 UHTTPD_HTTPS_LISTEN="${UHTTPD_HTTPS_LISTEN:-443}"
