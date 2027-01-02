@@ -4,6 +4,21 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- fw_ota.sh: the SD card is probed with a real write + fsync before the
+  firmware is staged on it, and a failed SD upload is retried once via
+  /tmp. The staging logic is now `upload_firmware()` with a regression test
+  (`scripts/test_fw_ota_staging.sh`).
+- sysupgrade: the partial-download helpers (`get_image_offset`,
+  `get_mtd_size`, `get_mtd_dev`) are defined before `handle_payload`, so
+  `-r` and `-k` downloads no longer stop with "not found". `-b` downloads
+  the whole boot partition of the camera and refuses a release with another
+  boot size (the env partition is no longer overwritten by `-b`). A release
+  that cannot be read gets its own message.
+- rootfs: the NOR `fw_env.config` env size follows the U-Boot version
+  (0x8000 for 2013.07, else 0x10000); stale files with tabs or a sector-size
+  field are rewritten. On a camera with a 2026.x U-Boot the shipped size
+  changes from 0x8000 to 0x10000; an env written with the old size is read
+  as invalid until it is written again.
 - thingino-isp-guard: new optional package `BR2_PACKAGE_THINGINO_ISP_GUARD`
   (default off, needs the open ISP stack). `/etc/init.d/S10isp-guard` is a
   crash-loop guard: a boot that crashes or resets before it ran 300 s with
