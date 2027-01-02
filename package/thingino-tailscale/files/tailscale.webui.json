@@ -23,10 +23,6 @@
   "featureFlags": {
     "tailscale": true
   },
-  "cgi": [
-    "/x/json-config-tailscale.cgi"
-  ],
-  "pages": [
-    "/config-tailscale.html"
-  ]
+  "cgi": ["/x/json-config-tailscale.cgi"],
+  "pages": ["/config-tailscale.html"]
 }

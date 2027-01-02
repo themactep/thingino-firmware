@@ -58,4 +58,17 @@ define THINGINO_TAILSCALE_INSTALL_TARGET_CMDS
 	$(THINGINO_TAILSCALE_INSTALL_WWW_CMDS)
 endef
 
+ifeq ($(BR2_PACKAGE_THINGINO_TAILSCALE),y)
+# Keep settings and login across upgrades, only in images that have Tailscale.
+define THINGINO_TAILSCALE_CFG_BACKUP
+	f=$(TARGET_DIR)/etc/cfg-backup.list; \
+	if [ -f $$f ]; then \
+		grep -q '^# Tailscale login and settings' $$f || printf '\n# Tailscale login and settings\n' >>$$f; \
+		grep -qx '/etc/tailscale.json' $$f || echo '/etc/tailscale.json' >>$$f; \
+		grep -qx '/etc/tailscale/tailscaled.state' $$f || echo '/etc/tailscale/tailscaled.state' >>$$f; \
+	fi
+endef
+ROOTFS_PRE_CMD_HOOKS += THINGINO_TAILSCALE_CFG_BACKUP
+endif
+
 $(eval $(generic-package))

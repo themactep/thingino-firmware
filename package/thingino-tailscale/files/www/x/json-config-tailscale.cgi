@@ -203,6 +203,10 @@ handle_logout() {
 }
 
 handle_service() {
+	if [ "$1" = force ] && is_running; then
+		rm -f "$LOGIN_ERROR"
+		json_ok "Tailscale is $2"
+	fi
 	"$SERVICE" "$1" >/dev/null 2>&1 ||
 		json_error 500 "Failed to switch Tailscale $2" "500 Internal Server Error"
 	rm -f "$LOGIN_ERROR"

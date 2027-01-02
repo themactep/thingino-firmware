@@ -181,10 +181,11 @@ Default manifest (`/etc/cfg-backup.list`):
 /etc/timps.conf /etc/onvif.json       # streamer and ONVIF settings
 /etc/raptor.conf                      # raptor streamer settings
 /etc/prudynt.user.json                # prudynt settings over the image core
-/etc/tailscale.json                   # Tailscale service settings
-/etc/tailscale/tailscaled.state       # Tailscale login (private keys)
 /etc/hostname                         # camera name
 ```
+
+When Tailscale is installed, the package appends `/etc/tailscale.json` and
+`/etc/tailscale/tailscaled.state` to the manifest.
 
 The list file itself is always included in the backup, so a restore gives you back the exact manifest that was used.
 
