@@ -1,0 +1,33 @@
+# NAME: Wyze Bulb Cam (T41NQ, GC3003A, ATBM6062S)
+# FRAG: soc-xburst2 core
+BR2_AVPU_CLK_550MHZ=y
+BR2_AVPU_SCLKA=y
+BR2_INGENIC_SOC_MODEL="t41nq"
+# ISP module runs direct_mode=1 on this board (the stream0 ivdc pin in
+# raptor.config depends on it); loader emits the extra module params.
+BR2_ISP_DIRECT_MODE_1=y
+BR2_ISP_PARAMS="isp_memopt=1 ivdc_mem_line=540"
+BR2_LINUX_KERNEL_EXT_THINGINO_KOPT=y
+BR2_PACKAGE_BUSYBOX_SHOW_OTHERS=y
+# Provisioning portal + AP mode: the camera has no wired fallback, so WiFi
+# provisioning must always be reachable.
+BR2_PACKAGE_HOSTAPD=y
+BR2_PACKAGE_I2C_TOOLS=y
+BR2_PACKAGE_THINGINO_SECUREBOOP=y
+BR2_PACKAGE_THINGINO_UBOOT_FLASH_CONTROLLER_JZ_SFC=n
+BR2_PACKAGE_THINGINO_UBOOT_FLASH_CONTROLLER_SFC0_NOR=y
+# Board flash = Zbit ZB25VQ128 (factory UART: "SF: Detected ZB25VQ128,
+# manufacturer id: 5e"). The 2026.10 U-Boot patch set already sets
+# CONFIG_SPI_FLASH_ZBIT=y in every isvp_* defconfig.
+BR2_PACKAGE_WIFI=y
+BR2_PACKAGE_WIFI_ATBM6062S=y
+BR2_SENSOR_1_NAME="gc3003a"
+BR2_THINGINO_AUDIO=y
+BR2_THINGINO_BUTTON=y
+BR2_THINGINO_NMEM_MB=8
+# The floodlight (PB16) and IR bank (PC17) pads mux to PWM channels 7 and 2;
+# this arms the T41 PWM fixup so the GPIO-page light controls can dim them.
+BR2_THINGINO_PWM_ENABLE=y
+BR2_THINGINO_RMEM_MB=20
+BR2_THINGINO_SDCARD=y
+FLASH_SIZE_MB=16

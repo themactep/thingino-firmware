@@ -1,0 +1,19 @@
+{
+  "gpio": {
+    "button_reset": 62,
+    "ir850": { "pin": 81, "pwm_level": 100 },
+    "ircut": [49, 50],
+    "led_b": 38,
+    "led_r": 39,
+    "mmc_cd": 57,
+    "mmc_power": [
+      { "pin": 61, "active_low": true }
+    ],
+    "speaker": 63,
+    "spk_en": 63,
+    "white": { "pin": 48, "pwm_level": 100, "active_on_boot": false }
+  },
+  "led": {
+    "startup_indicator": "red"
+  }
+}
