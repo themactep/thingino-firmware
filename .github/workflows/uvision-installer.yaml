@@ -1,0 +1,172 @@
+name: uvision-installer
+on:
+  workflow_dispatch:
+    inputs:
+      runner_arch:
+        type: choice
+        description: 'Build worker architecture'
+        required: false
+        default: 'arm64'
+        options:
+          - arm64
+          - x86_64
+      publish:
+        type: boolean
+        description: 'Replace the files of the uvision-installer pre-release (never latest; from master only)'
+        required: false
+        default: false
+
+env:
+  BR2_DL_DIR: ~/dl
+  FORCE_UNSAFE_CONFIGURE: 1
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  # The release series sysupgrade takes the camera to from the installer
+  BUILD_CHANNEL: master
+  # One release that keeps its name, so that the links to its files stay
+  TAG_NAME: uvision-installer
+  TERM: linux
+  TZ: UTC
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-26.04
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - name: Check the branch
+        # The install page links to the files of the release
+        if: ${{ github.event.inputs.publish == 'true' && github.ref != 'refs/heads/master' }}
+        run: |
+          echo "Only master can publish"
+          exit 1
+
+      - name: Checkout board list
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: "1"
+
+      - name: Generate board matrix
+        id: set-matrix
+        run: |
+          MATRIX=$(scripts/uvision-installer.sh --list | jq -Rnc '{camera: [inputs]}')
+          echo "Matrix: $MATRIX"
+          if [ "$MATRIX" = '{"camera":[]}' ]; then
+            echo "No profile of these boards is in this branch"
+            exit 1
+          fi
+          echo "matrix=$MATRIX" >> $GITHUB_OUTPUT
+
+  build:
+    name: ${{ matrix.camera }}
+    needs: plan
+    runs-on: ${{ (github.event.inputs.runner_arch == 'x86_64') && 'ubuntu-26.04' || 'ubuntu-26.04-arm' }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
+    container:
+      image: debian:forky
+    steps:
+      - name: Install GitHub CLI to container
+        run: |
+          apt-get update
+          apt-get install -y curl
+          curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" | tee /etc/apt/sources.list.d/github-cli.list > /dev/null
+          apt-get update
+
+      - name: Install build dependencies
+        run: |
+          apt-get install -y --no-install-recommends --no-install-suggests autoconf build-essential bc cmake cpio curl ca-certificates dosfstools file git gh make gawk jq lzop m4 mtools p7zip-full parted perl python3 python3-gmpy2 python3-setuptools procps rsync tzdata u-boot-tools unzip wget libgmp-dev libncurses-dev swig python3-dev libssl-dev
+
+      - name: Set timezone
+        run: |
+          ln -sf /usr/share/zoneinfo/${{ env.TZ }} /etc/localtime
+          echo ${{ env.TZ }} > /etc/timezone
+          DEBIAN_FRONTEND=noninteractive dpkg-reconfigure -f noninteractive tzdata
+
+      - name: Setup gh workspace to container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Checkout repository source
+        uses: actions/checkout@v5
+        with:
+          submodules: 'true'
+          fetch-depth: "1"
+
+      - name: Restore ccache and downloads
+        continue-on-error: true
+        run: |
+          mkdir -p ~/.buildroot-ccache ~/dl /tmp/cache
+          cd /tmp/cache
+          # The release build's own cache of this camera: nearly all of the
+          # installer is the same. It is only read here.
+          gh release download ccache --repo "${{ github.repository }}" --pattern "ccache-master-${{ runner.arch }}-${{ matrix.camera }}.zip" || true
+          TAG=$(gh release list --repo "${{ github.repository }}" --limit 100 --json name,tagName | jq -r '[.[] | select(.name == "buildroot-dl-cache" or (.tagName | startswith("update_cache")))][0].tagName // ""')
+          [ -z "$TAG" ] || gh release download "$TAG" --repo "${{ github.repository }}" --pattern "buildroot-dl-cache*" || rm -f buildroot-dl-cache*
+          cd ~
+          for Z in /tmp/cache/ccache-*.zip; do
+            [ ! -f "$Z" ] || 7z x -y "$Z" > /dev/null || echo "$Z: not restored"
+          done
+          # All of the downloads or none: a cut archive without a hash file in
+          # its package would be taken for a good one.
+          for Z in /tmp/cache/buildroot-dl-cache.zip /tmp/cache/buildroot-dl-cache.zip.001; do
+            [ ! -f "$Z" ] || 7z x -y "$Z" > /dev/null || { echo "$Z: not restored"; rm -rf ~/dl/*; }
+          done
+          if [ -d ~/dl/dl ]; then
+            mv ~/dl/dl/* ~/dl/
+            rm -rf ~/dl/dl
+          fi
+
+      - name: Build installer
+        run: WORKFLOW=1 scripts/uvision-installer.sh "${{ matrix.camera }}"
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v7.0.0
+        with:
+          name: installer-${{ matrix.camera }}
+          path: ${{ github.workspace }}/output/installer/installer-${{ matrix.camera }}.bin*
+          if-no-files-found: error
+
+  publish:
+    # Only when every board was built: the release's notes name one commit
+    needs: build
+    if: ${{ github.event.inputs.publish == 'true' }}
+    runs-on: ubuntu-26.04
+    # One at a time, or the files could be of one run and the notes of another
+    concurrency:
+      group: uvision-installer
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Download installers
+        uses: actions/download-artifact@v8.0.1
+        with:
+          pattern: installer-*
+          path: installers
+          merge-multiple: true
+
+      - name: Replace the files of the release
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          cd installers
+          sha256sum -c ./*.sha256sum
+          cat > /tmp/notes.md <<EOF
+          Built from ${{ github.sha }} ($REF_NAME). The tag of this release, and so its source archives, stay at the commit of the first build.
+
+          These files install Thingino from the vendor's firmware upgrade page on UVision's SigmaStar camera modules. They are for that first step only: \`sysupgrade -f\` on the camera then brings the release. Read [the install page](https://github.com/${{ github.repository }}/blob/master/docs/cameras/uvision-infinity6c.md) first.
+          EOF
+          if ! gh release view "$TAG_NAME" --repo "${{ github.repository }}" > /dev/null 2>&1; then
+            gh release create "$TAG_NAME" --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+              --title "$TAG_NAME" --notes-file /tmp/notes.md --prerelease --latest=false
+          fi
+          gh release upload "$TAG_NAME" --repo "${{ github.repository }}" --clobber ./*
+          gh release edit "$TAG_NAME" --repo "${{ github.repository }}" --prerelease --latest=false --notes-file /tmp/notes.md
