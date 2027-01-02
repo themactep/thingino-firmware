@@ -11,7 +11,7 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   timps, so the camera stays reachable. U-Boot variable
   `isp_open=auto|manual|off`; `S10isp-guard clear` re-arms it. Planned
   reboots, flash-ota and a new firmware image do not count as crashes.
-  Ported from the Lu-Fi aperto branch.
+  Ported from the aperto branch.
 
 - kernel 7 / T31 sensors: every T31 sensor dtsi now claims the CIM MCLK pin
   (PA15, pinctrl group "cim-mclk", defined once in the thingino-t31 leaf DTS
