@@ -278,7 +278,8 @@ endif
 # their power-on level (the single-pin form becomes a vmmc-supply regulator
 # in the MMC inject above instead), IR-cut filter coil pins at the
 # /usr/sbin/ircut idle level so the solenoid is not left floating or
-# energised, and the speaker amp enable line held muted. The helper
+# energised, the speaker amp enable line held muted, and the wired doorbell
+# chime outputs (gpio.wired_chime_power / gpio.wired_chime_switch) held off. The helper
 # self-skips per domain from the json content, so no per-domain config gate
 # is needed.
 ifneq ($(BR2_THINGINO_UBOOT_VERSION_2013_07),y)

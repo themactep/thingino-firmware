@@ -1,0 +1,6 @@
+#!/bin/sh
+# Wyze Video Doorbell v2 wired chime: a doorbell_event hook
+# (press.d/50-wired-chime). Rings on the press, as the stock firmware does.
+
+[ "$1" = button_press ] || exit 0
+exec wired_chime_ctl ring button

@@ -1,0 +1,50 @@
+#!/bin/sh
+
+# lib-log is not shipped on every branch; fall back to plain echo.
+if [ -r /etc/init.d/lib-log ]; then
+	# shellcheck source=/dev/null
+	. /etc/init.d/lib-log
+else
+	log() { echo "$@"; }
+fi
+
+CTL="/usr/sbin/wired_chime_ctl"
+PIDFILE="/run/wired_chime_watch.pid"
+
+configured() {
+	[ -x "$CTL" ] && [ -n "$(jct /etc/thingino.json get gpio.wired_chime_switch 2>/dev/null)" ]
+}
+
+start() {
+	configured || return 0
+	"$CTL" safe
+	[ "true" = "$(jct /etc/thingino.json get wired_chime.enabled 2>/dev/null)" ] || return 0
+	log -c 15 "Starting wired chime monitor"
+	start-stop-daemon -S -q -b -m -p "$PIDFILE" -x "$CTL" -- watch
+}
+
+stop() {
+	configured || return 0
+	start-stop-daemon -K -q -p "$PIDFILE" >/dev/null 2>&1
+	rm -f "$PIDFILE"
+	"$CTL" safe
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart | reload)
+		stop
+		start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart|reload}"
+		exit 1
+		;;
+esac
+
+exit 0

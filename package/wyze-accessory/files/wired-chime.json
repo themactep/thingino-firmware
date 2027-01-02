@@ -1,0 +1,13 @@
+{
+  "wired_chime": {
+    "enabled": false,
+    "type": "mechanical",
+    "pulse_ms": 200,
+    "digital_ms": 1000,
+    "require_ok": true,
+    "delay_ms": 0,
+    "cooldown_ms": 2000,
+    "step_ms": 30,
+    "recover_ms": 1000
+  }
+}
