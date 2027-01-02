@@ -4,6 +4,15 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- thingino-isp-guard: new optional package `BR2_PACKAGE_THINGINO_ISP_GUARD`
+  (default off, needs the open ISP stack). `/etc/init.d/S10isp-guard` is a
+  crash-loop guard: a boot that crashes or resets before it ran 300 s with
+  the ISP in use makes the next boot skip the ISP and sensor modules and
+  timps, so the camera stays reachable. U-Boot variable
+  `isp_open=auto|manual|off`; `S10isp-guard clear` re-arms it. Planned
+  reboots, flash-ota and a new firmware image do not count as crashes.
+  Ported from the Lu-Fi aperto branch.
+
 - kernel 7 / T31 sensors: every T31 sensor dtsi now claims the CIM MCLK pin
   (PA15, pinctrl group "cim-mclk", defined once in the thingino-t31 leaf DTS
   by kernel patch 0007) for the sensor node. Before, only the
