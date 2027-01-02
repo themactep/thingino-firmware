@@ -217,6 +217,23 @@ result "no event: usage" "$RC" 1
 press day --press
 result "--press without event: usage" "$RC" 1
 
+# ---------------------------------------------------------------- HomeKit hook
+RHKD_HOOK="$WT/package/thingino-rhkd/files/doorbell-hook"
+printf '#!/bin/sh\necho "rhkd-setup $*" >>"%s/calls"\n' "$T" >"$T/bin/rhkd-setup"
+chmod +x "$T/bin/rhkd-setup"
+ring() {
+	rm -f "$T/calls"
+	RHKD_DEFAULT="$T/rhkd" sh "$RHKD_HOOK" "$@"
+	cat "$T/calls" 2>/dev/null
+}
+printf 'RHKD_DOORBELL=true\n' >"$T/rhkd"
+result "homekit: rings on button_press" "$(ring button_press day)" "rhkd-setup ring"
+result "homekit: other events do not ring" "$(ring motion_alert day)" ""
+printf 'RHKD_DOORBELL=false\n' >"$T/rhkd"
+result "homekit: not a HomeKit doorbell, no ring" "$(ring button_press day)" ""
+rm -f "$T/rhkd"
+result "homekit: older rhkd without the setting, no ring" "$(ring button_press day)" ""
+
 # ---------------------------------------------------------------- build rules
 # The doorbell button's rules come only from thingino-doorbell.
 rules=$(grep -lE 'KEY_1 (PRESS|RELEASE|TIMED)' "$WT"/package/*/*.mk | sed "s#$WT/##" | sort | paste -sd ' ' -)

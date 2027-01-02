@@ -6,8 +6,8 @@
 
 THINGINO_RHKD_SITE_METHOD = git
 THINGINO_RHKD_SITE = https://github.com/Small6oy/thingino-homekit
-# v0.10.3 (fixcodecs with the mic off, talk-back speaker release, live-view fallback to main); builds against faac >= 3.0
-THINGINO_RHKD_VERSION = 037ade9f94e8874638eeea4ae7aa44e87fc32f06
+# v0.11.0 (video doorbell mode); builds against faac >= 3.0
+THINGINO_RHKD_VERSION = 4f029aaa6685e94088e9e32193925fe256872d72
 THINGINO_RHKD_LICENSE = GPL-3.0-or-later (rhkd, raptor-ipc), Apache-2.0 (HomeKitADK, mbedTLS, parts of rhkd)
 # The extra downloads are unpacked into src/ at extract time (below), so their licenses reach legal-info.
 THINGINO_RHKD_LICENSE_FILES = LICENSE src/HomeKitADK/LICENSE.md src/mbedtls/LICENSE src/raptor-ipc/LICENSE
@@ -91,6 +91,18 @@ endef
 # += puts a space before the block, so the newline goes first: the block must
 # start its own line, not continue the last install command.
 THINGINO_RHKD_INSTALL_TARGET_CMDS += $(sep)$(THINGINO_RHKD_INSTALL_WWW_CMDS)
+endif
+
+# Doorbells: rhkd presents the camera as a HomeKit video doorbell
+# (RHKD_DOORBELL, rhkd 0.11.0 and later), and the doorbell button rings it
+# from a doorbell_event press hook (thingino-doorbell).
+ifeq ($(BR2_PACKAGE_THINGINO_DOORBELL),y)
+define THINGINO_RHKD_INSTALL_DOORBELL
+	$(SED) 's/^RHKD_DOORBELL=.*/RHKD_DOORBELL=true/' $(TARGET_DIR)/etc/default/rhkd
+	$(INSTALL) -D -m 0755 $(THINGINO_RHKD_PKGDIR)/files/doorbell-hook \
+		$(TARGET_DIR)/usr/share/doorbell/press.d/20-homekit
+endef
+THINGINO_RHKD_POST_INSTALL_TARGET_HOOKS += THINGINO_RHKD_INSTALL_DOORBELL
 endif
 
 # Keep pairing across firmware upgrades: sysupgrade -B saves the paths in /etc/cfg-backup.list to the

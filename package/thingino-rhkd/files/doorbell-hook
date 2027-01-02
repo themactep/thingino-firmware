@@ -1,0 +1,6 @@
+#!/bin/sh
+# HomeKit doorbell ring: a doorbell_event hook (press.d/20-homekit).
+
+[ "$1" = button_press ] || exit 0
+grep -qx 'RHKD_DOORBELL=true' "${RHKD_DEFAULT:-/etc/default/rhkd}" 2>/dev/null || exit 0
+exec rhkd-setup ring
