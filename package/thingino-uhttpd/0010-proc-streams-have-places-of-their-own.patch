@@ -147,7 +147,7 @@ diff --git a/proc.c b/proc.c
 index 72f2f19..ce90cc1 100644
 --- a/proc.c
 +++ b/proc.c
-@@ -244,17 +244,27 @@ static void proc_handle_header_end(struct relay *r)
+@@ -244,17 +244,31 @@ static void proc_handle_header_end(struct relay *r)
  {
  	struct client *cl = r->cl;
  	struct blob_attr *cur;
@@ -157,9 +157,13 @@ index 72f2f19..ce90cc1 100644
  	uh_http_header(cl, cl->dispatch.proc.status_code, cl->dispatch.proc.status_msg);
 -	blob_for_each_attr(cur, cl->dispatch.proc.hdr.head, rem)
 +	blob_for_each_attr(cur, cl->dispatch.proc.hdr.head, rem) {
++		const char *val = blobmsg_get_string(cur);
++		if (!val)
++			continue;
++
 +		if (!strcasecmp(blobmsg_name(cur), "Content-Type") &&
-+		    (!strncasecmp(blobmsg_get_string(cur), "text/event-stream", 17) ||
-+		     !strncasecmp(blobmsg_get_string(cur), "multipart/x-mixed-replace", 25)))
++		    (!strncasecmp(val, "text/event-stream", 17) ||
++		     !strncasecmp(val, "multipart/x-mixed-replace", 25)))
 +			stream = true;
 +
  		ustream_printf(cl->us, "%s: %s\r\n", blobmsg_name(cur),
@@ -171,7 +175,7 @@ index 72f2f19..ce90cc1 100644
  	if (cl->request.method == UH_HTTP_MSG_HEAD)
  		r->skip_data = true;
 +
-+	if (stream)
++	if (stream && cl->request.method != UH_HTTP_MSG_HEAD)
 +		uh_script_is_stream(cl);
  }
  
