@@ -252,10 +252,11 @@ remote_boot_size() {
 	local probe kib
 	probe="$workdir/env-probe.bin"
 	rm -f "$probe"
-	curl -fsSL --tls-max 1.2 -r "$2-$(($2 + 4095))" -o "$probe" "$1" 2>/dev/null || return 0
+	curl -fsSL --tls-max 1.2 -r "$2-$(($2 + 4095))" -o "$probe" "$1" 2>/dev/null || return 1
 	kib=$(tr '\000' '\n' <"$probe" | sed -n 's/^mtdparts=[^:]*:\([0-9][0-9]*\)k(boot).*/\1/p' | head -n 1)
 	rm -f "$probe"
 	[ -n "$kib" ] && echo $((kib * 1024))
+	return 0
 }
 
 handle_payload() {
@@ -336,7 +337,8 @@ handle_payload() {
 			offset=0
 			boot_sz=$(get_mtd_size boot)
 			[ -n "$boot_sz" ] || die "No boot partition in /proc/mtd"
-			remote_sz=$(remote_boot_size "$bin_url" "$boot_sz")
+			remote_sz=$(remote_boot_size "$bin_url" "$boot_sz") ||
+				die "Cannot read the release layout from $bin_url"
 			if [ "$remote_sz" != "$boot_sz" ]; then
 				die "The release does not use this camera's $((boot_sz / 1024))K boot partition. Use a full upgrade (sysupgrade -f) to change the layout."
 			fi

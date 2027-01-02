@@ -12,10 +12,13 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   `get_mtd_size`, `get_mtd_dev`) are defined before `handle_payload`, so
   `-r` and `-k` downloads no longer stop with "not found". `-b` downloads
   the whole boot partition of the camera and refuses a release with another
-  boot size.
+  boot size (the env partition is no longer overwritten by `-b`). A release
+  that cannot be read gets its own message.
 - rootfs: the NOR `fw_env.config` env size follows the U-Boot version
   (0x8000 for 2013.07, else 0x10000); stale files with tabs or a sector-size
-  field are rewritten.
+  field are rewritten. On a camera with a 2026.x U-Boot the shipped size
+  changes from 0x8000 to 0x10000; an env written with the old size is read
+  as invalid until it is written again.
 
 - kernel 7 / T31 sensors: every T31 sensor dtsi now claims the CIM MCLK pin
   (PA15, pinctrl group "cim-mclk", defined once in the thingino-t31 leaf DTS
