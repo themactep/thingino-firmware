@@ -25,6 +25,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   back to plain `echo` (like S93ha). S97onvif_notify printed
   "log: not found" twice; it uses `echo -c` like the rest of the script.
 
+- daynight: a left-over process of the script no longer blocks every later
+  switch. A process older than 60 s is logged and ignored, the control flags
+  are read once per switch and `daynight read` starts no helper
+  (Lu-Fi/openimp#2622).
+
 - wyze cam4: describe the red/blue status LEDs in the device tree so the
   stock `led` tool finds them, and drive the white flood enable (GPIO 47)
   with `gpio.white` (48) from `light`.
