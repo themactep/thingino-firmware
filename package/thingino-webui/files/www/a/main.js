@@ -109,7 +109,8 @@ if (typeof window !== "undefined") {
 }
 
 // The scripts are asked one at a time: six at once can hang a camera with
-// 64 MB. One that hangs gives its turn up.
+// 64 MB. One that hangs gives its turn up. A write is the user's action and
+// does not wait.
 const ScriptTurnMs = 15000;
 let scriptTurns = Promise.resolve();
 
@@ -401,25 +402,6 @@ function isPreviewBootPending() {
   );
 }
 
-// One agent read at a time. A read that hangs gives its turn up after 15 s.
-const AgentQueueSlotMs = 15000;
-let agentQueueTail = Promise.resolve();
-
-function agentQueue(task) {
-  const result = agentQueueTail.then(task);
-  const settled = result.then(
-    () => {},
-    () => {},
-  );
-  agentQueueTail = agentQueueTail.then(() =>
-    Promise.race([
-      settled,
-      new Promise((resolve) => setTimeout(resolve, AgentQueueSlotMs)),
-    ]),
-  );
-  return result;
-}
-
 async function agentJsonRequest(path, options = {}) {
   const method = (options.method || "GET").toUpperCase();
   if (method === "GET") {
@@ -450,13 +432,8 @@ async function agentJsonSend(path, options) {
 
   requestOptions.headers = headers;
 
-  const send = async () => {
-    const answer = await fetch(agentApiUrl(path), requestOptions);
-    return { response: answer, text: await answer.text() };
-  };
-  // A write is the user's action: it does not wait behind the page's reads.
-  const isRead = (requestOptions.method || "GET").toUpperCase() === "GET";
-  const { response, text } = await (isRead ? agentQueue(send) : send());
+  const response = await fetch(agentApiUrl(path), requestOptions);
+  const text = await response.text();
   const trimmedText = text ? text.trim() : "";
   let payload = null;
 
