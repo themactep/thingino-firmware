@@ -1,0 +1,88 @@
+# NAME: Uvision MC800S5 / Anjvision JM800S5_AF PTZ (SSC378QE, IMX415)
+# FRAG: soc-infinity6c core-sigmastar
+BR2_ETHERNET=y
+BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THINGINO_PATH)/configs/cameras/uvision_mc800s5_ssc378qe_imx415_eth/uvision_mc800s5_ssc378qe_imx415_eth.kernel.config"
+BR2_PACKAGE_DROPBEAR=y
+BR2_PACKAGE_SIGMASTAR_SDK_SDCARD=y
+BR2_PACKAGE_SIGMASTAR_UBOOT=y
+BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE=y
+BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_DEFCONFIG="uvision_mc800s5"
+BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_OFFSET=0x12000
+BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_SIZE=0x1c000
+BR2_PACKAGE_THINGINO_LENSD=y
+BR2_PACKAGE_THINGINO_LENSD_HEAD="mc800s5"
+BR2_PACKAGE_THINGINO_LENSD_MODE_AF=y
+BR2_PACKAGE_THINGINO_RAPTOR_SCL_RING_DIV="1"
+BR2_PACKAGE_THINGINO_RAPTOR_SUB_SOURCE="port"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_PROFILES="baseline main high"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_BITRATES="2000000 3000000 4000000 6000000 8000000 10000000"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM0_RESOLUTIONS="3840x2160 2560x1440 1920x1080"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_BITRATES="256000 512000 768000 1000000 1500000 2000000 3000000"
+BR2_PACKAGE_THINGINO_RAPTOR_UI_STREAM1_RESOLUTIONS="960x540 640x360"
+BR2_PACKAGE_THINGINO_SYSTEM_AUTOMOUNT=y
+BR2_PACKAGE_THINGINO_VPN_NONE=y
+BR2_PACKAGE_ZLIB=y
+BR2_ROOTFS_POST_IMAGE_SCRIPT="$(BR2_EXTERNAL_THINGINO_PATH)/board/sigmastar/post-image.sh"
+BR2_SENSOR_1_IQ_FILE="configs/cameras/uvision_mc800s5_ssc378qe_imx415_eth/imx415.bin"
+BR2_SENSOR_1_NAME="imx415"
+BR2_SIGMASTAR_SENSOR_SOURCE=y
+BR2_SIGMASTAR_SOC_MODEL="ssc378qe"
+BR2_THINGINO_DEV_IPCAM=y
+BR2_TOOLCHAIN_EXTERNAL_CUSTOM_PREFIX="arm-thingino-linux-uclibcgnueabihf"
+BR2_TOOLCHAIN_EXTERNAL_HAS_SSP=y
+BR2_TOOLCHAIN_EXTERNAL_HEADERS_4_9=y
+# BR2_TOOLCHAIN_EXTERNAL_INET_RPC is not set
+FLASH_SIZE_MB=16
+KERNEL_PARTITION_KB=3072
+ROOTFS_PARTITION_KB=7168
+
+# Board: the Uvision MC800S5 module (SSC378QE, 256 MB) with a Sony IMX415 (8MP),
+# sold as the Anjvision JM800S5_AF PTZ: an autofocus zoom head on the lens UART.
+# 16 MB NOR, Ethernet, microSD; device tree infinity6c-ssc378qe-mc800s5. Mainline
+# U-Boot (uvision_mc800s5) in the OEM UBOOT slot (0x12000), the vendor IPL and
+# partition table kept, and the fixed flash layout.
+#
+# Sensor: Sony IMX415, MIPI 4-lane, built from the SDK's sensor source. Run
+# linear at 3840x2160; the OEM's DOL HDR mode is not used. With that driver the
+# picture is upside down, so raptor.config sets both flips.
+#
+# Toolchain: core-sigmastar picks the external uClibc toolchain by type; the
+# lines above point it at the ARM build the toolchain producer publishes. The
+# MI libraries need libc.so.0, so uClibc.
+#
+# Kernel: the command line, the flash table included, comes from U-Boot's
+# environment (board/sigmastar/post-image.sh), with a 150 MB MMA carve. The
+# fragment names the device tree and builds the microSD slot as modules
+# (BR2_PACKAGE_SIGMASTAR_SDK_SDCARD loads them at boot).
+#
+# ISP tuning: two files. The SDK's generic iqfile, which CUS3A reads, comes
+# from sigmastar-sdk. The per-sensor tuning raptor loads on the first frame is
+# BR2_SENSOR_1_IQ_FILE, imx415.bin beside this file: the N803's OEM day tuning
+# for the same sensor. This camera's own firmware has no IMX415 tuning file.
+#
+# PTZ: lensd in af mode feeds the head the ISP's focus values 25 times a second,
+# so it focuses. heads/mc800s5.conf has its pan and tilt speeds, measured on this
+# camera; its zoom is the ys183's.
+#
+# IR-cut: the head moves its own filter, from the day/night byte lensd sends it.
+# ric pulses GPIO 80 (day) and 81 (night) for 250 ms (raptor.config) and lensd
+# reads the pins; without lensd the filter stays where it is.
+#
+# Lights: two pairs of IR LEDs, no white one. The LED board lights them by itself
+# in the dark, both pairs at the wide end and one pair at the tele end, and
+# does not follow the module's light outputs. thingino.json names the IR bank
+# all the same, on PWM 1, where the vendor firmware sends its IR level: ric has
+# to know that IR lights the scene at night. Without a bank it takes the lit
+# picture for day and moves the filter back and forth all night.
+#
+# Streams: the lists above are the choices the stream pages offer, at the
+# sensor's 16:9 aspect. The OSD font is 72: raptor's default of 24 is too small
+# to read on a 2160-line picture. The substream's text is scaled from it.
+#
+# HAL: SUB_SOURCE="port", the substream on a scaler port of its own, as the
+# vendor firmware has it. On the encoder's main->sub cascade the encoder hung on
+# the MC-L12D2, and on the MC-A85, which has an SSC378DE, both streams stopped at
+# night, once at these stream sizes.
+# SCL_RING_DIV="1", a scaler->encoder ring of a whole frame (9 MB more of the
+# video memory): at the quarter-frame default the main stream lost a frame or
+# two with each 3840x2160 snapshot, and one a second beside its own MJPEG.
