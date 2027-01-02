@@ -92,7 +92,7 @@ WIFI_AIC8800_USB_8800_FW_FILES = \
 	m2d_ota.bin
 
 WIFI_AIC8800_USB_8800D80_FW_DIR = USB/driver_fw/fw/aic8800D80
-# Minimal subset for on H-variant devices only
+# Always installed, H fmacfw included; only the non-H fmacfw below is optional
 WIFI_AIC8800_USB_8800D80_FW_FILES = \
 	aic_userconfig_8800d80.txt \
 	fmacfw_8800d80_h_u02.bin \
@@ -103,7 +103,7 @@ WIFI_AIC8800_USB_8800D80_FW_FILES = \
 # for non-H variants
 ifeq ($(BR2_PACKAGE_WIFI_AIC8800_USB_8800D80_H_FIRMWARE_ONLY),)
 WIFI_AIC8800_USB_8800D80_FW_FILES += \
-	fmacfw_8800d80_h_u02.bin
+	fmacfw_8800d80_u02.bin
 endif
 
 WIFI_AIC8800_USB_8800D80X2_FW_DIR = USB/driver_fw/fw/aic8800D80X2
