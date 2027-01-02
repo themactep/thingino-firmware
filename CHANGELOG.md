@@ -31,6 +31,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   flags are read once per switch and `daynight read` starts no helper
   (Lu-Fi/openimp#2622, Lu-Fi/openimp#2792).
 
+- watchdog: run busybox `watchdog` with `-F` so that the pid file written by
+  `start-stop-daemon` names the running process and `K99watchdog stop` ends it.
+
 - wyze cam4: describe the red/blue status LEDs in the device tree so the
   stock `led` tool finds them, and drive the white flood enable (GPIO 47)
   with `gpio.white` (48) from `light`.
