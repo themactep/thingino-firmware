@@ -7,12 +7,9 @@
 OPEN_TX_ISP_SITE_METHOD = git
 OPEN_TX_ISP_SITE = https://github.com/Lu-Fi/open-tx-isp
 # Release candidate v2026.11.07-rc3.1 for the vendor kernels. The 7.x support
-# is on the next branch only; the T20 7.x port is newer than the T31 7.x pin
-# and its patches below.
-ifeq ($(KERNEL_VERSION_7)-$(SOC_FAMILY),y-t20)
-OPEN_TX_ISP_VERSION = ce97d08d46ecef8186fa533dd8bf09efee4d6d06
-else ifeq ($(KERNEL_VERSION_7),y)
-OPEN_TX_ISP_VERSION = 18601ae44c0a06dbc2e04005d2d1ad3bdcd41ba2
+# is on the next branch only.
+ifeq ($(KERNEL_VERSION_7),y)
+OPEN_TX_ISP_VERSION = 79a8fc82dcb9c0a6f803d6c2d4c1f4affe3e990c
 else
 OPEN_TX_ISP_VERSION = v2026.11.07-rc3.1
 endif
@@ -42,11 +39,6 @@ define OPEN_TX_ISP_T20_7X_SDK_TREE
 	ln -sfn $(INGENIC_SDK_DIR)/7.x $(@D)/external/ingenic-sdk/7.x
 endef
 OPEN_TX_ISP_PRE_BUILD_HOOKS += OPEN_TX_ISP_T20_7X_SDK_TREE
-# 30-sensor loads the sensor's V4L2 driver only: the ISP is its shim
-define OPEN_TX_ISP_T20_7X_SENSOR_MODULE
-	printf '%s\n' '$(SENSOR_1_MODEL)' > $(TARGET_DIR)/etc/modules.d/30-sensor
-endef
-TARGET_FINALIZE_HOOKS += OPEN_TX_ISP_T20_7X_SENSOR_MODULE
 else ifeq ($(KERNEL_VERSION_7),y)
 # Mainline 7.x: the SDK's 7.x sensor modules are built for its firmware
 # adapter, so the sensor is built here, against this driver, from the SDK's
