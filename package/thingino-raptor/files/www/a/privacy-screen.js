@@ -17,7 +17,7 @@
   };
   const NUMERIC = ["privacy_font_size", "privacy_max_chars"];
   const COLORS = [
-    ["swatch_cover", "picker_cover", "privacy_cover_color", "alpha_cover"],
+    ["swatch_cover", "picker_cover", "privacy_cover_color"],
     ["swatch_fill", "picker_fill", "privacy_fill_color", "alpha_fill"],
     [
       "swatch_outline",
@@ -28,6 +28,9 @@
   ];
 
   const COLOR_IDS = new Set(COLORS.map((c) => c[2]));
+  // The cover hides the picture, so its color has no alpha.
+  const COVER = "privacy_cover_color";
+  const HEX6 = /^#?[0-9a-fA-F]{6}$/;
 
   const $id = (id) => document.getElementById(id);
   const onBoot = $id("privacy_on_boot");
@@ -40,16 +43,21 @@
     else alert(message);
   }
 
-  function normalizeHex(v) {
+  function normalizeHex(v, format = HEX8) {
     v = (v || "").trim();
-    if (!HEX8.test(v)) return null;
+    if (!format.test(v)) return null;
     return v[0] === "#" ? v : "#" + v;
   }
 
   function updateSwatch(input, swatch, picker, alpha) {
-    const v = normalizeHex(input.value);
+    const v = normalizeHex(input.value, alpha ? HEX8 : HEX6);
     if (!v) {
       swatch.style.backgroundColor = "";
+      return;
+    }
+    if (!alpha) {
+      swatch.style.backgroundColor = v;
+      picker.value = v;
       return;
     }
     const n = (i) => parseInt(v.substring(i, i + 2), 16);
@@ -63,15 +71,17 @@
     const swatch = $id(swatchId);
     const picker = $id(pickerId);
     const input = $id(inputId);
-    const alpha = $id(alphaId);
+    const alpha = alphaId ? $id(alphaId) : null;
     const refresh = () => updateSwatch(input, swatch, picker, alpha);
     swatch.addEventListener("click", () => picker.click());
     picker.addEventListener("input", () => {
       const cur = normalizeHex(input.value);
-      input.value = picker.value + (cur ? cur.substring(7, 9) : "ff");
+      const a = cur ? cur.substring(7, 9) : "ff";
+      input.value = picker.value + (alpha ? a : "");
       refresh();
     });
     input.addEventListener("input", refresh);
+    if (!alpha) return refresh;
     alpha.addEventListener("input", () => {
       const cur = normalizeHex(input.value) || "#ffffffff";
       const a = ("0" + parseInt(alpha.value, 10).toString(16)).slice(-2);
@@ -114,7 +124,7 @@
       const n = Number(v);
       return v && Number.isFinite(n) && n > 0 ? n : null;
     }
-    if (COLOR_IDS.has(id)) return normalizeHex(v);
+    if (COLOR_IDS.has(id)) return normalizeHex(v, id === COVER ? HEX6 : HEX8);
     return v || null;
   }
 
@@ -128,6 +138,19 @@
     if (!res || res.status !== "accepted") {
       throw new Error(Object.keys(body)[0] + " was rejected by the camera");
     }
+  }
+
+  // The agent sends #RRGGBBAA, or raptor.conf's own text when that is not
+  // eight digits. raptor reads six as an alpha of 0. The next save writes a
+  // color that is not solid; any other text stays, and save() refuses it.
+  function loadCover() {
+    const input = $id(COVER);
+    const stored = input.value.trim();
+    const m = /^(?:#|0x)?([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(stored);
+    if (m) input.value = "#" + m[1];
+    const solid = !m || /^ff$/i.test(m[2]);
+    loaded[COVER] = solid ? fieldValue(COVER) : null;
+    $id("cover_see_through").classList.toggle("d-none", solid);
   }
 
   async function load() {
@@ -148,7 +171,8 @@
         console.warn("Failed to load privacy " + leaf, err);
         $id(id).value = fallback;
       }
-      loaded[id] = fieldValue(id);
+      if (id === COVER) loadCover();
+      else loaded[id] = fieldValue(id);
     }
     refreshers.forEach((r) => r());
     refreshPositionSelect();
@@ -168,11 +192,13 @@
         const raw = $id(id).value.trim();
         const now = fieldValue(id);
         if (COLOR_IDS.has(id) && raw && now === null) {
-          throw new Error(id.replace(/_/g, " ") + " must be #RRGGBBAA");
+          const format = id === COVER ? "#RRGGBB" : "#RRGGBBAA";
+          throw new Error(id.replace(/_/g, " ") + " must be " + format);
         }
         if (now === null || now === loaded[id]) continue;
         await patch(OSD + leaf, { [key]: now });
         loaded[id] = now;
+        if (id === COVER) $id("cover_see_through").classList.add("d-none");
       }
       notify("success", "Privacy settings saved.");
     } catch (err) {

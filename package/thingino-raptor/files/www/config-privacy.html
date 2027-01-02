@@ -51,9 +51,11 @@
               <span class="input-group-text color-swatch" id="swatch_cover" title="Pick color">&nbsp;</span>
               <input type="color" id="picker_cover" class="d-none">
               <input type="text" id="privacy_cover_color" class="form-control form-control-sm font-monospace"
-                placeholder="#000000ff" pattern="#?[0-9a-fA-F]{8}" maxlength="9">
+                placeholder="#000000" pattern="#?[0-9a-fA-F]{6}" maxlength="7">
             </div>
-            <input type="range" id="alpha_cover" class="alpha-slider" min="0" max="255" value="255" title="Alpha">
+            <div id="cover_see_through" class="form-text text-warning-emphasis d-none">
+              The stored color is see-through. Save and reboot to make it solid.
+            </div>
           </div>
         </div>
 
