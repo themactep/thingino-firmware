@@ -19,8 +19,8 @@ About the node:
     lanes (the vendor module is "sc438hai_2lane") and its driver loads with
     lane_num=2.
   - The vendor isp config names GPIO 81 for the IR-cut. It is driven in
-    software by ric/raptor, so it is not a padmux function here; there is no
-    IR LED (ir_led_gpio_num=999).
+    software by ric/raptor, so it is not a padmux function here. So are the IR
+    LEDs, on GPIO 12 (850 nm) and 13 (940 nm).
 
 Signed-off-by: Andy <andylee77@users.noreply.github.com>
 ---

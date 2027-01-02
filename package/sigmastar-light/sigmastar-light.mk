@@ -2,12 +2,13 @@
 #
 # sigmastar-light
 #
-# One light tool for every SigmaStar board; the board's PWM channels come from
-# its thingino.json and land in /etc/default/light.
+# One light tool for the SigmaStar boards with a PWM-dimmed LED bank; the
+# board's channels come from its thingino.json and land in /etc/default/light.
+# A board that names none gets nothing from here.
 #
 ################################################################################
 
-SIGMASTAR_LIGHT_VERSION = 1.0
+SIGMASTAR_LIGHT_VERSION = 1.1
 SIGMASTAR_LIGHT_SITE_METHOD = local
 SIGMASTAR_LIGHT_SITE = $(SIGMASTAR_LIGHT_PKGDIR)/files
 SIGMASTAR_LIGHT_LICENSE = MIT
@@ -30,8 +31,6 @@ SIGMASTAR_LIGHT_IR_BRIGHTNESS = 40
 SIGMASTAR_LIGHT_WHITE_BRIGHTNESS = 100
 
 define SIGMASTAR_LIGHT_INSTALL_TARGET_CMDS
-	$(INSTALL) -D -m 0755 $(@D)/S30light $(TARGET_DIR)/etc/init.d/S30light
-	$(INSTALL) -d -m 0755 $(TARGET_DIR)/etc/default
 	ir=-1; white=-1; \
 	if [ -r $(SIGMASTAR_LIGHT_CAMERA_JSON) ]; then \
 		if [ ! -x $(SIGMASTAR_LIGHT_JCT) ]; then \
@@ -42,6 +41,10 @@ define SIGMASTAR_LIGHT_INSTALL_TARGET_CMDS
 		v=$$($(SIGMASTAR_LIGHT_JCT) $(SIGMASTAR_LIGHT_CAMERA_JSON) get gpio.white.pwm_channel 2>/dev/null); \
 		case "$$v" in "" | *[!0-9]*) ;; *) white=$$v ;; esac; \
 	fi; \
+	if [ "$$ir$$white" = "-1-1" ]; then \
+		rm -f $(@D)/default.light; exit 0; \
+	fi; \
+	$(INSTALL) -D -m 0755 $(@D)/S30light $(TARGET_DIR)/etc/init.d/S30light && \
 	printf '%s\n' \
 		'# The LED banks, from the camera thingino.json (gpio.<bank>.pwm_channel).' \
 		'# PWM channel per bank (-1: none), period in ns, default brightness in %.' \
@@ -50,7 +53,8 @@ define SIGMASTAR_LIGHT_INSTALL_TARGET_CMDS
 		'PERIOD=$(SIGMASTAR_LIGHT_PERIOD_NS)' \
 		'IR_BRIGHTNESS=$(SIGMASTAR_LIGHT_IR_BRIGHTNESS)' \
 		'WHITE_BRIGHTNESS=$(SIGMASTAR_LIGHT_WHITE_BRIGHTNESS)' \
-		>$(TARGET_DIR)/etc/default/light
+		>$(@D)/default.light && \
+	$(INSTALL) -D -m 0644 $(@D)/default.light $(TARGET_DIR)/etc/default/light
 endef
 
 # /usr/sbin/light goes in at target-finalize, after the per-package targets are
@@ -58,9 +62,16 @@ endef
 # ric is on, and the merge copies duplicates in package-name order, not
 # dependency order. The overlays come after this hook, so a camera overlay can
 # still replace it.
+# A board with no PWM bank keeps the streamer's light tool, which drives
+# LEDs on GPIOs. The merge deletes nothing, so what an earlier build of the
+# same output folder left is removed here.
 define SIGMASTAR_LIGHT_INSTALL_TOOL
-	$(INSTALL) -D -m 0755 $(SIGMASTAR_LIGHT_PKGDIR)/files/light \
-		$(TARGET_DIR)/usr/sbin/light
+	if [ -f $(SIGMASTAR_LIGHT_DIR)/default.light ]; then \
+		$(INSTALL) -D -m 0755 $(SIGMASTAR_LIGHT_PKGDIR)/files/light \
+			$(TARGET_DIR)/usr/sbin/light; \
+	else \
+		rm -f $(TARGET_DIR)/etc/default/light $(TARGET_DIR)/etc/init.d/S30light; \
+	fi
 endef
 SIGMASTAR_LIGHT_TARGET_FINALIZE_HOOKS += SIGMASTAR_LIGHT_INSTALL_TOOL
 

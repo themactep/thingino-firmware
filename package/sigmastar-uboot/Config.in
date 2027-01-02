@@ -17,3 +17,19 @@ config BR2_PACKAGE_SIGMASTAR_UBOOT
 	  extend.
 
 	  https://github.com/openipc/u-boot-sigmastar
+
+if BR2_PACKAGE_SIGMASTAR_UBOOT
+
+config BR2_PACKAGE_SIGMASTAR_UBOOT_SFDCIS
+	string "SPI NOR record (SFDCIS) for the board's chip"
+	help
+	  The 4 KiB block at 0x9000 of the boot container that tells
+	  the IPL how to drive the NOR chip (its ID, read command and
+	  dummy cycles). Empty: OpenIPC's generic block. Otherwise a
+	  file name, without .bin, under
+	  board/sigmastar/<family>/sfdcis/: the block the vendor's
+	  tools leave on a board with that chip, so a full image writes
+	  back the bytes the unit already holds. The IPL also rewrites
+	  the block with the chip it detects at boot.
+
+endif
