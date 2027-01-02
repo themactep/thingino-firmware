@@ -12,7 +12,7 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 ---
 --- /dev/null
 +++ b/arch/arm/boot/dts/infinity6c-ssc378de-mca85.dts
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,90 @@
 +/*
 + * infinity6c-ssc378de-mca85.dts - UVision MC-A85 camera module
 + *
@@ -44,10 +44,10 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 + * the ISP IQ semaphore uninitialised and crashed rvd in MI_ISP_IMPL_GetIQApiData
 + * at the first-frame tuning load.
 + *
++ *  - SDIO. The OEM muxes SDIO1 (PAD_SD_*, power PAD_FUART_RTS, card detect
++ *    PAD_PM_SD_CDZ), the padmux below; the B8A83 bullet's microSD enumerates
++ *    on this wiring, not the reference board's SDIO0/PAD_SD1_IO.
 + * Left as in the reference board:
-+ *  - SDIO. The OEM DT also muxes SDIO1 (PAD_SD_*, power on PAD_FUART_RTS,
-+ *    detect on PAD_PM_SD_CDZ) for an optional SD daughterboard; not fitted
-+ *    on the unit this was brought up on, so it is untested and not muxed.
 + *  - core_power. The OEM board selects Vcore with two VID GPIOs (PM_GPIO7
 + *    and PM_GPIO8: 860/920/980/1000 mV). The reference DT drives only
 + *    PM_GPIO8, and PM_GPIO7 sits pulled high, so the levels it requests land
@@ -76,19 +76,30 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 +                /* sensor I2C */
 +                <PAD_I2C1_SCL            PINMUX_FOR_I2C1_MODE_1          MDRV_PUSE_I2C1_SCL>,
 +                <PAD_I2C1_SDA            PINMUX_FOR_I2C1_MODE_1          MDRV_PUSE_I2C1_SDA>,
-+                /* SDMMC0, as the reference board */
-+                <PAD_SD1_IO1             PINMUX_FOR_SDIO_MODE_1          MDRV_PUSE_SDIO0_D1>,
-+                <PAD_SD1_IO0             PINMUX_FOR_SDIO_MODE_1          MDRV_PUSE_SDIO0_D0>,
-+                <PAD_SD1_IO5             PINMUX_FOR_SDIO_MODE_1          MDRV_PUSE_SDIO0_CLK>,
-+                <PAD_SD1_IO4             PINMUX_FOR_SDIO_MODE_1          MDRV_PUSE_SDIO0_CMD>,
-+                <PAD_SD1_IO3             PINMUX_FOR_SDIO_MODE_1          MDRV_PUSE_SDIO0_D3>,
-+                <PAD_SD1_IO2             PINMUX_FOR_SDIO_MODE_1          MDRV_PUSE_SDIO0_D2>,
-+                <PAD_PM_GPIO9            PINMUX_FOR_GPIO_MODE            MDRV_PUSE_SDIO0_PWR>,
-+                <PAD_SD1_IO6             PINMUX_FOR_SDIO_CDZ_MODE_1      MDRV_PUSE_SDIO0_CDZ>,
++                /* microSD: SDIO1 on the PAD_SD pads, power PAD_FUART_RTS, card detect PAD_PM_SD_CDZ (the OEM/Anjvision wiring) */
++                <PAD_SD_D1               PINMUX_FOR_SD0_MODE_1           MDRV_PUSE_SDIO1_D1>,
++                <PAD_SD_D0               PINMUX_FOR_SD0_MODE_1           MDRV_PUSE_SDIO1_D0>,
++                <PAD_SD_CLK              PINMUX_FOR_SD0_MODE_1           MDRV_PUSE_SDIO1_CLK>,
++                <PAD_SD_CMD              PINMUX_FOR_SD0_MODE_1           MDRV_PUSE_SDIO1_CMD>,
++                <PAD_SD_D3               PINMUX_FOR_SD0_MODE_1           MDRV_PUSE_SDIO1_D3>,
++                <PAD_SD_D2               PINMUX_FOR_SD0_MODE_1           MDRV_PUSE_SDIO1_D2>,
++                <PAD_FUART_RTS           PINMUX_FOR_GPIO_MODE            MDRV_PUSE_SDIO1_PWR>,
++                <PAD_PM_SD_CDZ           PINMUX_FOR_SD0_CDZ_MODE_1       MDRV_PUSE_SDIO1_CDZ>,
 +                <PAD_GPIO0               PINMUX_FOR_I2S_RX_MODE_1        MDRV_PUSE_I2S0_RX_WCK>,
 +                <PAD_GPIO1               PINMUX_FOR_I2S_RX_MODE_1        MDRV_PUSE_I2S0_RX_BCK>,
 +                <PAD_GPIO2               PINMUX_FOR_I2S_RX_MODE_1        MDRV_PUSE_I2S0_RX_SDI>,
 +                <PAD_GPIO3               PINMUX_FOR_I2S_RX_MODE_1        MDRV_PUSE_I2S0_TX_SDO>;
++        };
++
++        /* microSD on SDIO IP 1 (Anjvision wiring): detect PAD_PM_SD_CDZ (0x16),
++         * power PAD_FUART_RTS (0x2d); overrides the reference board's SDIO0.
++         * Per-slot arrays keep the base's three cells; only the first is read. */
++        sdmmc {
++            slotnum = <1>;
++            slot-ip-orders = <1 1 2>;
++            slot-pad-orders = <1 1 2>;
++            slot-cdzs-pad = <0x16 0x16 0x16>;
++            slot-pwr-pad = <0x2d 0x2d 0x2d>;
 +        };
 +    };
 +};
