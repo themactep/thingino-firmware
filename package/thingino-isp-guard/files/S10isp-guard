@@ -63,10 +63,9 @@ suppress() {
 }
 
 release() {
-	grep -q ' /etc/init.d/S95timps ' /proc/mounts && umount /etc/init.d/S95timps
-	for f in /etc/modules.d/*; do
-		[ -e "$f" ] || continue
-		grep -q " $f " /proc/mounts && umount "$f"
+	# umount fails on a file without a mount; /proc/mounts writes a space as \040
+	for f in /etc/init.d/S95timps /etc/modules.d/*; do
+		[ -e "$f" ] && umount "$f" 2>/dev/null
 	done
 	rm -f /run/isp-guard.reason
 }

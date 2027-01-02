@@ -11,7 +11,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   or coprocessor) instead of resetting it to the build time.
 - Makefile: the user `local.fragment` files are read before `thingino.mk`,
   so ISP module parameters (for example `isp_memopt` or the ISP clock)
-  follow them.
+  follow them. They are read with the rules of Kconfig
+  (`scripts/user_fragment_mk.sh`): a value is plain text, only `$(NAME)`
+  stays a reference, and a line that is no setting is reported.
+- thingino-isp-guard: `S10isp-guard load` releases module files with a space
+  in the name too; clearer help text.
 - thingino-isp-guard: new optional package `BR2_PACKAGE_THINGINO_ISP_GUARD`
   (default off, needs the open ISP stack). `/etc/init.d/S10isp-guard` is a
   crash-loop guard: a boot that crashes or resets before it ran 300 s with

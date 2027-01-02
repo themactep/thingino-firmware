@@ -88,6 +88,9 @@ ifdef PRISTINE
 THINGINO_USER_DIR := /dev/null
 endif
 export THINGINO_USER_DIR
+ifneq ($(words $(THINGINO_USER_DIR)),1)
+$(warning THINGINO_USER_DIR must not contain a space, its files are not used: $(THINGINO_USER_DIR))
+endif
 THINGINO_USER_COMMON_DIR := $(THINGINO_USER_DIR)/common
 
 # Opt-in creation of the user config skeleton (empty local.fragment, etc.).
@@ -335,18 +338,16 @@ HOST_DIR = $(OUTPUT_DIR)/host
 ifeq ($(SKIP_CAMERA_SELECTION),)
 # board.mk reads only the camera defconfig. Read the user local.fragment files
 # on top, as .config gets them, so thingino.mk derives the ISP module
-# parameters from the same values. "# X is not set" undefines X, a "#" in a
-# value is plain text, other lines do not count. $(VAR) in a value is expanded,
-# as in the camera defconfig. @S, @T and @A carry space, tab and @ through the
-# word list.
-_hash := \#
+# parameters from the same values. The script passes one setting per word.
+ifneq ($(strip $(THINGINO_USER_FRAGMENT_FILES)),)
 _space := $(subst x,,x x)
 _tab := $(subst x,,x	x)
-$(foreach _l,$(if $(strip $(THINGINO_USER_FRAGMENT_FILES)),$(shell sed -n \
-	-e 's/\r$$//' \
-	-e 's/^$(_hash) \([A-Za-z0-9_][A-Za-z0-9_]*\) is not set$$/undefine@S\1/p' \
-	-e '/^[A-Za-z0-9_][A-Za-z0-9_]*=/{s/@/@A/g;s/\(\\*\)$(_hash)/\1\1\\$(_hash)/g;s/ /@S/g;s/\t/@T/g;p}' \
-	$(THINGINO_USER_FRAGMENT_FILES))),$(eval $(subst @A,@,$(subst @T,$(_tab),$(subst @S,$(_space),$(_l))))))
+_user_settings := $(shell $(SCRIPTS_DIR)/user_fragment_mk.sh $(foreach _f,$(THINGINO_USER_FRAGMENT_FILES),'$(_f)'))
+ifneq ($(.SHELLSTATUS),0)
+$(error cannot read the user fragments: $(THINGINO_USER_FRAGMENT_FILES))
+endif
+$(foreach _l,$(_user_settings),$(eval $(subst @A,@,$(subst @T,$(_tab),$(subst @S,$(_space),$(_l))))))
+endif
 include $(BR2_EXTERNAL)/thingino.mk
 endif
 
