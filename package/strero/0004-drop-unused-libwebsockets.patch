@@ -1,0 +1,23 @@
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Fri, 18 Dec 2026 10:15:00 +0000
+Subject: [PATCH] do not link unused libwebsockets
+
+The pinned strero tree never calls libwebsockets. The link line still
+recorded the library, which pulled a 1.2MB shared object onto an 8MB
+rootfs.
+
+Signed-off-by: Cursor Agent <cursoragent@cursor.com>
+---
+ Makefile | 1 -
+ 1 file changed, 1 deletion(-)
+
+--- a/Makefile
++++ b/Makefile
+@@ -98,7 +98,6 @@
+                           -l:libimp.so \
+                           -l:libjson-c.so \
+                           -l:libsysutils.so \
+-                          -l:libwebsockets.so \
+                           -latomic \
+                           -lpthread -ldl -lm
+ 

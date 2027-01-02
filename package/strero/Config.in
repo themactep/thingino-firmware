@@ -4,7 +4,6 @@ config BR2_PACKAGE_STRERO
 	depends on BR2_PACKAGE_THINGINO_STREAMER_STRERO
 	select BR2_PACKAGE_INGENIC_LIB
 	select BR2_PACKAGE_THINGINO_JCT
-	select BR2_PACKAGE_LIBWEBSOCKETS
 	help
 	  Video streamer for Ingenic T-series.
 	  Uses JSON configuration format via thingino-jct's json-c
