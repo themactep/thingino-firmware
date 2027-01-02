@@ -13,6 +13,7 @@
 #   off    never load them.
 # Change it with: fw_setenv isp_open auto|manual|off  (takes effect at the
 # next boot). From u-boot (serial): setenv isp_open off; boot
+# "clear" re-arms the next boot; "load" releases this boot and loads now.
 #
 # The modules and timps are suppressed for this boot only, by bind-mounting
 # empty files over /etc/modules.d entries and /etc/init.d/S95timps (tmpfs
@@ -41,19 +42,19 @@ STABLE_SECS=300
 IDLE_SECS=900
 NOOP=/run/isp-guard-noop
 
-isp_module_files() {
-	for f in /etc/modules.d/*; do
-		[ -f "$f" ] || continue
-		case "$(awk 'NF && $1 !~ /^#/ {print $1; exit}' "$f")" in
-			tx-isp-* | tx_isp_* | sensor_*) echo "$f" ;;
-		esac
-	done
+is_isp_module_file() {
+	[ -f "$1" ] || return 1
+	case "$(awk 'NF && $1 !~ /^#/ {print $1; exit}' "$1")" in
+		tx-isp-* | tx_isp_* | sensor_*) return 0 ;;
+	esac
+	return 1
 }
 
 suppress() {
 	log -c 208 "isp-guard: $1 - open ISP stack not loaded this boot"
 	echo "$1" >/run/isp-guard.reason
-	for f in $(isp_module_files); do
+	for f in /etc/modules.d/*; do
+		is_isp_module_file "$f" || continue
 		mount --bind /dev/null "$f"
 	done
 	printf '#!/bin/sh\nexit 0\n' >"$NOOP"
@@ -62,16 +63,18 @@ suppress() {
 }
 
 release() {
-	grep -q ' /etc/init.d/S95timps ' /proc/mounts && umount /etc/init.d/S95timps
-	for f in $(isp_module_files) /etc/modules.d/*; do
-		grep -q " $f " /proc/mounts && umount "$f"
+	# umount fails on a file without a mount; /proc/mounts writes a space as \040
+	for f in /etc/init.d/S95timps /etc/modules.d/*; do
+		[ -e "$f" ] || continue
+		while umount "$f" 2>/dev/null; do :; done
 	done
 	rm -f /run/isp-guard.reason
 }
 
 load_now() {
 	release
-	for f in $(isp_module_files); do
+	for f in /etc/modules.d/*; do
+		is_isp_module_file "$f" || continue
 		while read -r module args; do
 			case "$module" in "" | "#"*) continue ;; esac
 			echo "isp-guard: modprobe $module $args"
@@ -193,7 +196,7 @@ case "$1" in
 	clear)
 		rm -f "$STATE_DIR/pending" "$STATE_DIR/tripped"
 		sync
-		echo "isp-guard: cleared"
+		echo "isp-guard: cleared (loads normally on next boot; run '$0 load' to release this boot)"
 		;;
 	load) load_now "$2" ;;
 	*)

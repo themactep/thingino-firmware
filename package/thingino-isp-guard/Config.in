@@ -8,12 +8,15 @@ config BR2_PACKAGE_THINGINO_ISP_GUARD
 	  it has run 300 s with the ISP opened by a streamer (timps, prudynt,
 	  raptor, ...) makes the next boot skip the ISP and sensor modules
 	  and timps (the camera stays reachable over SSH and the web UI;
-	  "S10isp-guard clear" re-arms it). Planned reboots and firmware
-	  upgrades do not count; the first boot of a new image starts with a
+	  "S10isp-guard clear" re-arms it for the next boot, "load" starts
+	  the stack at once). Planned reboots and firmware upgrades do not
+	  count; the first boot of a new image starts with a
 	  clean guard state. The u-boot variable isp_open=auto|manual|off
 	  selects the behaviour.
 
 	  Meant for development and bring-up of the open stack. Do not
 	  enable it on cameras that must keep streaming through repeated
-	  power loss: two reboots within five minutes leave the streamer
-	  off until someone clears the guard.
+	  power loss: one power loss before a boot counts as stable makes
+	  the next boot leave the streamer off until someone clears the
+	  guard. A boot is stable after five minutes with the ISP in use,
+	  or after fifteen minutes when no process opens the ISP.
