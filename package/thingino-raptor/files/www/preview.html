@@ -96,6 +96,14 @@
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"
   integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous"></script>
+<script>
+  // Scripts that can wait for the video await this. It resolves on the first
+  // frame, on a failed or stopped connection, or after 8 s.
+  window.thinginoVideoStarted = new Promise((resolve) => {
+    window.thinginoVideoStart = resolve;
+    setTimeout(resolve, 8000);
+  });
+</script>
 <script src="/a/main.js"></script>
 <script src="/a/runtime-config.js"></script>
 <script src="/a/control-bar.js"></script>
@@ -205,6 +213,7 @@
     }
 
     async function stopWebrtc(reason = "Disconnected") {
+      window.thinginoVideoStart();
       if (disconnectTimer) {
         clearTimeout(disconnectTimer);
         disconnectTimer = null;
@@ -558,6 +567,8 @@
     });
 
     streamSelect.value = defaultStream === "1" ? "1" : "0";
+    video.addEventListener("loadeddata", () => window.thinginoVideoStart());
+
     setConnectedUi(false);
     setStatus("Connecting...");
     startWebrtc().catch((err) => {
@@ -565,7 +576,14 @@
       setStatus("Auto-connect failed. Click Connect to try again.");
     });
 
+    // Leaving the page must not start what waits for the video. The browser
+    // may abort the WHIP request before pagehide.
+    const cancelVideoStart = () => {
+      window.thinginoVideoStart = () => {};
+    };
+    window.addEventListener("beforeunload", cancelVideoStart);
     window.addEventListener("pagehide", () => {
+      cancelVideoStart();
       if (pc || sessionResource) {
         stopWebrtc("Disconnected");
       }

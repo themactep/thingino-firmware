@@ -176,6 +176,7 @@
   }
 
   async function init() {
+    await window.thinginoVideoStarted;
     await loadApiKey();
     render(await loadRtspUrls());
   }
