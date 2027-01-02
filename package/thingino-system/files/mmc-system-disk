@@ -1,0 +1,23 @@
+#!/bin/sh
+# Exit 0 when the disk $1 (mmcblk0) carries part of the running system: the
+# kernel's root=, active swap, an overlay layer, or any mount outside /mnt and
+# /media. Such a disk must not be offered for formatting.
+disk=${1#/dev/}
+[ -d "/sys/class/block/$disk" ] || exit 1
+devs=" $(cat "/sys/class/block/$disk/dev" "/sys/class/block/$disk/$disk"p*/dev 2>/dev/null | tr '\n' ' ') "
+part="/dev/${disk}(p[0-9]+)?"
+
+grep -qE "(^| )root=$part( |\$)" /proc/cmdline && exit 0
+grep -qE "^$part[[:space:]]" /proc/swaps && exit 0
+
+# mountinfo has the real device number even where the source reads /dev/root
+while read -r _ _ dev _ mnt _; do
+	case "$mnt" in /mnt/* | /media/*) continue ;; esac
+	case "$devs" in *" $dev "*) exit 0 ;; esac
+done </proc/self/mountinfo
+
+for dir in $(awk '$3 ~ /^overlay/ { print $4 }' /proc/mounts | tr ',' '\n' |
+	sed -n 's/^upperdir=//p; s/^lowerdir=//p' | tr ':' ' '); do
+	df -P "$dir" 2>/dev/null | grep -qE "^$part[[:space:]]" && exit 0
+done
+exit 1

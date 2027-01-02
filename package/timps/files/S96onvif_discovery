@@ -1,8 +1,13 @@
 #!/bin/sh
 # shellcheck disable=SC2018,SC2019,SC2046,SC2068,SC2086,SC2231,SC3043
 
-# shellcheck source=/dev/null
-. /etc/init.d/lib-log
+# lib-log is not shipped on every branch; fall back to plain echo.
+if [ -r /etc/init.d/lib-log ]; then
+	# shellcheck source=/dev/null
+	. /etc/init.d/lib-log
+else
+	log() { echo "$@"; }
+fi
 
 DAEMON="/usr/sbin/wsd_simple_server"
 DAEMON_SHORT="wsd_simple_server"

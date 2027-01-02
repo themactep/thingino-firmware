@@ -45,7 +45,20 @@ detect_events() {
 	# discovery in the background: at boot this runs before the network is up
 	_ha_on=
 	if [ -x "$DE_HA" ] && [ "$(get ha)" = "true" ]; then
-		if _ha_env=$("$DE_HA" env) && eval "$_ha_env"; then
+		if _ha_env=$("$DE_HA" env); then
+			while IFS= read -r _line; do
+				_value=${_line#*=}
+				case "$_line" in
+					IPUD_MQTT_HOST=*) IPUD_MQTT_HOST=$_value ;;
+					IPUD_MQTT_PORT=*) IPUD_MQTT_PORT=$_value ;;
+					IPUD_MQTT_USER=*) IPUD_MQTT_USER=$_value ;;
+					IPUD_MQTT_PASS=*) IPUD_MQTT_PASS=$_value ;;
+					IPUD_MQTT_CLIENT_ID=*) IPUD_MQTT_CLIENT_ID=$_value ;;
+					IPUD_HA_TOPIC=*) IPUD_HA_TOPIC=$_value ;;
+				esac
+			done <<-EOF
+				$_ha_env
+			EOF
 			export IPUD_MQTT_HOST IPUD_MQTT_PORT IPUD_MQTT_USER IPUD_MQTT_PASS IPUD_MQTT_CLIENT_ID
 			"$DE_HA" on "$_report" "$_labels" >/dev/null 2>&1 &
 			DE_TOPIC=$IPUD_HA_TOPIC

@@ -1,0 +1,13 @@
+config BR2_PACKAGE_MS419XX_MOTOR
+	bool "ms419xx-motor"
+	depends on BR2_LINUX_KERNEL
+	depends on KERNEL_VERSION_7
+	help
+	  Stepper motor driver for the Relmon MS41929 and MS41939 SPI chips
+	  (the zoom and focus lens of the Vanhua Z55D, the pan head of the
+	  EZVIZ CS-MY3-3WHY). Builds ms419xx.ko, which binds to the device
+	  tree node that inject-kernel-dt.sh writes from the "ms419xx" object
+	  of the profile's thingino.json, and gives /dev/ms419xx0.
+
+comment "ms419xx-motor needs a Linux 7.x kernel to be built"
+	depends on !BR2_LINUX_KERNEL || !KERNEL_VERSION_7

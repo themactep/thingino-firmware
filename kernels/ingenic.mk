@@ -63,12 +63,12 @@ endif
 
 else ifeq ($(KERNEL_VERSION),7.4)
 
-# Mainline lives in gtxaspec/linux: one branch for every supported family.
-KERNEL_SITE := https://github.com/gtxaspec/linux
+# Mainline: one branch for every supported family.
+KERNEL_SITE := https://github.com/thingino/thingino-linux
 
 ifneq ($(filter t10 t20 t21 t23 t30 t31 t32 t33 t40 t41 a1,$(SOC_FAMILY)),)
 KERNEL_BRANCH := ingenic-7.4
-KERNEL_HASH   := f2a6fe10f96bbcb911ea7675eec75d7a12e91ac1
+KERNEL_HASH   := 77019d51f1644cf1fd6ccea0d3ffc4964fcbd422
 endif
 
 endif

@@ -59,6 +59,18 @@ config BR2_PACKAGE_THINGINO_SYSTEM_ENTROPY_GENERATOR
 	help
 	  Enables the entropy service for the T40 SoC.
 
+config BR2_PACKAGE_THINGINO_SYSTEM_RTC_OFFSET
+	bool "keep the date of an RTC that cannot be set"
+	default y if BR2_SOC_FAMILY = "a1" && KERNEL_VERSION_7
+	depends on BR2_PACKAGE_THINGINO_SYSTEM
+	help
+	  Some RTCs only count seconds: nothing can set them or hold the
+	  offset to the date. This keeps the offset in /etc/rtc.offset,
+	  sets the clock from it at boot and updates it after an NTP sync
+	  when it is more than a minute off.
+
+	  The A1's RTC is one of them. Leave it off for any other RTC.
+
 config BR2_PACKAGE_THINGINO_SYSTEM_AUTOMOUNT
 	bool "block device automount"
 	depends on BR2_PACKAGE_THINGINO_SYSTEM

@@ -40,10 +40,24 @@ read_body() {
 	fi
 }
 
+# Known fields of the form body: each value is assigned, never evaluated,
+# and any other key is ignored.
+read_form() {
+	local pair IFS='&'
+	set -f
+	for pair in $1; do
+		case "$pair" in
+			iagree=*) iagree=${pair#*=} ;;
+			generate_only=*) generate_only=${pair#*=} ;;
+			direct_upload=*) direct_upload=${pair#*=} ;;
+		esac
+	done
+	set +f
+}
+
 handle_post() {
-	local body iagree generate_only direct_upload result
-	body=$(read_body)
-	[ -n "$body" ] && eval "$(echo "$body" | sed 's/&/;/g')"
+	local iagree='' generate_only='' direct_upload='' result
+	read_form "$(read_body)"
 
 	if [ "$iagree" != "true" ] && [ "$generate_only" != "true" ] && [ "$direct_upload" != "true" ]; then
 		json_error 400 "You must explicitly give your consent."

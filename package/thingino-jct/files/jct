@@ -1,4 +1,5 @@
 #!/bin/sh
+# shellcheck disable=SC3013
 # Route writes to /etc/thingino.json into /etc/thingino.user.json. The image
 # config in /rom is the base; the user file keeps only the differences and
 # thingino-config regenerates the tmpfs working view that is bind-mounted over
@@ -10,6 +11,20 @@ user=${THINGINO_USER_CONFIG:-/etc/thingino.user.json}
 rom=${THINGINO_ROM_CONFIG:-/rom/etc/thingino.json}
 working=${THINGINO_CONFIG_WORKING:-/run/thingino.json}
 helper=${THINGINO_CONFIG_HELPER:-/usr/sbin/thingino-config}
+marker=${THINGINO_CONFIG_MARKER:-/run/.thingino.merged}
+seen=${THINGINO_CONFIG_SEEN:-/run/.thingino.user}
+
+# The merged view is in place and the user file still equals the copy it was
+# built from. Contents, not times: file times count whole seconds, and until NTP
+# answers the clock starts at the same time on every boot.
+view_is_current() {
+	[ -f "$marker" ] && [ "$cfg" -ef "$working" ] || return 1
+	if [ -e "$user" ]; then
+		diff -q "$seen" "$user" >/dev/null 2>&1
+	else
+		! [ -e "$seen" ]
+	fi
+}
 
 trace=
 if [ "${1:-}" = "--trace-resolve" ]; then
@@ -23,7 +38,7 @@ if [ "${1:-}" != "$cfg" ] || [ ! -f "$rom" ]; then
 fi
 
 cmd=${2:-}
-if [ -x "$helper" ]; then
+if [ -x "$helper" ] && ! view_is_current; then
 	"$helper" migrate >/dev/null 2>&1
 fi
 

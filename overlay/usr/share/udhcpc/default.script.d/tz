@@ -1,10 +1,15 @@
 #!/bin/sh
+# shellcheck disable=SC2154
 
 case "$1" in
 	bound)
+		# raw text from the server: only what a tzdb name can hold
+		case "$tzdbstr" in
+			'' | -* | *[!A-Za-z0-9_+/\ -]*) exit 0 ;;
+		esac
 		# Option 101 carries tzdb names (America/Los_Angeles); tz.json
 		# spells them with spaces (America/Los Angeles).
-		[ -n "$tzdbstr" ] && timectl set-timezone --source dhcp "$(echo "$tzdbstr" | tr '_' ' ')"
+		timectl set-timezone --source dhcp "$(echo "$tzdbstr" | tr '_' ' ')"
 		;;
 esac
 

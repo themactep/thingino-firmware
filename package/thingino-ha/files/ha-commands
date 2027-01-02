@@ -23,20 +23,6 @@ daynight_disable_auto() {
 }
 
 # ---------------------------------------------------------------------------
-# Subscriber command
-# LWT ensures HA sees 'offline' if this connection drops unexpectedly.
-# ---------------------------------------------------------------------------
-MSUB=$(ha_msub_cmd cmd)
-# -v prints "topic payload" on each line — do NOT add -F: it was introduced in
-# mosquitto 1.5 and its absence causes mosquitto_sub to exit immediately on
-# older embedded builds, triggering the infinite reconnect loop.
-MSUB="$MSUB -v"
-# LWT retained: an ungraceful death leaves 'offline' across broker/HA
-# restarts; the availability timer overwrites it once we reconnect.
-MSUB="$MSUB --will-topic ${HA_AVAIL_TOPIC} --will-payload offline --will-qos 1 --will-retain"
-MSUB="$MSUB -t 'cameras/${HA_CAMERA_ID}/+/set'"
-
-# ---------------------------------------------------------------------------
 # Command dispatcher
 # After each command we publish the new state directly so HA gets instant
 # feedback instead of waiting for the next ha-state poll cycle.
@@ -296,9 +282,15 @@ mkfifo "$MSUB_FIFO" || {
 	exit 1
 }
 
-# In BusyBox ash, 'sh -c "simple_command"' execs the command directly, so
-# MSUB_PID is the mosquitto_sub PID itself.
-sh -c "$MSUB" >"$MSUB_FIFO" 2>&1 &
+# LWT ensures HA sees 'offline' if this connection drops unexpectedly. It is
+# retained: an ungraceful death leaves 'offline' across broker/HA restarts;
+# the availability timer overwrites it once we reconnect.
+# -v prints "topic payload" on each line. Do NOT add -F: it was introduced in
+# mosquitto 1.5 and its absence causes mosquitto_sub to exit immediately on
+# older embedded builds, triggering the infinite reconnect loop.
+ha_msub_exec cmd -v \
+	--will-topic "$HA_AVAIL_TOPIC" --will-payload offline --will-qos 1 --will-retain \
+	-t "cameras/${HA_CAMERA_ID}/+/set" >"$MSUB_FIFO" 2>&1 &
 MSUB_PID=$!
 
 cleanup_sub() {

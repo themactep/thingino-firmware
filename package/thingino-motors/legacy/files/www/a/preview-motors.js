@@ -28,6 +28,7 @@ async function ensureMotorParams() {
     return window.motorParams;
   }
   try {
+    await window.thinginoVideoStarted;
     const response = await fetch("/x/json-motor-params.cgi");
     const motorParams = await response.json();
     window.motorParams = motorParams;

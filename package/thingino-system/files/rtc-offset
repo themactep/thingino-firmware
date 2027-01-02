@@ -1,0 +1,58 @@
+#!/bin/sh
+# rtc-offset load|save: the wall time from an RTC that only counts.
+# The file holds one date and the counter at that moment.
+
+FILE=/etc/rtc.offset
+RTC=/sys/class/rtc/rtc0/since_epoch
+MAX_OFF=$((5 * 365 * 86400))
+MAX_ERROR=60
+
+is_number() {
+	case "$1" in
+		'' | *[!0-9]*) return 1 ;;
+	esac
+}
+
+write_pair() {
+	echo "$1 $2" >"$FILE.tmp" && sync && mv "$FILE.tmp" "$FILE" && sync
+}
+
+count=$(cat "$RTC" 2>/dev/null)
+is_number "$count" || exit 0
+
+build=$(awk -F= '/^BUILD_TIMESTAMP/{print $2}' /etc/os-release 2>/dev/null)
+is_number "$build" || exit 1
+
+base=
+[ -f "$FILE" ] && read -r base base_count <"$FILE"
+if ! is_number "$base" || ! is_number "$base_count"; then
+	base=
+fi
+
+case "$1" in
+	load)
+		[ -n "$base" ] || exit 0
+		off=$((count - base_count))
+		if [ "$off" -lt 0 ] || [ "$off" -gt "$MAX_OFF" ]; then
+			# The counter restarted: go on from the last date known.
+			off=0
+			write_pair "$base" "$count"
+		fi
+		now=$((base + off))
+		[ "$now" -gt "$build" ] || exit 0
+		date -u -s "@$now" >/dev/null && echo -c 240 -e "- $(date) (RTC)"
+		;;
+	save)
+		now=$(date +%s)
+		[ "$now" -gt "$build" ] || exit 0
+		if [ -n "$base" ] && [ "$count" -ge "$base_count" ]; then
+			error=$((now - base - count + base_count))
+			[ "${error#-}" -gt "$MAX_ERROR" ] || exit 0
+		fi
+		write_pair "$now" "$count"
+		;;
+	*)
+		echo "Usage: $0 {load|save}" >&2
+		exit 1
+		;;
+esac

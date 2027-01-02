@@ -5,3 +5,5 @@ CONFIG_MTD_SPI_NOR_USE_4K_SECTORS=y
 # does not use, and the 8 MB layout has no room for them.
 # CONFIG_NFS_FS is not set
 # CONFIG_BRIDGE is not set
+# The 2048 KB kernel partition keeps 90 KB this way, 20 KB with -O2 hot paths.
+# CONFIG_CC_OPTIMIZE_HOT_PATHS is not set

@@ -64,3 +64,9 @@ ifeq ($(KERNEL_VERSION_7),y)
 LINUX_DEPENDENCIES += host-xz
 LINUX_MAKE_FLAGS += XZ=$(HOST_DIR)/bin/xz
 endif
+
+# GCC 16 narrows "readl(reg) & 0xff" to a byte load; some registers read zero
+# unless accessed as a word. Out-of-tree modules get this too.
+ifeq ($(BR2_mipsel)$(BR2_TOOLCHAIN_GCC_AT_LEAST_16),yy)
+LINUX_CFLAGS += -fno-fuse-ops-with-volatile-access
+endif

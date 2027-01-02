@@ -45,16 +45,15 @@ _ha_re_escape() {
 	printf '%s' "$1" | sed 's/[][\\.^$*+?(){}|]/\\&/g'
 }
 
-# pkill pattern for this camera's HA MQTT clients. The id is quoted on
-# the command line by ha-common's _sq, hence the literal quotes here.
-# Matching the bare id would also hit unrelated publishers whose default
+# pkill pattern for this camera's HA MQTT clients.
+# Matching the bare hostname would also hit unrelated publishers whose default
 # client id is the hostname (send2mqtt). The leading .* keeps the
 # pattern from looking like an option to pkill.
 _ha_client_pattern() {
 	local prefix id
 	prefix=$(_ha_re_escape "${HA_MQTT_CLIENT_PREFIX:-thingino-ha}")
 	id=$(_ha_re_escape "$HA_CAMERA_ID")
-	printf "%s" ".*-i '${prefix}-[a-zA-Z0-9_-]*-${id}'"
+	printf "%s" ".*-i ${prefix}-[a-zA-Z0-9_-]*-${id}( |\$)"
 }
 
 start() {
@@ -132,7 +131,7 @@ stop() {
 	# note on stop_daemon above). ha-discovery is included because it
 	# ends by publishing retained 'online'.
 	local reap_timeout=50
-	local p mpub
+	local p
 	while [ "$reap_timeout" -gt 0 ]; do
 		pidof ha-daemon ha-commands ha-discovery ha-state ha-mqtt-pubd >/dev/null 2>&1 || break
 		sleep 0.1
@@ -168,9 +167,8 @@ stop() {
 	# that publisher's client id, so nothing can run later than this.
 	# QoS 1 matches the retained will (ha-commands).
 	if [ -n "$HA_MQTT_HOST" ]; then
-		mpub=$(ha_mpub_cmd stop)
 		log "Publishing offline"
-		timeout 5 sh -c "$mpub -r -q 1 -t '${HA_AVAIL_TOPIC}' -m 'offline'" 2>/dev/null
+		ha_mpub_timeout 5 stop -r -q 1 -t "$HA_AVAIL_TOPIC" -m offline 2>/dev/null
 	fi
 
 	rm -f /run/ha-stop

@@ -77,21 +77,27 @@ agent_json_bool() {
 agent_os_release_value() {
 	key=$1
 	[ -r "$OS_RELEASE_FILE" ] || return 0
-	awk -F '=' -v key="$key" '
-		$1 == key {
-			value = substr($0, index($0, "=") + 1)
-			gsub(/^"|"$/, "", value)
-			print value
-			exit
-		}
-	' "$OS_RELEASE_FILE" 2>/dev/null | tr -d '\n'
+	while IFS= read -r line || [ -n "$line" ]; do
+		case "$line" in
+			"$key="*)
+				value=${line#*=}
+				value=${value#\"}
+				printf '%s' "${value%\"}"
+				return 0
+				;;
+		esac
+	done <"$OS_RELEASE_FILE"
 }
 
 agent_json_config_value() {
 	file=$1
 	path=$2
 	if command -v jct >/dev/null 2>&1 && [ -f "$file" ]; then
-		jct "$file" get "$path" 2>/dev/null | tr -d '\n\r'
+		value=$(jct "$file" get "$path" 2>/dev/null)
+		case "$value" in
+			*"$AGENT_JSON_LF"* | *"$AGENT_JSON_CR"*) value=$(printf '%s' "$value" | tr -d '\n\r') ;;
+		esac
+		printf '%s' "$value"
 	fi
 }
 
@@ -129,7 +135,7 @@ agent_firmware_version() {
 }
 
 agent_hostname() {
-	value=$(hostname 2>/dev/null | tr -d '\n')
+	read -r value 2>/dev/null </proc/sys/kernel/hostname || value=$(hostname 2>/dev/null)
 	case "$value" in
 		"" | "(none)") value="" ;;
 	esac
@@ -139,17 +145,24 @@ agent_hostname() {
 }
 
 agent_default_ip() {
-	ip_addr=$(hostname -i 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i !~ /^127\./) { print $i; exit }}')
-	if [ -n "$ip_addr" ]; then
-		printf '%s' "$ip_addr"
-		return 0
-	fi
+	for ip_addr in $(hostname -i 2>/dev/null); do
+		case "$ip_addr" in
+			127.*) ;;
+			*)
+				printf '%s' "$ip_addr"
+				return 0
+				;;
+		esac
+	done
 
-	ip_addr=$(ip -4 route get 1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit }}')
-	if [ -n "$ip_addr" ]; then
-		printf '%s' "$ip_addr"
-		return 0
-	fi
+	previous=
+	for ip_addr in $(ip -4 route get 1 2>/dev/null); do
+		if [ "$previous" = src ]; then
+			printf '%s' "$ip_addr"
+			return 0
+		fi
+		previous=$ip_addr
+	done
 
 	ip_addr=$(ip -4 addr show scope global 2>/dev/null | awk '/inet / {sub(/\/.*/, "", $2); print $2; exit}')
 	if [ -n "$ip_addr" ]; then
@@ -164,17 +177,30 @@ agent_default_ip() {
 }
 
 agent_uptime_seconds() {
-	cut -d '.' -f 1 /proc/uptime 2>/dev/null || printf '0'
+	uptime=0
+	[ ! -r /proc/uptime ] || read -r uptime _ </proc/uptime
+	printf '%s' "${uptime%%.*}"
 }
 
 agent_loadavg_field() {
 	field_index=$1
-	awk -v field_index="$field_index" 'NR == 1 && NF >= field_index { print $field_index; exit }' /proc/loadavg 2>/dev/null | tr -d '\n'
+	[ -r /proc/loadavg ] || return 0
+	read -r value </proc/loadavg
+	# shellcheck disable=SC2086  # the fields
+	set -- $value
+	[ $# -ge "$field_index" ] || return 0
+	shift $((field_index - 1))
+	printf '%s' "$1"
 }
 
 agent_meminfo_kib() {
 	field_name=$1
-	awk -v field_name="$field_name" '$1 == field_name":" { print $2; exit }' /proc/meminfo 2>/dev/null | tr -d '\n'
+	[ -r /proc/meminfo ] || return 0
+	while read -r key value _; do
+		[ "$key" = "$field_name:" ] || continue
+		printf '%s' "$value"
+		return 0
+	done </proc/meminfo
 }
 
 agent_mem_available_kib() {
@@ -223,6 +249,46 @@ agent_json_string_or_null() {
 	fi
 }
 
+# Set $value to log2 of a positive integer, in 1/256 steps.
+agent_log2_q8() {
+	x=$1
+	n=0
+	while [ "$x" -ge 2 ]; do
+		x=$((x / 2))
+		n=$((n + 1))
+	done
+	m=$(($1 * 65536 >> n))
+	f=0
+	i=0
+	while [ "$i" -lt 8 ]; do
+		m=$((m * m / 65536))
+		if [ "$m" -ge 131072 ]; then
+			m=$((m / 2))
+			f=$((f * 2 + 1))
+		else
+			f=$((f * 2))
+		fi
+		i=$((i + 1))
+	done
+	value=$((n * 256 + f))
+}
+
+# agent_exposure_brightness <exposure us> <total gain>: set $value to the scene
+# brightness in percent, from exposure time x gain on a log scale: 100 us at 1x
+# is 100 %, 25 s at 1x (log2 = 6291/256) is 0 %. Empty without both integers.
+agent_exposure_brightness() {
+	value=
+	case "${1#-}x${2#-}" in
+		x* | *x | *[!0-9x]*) return 0 ;;
+	esac
+	e=$(($1 * $2 / 256))
+	[ "$e" -ge 1 ] || e=1
+	agent_log2_q8 "$e"
+	value=$((((6291 - value) * 100 + 2295) / 4590))
+	[ "$value" -ge 0 ] || value=0
+	[ "$value" -le 100 ] || value=100
+}
+
 agent_timestamp_utc() {
 	date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || printf '1970-01-01T00:00:00Z'
 }
@@ -251,7 +317,7 @@ agent_setting_path_label() {
 agent_print_setting_leaf() {
 	key=$1
 	value=$2
-	printf '{"%s":%s}\n' "$key" "$(agent_json_value_or "$value" null)"
+	printf '{"%s":%s}\n' "$key" "${value:-null}"
 }
 
 agent_print_setting_update() {

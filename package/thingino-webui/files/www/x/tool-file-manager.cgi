@@ -91,7 +91,8 @@ handle_range_response() {
 	fi
 
 	start=$(env | awk -F'[=-]' '/^HTTP_RANGE=/{print $3}')
-	[ -z "$start" ] && start=0
+	case "$start" in '' | *[!0-9]*) start=0 ;; esac
+	while [ "${start#0?}" != "$start" ]; do start=${start#0}; done
 
 	if [ "$start" -gt "$length" ]; then
 		printf 'HTTP/1.1 416 Requested Range Not Satisfiable\r\n'
@@ -101,7 +102,8 @@ handle_range_response() {
 	fi
 
 	end=$(env | awk -F'[=-]' '/^HTTP_RANGE=/{print $4}')
-	[ -z "$end" ] && end=$((length - 1))
+	case "$end" in '' | *[!0-9]*) end=$((length - 1)) ;; esac
+	while [ "${end#0?}" != "$end" ]; do end=${end#0}; done
 	blocksize=$((end - start + 1))
 
 	printf 'Status: 206 Partial Content\r\n'

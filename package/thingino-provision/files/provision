@@ -6,10 +6,23 @@ hex_to_ascii() {
 	echo "$1" | sed 's/../\\x&/g' | xargs -0 printf
 }
 
+# Accept only [http[s]://][user[:password]@]host[:port][/path][?query]
+valid_server() {
+	[ ${#1} -le 255 ] || return 1
+	case "$1" in
+		*[!A-Za-z0-9._~%+:/?@=\&\[\]-]*) return 1 ;;
+	esac
+	printf '%s\n' "$1" | grep -Eiq '^(https?://)?([A-Za-z0-9._~%+=&:-]+@)?([A-Za-z0-9][A-Za-z0-9._-]*|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?([/?][A-Za-z0-9._~%+:/?@=&-]*)?$'
+}
+
 # Set provisioning server and log
 set_provisioning_server() {
 	local server="$1"
 	local type="$2"
+	if ! valid_server "$server"; then
+		echo "DHCP Option 160 ignored: not a server address" >&2
+		return 1
+	fi
 	echo "DHCP Option 160 ($type): $server"
 	conf s provisioning_server "$server"
 	echo "Set provisioning_server to $server"
@@ -19,6 +32,12 @@ set_provisioning_server() {
 case "$1" in
 	bound | renew)
 		if [ -n "$opt160" ]; then
+			case "$opt160" in
+				*[!0-9A-Fa-f]*)
+					echo "DHCP Option 160 ignored: not a hex string" >&2
+					exit 0
+					;;
+			esac
 			echo "DHCP Option 160 received: $opt160"
 
 			# Try to parse as hex IP address first (8 hex characters)

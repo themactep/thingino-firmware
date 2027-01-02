@@ -61,7 +61,7 @@ import time
 from .config import REPO_ROOT, SCRIPT_DIR, SOC_MACHINES, SSH_OPTS
 from .fdt import msc0_card_detect
 from .qmp import Qmp
-from .serial import QemuSerial
+from .serial import QemuSerial, Scan
 
 PROG = sys.argv[0] or "qemu-dev"
 
@@ -73,7 +73,7 @@ NAND_SIZE = 128 << 20
 # The soc-variant names the pinned fork knows; any other model boots as
 # its machine's default variant.
 FORK_VARIANTS = set("""
-    t10 t10l t20n t20x t20l t21n t21l t21z t23n t23x t23dl t23zn
+    t10 t10l t20n t20x t20l t20z t21n t21l t21z t23n t23x t23dl t23zn
     t30n t30x t30l t30a t30z t31n t31x t31l t31a t31zl t31zx t31al t31zc
     t31lc t32nq t32lq t32xq t32zn t33n t40n t40nn t40xp t40a t41nq t41lq
     t41zx a1n a1l a1x a1a a1nt t10n t10a c100 t33zl t33zn t41xq t32prozl
@@ -181,6 +181,7 @@ PORTAL_IP = PORTAL_NET + ".1"
 PORTAL_PHONE = PORTAL_NET + ".250"
 PORTAL_PSK = "thingino"
 BANNER = re.compile(r"U-Boot SPL|Starting kernel|Restarting system")
+RESET_BANNER = re.compile(r"U-Boot SPL|Restarting system")
 ANSI = re.compile(r"\x1b(?:\[[0-9;?]*[A-Za-z]|[78])")
 PROMPT = re.compile(r"root@[\w.-]+ \S*# ")
 UBOOT_PROMPT = re.compile(r"(?:^|\n)([\w.-]+# |=> )$")
@@ -188,6 +189,16 @@ RESET = r"Restarting system|U-Boot SPL 20"
 REBOOTED = -1
 # The line editor's buffer is 1 KB; longer commands go over as a script
 MAX_LINE = 900
+# printk writes its line between any two bytes a program put on the
+# console, a marker's too
+KMSG_LINE = r"\[ *\d+\.\d+\][^\n]*\n"
+KMSG = rf"(?:{KMSG_LINE})*"
+# A file copied over the console is checked, and repeated this often
+SERIAL_TRIES = 3
+# seconds a line of an upload gets before the go is given up
+LINE_WAIT = 30
+# bytes a `get` takes in one command; a multiple of 3, so no block has padding
+GET_BLOCK = 12 * 1024
 
 
 ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "e": "\x1b", "\\": "\\"}
@@ -772,7 +783,9 @@ class Console(QemuSerial):
             # swallows it (IXON), so a silent wait sends one. Only while a
             # command is in flight (see kicking): in U-Boot any byte aborts
             # the autoboot countdown.
-            wait = min(max(end - now, 0), max(self._kick_at - now, 0))
+            wait = max(end - now, 0)
+            if self.kick and timeout:
+                wait = min(wait, max(self._kick_at - now, 0))
             if select.select([self.fd], [], [], wait)[0]:
                 break
             now = time.time()
@@ -817,34 +830,6 @@ class Console(QemuSerial):
         """Take whatever has already arrived, without waiting for more."""
         while self._take(0):
             pass
-
-    def read(self, timeout=2.0):
-        buf = ""
-        while True:
-            chunk = self._take(timeout)
-            if not chunk:
-                return buf
-            buf += chunk
-            timeout = 0.3
-
-    def wait_for_re(self, pattern, timeout=30):
-        """As QemuSerial's, but it returns as soon as pattern arrives."""
-        rx = re.compile(pattern)
-        buf, pos = "", 0
-        deadline = time.time() + timeout
-        while True:
-            m = rx.search(buf, pos)
-            if m:
-                return m, buf
-            pos = max(0, len(buf) - 256)
-            left = deadline - time.time()
-            if left <= 0:
-                return None, buf
-            buf += self._take(min(left, 1.0))
-
-    def wait_for(self, pattern, timeout=120):
-        m, buf = self.wait_for_re(re.escape(pattern), timeout)
-        return bool(m), buf
 
     def write(self, s):
         data = s.encode()
@@ -1035,11 +1020,16 @@ def follow_kernel(s, con, timeout):
     Linux on the other, so the relay moves to whichever the kernel's banner
     reaches. Returns the console to use."""
     deadline = time.time() + timeout
+    seen = [0, 0]
     while time.time() < deadline:
         for k in (0, 1):
             with contextlib.suppress(OSError):
+                # Each log is read from where it was left, a little before
                 with open(s.path(f"uart{k}.log"), "rb") as f:
-                    if b"Linux version" not in f.read():
+                    f.seek(seen[k])
+                    data = f.read()
+                    seen[k] = max(seen[k], seen[k] + len(data) - 12)
+                    if b"Linux version" not in data:
                         continue
                 if k == s.info["uart"]:
                     return con
@@ -1223,6 +1213,12 @@ def ssh_unreachable(rc, err):
         rb"Connection closed by \S+ port", err)
 
 
+def marker(text):
+    """A regex for text, a marker the guest printed, as the console shows
+    it with kernel lines cut in anywhere."""
+    return KMSG.join(re.escape(c) for c in text) + KMSG
+
+
 def serial_run(con, cmd, timeout):
     """Run cmd on the console: (rc, output), 124 on a timeout, 255 if the
     camera resets under it and REBOOTED if it reset before cmd started.
@@ -1248,9 +1244,9 @@ def serial_run(con, cmd, timeout):
     t0 = time.time()
     con.write(line + "\n")
     with con.kicking():
-        m, buf = con.wait_for_re(rf"QD{tag}E (\d+)\r?\n|{RESET}",
-                                 timeout + 15)
-    start = re.search(rf"QD{tag}B\r?\n", buf)
+        m, buf = con.wait_for_re(
+            marker(f"QD{tag}E ") + rf"(\d+){KMSG}\r?\n|{RESET}", timeout + 15)
+    start = re.search(marker(f"QD{tag}B") + r"\r?\n", buf)
     out = clean(buf[start.end():m.start() if m else len(buf)]) if start else ""
     if m and not m.group(1):
         return (255 if start else REBOOTED), out
@@ -1293,40 +1289,135 @@ def console_unpaced(s):
 
 
 def serial_upload(con, data, remote, timeout):
-    with con.kicking():
-        return _serial_upload(con, data, remote, timeout)
+    """Write data to remote and have the camera check it against its md5:
+    0 once it matches, else the last go's status (1 for a wrong file). A
+    wrong or lost transfer is repeated, SERIAL_TRIES times in all."""
+    deadline = time.time() + timeout
+    rc = 124
+    for attempt in range(SERIAL_TRIES):
+        left = deadline - time.time()
+        if attempt and left < 5:
+            break
+        with con.kicking():
+            rc, same = _serial_upload(con, data, remote, max(left, 5))
+        if rc == 0 and same:
+            return 0
+        rc = rc or 1
+        print(f"{PROG}: {remote}: the copy over the serial console "
+              f"{'came out wrong' if rc == 1 else 'did not finish'}"
+              f"{'; again' if attempt + 1 < SERIAL_TRIES else ''}",
+              file=sys.stderr)
+    return rc
 
 
 def _serial_upload(con, data, remote, timeout):
-    """Write data to a file on the camera, one line of base64 per shell
-    command; returns the exit status. The console has no flow control:
-    a stream outruns the camera's tty buffer, so each line waits for the
-    shell to take the last. Nothing goes out while the shell switches the
-    terminal mode, either: what arrives then is lost."""
+    """One go at it: (exit status, whether the file there has data's md5).
+    The data goes one line of base64 per shell command. The console has no
+    flow control: a stream outruns the camera's tty buffer, so each line
+    waits for the shell to take the last. Nothing goes out while the shell
+    switches the terminal mode, either: what arrives then is lost."""
     tag = secrets.token_hex(4)
     part = f"/tmp/.qemu-dev-{tag}"
+    q = shlex.quote(remote)
     deadline = time.time() + timeout
     b64 = base64.b64encode(data).decode()
+    md5 = hashlib.md5(data).hexdigest()
     con.drain()
     con.write(f"stty -echo; printf '%s%s\\n' QD{tag} S\n")
-    if not con.wait_for_re(rf"QD{tag}S\r?\n", 15)[0]:
-        return 124
-    rc = 124
+    if not con.wait_for_re(marker(f"QD{tag}S") + r"\r?\n", 15)[0]:
+        return 124, False
+    rc, same = 124, False
     for i in range(0, max(len(b64), 1), 800):
         con.write(f"printf %s {b64[i:i + 800]} >> {part}; "
                   f"printf '%s%s\\n' QD{tag} K{i}\n")
-        if not con.wait_for_re(rf"QD{tag}K{i}\r?\n",
-                               max(deadline - time.time(), 1))[0]:
+        if not con.wait_for_re(marker(f"QD{tag}K{i}") + r"\r?\n",
+                               min(LINE_WAIT,
+                                   max(deadline - time.time(), 1)))[0]:
             break
     else:
-        con.write(f"base64 -d {part} > {shlex.quote(remote)}; "
-                  f"printf '%s%s %s\\n' QD{tag} E $?\n")
-        m, _ = con.wait_for_re(rf"QD{tag}E (\d+)\r?\n",
-                               max(deadline - time.time(), 10))
-        rc = int(m.group(1)) if m else 124
+        con.write(f"base64 -d {part} > {q}; r=$?; [ \"$(md5sum < {q})\" = "
+                  f"'{md5}  -' ] && v=same || v=other; "
+                  f"printf '%s%s %s %s\\n' QD{tag} E $r $v\n")
+        m, _ = con.wait_for_re(
+            marker(f"QD{tag}E ") + rf"(\d+){KMSG} {KMSG}(same|other)"
+            rf"{KMSG}\r?\n", max(deadline - time.time(), 10))
+        if m:
+            rc, same = int(m.group(1)), m.group(2) == "same"
     con.write(f"rm -f {part}; stty echo; printf '%s%s\\n' QD{tag} Z\n")
-    con.wait_for_re(rf"QD{tag}Z\r?\n", 15)
-    return rc
+    con.wait_for_re(marker(f"QD{tag}Z") + r"\r?\n", 15)
+    return rc, same
+
+
+def serial_download(con, remote, timeout):
+    """(status, data, text): remote's contents over the console, a block of
+    GET_BLOCK bytes at a time as base64 lines. The console is also the
+    kernel's and every daemon's, and base64 would take their letters for
+    data: b64_lines keeps what is the file's, a block that does not come
+    out whole is asked for again, and the file's md5 decides at the end;
+    the status is 1 when that fails."""
+    q = shlex.quote(remote)
+    deadline = time.time() + timeout
+    for _ in range(SERIAL_TRIES):
+        rc, out = serial_run(con, f"md5sum < {q} && wc -c < {q}", timeout)
+        m = re.search(r"(?m)^([0-9a-f]{32})  -\n(\d+)$",
+                      re.sub(KMSG_LINE, "", out))
+        if rc or m:
+            break
+    if rc or not m:
+        return rc or 1, b"", out
+    want, size = m.group(1), int(m.group(2))
+    data = bytearray()
+    for tries in range(SERIAL_TRIES):
+        data.clear()
+        for k in range(0, size, GET_BLOCK):
+            n = min(GET_BLOCK, size - k)
+            blk = None
+            for _ in range(SERIAL_TRIES):
+                rc, out = serial_run(
+                    con, f"dd if={q} bs={GET_BLOCK} skip={k // GET_BLOCK} "
+                         f"count=1 2>/dev/null | base64",
+                    max(deadline - time.time(), 20))
+                if rc:
+                    return rc, b"", out
+                blk = b64_lines(out, n)
+                if blk is not None:
+                    break
+            if blk is None:
+                return 1, b"", ""
+            data += blk
+        if hashlib.md5(data).hexdigest() == want:
+            return 0, bytes(data), ""
+        print(f"{PROG}: {remote}: the copy over the serial console came "
+              f"out wrong{'; again' if tries + 1 < SERIAL_TRIES else ''}",
+              file=sys.stderr)
+    return 1, b"", ""
+
+
+def b64_lines(text, size):
+    """The size bytes that text's lines of base64 carry, or None. A kernel
+    line cut into one is taken out, and the line is whole again; lines
+    of 76 characters and the short last one, of the length it must have,
+    count, and anything else on the console does not."""
+    full, tail = divmod(-(-size // 3) * 4, 76)
+    lines = re.sub(KMSG_LINE, "", text).split("\n")
+    keep = [i for i, ln in enumerate(lines)
+            if re.fullmatch(r"[A-Za-z0-9+/]{76}", ln)]
+    if len(keep) != full:
+        return None
+    rows = [lines[i] for i in keep]
+    if tail:
+        after = lines[(keep[-1] + 1 if keep else 0):]
+        last = [ln for ln in after
+                if len(ln) == tail
+                and re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", ln)]
+        if not last:
+            return None
+        rows.append(last[-1])
+    try:
+        data = base64.b64decode("".join(rows), validate=True)
+    except ValueError:
+        return None
+    return data if len(data) == size else None
 
 
 def attach_network(s, con):
@@ -1446,19 +1537,20 @@ def stop_in_uboot(s, con, timeout, gated):
     is on its way, so nothing is sent before its banner (a Ctrl-C into
     the shell that is running reboot could stop the reboot)."""
     deadline = time.time() + timeout
-    buf = ""
+    scan = Scan()
     while time.time() < deadline:
         if not gated:
             con.write("\x03")
-        buf += con.read(0.1)
-        text = clean(buf)
+        scan.feed(con.read(0.1))
         if gated:
-            if re.search(r"U-Boot SPL|Restarting system", text):
-                gated, buf = False, ""
+            m = scan.search(RESET_BANNER)
+            if m:
+                gated = False
+                scan.skip(m)
             continue
-        if "Starting kernel" in text:
+        if "Starting kernel" in scan.win:
             return False
-        m = UBOOT_PROMPT.search(text)
+        m = uboot_prompt_at_end(scan)
         if m:
             con.read(0.5)               # the last Ctrl-Cs' own prompts
             s.info.update(state="uboot", uboot_prompt=m.group(1),
@@ -1466,6 +1558,36 @@ def stop_in_uboot(s, con, timeout, gated):
             s.save()
             return True
     return False
+
+
+def uboot_prompt_at_end(scan):
+    """UBOOT_PROMPT at the end of a bounded scan, unless its first line
+    may have lost its start."""
+    m = UBOOT_PROMPT.search(scan.win)
+    return None if m and m.start() == 0 and scan.cut else m
+
+
+class LogTail:
+    """The last reset banner and the U-Boot prompt at the end of the
+    console log, read as the log grows."""
+
+    def __init__(self, s):
+        self.s = s
+        self.pos = 0
+        self.last = None
+        self.scan = Scan()
+        self._utf8 = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+    def update(self):
+        more = self.s.log_bytes(self.pos)
+        self.pos += len(more)
+        self.scan.feed(self._utf8.decode(more))
+        for m in BANNER.finditer(self.scan.win):
+            self.last = m.group(0)
+
+    def uboot_prompt(self):
+        m = uboot_prompt_at_end(self.scan)
+        return m.group(1) if m and self.last == "U-Boot SPL" else None
 
 
 def console_text(s):
@@ -1492,11 +1614,12 @@ def settle(s, con, timeout):
     """Bring a session back to a logged-in shell after a boot it did not
     drive: up --no-wait, a crash, a watchdog, reboot run over sh."""
     deadline = time.time() + timeout
+    log = LogTail(s)
     while True:
-        text, last = console_text(s)
-        if last and last.group(0) == "Starting kernel":
+        log.update()
+        if log.last == "Starting kernel":
             break
-        prompt = uboot_prompt(text, last)
+        prompt = log.uboot_prompt()
         if prompt:
             s.info.update(state="uboot", uboot_prompt=prompt,
                           mark=s.log_size(), ssh=False)
@@ -1505,8 +1628,9 @@ def settle(s, con, timeout):
                 f"{s.name} -- boot` or `{PROG} reboot {s.name}`")
         if time.time() > deadline:
             die(f"{s.name}: still booting after {timeout} s", 124)
-        con.read(1.0)
+        con._take(1.0)
     # A prompt that went by before we attached will not come again
+    text, last = console_text(s)
     tail = text[last.end():]
     if PROMPT.search(tail) or re.search(r"login: *$", tail, re.M):
         con.write("\n")
@@ -2123,21 +2247,16 @@ def cmd_get(args):
         os.unlink(part)
         if not ssh_unreachable(rc, err):
             die(err.decode(errors="replace").strip() or f"exit {rc}", rc)
-    q = shlex.quote(args.remote)
     with s.console(args.timeout) as con:
         if needs_settle(s):
             settle(s, con, args.timeout)
         with console_unpaced(s):
-            rc, out = serial_run(con, f"base64 {q}", args.timeout)
-        _, sums = serial_run(con, f"md5sum {q}", 20)
+            rc, data, out = serial_download(con, args.remote, args.timeout)
         s.info["mark"] = s.log_size()
         s.save()
     if rc:
-        die(out.strip() or f"exit {rc}", rc)
-    data = base64.b64decode("".join(out.split()))
-    if hashlib.md5(data).hexdigest() not in sums:
-        die(f"copying {args.remote} over the serial console came out wrong; "
-            f"try again")
+        die(out.strip() or f"copying {args.remote} over the serial console "
+            f"came out wrong", rc)
     with open(local, "wb") as f:
         f.write(data)
     return 0
@@ -2219,10 +2338,12 @@ def cmd_uboot(args, cmd):
         t0 = deadline = time.time()
         deadline += args.timeout
         buf = ""
+        scan = Scan()
         while time.time() < deadline:
-            buf += con.read(0.5)
-            text = clean(buf)
-            if "Starting kernel" in text:
+            more = con.read(0.5)
+            buf += more
+            scan.feed(more)
+            if "Starting kernel" in scan.win:
                 print(f"{PROG}: {s.name} is booting Linux", file=sys.stderr)
                 con.state = "boot"
                 s.info["state"] = "booting"
@@ -2231,7 +2352,8 @@ def cmd_uboot(args, cmd):
                     die(f"{s.name}: no shell after the boot", 2)
                 print(f"{s.name}: shell in {time.time() - t0:.0f} s")
                 return 0
-            if text.endswith(prompt) and "\n" in text:
+            if scan.win.endswith(prompt) and "\n" in buf:
+                text = clean(buf)
                 out = text[:-len(prompt)].split("\n", 1)[1]
                 m = re.search(rf"^QD{tag} (\S*)\n?", out, re.M)
                 rc = int(m.group(1)) if m and m.group(1).isdigit() else 0
@@ -2263,6 +2385,8 @@ def cmd_send(args, words):
             if not m:
                 missed = args.after
         due, sent = 0, len(buf)
+        scan = Scan(keep=True, raw=args.raw)
+        expect = re.compile(args.expect) if args.expect else None
         while not missed:
             now = time.time()
             if text and now >= due and (due == 0 or args.repeat):
@@ -2271,12 +2395,14 @@ def cmd_send(args, words):
             if not args.expect:
                 buf += con.read(1.5)
                 break
-            if re.search(args.expect, show(buf[sent:])):
+            if scan.search(expect):
                 break
             if now > deadline:
                 missed = args.expect
                 break
-            buf += con._take(min(deadline - now, args.repeat or 1.0))
+            more = con._take(min(deadline - now, args.repeat or 1.0))
+            buf += more
+            scan.feed(more)
         # A reset or a logout ends the shell the session knew
         if (BANNER.search(clean(s.log_since(start)))
                 or re.search(r"login: *$", clean(buf))):
@@ -2641,13 +2767,11 @@ def cmd_console(args):
 
 
 def set_guest_sensor(s, model, timeout):
-    """Tell the guest which sensor it has: the U-Boot env's sensor, then
-    raptor, restarted to pick it up when the image runs one."""
-    q = shlex.quote(model)
-    rc, out, _ = guest_run(
-        s, timeout,
-        f"fw_setenv sensor {q} || exit 1; r=/etc/init.d/S31raptor; "
-        f"if [ -x $r ]; then $r restart; else echo 'no raptor'; fi")
+    """Name the sensor in the guest's U-Boot env. raptor stays as the boot
+    started it: the image loads its own sensor's module, and a restart now
+    can meet an rvd that still holds the ISP."""
+    rc, out, _ = guest_run(s, timeout,
+                           f"fw_setenv sensor {shlex.quote(model)}")
     if rc:
         print(f"{PROG}: {s.name}: telling the guest its sensor failed "
               f"(exit {rc}): {out.strip()}", file=sys.stderr)
@@ -2852,9 +2976,8 @@ def main(argv=None):
     sp.add_argument("--sensor", metavar="MODEL[,OPT=V...]",
                     help="wire an image sensor (id=sens) on the SoC's "
                     "sensor I2C bus (i2c1 on the T40, else i2c0), then "
-                    "fw_setenv sensor MODEL and restart raptor; options "
-                    "after the model go to the device (address=0x36, "
-                    "fps=15, bus=i2c3)")
+                    "fw_setenv sensor MODEL; options after the model go "
+                    "to the device (address=0x36, fps=15, bus=i2c3)")
     sp.add_argument("--password", help="root password (default: the "
                     "build's, else root)")
     sp.add_argument("--json", action="store_true")
