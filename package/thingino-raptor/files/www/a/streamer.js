@@ -113,10 +113,11 @@
       const hasWidth = stream.width !== undefined && stream.width !== null;
       const hasHeight = stream.height !== undefined && stream.height !== null;
       if (hasWidth && hasHeight) {
-        queue("streams/" + id + "/width", {
-          width: stream.width,
-          height: stream.height,
-        });
+        const size = { width: stream.width, height: stream.height };
+        if (stream.jpeg !== undefined && stream.jpeg !== null) {
+          size.jpeg = !!stream.jpeg;
+        }
+        queue("streams/" + id + "/width", size);
       }
       Object.keys(map).forEach((key) => {
         if (hasWidth && hasHeight && (key === "width" || key === "height")) {
