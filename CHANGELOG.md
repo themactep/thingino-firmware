@@ -4,6 +4,15 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- thingino-core: a failing user `thingino.user.json` import now prints a
+  build warning instead of vanishing (`jct` exits 0 on files it cannot
+  parse, so an `Error:` on stderr counts as a failure). The build goes on.
+- F01datetime keeps a clock that is already later than the build time (RTC
+  or coprocessor) instead of resetting it to the build time.
+- Makefile: the user `local.fragment` files are read before `thingino.mk`,
+  so ISP module parameters (for example `isp_memopt` or the ISP clock)
+  follow them.
+
 - kernel 7 / T31 sensors: every T31 sensor dtsi now claims the CIM MCLK pin
   (PA15, pinctrl group "cim-mclk", defined once in the thingino-t31 leaf DTS
   by kernel patch 0007) for the sensor node. Before, only the
