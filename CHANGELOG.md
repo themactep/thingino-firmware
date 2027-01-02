@@ -4,6 +4,9 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- Kernel 3.10.14 (T10, T20, T21, T23, T30): soc_vpu checks only the node
+  pointers an ioctl uses; a job whose caller left the unused ones
+  uninitialised is encoded again (patch 0128; Lu-Fi/openimp#2624).
 - T21 kernel 3.10.14: the last-panic record works on boards without a 32 kHz
   crystal (patch 0127). The RTC clock comes from EXCLK there; before, no record
   was ever written on the PC420 (Lu-Fi/openimp#1083). The

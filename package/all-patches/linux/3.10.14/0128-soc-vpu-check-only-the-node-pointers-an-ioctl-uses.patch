@@ -1,0 +1,121 @@
+From: Lu-Fi <lutz@fiebach.de>
+Subject: [PATCH] soc_vpu: check only the node pointers an ioctl uses
+
+Patch 0102 checks channel_node.vlist and .clist in every ioctl.  RUN and START
+set the vlist themselves, so the vendor kernel never looked at the value of
+the caller; a stack struct with an uninitialised vlist got -EINVAL and no
+picture was encoded.  The jobs do not read the clist either, except for the
+address of a flush that covers the whole cache.
+
+RUN and START clear the vlist, the job ioctls check the vlist only, and the
+flush looks the clist up.  RELEASE checks both as before.
+
+Signed-off-by: Lu-Fi <lutz@fiebach.de>
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+---
+--- a/drivers/video/soc_vpu/soc_vpu.c
++++ b/drivers/video/soc_vpu/soc_vpu.c
+@@ -51,20 +51,22 @@ static struct channel_list *soc_vpu_find
+ 	return NULL;
+ }
+ 
+-/* A NULL pointer passes unless the ioctl needs that node. */
+-static long soc_vpu_check_cnode(struct soc_channel *sc, const struct channel_node *cnode,
+-				bool need_vlist, bool need_clist)
+-{
+-	if ((cnode->vlist || need_vlist) && !soc_vpu_find_vlist(cnode->vlist))
+-		goto err_bad_node;
+-	if ((cnode->clist || need_clist) && !soc_vpu_find_clist(cnode->clist))
+-		goto err_bad_node;
+-	return 0;
++/*
++ * A job ioctl works on the vlist of START; it never reads the clist, so that
++ * may be anything.  RELEASE takes both, NULL passes.
++ */
++static long soc_vpu_check_cnode(struct soc_channel *sc, const struct channel_node *cnode, bool job)
++{
++	bool vlist_ok = soc_vpu_find_vlist(cnode->vlist) || (!job && !cnode->vlist);
++	bool clist_ok = job || !cnode->clist || soc_vpu_find_clist(cnode->clist);
++
++	if (!vlist_ok || !clist_ok) {
++		dev_err_ratelimited(sc->mdev.this_device, "[%d:%d] invalid vpu/channel node %p/%p\n",
++				    current->tgid, current->pid, cnode->vlist, cnode->clist);
++		return -EINVAL;
++	}
+ 
+-err_bad_node:
+-	dev_err_ratelimited(sc->mdev.this_device, "[%d:%d] invalid vpu/channel node %p/%p\n",
+-			    current->tgid, current->pid, cnode->vlist, cnode->clist);
+-	return -EINVAL;
++	return 0;
+ }
+ /*
+  * Vpu_register needn't lock because there are only
+@@ -733,7 +735,7 @@ static long soc_channel_release(struct s
+ 		goto err_copy_from_user;
+ 	}
+ 
+-	if ((ret = soc_vpu_check_cnode(sc, &cnode, false, false)) < 0)
++	if ((ret = soc_vpu_check_cnode(sc, &cnode, false)) < 0)
+ 		goto err_copy_from_user;
+ 
+ 	soc_vpu_release(sc, &cnode);
+@@ -882,8 +884,9 @@ err_wait_complete:
+ 
+ static long soc_channel_flush_cache_all(struct soc_channel *sc, struct channel_node *cnode)
+ {
+-	struct channel_list *clist = list_entry(cnode->clist, struct channel_list, list);
+-	void *vir_addr = clist->tlb_flag == true ? (void *)cnode->dma_addr : phys_to_virt((unsigned long)cnode->dma_addr);
++	/* the size covers the whole cache, the address does not matter */
++	struct channel_list *clist = soc_vpu_find_clist(cnode->clist);
++	void *vir_addr = clist && clist->tlb_flag == true ? (void *)cnode->dma_addr : phys_to_virt((unsigned long)cnode->dma_addr);
+ 	size_t vir_size = (1024 << 10);	/* need more than 512K */
+ 
+ 	dma_cache_sync(NULL, vir_addr, vir_size, WBACK_INV);
+@@ -902,8 +905,7 @@ static long soc_channel_run(struct soc_c
+ 		goto err_copy_from_user;
+ 	}
+ 
+-	if ((ret = soc_vpu_check_cnode(sc, &cnode, false, true)) < 0)
+-		goto err_copy_from_user;
++	cnode.vlist = NULL;	/* set by soc_vpu_request() */
+ 
+ 	if ((ret = soc_vpu_request(sc, &cnode, file)) < 0) {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] request vpu failed\n", __func__, __LINE__);
+@@ -960,8 +962,7 @@ static long soc_channel_start(struct soc
+ 		goto err_copy_from_user;
+ 	}
+ 
+-	if ((ret = soc_vpu_check_cnode(sc, &cnode, false, true)) < 0)
+-		goto err_copy_from_user;
++	cnode.vlist = NULL;	/* set by soc_vpu_request() */
+ 
+ 	if ((ret = soc_vpu_request(sc, &cnode, file)) < 0) {
+ 		dev_err(sc->mdev.this_device, "[fun:%s,line:%d] request vpu failed\n", __func__, __LINE__);
+@@ -1012,7 +1013,7 @@ static long soc_channel_wait_complete(st
+ 		goto err_copy_from_user;
+ 	}
+ 
+-	if ((ret = soc_vpu_check_cnode(sc, &cnode, true, false)) < 0)
++	if ((ret = soc_vpu_check_cnode(sc, &cnode, true)) < 0)
+ 		goto err_copy_from_user;
+ 
+ 	if ((ret = soc_vpu_wait_complete(sc, &cnode)) < 0) {
+@@ -1361,7 +1362,7 @@ static long soc_channel_wait_bsfull_comp
+ 		goto err_copy_from_user;
+ 	}
+ 
+-	if ((ret = soc_vpu_check_cnode(sc, &cnode, true, false)) < 0)
++	if ((ret = soc_vpu_check_cnode(sc, &cnode, true)) < 0)
+ 		goto err_copy_from_user;
+ 
+ 	if ((ret = soc_vpu_wait_bs_complete(sc, &cnode)) < 0) {
+@@ -1428,7 +1429,7 @@ static long soc_channel_set_bsfull_paddr
+ 		goto err_copy_from_user;
+ 	}
+ 
+-	if ((ret = soc_vpu_check_cnode(sc, &cnode, true, true)) < 0)
++	if ((ret = soc_vpu_check_cnode(sc, &cnode, true)) < 0)
+ 		goto err_copy_from_user;
+ 
+ 	soc_channel_flush_cache_all(sc, &cnode);
