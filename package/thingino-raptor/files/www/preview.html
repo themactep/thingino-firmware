@@ -100,8 +100,11 @@
   // Scripts that can wait for the video await this. It resolves on the first
   // frame, on a failed or stopped connection, or after 8 s.
   window.thinginoVideoStarted = new Promise((resolve) => {
-    window.thinginoVideoStart = resolve;
-    setTimeout(resolve, 8000);
+    const timer = setTimeout(resolve, 8000);
+    window.thinginoVideoStart = () => {
+      clearTimeout(timer);
+      resolve();
+    };
   });
 </script>
 <script src="/a/main.js"></script>
