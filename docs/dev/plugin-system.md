@@ -185,6 +185,7 @@ named `<plugin-name>.webui.json` and installed to
       //   "ddStreamer"   — Streamer dropdown
       //   "ddInfo"       — Information dropdown
       //   "ddHelp"       — Help dropdown
+      //   "ddPreview"    — Preview, a link until a plugin adds to it
       //   "top"          — Top-level nav links (before dropdowns)
       "section": "ddSettings",
 
@@ -280,6 +281,7 @@ named `<plugin-name>.webui.json` and installed to
 | `ddServices`  | Services        | Timelapse, video recorder, MQTT, HA         |
 | `ddStreamer`  | Streamer        | Image quality, main/sub stream, OSD, sensor |
 | `ddHelp`      | Help            | About, Wiki, Logout                         |
+| `ddPreview`   | Preview         | The live page; a plain link until a plugin adds to it |
 
 `"top"` is a virtual section that inserts items as top-level nav links
 (before any dropdown).  Use sparingly.

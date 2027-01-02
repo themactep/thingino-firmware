@@ -88,6 +88,7 @@ Validate with `scripts/check-plugins.sh` before building.
 | `ddStreamer` | Streamer dropdown |
 | `ddInfo` | Information dropdown |
 | `ddHelp` | Help dropdown |
+| `ddPreview` | Preview: a plain link, and a dropdown with the live page first once a plugin adds to it |
 
 ### Nav positions
 
