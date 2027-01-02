@@ -222,7 +222,7 @@ toolchain: defconfig
 	@$(TEAL) "$@"
 	$(BR2_MAKE) sdk
 
-.PHONY: check-image-fits
+.PHONY: check-image-fits check-own-ipl
 
 # Refuse to OTA a build whose partitions do not fit the flash layout.
 # The data image recipe and pack now fail the build first; this also covers a
@@ -259,6 +259,18 @@ endif
 endif
 endif
 
+# A SigmaStar board whose UBOOT slot is not at 0x20000 has an IPL and partition
+# table of its own, and the images do not hold them. ota-uboot and scriba write
+# those bytes too, and the board would not boot.
+# The offset is empty here when the profile leaves it at its default, 0x20000.
+check-own-ipl:
+ifeq ($(BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE),y)
+ifneq ($(filter-out 0x20000,$(BR2_PACKAGE_SIGMASTAR_UBOOT_MAINLINE_SLOT_OFFSET)),)
+	@$(RED) "Refusing to write this image's IPL and partition table: they are not the board's."
+	@exit 1
+endif
+endif
+
 # flash compiled full image to the camera
 ota: ota-full
 
@@ -283,7 +295,7 @@ ota-kernel: check-image-fits
 	# $(if $(filter 1 y yes true,$(FORCE)),-f) $(if $(filter 1 y yes true,$(BACKUP)),-B)
 
 # Bootloader-only OTA
-ota-uboot: check-image-fits
+ota-uboot: check-own-ipl check-image-fits
 	@$(TEAL) "$@"
 	@[ -n "$(CAMERA_IP_ADDRESS)" ] || { echo "ERROR: IP is required for $@. Use 'make $@ IP=<camera-ip>'."; exit 1; }
 	@test -f "$(U_BOOT_BIN)" || { echo "ERROR: $(U_BOOT_BIN) not found. Run make first."; exit 1; }; \
