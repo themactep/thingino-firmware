@@ -1,11 +1,13 @@
 #!/bin/sh
-# Host test of json-motor.cgi's query string (thingino-motors v2 and timps,
-# which still speaks the old single-letter CLI):
+# Host test of json-motor.cgi's query string (thingino-motors v2, its legacy
+# copy and timps, which speak the old single-letter CLI):
 # what each query turns into, as the arguments the motors and ptz_presets
-# stand-ins receive, and that a value or key is never run as a command.
+# stand-ins receive, that a value or key is never run as a command, and that
+# preset replies are valid JSON with preset names and store output escaped.
 # Usage: SH='<busybox> sh' sh scripts/tests/test-motor-cgi.sh
 # The CGI runs under $SH (default sh): it needs printf %b with \x, as BusyBox
 # sh on the camera has and dash lacks; give SH='busybox sh' where sh is dash.
+# The reply checks need python3 on the host.
 set -u
 WT=$(cd "$(dirname "$0")/../.." && pwd)
 T=$(mktemp -d)
@@ -29,7 +31,10 @@ for tool in motors ptz_presets; do
 #!/bin/sh
 for a; do printf '[%s]' "\$a"; done >>"$T/calls"
 printf '\n' >>"$T/calls"
-case "\$1\$2" in -j|status--json) printf '{}' ;; esac
+case "\$1\$2" in
+	-j|status--json) printf '{}' ;;
+	*) printf 'done "q" \\\\ ok\n' ;;
+	esac
 exit 0
 EOF
 	chmod +x "$T/bin/$tool"
@@ -46,10 +51,33 @@ run() {
 	head -n 1 "$T/calls"
 }
 
-for pkg in thingino-motors/files/www/x timps/files/www/motors-ui; do
+# fetch CGI QUERY: run it, leave the reply body in $T/out
+fetch() {
+	: >"$T/calls"
+	QUERY_STRING=$2 REQUEST_METHOD=GET ${SH:-sh} "$1" >"$T/raw" 2>/dev/null
+	tr -d '\r' <"$T/raw" | sed -n '/^$/,$p' | sed '1d' >"$T/out"
+}
+
+# jget PATH: value at a dotted path in $T/out, or INVALID when it does not parse
+jget() {
+	python3 -c 'import json, sys
+try:
+    v = json.load(open(sys.argv[1]))
+    for k in sys.argv[2].split("."):
+        v = v[int(k)] if isinstance(v, list) else v[k]
+    sys.stdout.write(str(v))
+except Exception:
+    sys.exit(1)' "$T/out" "$1" 2>/dev/null || echo INVALID
+}
+
+for pkg in thingino-motors/files/www/x thingino-motors/legacy/files/www/x timps/files/www/motors-ui; do
 	sed "s#/var/www/x/auth.sh#$T/auth.sh#" "$WT/package/$pkg/json-motor.cgi" >"$T/cgi"
-	p=${pkg%%/*}
-	if [ "$p" = thingino-motors ]; then
+	case "$pkg" in
+		thingino-motors/files/*) p=thingino-motors ;;
+		thingino-motors/legacy/*) p=thingino-motors/legacy ;;
+		*) p=${pkg%%/*} ;;
+	esac
+	if [ "$pkg" = thingino-motors/files/www/x ]; then
 		w_move='[move][10][-20]'
 		w_move0='[move][0][0]'
 		w_status='[status][--json]'
@@ -94,6 +122,25 @@ for pkg in thingino-motors/files/www/x timps/files/www/motors-ui; do
 	result "$p: presets reordered" "$(run "$T/cgi" 'd=po&order=2%2C1%2C3')" "$w_ord"
 	result "$p: a preset updated" "$(run "$T/cgi" 'd=pu&n=2&description=Gate&x=100&y=50')" "$w_upd"
 	[ -n "$w_cont" ] && result "$p: a held move with a lease" "$(run "$T/cgi" 'd=c&x=-1&y=1&l=400')" "$w_cont"
+
+	# Preset replies stay valid JSON when a value needs escaping.
+	fetch "$T/cgi" 'd=pd&n=3%22x%5Cy'
+	result "$p: pd escapes a quote and backslash in n" "$(jget message.status)" 'preset 3"x\y deleted'
+	fetch "$T/cgi" 'd=ps&description=a%22b%5Cc'
+	result "$p: ps escapes the store output" "$(jget message.status)" 'done "q" \ ok'
+	fetch "$T/cgi" 'd=po&order=2%2C1%2C3'
+	[ "$(jget message)" = INVALID ] && po=invalid || po=valid
+	result "$p: po reply parses" "$po" valid
+	# Leading zeros are not JSON numbers; pu refuses them before the store.
+	fetch "$T/cgi" 'd=pu&n=2&description=Gate&x=0900&y=50'
+	result "$p: leading-zero x is not sent to the store" "$(cat "$T/calls")" ''
+	result "$p: ... and is refused as preset-x-invalid" "$(jget error.message)" 'preset-x-invalid'
+	fetch "$T/cgi" 'd=pu&n=2&description=Gate&x=100&y=050'
+	result "$p: leading-zero y is not sent to the store" "$(cat "$T/calls")" ''
+	result "$p: ... and is refused as preset-y-invalid" "$(jget error.message)" 'preset-y-invalid'
+	fetch "$T/cgi" 'd=pu&n=02&description=Gate&x=100&y=50'
+	result "$p: leading-zero n is not sent to the store" "$(cat "$T/calls")" ''
+	result "$p: ... and is refused as preset-number-invalid" "$(jget error.message)" 'preset-number-invalid'
 
 	sed -n '/^urldecode() {/,/^}/p;/^read_query() {/,/^}/p' "$T/cgi" >"$T/fn.sh"
 	result "$p: read_query is there" "$(grep -c '^read_query() {' "$T/fn.sh")" 1

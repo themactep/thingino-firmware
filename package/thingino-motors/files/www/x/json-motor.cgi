@@ -136,26 +136,30 @@ case "$d" in
 		# Move to a preset
 		[ -n "$n" ] || json_error "preset-number-required"
 		motors preset goto "$n" >/dev/null 2>&1 || json_error "preset-run-failed"
-		json_ok "{\"status\":\"preset $n run\"}"
+		json_ok "{\"status\":\"preset $(json_escape "$n") run\"}"
 		;;
 	pd)
 		# Delete a preset
 		[ -n "$n" ] || json_error "preset-number-required"
 		motors preset delete "$n" >/dev/null 2>&1
-		json_ok "{\"status\":\"preset $n deleted\"}"
+		json_ok "{\"status\":\"preset $(json_escape "$n") deleted\"}"
 		;;
 	pu)
 		# Update an existing preset's description and coordinates
 		[ -n "$n" ] || json_error "preset-number-required"
 		[ -n "$description" ] || json_error "preset-description-required"
+		# Leading zeros are not JSON numbers; the store would drop the update.
+		case "$n" in
+			'' | *[!0-9]* | 0?*) json_error "preset-number-invalid" ;;
+		esac
 		case "$x" in
-			'' | *[!0-9]*) json_error "preset-x-invalid" ;;
+			'' | *[!0-9]* | 0?*) json_error "preset-x-invalid" ;;
 		esac
 		case "$y" in
-			'' | *[!0-9]*) json_error "preset-y-invalid" ;;
+			'' | *[!0-9]* | 0?*) json_error "preset-y-invalid" ;;
 		esac
 		motors preset save "$n" "$description" "$x" "$y" >/dev/null 2>&1 || json_error "preset-update-failed"
-		json_ok "{\"status\":\"preset $n updated\"}"
+		json_ok "{\"status\":\"preset $(json_escape "$n") updated\"}"
 		;;
 	po)
 		# Reorder presets: order is a comma-separated list of preset ids.
