@@ -218,7 +218,7 @@ $(eval $(kernel-module))
 # The source-built drivers install after INSTALL_TARGET_CMDS (kernel-module's
 # own post-install hook), under the same names as the drop's prebuilt ones. The
 # drop's copies win: copy them back over. A prebuilt driver is the one proven
-# against this drop's mi.ko (the JL12D2's imx335); the source build only adds
+# against this drop's mi.ko (the MCL12D2's imx335); the source build only adds
 # the sensors the drop has no driver for. Every board then ships the same set.
 define SIGMASTAR_SDK_PREBUILT_SENSORS_WIN
 	$(INSTALL) -m 644 -t $(TARGET_DIR)/lib/modules/$(SIGMASTAR_SDK_KREL)/sigmastar \

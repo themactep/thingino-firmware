@@ -1,30 +1,30 @@
 From: Andy <andylee77@users.noreply.github.com>
-Subject: [PATCH] ARM: dts: infinity6c: add the Anjvision MCL12D2 / JL12D2 module
+Subject: [PATCH] ARM: dts: infinity6c: add the UVision MCL12D2 module
 
 Signed-off-by: Andy <andylee77@users.noreply.github.com>
 ---
 --- /dev/null
-+++ b/arch/arm/boot/dts/infinity6c-ssc377d-anjvision.dtsi
++++ b/arch/arm/boot/dts/infinity6c-ssc377d-uvision.dtsi
 @@ -0,0 +1,102 @@
 +/*
-+ * infinity6c-ssc377d-anjvision.dtsi - the Anjvision SSC377D module board
++ * infinity6c-ssc377d-uvision.dtsi - the UVision SSC377D module board
 + *
-+ * The board wiring two Anjvision SSC377D (Infinity6C) modules share: the
-+ * MCL12D2 / Jennov JL12D2 PTZ (Sony IMX335) and the YMF46D / Anpviz
-+ * IPC-B8A63WD-S bullet (GalaxyCore GC4653). Both OEM device trees (stock
-+ * flash dumps) carry the same 15 padmux triplets, only reordered, and
-+ * byte-identical csi/vif sr0 properties; everything else that differs is the
-+ * BSP (2023-06 on the YMF46D, 2024-12 on the JL12D2). Each board's .dts
-+ * includes this file and adds its model string and its lights: the pads of
-+ * its LED banks and Ethernet LED, and the frame-sync PWM those depend on.
-+ * The padmux schematic is one property, so a board's schematic lists its
-+ * light pads and ends with ANJV_SSC377D_PADMUX, the shared lines below.
++ * The board wiring two UVision SSC377D (Infinity6C) modules share: the
++ * MCL12D2 (Sony IMX335), sold as the Jennov JL12D2 PTZ, and the MCF46D
++ * (GalaxyCore GC4653), sold as the Anpviz IPC-B8A63WD-S bullet. Both OEM
++ * device trees (stock flash dumps) carry the same 15 padmux triplets, only
++ * reordered, and byte-identical csi/vif sr0 properties; everything else that
++ * differs is the BSP (2023-06 on the MCF46D, 2024-12 on the MCL12D2). Each
++ * board's .dts includes this file and adds its model string and its lights:
++ * the pads of its LED banks and Ethernet LED, and the frame-sync PWM those
++ * depend on. The padmux schematic is one property, so a board's schematic
++ * lists its light pads, then UVISION_SSC377D_PADMUX, the shared lines below.
 + *
 + * This program is free software; you can redistribute it and/or modify it
 + * under the terms of the GNU General Public License version 2, as published
 + * by the Free Software Foundation.
 + *
-+ * Shared padmux: the 2-wire FUART (ttyS2; the JL12D2's Pelco-D lens board),
++ * Shared padmux: the 2-wire FUART (ttyS2; the MCL12D2's Pelco-D lens board),
 + * the sensor on I2C1, and a microSD slot (SDIO1).
 + *
 + * Sensor MIPI (sr0), from the OEM device tree. The SSC027D base is the eval
@@ -38,7 +38,7 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 + *     the sensor.
 + *   - vif_sr0_mipi_pdn_mode: the IMX335 has no power-down pin; the base's
 + *     mode 1 drives PAD_SR_IO12 for nothing.
-+ * Verified on the JL12D2 bench unit (2026-10-25) by patching these three in
++ * Verified on the MCL12D2 bench unit (2026-10-25) by patching these three in
 + * the live tree before the first mi.ko insmod: CSI traffic with no ECC/CRC
 + * errors, VIF frame starts at 25 fps, Recv_size 2616x1964 (identical to the
 + * stock OEM firmware), and the full pipeline streaming H.264 1080p25 +
@@ -49,8 +49,8 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 + * (0x16) and power on PAD_FUART_RTS (0x2d) -- the padmux's SDIO1 lines. The
 + * base node is the eval board's two slots, the first on IP 0 with detect and
 + * power on pads 0x06 / 0x21, which this board does not wire that way. Both
-+ * the JL12D2's and the YMF46D's OEM trees say the same. Verified on the
-+ * YMF46D bench unit (2026-10-25) with these values patched into the live
++ * the MCL12D2's and the MCF46D's OEM trees say the same. Verified on the
++ * MCF46D bench unit (2026-10-25) with these values patched into the live
 + * tree before the module load: the host comes up on IP 1's interrupt (86)
 + * with slot 1's card-detect (184), probing exactly as the OEM does.
 + *
@@ -62,15 +62,15 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 + * core_power is left as the SSC027D base has it: a 1-bit VID on PAD_PM_GPIO8
 + * (900 / 1000 mV). Both OEM trees name the SSC027A-S01A reference board and
 + * have no core_power node; that reference puts the VID on PAD_PM_GPIO4, and
-+ * the YMF46D's OEM app drives gpio 30 (PAD_PM_GPIO4) high when it raises the
++ * the MCF46D's OEM app drives gpio 30 (PAD_PM_GPIO4) high when it raises the
 + * CPU to 1 GHz. Which pin the core regulator reads is not measured yet, so
 + * this file does not change it.
 + */
 +
 +#include "infinity6c-ssc027d-s01a.dts"
 +
-+#define ANJV_SSC377D_PADMUX \
-+	/* 2-wire FUART -> ttyS2 (the JL12D2's PTZ lens/motor board) */ \
++#define UVISION_SSC377D_PADMUX \
++	/* 2-wire FUART -> ttyS2 (the MCL12D2's PTZ lens/motor board) */ \
 +	<PAD_FUART_RX    PINMUX_FOR_FUART_2W_MODE_1    MDRV_PUSE_FUART_RX>, \
 +	<PAD_FUART_TX    PINMUX_FOR_FUART_2W_MODE_1    MDRV_PUSE_FUART_TX>, \
 +	/* sensor I2C (adapter 1) */ \
@@ -109,10 +109,10 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 +	vif_sr0_mipi_pdn_mode = <0x00>;
 +};
 --- /dev/null
-+++ b/arch/arm/boot/dts/infinity6c-ssc377d-jl12d2.dts
++++ b/arch/arm/boot/dts/infinity6c-ssc377d-mcl12d2.dts
 @@ -0,0 +1,48 @@
 +/*
-+ * infinity6c-ssc377d-jl12d2.dts - Anjvision MCL12D2 / Jennov JL12D2 PTZ module
++ * infinity6c-ssc377d-mcl12d2.dts - UVision MCL12D2 5MP autofocus PTZ module
 + *
 + * SigmaStar SSC377D (Infinity6C) + Sony IMX335 (MIPI), 16 MB SPI NOR, 128 MB
 + * DDR. A 20x-zoom pan/tilt dome whose pan/tilt/zoom/focus is a Pelco-D
@@ -122,8 +122,8 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 + * under the terms of the GNU General Public License version 2, as published
 + * by the Free Software Foundation.
 + *
-+ * The board wiring it shares with the YMF46D (FUART, sensor MIPI and I2C,
-+ * microSD) is in infinity6c-ssc377d-anjvision.dtsi. This file has the model
++ * The board wiring it shares with the MCF46D (FUART, sensor MIPI and I2C,
++ * microSD) is in infinity6c-ssc377d-uvision.dtsi. This file has the model
 + * string and the lights, decoded from this unit's OEM device tree (a stock
 + * flash dump): two LED banks (PAD_PWM0, PAD_SPI0_CZ) and ETH1_LED on
 + * PAD_PWM1.
@@ -131,16 +131,16 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 + * One deliberate difference from the OEM padmux: on this single-sensor board
 + * infinity6c.dtsi still enables the dual-sensor frame-sync wave on PWM0
 + * (vif_ds_rt_pwm_sync = <1>, pin <0>). We keep sync = <1> -- forcing it to 0
-+ * left the ISP IQ semaphore uninitialised and crashed rvd on the MC-A85 -- so
++ * left the ISP IQ semaphore uninitialised and crashed rvd on the MCA85 -- so
 + * instead move the wave to the unconnected PWM2 (vif_ds_rt_pwm_pin = <2>, in
 + * &vif below). That frees PWM0 so PAD_PWM0 carries the white LED bank on PWM0,
 + * exactly as the OEM device tree does.
 + */
 +
-+#include "infinity6c-ssc377d-anjvision.dtsi"
++#include "infinity6c-ssc377d-uvision.dtsi"
 +
 +/ {
-+	model = "Anjvision MCL12D2 / Jennov JL12D2 (SSC377D + IMX335)";
++	model = "UVision MCL12D2 (SSC377D + IMX335)";
 +
 +	soc {
 +		padmux {
@@ -151,7 +151,7 @@ Signed-off-by: Andy <andylee77@users.noreply.github.com>
 +				<PAD_SPI0_CZ     PINMUX_FOR_PWM4_MODE_2        MDRV_PUSE_PWM4>,
 +				/* Ethernet activity LED */
 +				<PAD_PWM1        PINMUX_FOR_LED1_MODE_2        MDRV_PUSE_ETH1_LED>,
-+				ANJV_SSC377D_PADMUX;
++				UVISION_SSC377D_PADMUX;
 +		};
 +	};
 +};

@@ -14,22 +14,25 @@ patch that only creates a file, so every other board is unaffected, and selects
 it from its camera's kernel config fragment
 (`BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES`).
 
-- `0001-ARM-dts-infinity6c-add-the-UVision-MC-A85-module.patch`:
-  `infinity6c-ssc378de-mca85`, for `yma85_ssc378_gc8613`.
-- `0002-ARM-dts-infinity6c-add-the-JL12D2-module.patch`:
-  `infinity6c-ssc377d-jl12d2`, for `mcl12d2_ssc377d_imx335`, and
-  `infinity6c-ssc377d-anjvision.dtsi`, the board wiring it shares with the
-  YMF46D (FUART, sensor MIPI and I2C, microSD).
+- `0001-ARM-dts-infinity6c-add-the-MCA85-module.patch`:
+  `infinity6c-ssc378de-mca85`, for
+  `uvision_mca85_ssc378de_gc8613_eth` and
+  `uvision_n801b_ssc378de_gc8613_eth`.
+- `0002-ARM-dts-infinity6c-add-the-MCL12D2-module.patch`:
+  `infinity6c-ssc377d-mcl12d2`, for `uvision_mcl12d2_ssc377d_imx335_eth`, and
+  `infinity6c-ssc377d-uvision.dtsi`, the board wiring it shares with the
+  MCF46D (FUART, sensor MIPI and I2C, microSD).
 - `0003-ARM-dts-infinity6c-add-the-N803-module.patch`:
-  `infinity6c-ssc378qe-n803`, for `n803_ssc378qe_imx415`.
-- `0004-ARM-dts-infinity6c-add-the-YMF46D-module.patch`:
-  `infinity6c-ssc377d-ymf46d`, for `ymf46d_ssc377d_gc4653`: the shared
-  include plus its own model string and lights.
+  `infinity6c-ssc378qe-n803`, for `uvision_n803_ssc378qe_imx415_eth`.
+- `0004-ARM-dts-infinity6c-add-the-MCF46D-module.patch`:
+  `infinity6c-ssc377d-mcf46d`, for
+  `uvision_mcf46d_ssc377d_gc4653_eth`: the shared include plus its own model
+  string and lights.
 - `0005-ARM-dts-infinity6c-add-the-tapoc120-module.patch`:
-  `infinity6c-ssc377-tapoc120`, for `tapoc120_ssc377_sc438hai`. It is the one
-  board that runs this tree's U-Boot (`sigmastar-uboot`) with the environment
-  `post-image.sh` writes to `u-boot-env.bin`; the other boards keep their OEM
-  U-Boot.
+  `infinity6c-ssc377-tapoc120`, for
+  `tplink_tapo_c120_ssc377_sc438hai_rtl8188ftv`.
+- `0006-ARM-dts-infinity6c-add-the-MC800S5-module.patch`:
+  `infinity6c-ssc378qe-mc800s5`, for `uvision_mc800s5_ssc378qe_imx415_eth`.
 
 Two boards that share an include each keep their own `.dts`, so a change to
 one board's lights or model cannot reach the other.

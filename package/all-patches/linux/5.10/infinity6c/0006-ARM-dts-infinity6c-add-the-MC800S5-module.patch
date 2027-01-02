@@ -1,0 +1,94 @@
+From: Andy <andylee77@users.noreply.github.com>
+Subject: [PATCH] ARM: dts: infinity6c: add the UVision MC800S5 module
+
+SSC378QE + Sony IMX415 (4-lane) 8MP autofocus PTZ module, sold as the Anjvision
+JM800S5_AF. Starts from the SSC027D reference (this module's OEM base) and
+replaces the padmux with the module's: the two light outputs, Ethernet LEDs, the
+2-wire FUART to the zoom/focus and pan/tilt controller (ttyS2), the IMX415 on
+I2C1, and one microSD slot on SDIO IP 1. The day/night pins, gpio80/81, need no
+padmux. emac0 comes from the base dtsi (internal MII PHY). Selected with
+CONFIG_SS_DTB_NAME="infinity6c-ssc378qe-mc800s5".
+
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
+--- /dev/null
++++ b/arch/arm/boot/dts/infinity6c-ssc378qe-mc800s5.dts
+@@ -0,0 +1,78 @@
++/*
++ * infinity6c-ssc378qe-mc800s5.dts - UVision MC800S5 8MP autofocus PTZ module
++ *
++ * SigmaStar SSC378QE (Infinity6C) + Sony IMX415 (MIPI 4-lane), 16 MB SPI NOR,
++ * 256 MB DDR. Sold as the Anjvision JM800S5_AF. OEM DTB model "INFINITY6C
++ * SSC027D-S01A".
++ *
++ * This program is free software; you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License version 2, as published
++ * by the Free Software Foundation.
++ *
++ * Starts from the SSC027D reference board, this module's OEM base, and replaces
++ * the padmux with this module's, the same pads as the N803's:
++ *
++ *  - PAD_PWM0 = the module's white LED output. This camera has no white LED.
++ *    The pad is muxed to PWM9, not PWM0, all the same: infinity6c.dtsi keeps
++ *    the dual-sensor frame-sync wave on PWM0 (vif_ds_rt_pwm_sync = <1>), and
++ *    this keeps that wave off the pad, as on the MCA85.
++ *  - PAD_PWM1 = the module's IR LED output (PWM1). This camera's LED board does
++ *    not follow it: it lights the IR LEDs by itself in the dark.
++ *  - PAD_PM_LED0/LED1 = Ethernet link / activity LEDs.
++ *  - PAD_FUART_RX/TX = 2-wire FUART -> ttyS2, the zoom/focus and pan/tilt
++ *    controller (57600 8N1), which lensd drives.
++ *  - PAD_I2C1_SCL/SDA = IMX415 sensor I2C (adapter 1).
++ *  - microSD: one slot, on SDIO IP 1 and pad set 1 (PAD_SD_*), card detect on
++ *    PAD_PM_SD_CDZ (0x16), power on PAD_FUART_RTS (0x2d; the FUART runs 2-wire).
++ *
++ * gpio80 (day) / gpio81 (night), pulsed through /sys/class/gpio, need no padmux
++ * entry; the head on ttyS2 moves the IR-cut. emac0 (the internal PHY) comes from
++ * the base dtsi.
++ *
++ * Selected with CONFIG_SS_DTB_NAME="infinity6c-ssc378qe-mc800s5".
++ */
++
++#include "infinity6c-ssc027d-s01a.dts"
++
++/ {
++	model = "UVision MC800S5 (SSC378QE + IMX415)";
++
++	soc {
++		padmux {
++			schematic =
++				<GPIO_NR         PINMUX_FOR_UNKNOWN_MODE       MDRV_PUSE_NA>,
++				/* the module's white LED output, no LED fitted: PWM9, off the PWM0 frame-sync */
++				<PAD_PWM0        PINMUX_FOR_PWM9_MODE_2        MDRV_PUSE_PWM9>,
++				/* the module's IR LED output: PWM1 */
++				<PAD_PWM1        PINMUX_FOR_PWM1_MODE_1        MDRV_PUSE_PWM1>,
++				/* Ethernet link / activity LEDs */
++				<PAD_PM_LED0     PINMUX_FOR_LED0_MODE_1        MDRV_PUSE_ETH0_LED>,
++				<PAD_PM_LED1     PINMUX_FOR_LED1_MODE_1        MDRV_PUSE_ETH1_LED>,
++				/* AF-lens MCU: 2-wire FUART -> ttyS2 */
++				<PAD_FUART_RX    PINMUX_FOR_FUART_2W_MODE_1    MDRV_PUSE_FUART_RX>,
++				<PAD_FUART_TX    PINMUX_FOR_FUART_2W_MODE_1    MDRV_PUSE_FUART_TX>,
++				/* IMX415 sensor I2C (adapter 1) */
++				<PAD_I2C1_SCL    PINMUX_FOR_I2C1_MODE_1        MDRV_PUSE_I2C1_SCL>,
++				<PAD_I2C1_SDA    PINMUX_FOR_I2C1_MODE_1        MDRV_PUSE_I2C1_SDA>,
++				/* microSD slot (SDIO1 on the SD0 pads) */
++				<PAD_SD_D1       PINMUX_FOR_SD0_MODE_1         MDRV_PUSE_SDIO1_D1>,
++				<PAD_SD_D0       PINMUX_FOR_SD0_MODE_1         MDRV_PUSE_SDIO1_D0>,
++				<PAD_SD_CLK      PINMUX_FOR_SD0_MODE_1         MDRV_PUSE_SDIO1_CLK>,
++				<PAD_SD_CMD      PINMUX_FOR_SD0_MODE_1         MDRV_PUSE_SDIO1_CMD>,
++				<PAD_SD_D3       PINMUX_FOR_SD0_MODE_1         MDRV_PUSE_SDIO1_D3>,
++				<PAD_SD_D2       PINMUX_FOR_SD0_MODE_1         MDRV_PUSE_SDIO1_D2>,
++				<PAD_FUART_RTS   PINMUX_FOR_GPIO_MODE          MDRV_PUSE_SDIO1_PWR>,
++				<PAD_PM_SD_CDZ   PINMUX_FOR_SD0_CDZ_MODE_1     MDRV_PUSE_SDIO1_CDZ>;
++		};
++
++		/* One microSD slot on SDIO IP 1; per-slot arrays keep the base's three
++		 * cells, only the first is read. */
++		sdmmc {
++			slotnum = <1>;
++			slot-ip-orders = <1 1 2>;
++			slot-pad-orders = <1 1 2>;
++			slot-cdzs-pad = <0x16 0x16 0x16>;
++			slot-pwr-pad = <0x2d 0x2d 0x2d>;
++		};
++	};
++};
