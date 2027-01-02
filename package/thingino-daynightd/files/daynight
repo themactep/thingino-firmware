@@ -15,11 +15,22 @@ singleton() {
 		exit 1
 	fi
 
-	local appname pids
+	local appname pids pid now start
 	appname=$(basename "$1")
-	pids=$(pidof -o %PPID "$appname")
+	now=$(cut -d. -f1 /proc/uptime)
+	pids=
+	for pid in $(pidof -o %PPID "$appname"); do
+		# a switch takes seconds: an older process is a left-over, it must not block
+		start=$(cut -d' ' -f22 "/proc/$pid/stat" 2>/dev/null)
+		[ -n "$start" ] || continue
+		if [ $((now - start / 100)) -lt 60 ]; then
+			pids="$pids $pid"
+		else
+			logger -t "$appname" "ignoring stuck process $pid"
+		fi
+	done
 	if [ -n "$pids" ]; then
-		echo_error "$appname is already running with PIDs $pids. Exiting"
+		echo_error "$appname is already running with PIDs$pids. Exiting"
 		exit 1
 	fi
 }
@@ -48,10 +59,6 @@ populate_light_gpio() {
 	printf '%s\n' "$value"
 }
 
-[ -n "$gpio_ir850" ] || gpio_ir850=$(populate_light_gpio ir850)
-[ -n "$gpio_ir940" ] || gpio_ir940=$(populate_light_gpio ir940)
-[ -n "$gpio_white" ] || gpio_white=$(populate_light_gpio white)
-
 # --- Load control flags from thingino.json ---
 
 load_controls() {
@@ -68,7 +75,6 @@ load_controls() {
 # --- Control guard functions ---
 
 controls_ircut() {
-	load_controls
 	[ "true" = "$day_night_ircut" ] || {
 		echo_info "IR-CUT filter not enabled"
 		return 1
@@ -76,11 +82,11 @@ controls_ircut() {
 }
 
 controls_ir850() {
-	load_controls
 	[ "true" = "$day_night_ir850" ] || {
 		echo_info "IR LED 850nm not enabled"
 		return 1
 	}
+	[ -n "$gpio_ir850" ] || gpio_ir850=$(populate_light_gpio ir850)
 	[ -n "$gpio_ir850" ] || {
 		echo_info "IR LED 850nm not configured"
 		return 1
@@ -88,11 +94,11 @@ controls_ir850() {
 }
 
 controls_ir940() {
-	load_controls
 	[ "true" = "$day_night_ir940" ] || {
 		echo_info "IR LED 940nm not enabled"
 		return 1
 	}
+	[ -n "$gpio_ir940" ] || gpio_ir940=$(populate_light_gpio ir940)
 	[ -n "$gpio_ir940" ] || {
 		echo_info "IR LED 940nm not configured"
 		return 1
@@ -100,11 +106,11 @@ controls_ir940() {
 }
 
 controls_white() {
-	load_controls
 	[ "true" = "$day_night_white" ] || {
 		echo_info "White Light not enabled"
 		return 1
 	}
+	[ -n "$gpio_white" ] || gpio_white=$(populate_light_gpio white)
 	[ -n "$gpio_white" ] || {
 		echo_info "White Light not configured"
 		return 1
@@ -112,7 +118,6 @@ controls_white() {
 }
 
 controls_color() {
-	load_controls
 	[ "true" = "$day_night_color" ] || {
 		echo_info "Color not enabled"
 		return 1
@@ -123,6 +128,7 @@ controls_color() {
 
 switch_to_day() {
 	echo_info "Switching to day mode..."
+	load_controls
 
 	# Notify prudynt of the running mode (day) so it applies the matching
 	# ISP tuning (monochrome/color, AE strategy, IRCUT). Framerate is
@@ -161,6 +167,7 @@ switch_to_day() {
 
 switch_to_night() {
 	echo_info "Switching to night mode..."
+	load_controls
 
 	# Notify prudynt of the running mode (night) so it applies the matching
 	# ISP tuning (monochrome/color, AE strategy, IRCUT). Framerate is

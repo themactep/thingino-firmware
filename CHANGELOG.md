@@ -4,6 +4,11 @@ please refer to https://github.com/themactep/thingino-firmware/activity
 
 ## Unreleased
 
+- daynight: a left-over process of the script no longer blocks every later
+  switch. A process older than 60 s is logged and ignored, the control flags
+  are read once per switch and `daynight read` starts no helper
+  (Lu-Fi/openimp#2622).
+
 - Kernel 3.10.14 (T10, T20, T21, T23, T30): soc_vpu checks only the node
   pointers an ioctl uses; a job whose caller left the unused ones
   uninitialised is encoded again (patch 0128; Lu-Fi/openimp#2624).
