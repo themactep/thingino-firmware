@@ -66,7 +66,7 @@ value; this is what the WebUI's "Ignore time zone sent by DHCP" toggle does.
 2. `S01timezone` runs `timectl refresh`: ensure `/etc/timezone` exists, resolve
    it, write `/etc/TZ` when changed, and migrate a legacy `dhcp.ignore_timezone`
    flag to a pinned timezone (then delete it).
-3. `S49ntpd` starts `ntpd` and does a one-shot `ntpd -q -N` sync.
+3. `S49ntpd` starts `ntpd`, which sets the clock at its first answers.
 
 ## Writers
 
