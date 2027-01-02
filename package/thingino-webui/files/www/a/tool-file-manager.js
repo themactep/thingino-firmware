@@ -566,16 +566,6 @@
     new bootstrap.Modal(fileActionsModalEl).show();
   });
 
-  playerModalEl.addEventListener("show.bs.modal", (event) => {
-    const trigger = event.relatedTarget;
-    if (!trigger) return;
-    const filePath = trigger.dataset.play || "";
-    modalLabel.textContent = filePath || "Video preview";
-    downloadBtn.href = `/x/tool-file-manager.cgi?dl=${encodePath(filePath)}`;
-    playerEl.src = `/x/tool-file-manager.cgi?play=${encodePath(filePath)}`;
-    playerEl.play().catch(() => {});
-  });
-
   playerModalEl.addEventListener("hidden.bs.modal", () => {
     // Stop a streaming playback so a slow fetch cannot come back after the
     // modal is gone and take over the element.
