@@ -74,6 +74,7 @@ write_config() {
 	jct "$TMP_FILE" set "$DOMAIN.auth_bypass_ips" "$auth_bypass_ips" >/dev/null 2>&1
 	jct "$TMP_FILE" set "$DOMAIN.router" "$router" >/dev/null 2>&1
 	jct "$CONFIG_FILE" import "$TMP_FILE" >/dev/null 2>&1
+	agentctl invalidate webui >/dev/null 2>&1
 }
 
 read_body() {

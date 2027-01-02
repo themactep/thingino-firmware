@@ -47,6 +47,11 @@ build_uhttpd_args() {
 		args="$args -E $error_handler"
 	fi
 
+	# The pages' state, kept by the agent: no script for a logged-in reader.
+	if [ "$docroot" = "$UHTTPD_DOCROOT" ] && [ -f "$docroot$UHTTPD_CGI_PREFIX/state.cgi" ]; then
+		args="$args -G $UHTTPD_CGI_PREFIX/state.cgi=/run/agent/state.json"
+	fi
+
 	if [ -n "$EXTRA_ARGS" ]; then
 		args="$args $EXTRA_ARGS"
 	fi

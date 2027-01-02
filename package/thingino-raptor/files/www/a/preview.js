@@ -277,6 +277,9 @@ async function loadPreviewEndpointApiKey() {
 }
 
 async function initPreviewEndpoints() {
+  // The settings pages load this script too, and have no list for the key.
+  if (!$("#preview-endpoint-list") && !$("#preview-endpoint-dropdown-menu"))
+    return;
   await loadPreviewEndpointApiKey();
   renderPreviewEndpoints();
 }
@@ -476,17 +479,15 @@ window.previewReady.then(async () => {
 
   async function loadWebuiConfig() {
     try {
-      const response = await fetch("/x/json-config-webui.cgi", {
-        headers: { Accept: "application/json" },
-      });
-      if (response.ok) {
-        const data = await response.json();
-        webuiConfig.track_focus = data.track_focus === true;
-        webuiConfig.focus_timeout = Math.max(
-          0,
-          parseInt(data.focus_timeout) || 0,
-        );
-      }
+      const data = await window.thinginoState.json(
+        "webui",
+        "/x/json-config-webui.cgi",
+      );
+      webuiConfig.track_focus = data.track_focus === true;
+      webuiConfig.focus_timeout = Math.max(
+        0,
+        parseInt(data.focus_timeout) || 0,
+      );
     } catch (err) {
       console.warn("Could not load webui config for focus tracking:", err);
     }

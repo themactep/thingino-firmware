@@ -15,6 +15,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "agent-state.h"
+
 #define AGENT_CONFIG "/etc/thingino.json"
 #define AGENT_DOCROOT "/var/www"
 #define AGENT_API_PREFIX "/api/v1"
@@ -954,6 +956,14 @@ static void free_request(struct http_request *request)
     request->body = NULL;
 }
 
+static time_t uptime(void)
+{
+    struct timespec now;
+
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec;
+}
+
 static int serve_client(int client_fd)
 {
     struct http_request request;
@@ -983,6 +993,8 @@ int main(int argc, char **argv)
     int max_children = 10;
     int active = 0;
     pid_t child;
+    pid_t keeper;
+    time_t keeper_started;
 
     for (index = 1; index < argc; index++) {
         if (strcmp(argv[index], "--listen") == 0 && index + 1 < argc) {
@@ -1025,6 +1037,9 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    keeper = agent_state_start(listen_fd, -1);
+    keeper_started = uptime();
+
     while (keep_running) {
         int client_fd = accept(listen_fd, NULL, NULL);
         if (client_fd < 0) {
@@ -1038,15 +1053,28 @@ int main(int argc, char **argv)
          * adapter, which forks a subshell per substitution, and a page
          * can fire a dozen requests at once, enough to exhaust RAM on a
          * small board. Reap finished handlers, then block if at the cap. */
-        while (waitpid(-1, NULL, WNOHANG) > 0) {
-            if (active > 0) active--;
+        while ((child = waitpid(-1, NULL, WNOHANG)) > 0) {
+            if (child == keeper) {
+                keeper = -1;
+            } else if (active > 0) {
+                active--;
+            }
         }
         while (active >= max_children) {
-            if (waitpid(-1, NULL, 0) > 0) {
+            child = waitpid(-1, NULL, 0);
+            if (child > 0 && child == keeper) {
+                keeper = -1;
+            } else if (child > 0) {
                 active--;
             } else if (errno != EINTR) {
                 active = 0;
             }
+        }
+        /* Without its keeper the state file ages, and the pages ask here
+         * again: a request is the moment to start another one. */
+        if (keeper < 0 && uptime() - keeper_started >= 10) {
+            keeper = agent_state_start(listen_fd, client_fd);
+            keeper_started = uptime();
         }
         child = fork();
         if (child == 0) {
@@ -1062,6 +1090,9 @@ int main(int argc, char **argv)
         close(client_fd);
     }
 
+    if (keeper > 0) {
+        kill(keeper, SIGTERM);
+    }
     close(listen_fd);
     return 0;
 }

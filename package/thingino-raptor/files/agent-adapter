@@ -2171,11 +2171,54 @@ agent_get_config() {
 	agent_cached config 10 60 agent_get_config_live
 }
 
+AGENT_CONFIG_SECTIONS="image sensor motion ircut recording audio rtsp
+	stream0 stream1 osd osd.logo osd.timestamp osd.uptime osd.camera"
+
 agent_get_config_live() {
-	agent_load image sensor motion ircut recording audio rtsp \
-		stream0 stream1 osd osd.logo osd.timestamp osd.uptime osd.camera \
-		:isp :wb :streams
+	agent_load $AGENT_CONFIG_SECTIONS :isp :wb :streams
 	agent_print_config
+}
+
+# Read one by one by the Audio, Privacy, OSD and Photosensing pages.
+AGENT_PAGE_SETTINGS="audio/mic-format audio/mic-vol audio/mic-gain
+	audio/mic-noise-suppression audio/mic-high-pass-filter
+	audio/mic-agc-enabled audio/mic-agc-target-level-dbfs
+	audio/mic-agc-compression-gain-db audio/spk-vol audio/spk-gain
+	streams/0/osd/time/max-chars streams/0/osd/usertext/max-chars
+	streams/0/osd/uptime/max-chars privacy/on-boot
+	streams/0/osd/privacy/cover-color streams/0/osd/privacy/text
+	streams/0/osd/privacy/font-size streams/0/osd/privacy/max-chars
+	streams/0/osd/privacy/position streams/0/osd/privacy/fill-color
+	streams/0/osd/privacy/stroke-color ric/settings"
+
+# For agentctl watched: raptorctl changes the running configuration without
+# agentctl, and each daemon has its own. Other sections are read from the file.
+agent_watched() {
+	printf 'file %s\n' "$AGENT_CONFIG"
+	for _wa_section in rvd:sensor rvd:stream0 rvd:stream1 rad:audio rsd:rtsp \
+		rod:osd ric:ircut rmr:recording rmd:motion; do
+		printf '%s {"cmd":"config-get-section","section":"%s"}\n' \
+			"${_wa_section%:*}" "${_wa_section#*:}"
+	done
+	for _wa_request in rvd:get-enc-caps rod:elements ric:get-thresholds; do
+		printf '%s {"cmd":"%s"}\n' "${_wa_request%:*}" "${_wa_request#*:}"
+	done
+	# An automatic white balance moves its gains all the time. Only get-wb has
+	# the mode set last.
+	printf 'rvd {"cmd":"get-isp"} wb_r=wb_rgain wb_b=wb_bgain\n'
+	printf 'rvd {"cmd":"get-wb"} r_gain=wb_rgain b_gain=wb_bgain\n'
+}
+
+# For agentctl collect. Not runtime/endpoints, whose URLs hold the RTSP
+# password, and not runtime/video-memory, which is a reading of the moment.
+agent_collect() {
+	agent_load $AGENT_CONFIG_SECTIONS osd.privacy :isp :wb :streams
+	agent_collect_answer /api/v1/config agent_print_config
+	agent_collect_answer /api/v1/capabilities/image agent_get_capabilities image
+	agent_collect_answer /api/v1/runtime/encoder agent_get_runtime_live encoder
+	for _co_setting in $AGENT_PAGE_SETTINGS; do
+		agent_collect_answer "/api/v1/settings/$_co_setting" agent_get_setting "$_co_setting"
+	done
 }
 
 agent_print_config() {

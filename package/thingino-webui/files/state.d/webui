@@ -1,0 +1,8 @@
+#!/bin/sh
+
+# jct prints an object over several lines; the state takes it on one.
+value=$(jct /etc/thingino.json get webui 2>/dev/null | tr '\n' ' ')
+case "$value" in
+	'{'*) printf '%s\n' "$value" ;;
+	*) echo '{}' ;;
+esac

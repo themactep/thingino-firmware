@@ -22,6 +22,15 @@ agent_mark_changed() {
 	return 0
 }
 
+# agent_collect_answer <api path> <getter> [args]: a line of agent_collect.
+# A getter that fails prints none, and its path is asked for as before.
+agent_collect_answer() {
+	_ca_path=$1
+	shift
+	_ca_json=$("$@" 2>/dev/null) || return 0
+	[ -z "$_ca_json" ] || printf '%s %s\n' "$_ca_path" "$_ca_json"
+}
+
 # Tab, carriage return and line feed for agent_json_string, made once.
 AGENT_JSON_TAB=$(printf '\t')
 AGENT_JSON_CR=$(printf '\r')

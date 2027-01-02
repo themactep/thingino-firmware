@@ -100,6 +100,7 @@ run_wireguard_action() {
 			output=$(/etc/init.d/S42wireguard force 2>&1) || {
 				output=$(normalize_message "$output")
 				[ -n "$output" ] || output="Failed to start WireGuard"
+				agentctl invalidate status >/dev/null 2>&1
 				json_error "$output"
 			}
 			;;
@@ -107,6 +108,7 @@ run_wireguard_action() {
 			output=$(/etc/init.d/S42wireguard stop 2>&1) || {
 				output=$(normalize_message "$output")
 				[ -n "$output" ] || output="Failed to stop WireGuard"
+				agentctl invalidate status >/dev/null 2>&1
 				json_error "$output"
 			}
 			;;
@@ -118,5 +120,6 @@ if [ "1" = "$state" ] || [ "true" = "$state" ]; then
 else
 	is_wg_up && run_wireguard_action stop
 fi
+agentctl invalidate status >/dev/null 2>&1
 
 json_ok "{\"status\":$(wg_status),\"message\":\"WireGuard is $(is_wg_up && echo 'up' || echo 'down')\"}"

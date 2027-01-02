@@ -3,6 +3,8 @@
 
 # Session management library for thingino webui
 # Provides session creation, validation, and cleanup
+# uhttpd checks a session by the same rules, for -G: a change here goes into
+# thingino-uhttpd's 0011-file-send-a-file-for-a-session.patch too.
 
 SESSION_DIR="/tmp/sessions"
 SESSION_IDLE_MIN=1440
