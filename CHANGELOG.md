@@ -13,6 +13,14 @@ please refer to https://github.com/themactep/thingino-firmware/activity
   reboots, flash-ota and a new firmware image do not count as crashes.
   Ported from the aperto branch.
 
+- watchdog: run busybox `watchdog` with `-F` so that the pid file written by
+  `start-stop-daemon` names the running process and `K99watchdog stop` ends it.
+
+- daynight: a left-over process of the script no longer blocks every later
+  switch. A process older than 60 s (`DAYNIGHT_TIMEOUT`) is logged and ended
+  together with its helpers, so it cannot switch anything later. The control
+  flags are read once per switch and `daynight read` starts no helper
+  (Lu-Fi/openimp#2622, Lu-Fi/openimp#2792).
 - kernel 7 / T31 sensors: every T31 sensor dtsi now claims the CIM MCLK pin
   (PA15, pinctrl group "cim-mclk", defined once in the thingino-t31 leaf DTS
   by kernel patch 0007) for the sensor node. Before, only the
