@@ -105,21 +105,22 @@ if [ "true" = "$send_photo" ] && [ "true" = "$send_video" ]; then
 elif [ "true" = "$send_photo" ]; then
 	attachment=$(copy_photo)
 elif [ "true" = "$send_video" ]; then
-	attachment=$(copy_video)
+	# No clip; the message still goes out.
+	attachment=$(copy_video) || attachment=""
+fi
+
+# Pushover's API rejects attachments larger than 2.5 MB.
+if [ -n "$attachment" ]; then
+	attachment_size=$(stat -L -c %s "$attachment" 2>/dev/null || echo 0)
+	if [ "$attachment_size" -gt 2621440 ]; then
+		echo_error "Pushover attachment exceeds 2.5 MB limit (${attachment_size} bytes); sending the message without it"
+		rm -f "$attachment"
+		attachment=""
+	fi
 fi
 
 attachment_args=""
 [ -n "$attachment" ] && attachment_args="-F attachment=@$attachment"
-
-# Pushover's API rejects attachments larger than 2.5 MB.
-if [ -n "$attachment" ]; then
-	attachment_size=$(stat -c %s "$attachment" 2>/dev/null || echo 0)
-	if [ "$attachment_size" -gt 2621440 ]; then
-		echo_error "Pushover attachment exceeds 2.5 MB limit (${attachment_size} bytes); skipping send"
-		[ -n "$attachment" ] && rm -f "$attachment"
-		exit 1
-	fi
-fi
 
 if [ "true" = "$verbose" ]; then
 	echo_command "curl $curl_common $curl_verbosity --form-string token=*** --form-string user=*** --form-string title=\"$title\" --form-string message=\"$message\" --form-string priority=$priority $attachment_args https://api.pushover.net/1/messages.json"
