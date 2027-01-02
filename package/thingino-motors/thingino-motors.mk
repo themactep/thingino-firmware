@@ -23,12 +23,14 @@ THINGINO_MOTORS_SITE = https://github.com/thingino/thingino-motors.git
 THINGINO_MOTORS_SITE_BRANCH = main
 THINGINO_MOTORS_VERSION = dcfdc27473d23a528e7bb57407fbc242de9b7053
 THINGINO_MOTORS_LEGACY = y
+# Does not fit the fork: its wait_until_idle() takes another argument.
+THINGINO_MOTORS_PLAIN_PATCHES = 0002-*.patch
 endif
 THINGINO_MOTORS_FILES = $(THINGINO_MOTORS_PKGDIR)/$(if $(THINGINO_MOTORS_LEGACY),legacy/)files
 ifneq ($(THINGINO_MOTORS_LEGACY),)
-# The re-anchoring patch belongs to the old daemon only.
+# These patches belong to the old daemon only.
 define THINGINO_MOTORS_APPLY_LEGACY_PATCH
-	$(APPLY_PATCHES) $(@D) $(THINGINO_MOTORS_PKGDIR)/legacy 0001-*.patch
+	$(APPLY_PATCHES) $(@D) $(THINGINO_MOTORS_PKGDIR)/legacy 0001-*.patch $(THINGINO_MOTORS_PLAIN_PATCHES)
 endef
 THINGINO_MOTORS_PRE_PATCH_HOOKS += THINGINO_MOTORS_APPLY_LEGACY_PATCH
 endif
