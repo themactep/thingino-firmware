@@ -10,6 +10,7 @@ WLAN_MODULE_NAME="@WLAN_MODULE_NAME@"
 WLAN_MODULE_OPTS="@WLAN_MODULE_OPTS@"
 WLAN_CONFIG_JSON="/etc/thingino.json"
 wlan_pins_used=""
+wlan_pins_off=""
 
 wlan_mac=$(jct /etc/thingino.json get wlan.mac 2>/dev/null || fw_printenv -n wlan_mac)
 
@@ -214,8 +215,9 @@ get_wlan_sequence() {
 }
 
 apply_wlan_sequence() {
-	local sequence="$1" pin action state
+	local sequence="$1" pin action state off
 	wlan_pins_used=""
+	wlan_pins_off=""
 	while IFS=' ' read -r pin action state; do
 		[ -n "$pin" ] || continue
 		case "$action" in
@@ -227,6 +229,17 @@ apply_wlan_sequence() {
 				[ -n "$state" ] || state=1
 				echo "Set GPIO $pin to $state"
 				gpio set "$pin" "$state"
+				case "$state" in
+					0) off=1 ;;
+					1) off=0 ;;
+					*) off="" ;;
+				esac
+				if [ -n "$off" ]; then
+					case " $wlan_pins_off " in
+						*" $pin:"*) ;;
+						*) wlan_pins_off="${wlan_pins_off:+$wlan_pins_off }$pin:$off" ;;
+					esac
+				fi
 				;;
 			*)
 				echo "Unknown GPIO action '$action' for pin $pin"
@@ -242,6 +255,23 @@ apply_wlan_sequence() {
 	done <<-EOF
 		$sequence
 	EOF
+}
+
+# A USB radio comes up in its ROM loader and only starts firmware after
+# the loader driver talks to it. Pulse its supply once the driver is
+# loaded so the radio boots from a clean state.
+wlan_reset() {
+	local pair pin off
+	[ -n "$wlan_pins_off" ] || return 0
+	for pair in $wlan_pins_off; do
+		pin=${pair%%:*}
+		off=${pair##*:}
+		echo "Reset GPIO $pin to $off"
+		gpio set "$pin" "$off"
+	done
+	sleep 1
+	apply_wlan_sequence "$wlan_sequence"
+	return 0
 }
 
 start() {
@@ -332,6 +362,12 @@ start() {
 		echo "Loading $WLAN_MODULE_NAME module with parameters $WLAN_MODULE_OPTS"
 		modprobe $WLAN_MODULE_NAME $WLAN_MODULE_OPTS
 	fi
+
+	@if !WIFI_MODULE_IS_SDIO@
+	# The module is loaded. Pulse the radio's supply: a warm reboot drops it
+	# for only a few milliseconds, which does not always reset the radio.
+	wlan_reset
+	@endif@
 
 	m=50 # limit to 5 seconds
 	while [ "$m" -gt 0 ]; do
