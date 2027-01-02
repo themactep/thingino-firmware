@@ -1,0 +1,27 @@
+#!/bin/sh
+
+CONFIG=/etc/raptor.conf
+
+config_value() {
+	awk -v k="$1" '
+		{ line = $0; sub(/#.*/, "", line); gsub(/[ \t\r"]/, "", line) }
+		substr(line, 1, 1) == "[" { in_s = (line == "[recording]"); next }
+		in_s && index(line, k "=") == 1 { v = substr(line, length(k) + 2) }
+		END { print v }' "$CONFIG" 2>/dev/null
+}
+
+for key in enabled audio stream streams; do
+	printf '%s=%s\n' "$key" "$(config_value "$key")"
+done
+if pidof rmr >/dev/null 2>&1; then
+	echo "running=1"
+	status=$(raptorctl rmr status 2>/dev/null | tr -d ' \r\n')
+	case "$status" in
+		*'"enabled":true'*) echo "armed=true" ;;
+		*'"enabled":false'*) echo "armed=false" ;;
+		# an rmr whose status has no "enabled" field records while it runs
+		'{'*) echo "armed=true" ;;
+	esac
+else
+	echo "running=0"
+fi
