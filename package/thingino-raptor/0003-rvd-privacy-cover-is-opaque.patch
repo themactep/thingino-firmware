@@ -1,0 +1,243 @@
+From 64181532ffb97bb95f2669b1577b689fb3610bd1 Mon Sep 17 00:00:00 2001
+From: Andy <andylee77@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 11:36:36 -0500
+Subject: [PATCH] rvd: the privacy cover is opaque whatever privacy_color's
+ alpha
+
+rvd passes [osd] privacy_color to the HAL as it is written, alpha byte
+included. On Ingenic the cover is a region of the encoder's OSD, which
+blends it by that byte: on a T31 and a T32, 0x40C04020 only tints the
+picture, and 0x0000C0, a colour written without an alpha, leaves it as
+it was, while raptorctl answers that privacy is on.
+
+A privacy cover is there to hide the scene, so set the alpha to 0xff
+where rvd makes the cover. The default, 0xFF000000, is what it was. The
+ISP OSD's mask has no alpha: the HAL reads only the red, green and blue.
+
+Signed-off-by: Andy <andylee77@users.noreply.github.com>
+---
+ config/raptor.conf     |   2 +-
+ rvd/rvd_osd.c          |   3 +-
+ tests/Makefile         |   5 +-
+ tests/main.c           |   2 +
+ tests/test_osd_cover.c | 138 +++++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 147 insertions(+), 3 deletions(-)
+ create mode 100644 tests/test_osd_cover.c
+
+diff --git a/config/raptor.conf b/config/raptor.conf
+index 41fa599..2970127 100644
+--- a/config/raptor.conf
++++ b/config/raptor.conf
+@@ -284,7 +284,7 @@ sign_snapshots = false        # Ed25519-sign /snap.jpg (verify: rverify; key: [r
+ # font_stroke = 1               # global default stroke width (0-5)
+ # stroke_color = 0xFF000000     # global default stroke color (BGRA)
+ # time_format = %Y-%m-%d %H:%M:%S
+-# privacy_color = 0xFF000000
++# privacy_color = 0xFF000000    # the privacy cover, always opaque: the alpha is ignored
+ 
+ # -- OSD elements --
+ # Each [osd.<name>] section defines an OSD element.
+diff --git a/rvd/rvd_osd.c b/rvd/rvd_osd.c
+index 218fe7a..acc35e4 100644
+--- a/rvd/rvd_osd.c
++++ b/rvd/rvd_osd.c
+@@ -403,7 +403,8 @@ void rvd_osd_init_stream(rvd_state_t *st, int s)
+ 			.y = 0,
+ 			.width = stream_w,
+ 			.height = stream_h,
+-			.cover_color = pcol,
++			/* Ingenic blends a cover by its alpha, and this one hides the scene */
++			.cover_color = pcol | 0xFF000000,
+ 			.bitmap_fmt = RSS_PIXFMT_BGRA,
+ 			.layer = 0,
+ 		};
+diff --git a/tests/Makefile b/tests/Makefile
+index e270456..e67dd2d 100644
+--- a/tests/Makefile
++++ b/tests/Makefile
+@@ -24,7 +24,7 @@ TEST_SRCS = main.c test_rtp_info.c test_rsd_net.c test_wt_proto.c test_ric_json.
+             test_ctrl.c test_sign.c test_storage.c test_timelapse.c test_sendq.c test_idr_recovery.c test_rwd_sendq.c test_rwd_pacer.c test_rwd_rtcp.c test_rad_clock.c test_media_clock.c test_resync.c test_vui.c \
+             test_backchannel.c test_config.c test_rhd_slots.c test_gps.c test_rtd_sim.c test_io.c test_ethcam.c test_streams.c \
+             test_ring_size.c ../rvd/rvd_ring_size.c \
+-            test_frame_result.c ../rvd/rvd_frame_result.c
++            test_frame_result.c ../rvd/rvd_frame_result.c test_osd_cover.c \
+ LIB_SRCS = ../ric/ric_json.c ../rsd/rsd_sendq.c ../rsd/rsd_backchannel.c ../rwd/rwd_sendq.c ../rwd/rwd_pacer.c ../rad/rad_clock.c ../rad/rad_resync.c ../rmr/rmr_nal.c ../rmr/rmr_prebuf.c ../rmr/rmr_mux.c ../rmr/rmr_gps.c ../rmr/rmr_io.c ../rcd/rcd_ethcam.c ../rcd/rcd_tsmap.c ../rtd/rtd_nmea.c ../rtd/rtd_sim.c ../rmr/rmr_sign.c ../rmr/rmr_timelapse.c ../../raptor-common/src/rss_media_clock.c ../../raptor-common/src/rss_vui.c ../../raptor-common/src/rss_sign.c ../../raptor-common/src/rss_jpeg.c ../../raptor-common/src/rss_aac.c ../rmr/rmr_storage.c ../rmr/rmr_streams.c \
+            ../../raptor-common/src/rss_util.c ../../raptor-common/src/rss_log.c \
+            ../../raptor-common/src/cJSON.c \
+@@ -56,6 +56,9 @@ tests: $(TEST_SRCS) $(LIB_SRCS) $(CTRL_SRCS) $(IPC_SRCS) $(SDP_SRC) $(TEST_HDRS)
+ test_slow_rtsp: test_slow_rtsp.c
+ 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
+ 
++# test_osd_cover.c includes it, for its static functions.
++tests: ../rvd/rvd_osd.c
++
+ test: tests
+ 	./tests
+ 
+diff --git a/tests/main.c b/tests/main.c
+index 5fe8a82..a2ac960 100644
+--- a/tests/main.c
++++ b/tests/main.c
+@@ -15,6 +15,7 @@ extern SUITE(wt_proto_suite);
+ extern SUITE(codec_suite);
+ extern SUITE(ring_suite);
+ extern SUITE(vui_suite);
++extern SUITE(osd_cover_suite);
+ extern SUITE(ring_size_suite);
+ extern SUITE(frame_result_suite);
+ extern SUITE(rsp_url_suite);
+@@ -61,6 +62,7 @@ int main(int argc, char **argv)
+ 	RUN_SUITE(codec_suite);
+ 	RUN_SUITE(ring_suite);
+ 	RUN_SUITE(vui_suite);
++	RUN_SUITE(osd_cover_suite);
+ 	RUN_SUITE(ring_size_suite);
+ 	RUN_SUITE(frame_result_suite);
+ 	RUN_SUITE(rsp_url_suite);
+diff --git a/tests/test_osd_cover.c b/tests/test_osd_cover.c
+new file mode 100644
+index 0000000..f5d34d1
+--- /dev/null
++++ b/tests/test_osd_cover.c
+@@ -0,0 +1,138 @@
++/*
++ * The colour of the privacy cover: opaque whatever alpha [osd] privacy_color has, since
++ * Ingenic's OSD blends a cover by it. The real rvd_osd.c, included under other names because
++ * test_ctrl.c stands in for some of its functions.
++ */
++#include "greatest.h"
++
++#define rvd_osd_find_region   cov_find_region
++#define rvd_osd_init_stream   cov_init_stream
++#define rvd_osd_deinit_stream cov_deinit_stream
++#define rvd_osd_set_privacy   cov_set_privacy
++#define rvd_osd_privacy	      cov_privacy
++#define rvd_osd_check	      cov_check
++#define rvd_osd_thread	      cov_thread
++#include "../rvd/rvd_osd.c"
++
++/* The cover as the driver is given it: Ingenic's takes the colour from the set call,
++ * the others from either. */
++static struct {
++	int created, set;
++	uint32_t created_color, set_color;
++} drv;
++
++static int t_create(void *ctx, int *handle, const rss_osd_region_t *attr)
++{
++	(void)ctx;
++	if (attr->type == RSS_OSD_COVER) {
++		drv.created++;
++		drv.created_color = attr->cover_color;
++	}
++	*handle = 7;
++	return RSS_OK;
++}
++
++static int t_set(void *ctx, int handle, const rss_osd_region_t *attr)
++{
++	(void)ctx;
++	(void)handle;
++	if (attr->type == RSS_OSD_COVER) {
++		drv.set++;
++		drv.set_color = attr->cover_color;
++	}
++	return RSS_OK;
++}
++
++static int t_group(void *ctx, int handle, int grp)
++{
++	(void)ctx;
++	(void)handle;
++	(void)grp;
++	return RSS_OK;
++}
++
++static int t_destroy(void *ctx, int handle)
++{
++	(void)ctx;
++	(void)handle;
++	return RSS_OK;
++}
++
++static int t_show(void *ctx, int handle, int grp, int show, int layer)
++{
++	(void)ctx;
++	(void)handle;
++	(void)grp;
++	(void)show;
++	(void)layer;
++	return RSS_OK;
++}
++
++static rss_hal_ops_t t_ops = {
++	.osd_create_region = t_create,
++	.osd_destroy_region = t_destroy,
++	.osd_register_region = t_group,
++	.osd_unregister_region = t_group,
++	.osd_set_region_attr = t_set,
++	.osd_show_region = t_show,
++};
++
++/* A stream no ROD in the run renders for, so the cover is its only region. */
++#define S 5
++
++/* Sets a stream up with that privacy_color, NULL for none, and leaves its cover in drv. */
++static void cover(const char *color)
++{
++	static rvd_state_t st;
++
++	memset(&st, 0, sizeof(st));
++	memset(&drv, 0, sizeof(drv));
++	st.ops = &t_ops;
++	st.cfg = rss_config_load("/dev/null");
++	if (color)
++		rss_config_set_str(st.cfg, "osd", "privacy_color", color);
++	st.osd_enabled = true;
++	st.stream_count = S + 1;
++	st.streams[S].chn = S;
++	st.streams[S].enc_cfg.width = 1920;
++	st.streams[S].enc_cfg.height = 1080;
++	snprintf(st.streams[S].cfg_sect, sizeof(st.streams[S].cfg_sect), "stream%d", S);
++	pthread_mutex_init(&st.osd_lock, NULL);
++	cov_init_stream(&st, S);
++	cov_deinit_stream(&st, S);
++	pthread_mutex_destroy(&st.osd_lock);
++	rss_config_free(st.cfg);
++}
++
++TEST the_cover_is_opaque_in_the_colour_asked_for(void)
++{
++	static const struct {
++		const char *color;
++		uint32_t cover;
++	} t[] = {
++		/* the default, black */
++		{NULL, 0xFF000000},
++		/* opaque, a quarter, transparent */
++		{"0xFF2080C0", 0xFF2080C0},
++		{"0x40C04020", 0xFFC04020},
++		{"0x00C04020", 0xFFC04020},
++		/* six digits: no alpha given */
++		{"0x0000C0", 0xFF0000C0},
++		/* no number */
++		{"blue", 0xFF000000},
++	};
++
++	for (unsigned i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
++		cover(t[i].color);
++		ASSERT_EQ(1, drv.created);
++		ASSERT_EQ(1, drv.set);
++		ASSERT_EQ_FMTm(t[i].color, t[i].cover, drv.created_color, "%08X");
++		ASSERT_EQ_FMTm(t[i].color, t[i].cover, drv.set_color, "%08X");
++	}
++	PASS();
++}
++
++SUITE(osd_cover_suite)
++{
++	RUN_TEST(the_cover_is_opaque_in_the_colour_asked_for);
++}
+-- 
+2.56.1
+
