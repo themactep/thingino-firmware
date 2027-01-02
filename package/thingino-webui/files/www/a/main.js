@@ -1498,6 +1498,9 @@ function startStatePoll() {
       return;
     }
     if (!state || !state.data.status) {
+      // The scripts start after the video of a page with a live view.
+      await window.thinginoVideoStarted;
+      if (statePoll !== mine) return;
       statePoll = null;
       startHeartbeatSse();
       startSlowHeartbeatStatus();
