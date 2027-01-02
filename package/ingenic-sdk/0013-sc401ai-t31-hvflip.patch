@@ -1,0 +1,192 @@
+From 0000000000000000000000000000000000000007 Mon Sep 17 00:00:00 2001
+From: WLTB Gino <gino@wltechblog.com>
+Date: Wed, 17 Dec 2026 00:00:00 +0000
+Subject: [PATCH] ingenic-sdk: sc401ai t31: implement proper shvflip (0-3 h/v flip)
+
+`shvflip` was stored to `sensor->video.shvflip` at probe and nothing
+else; the VFLIP event only ever wrote the vflip bit pair of register
+0x3221, and the module parameter could not be changed at runtime.
+
+Give the driver a real `sensor_set_hvflip()` following the sc2336p
+pattern: a 0-3 mode switch over both flip bit pairs (0x60 / 0x06
+masks) of register 0x3221, a `tx_isp_call_subdev_notify()` with
+`TX_ISP_EVENT_SYNC_SENSOR_ATTR` so the ISP picks the flip up (Bayer
+re-map included), and an update of `sensor->video.shvflip` so later
+event calls stay in sync. Expose `shvflip` as a 0644 module parameter,
+apply it at stream on from `sensor_init()` where the registers can be
+written, and let a null-arg VFLIP event re-assert the parameter value.
+
+Boards with an upside-down sensor select "shvflip=3" (180 deg) through
+`BR2_SENSOR_1_PARAMS`.
+
+Defaults drop to 0 on both trees: 3.10.14 shipped 0 and the value was
+inert there; the 4.4.94 tree shipped a default of 1 but never applied
+it, so zeroing it preserves the observed output of every board that
+never set the parameter (the gc5603 t41 patch set the same precedent).
+
+Signed-off-by: WLTB Gino <gino@wltechblog.com>
+---
+--- a/3.10.14/sensor-src/t31/sc401ai.c
++++ b/3.10.14/sensor-src/t31/sc401ai.c
+@@ -59,8 +59,8 @@
+ MODULE_PARM_DESC(pwdn_gpio, "Power down GPIO NUM");
+ 
+ static int shvflip = 0;
+-module_param(shvflip, int, S_IRUGO);
+-MODULE_PARM_DESC(shvflip, "Sensor HV Flip Enable interface");
++module_param(shvflip, int, 0644);
++MODULE_PARM_DESC(shvflip, "Sensor HV flip: 0=none 1=mirror(hflip) 2=flip(vflip) 3=mirror+flip(180)");
+ 
+ static int sensor_resolution = TX_SENSOR_RES_400;
+ module_param(sensor_resolution, int, S_IRUGO);
+@@ -943,6 +943,7 @@
+ 	return 0;
+ }
+ 
++static int sensor_set_hvflip(struct tx_isp_subdev *sd, int enable);
+ static int sensor_init(struct tx_isp_subdev *sd, int enable)
+ {
+ 	struct tx_isp_sensor *sensor = sd_to_sensor_device(sd);
+@@ -967,6 +968,7 @@
+ 	ret = sensor_write_array(sd, wsize->regs);
+ 	if (ret)
+ 		return ret;
++	sensor_set_hvflip(sd, shvflip);
+ 	ret = tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SYNC_SENSOR_ATTR, &sensor->video);
+ 	sensor->priv = wsize;
+ 
+@@ -1108,21 +1110,32 @@
+ 	return 0;
+ }
+ 
+-static int sensor_set_vflip(struct tx_isp_subdev *sd, int enable)
++static int sensor_set_hvflip(struct tx_isp_subdev *sd, int enable)
+ {
+ 	struct tx_isp_sensor *sensor = sd_to_sensor_device(sd);
+ 	int ret = 0;
+-	unsigned char val;
++	unsigned char val = 0;
+ 
+ 	ret += sensor_read(sd, 0x3221, &val);
+-	if (enable & 0x02) {
+-		val |= 0x60;
+-	} else {
+-		val &= 0x9f;
++	switch (enable & 0x03) {
++		case 0:
++			val &= 0x99;
++			break;
++		case 1:
++			val = ((val & 0x9F) | 0x06);
++			break;
++		case 2:
++			val = ((val & 0xF9) | 0x60);
++			break;
++		case 3:
++			val &= 0x66;
++			break;
++	}
++	ret += sensor_write(sd, 0x3221, val);
++	if (!ret) {
++		sensor->video.shvflip = enable & 0x03;
++		ret = tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SYNC_SENSOR_ATTR, &sensor->video);
+ 	}
+-	ret = sensor_write(sd, 0x3221, val);
+-	if (ret < 0)
+-		return -1;
+ 
+ 	return ret;
+ }
+@@ -1170,8 +1183,7 @@
+ 			ret = sensor_set_fps(sd, *(int*)arg);
+ 		break;
+ 	case TX_ISP_EVENT_SENSOR_VFLIP:
+-		if (arg)
+-			ret = sensor_set_vflip(sd, *(int*)arg);
++		ret = sensor_set_hvflip(sd, arg ? *(int *)arg : shvflip);
+ 	default:
+ 		break;
+ 	}
+--- a/4.4.94/sensor-src/t31/sc401ai.c
++++ b/4.4.94/sensor-src/t31/sc401ai.c
+@@ -45,9 +45,9 @@
+ module_param(pwdn_gpio, int, S_IRUGO);
+ MODULE_PARM_DESC(pwdn_gpio, "Power down GPIO NUM");
+ 
+-static int shvflip = 1;
+-module_param(shvflip, int, S_IRUGO);
+-MODULE_PARM_DESC(shvflip, "Sensor HV Flip Enable interface");
++static int shvflip = 0;
++module_param(shvflip, int, 0644);
++MODULE_PARM_DESC(shvflip, "Sensor HV flip: 0=none 1=mirror(hflip) 2=flip(vflip) 3=mirror+flip(180)");
+ 
+ static int sensor_resolution = TX_SENSOR_RES_100;
+ module_param(sensor_resolution, int, S_IRUGO);
+@@ -929,6 +929,7 @@
+ 	return 0;
+ }
+ 
++static int sensor_set_hvflip(struct tx_isp_subdev *sd, int enable);
+ static int sensor_init(struct tx_isp_subdev *sd, int enable)
+ {
+ 	struct tx_isp_sensor *sensor = sd_to_sensor_device(sd);
+@@ -952,6 +953,7 @@
+ 	ret = sensor_write_array(sd, wsize->regs);
+ 	if (ret)
+ 		return ret;
++	sensor_set_hvflip(sd, shvflip);
+ 	ret = tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SYNC_SENSOR_ATTR, &sensor->video);
+ 	sensor->priv = wsize;
+ 
+@@ -1091,21 +1093,32 @@
+ 	return 0;
+ }
+ 
+-static int sensor_set_vflip(struct tx_isp_subdev *sd, int enable)
++static int sensor_set_hvflip(struct tx_isp_subdev *sd, int enable)
+ {
+ 	struct tx_isp_sensor *sensor = sd_to_sensor_device(sd);
+ 	int ret = 0;
+-	unsigned char val;
++	unsigned char val = 0;
+ 
+ 	ret += sensor_read(sd, 0x3221, &val);
+-	if (enable & 0x02) {
+-		val |= 0x60;
+-	} else {
+-		val &= 0x9f;
++	switch (enable & 0x03) {
++		case 0:
++			val &= 0x99;
++			break;
++		case 1:
++			val = ((val & 0x9F) | 0x06);
++			break;
++		case 2:
++			val = ((val & 0xF9) | 0x60);
++			break;
++		case 3:
++			val &= 0x66;
++			break;
++	}
++	ret += sensor_write(sd, 0x3221, val);
++	if (!ret) {
++		sensor->video.shvflip = enable & 0x03;
++		ret = tx_isp_call_subdev_notify(sd, TX_ISP_EVENT_SYNC_SENSOR_ATTR, &sensor->video);
+ 	}
+-	ret = sensor_write(sd, 0x3221, val);
+-	if (ret < 0)
+-		return -1;
+ 
+ 	return ret;
+ }
+@@ -1153,8 +1166,7 @@
+ 			ret = sensor_set_fps(sd, *(int*)arg);
+ 		break;
+ 	case TX_ISP_EVENT_SENSOR_VFLIP:
+-		if (arg)
+-			ret = sensor_set_vflip(sd, *(int*)arg);
++		ret = sensor_set_hvflip(sd, arg ? *(int *)arg : shvflip);
+ 	default:
+ 		break;
+ 	}
