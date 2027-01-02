@@ -1,0 +1,44 @@
+{
+  "gpio": {
+    "button_reset": 6,
+    "ir850": 14,
+    "mmc_cd": 63,
+    "speaker": 9,
+    "wlan": {
+      "pin": 7,
+      "active_low": true
+    },
+    "ircut": 999
+  },
+  "ms419xx": {
+    "chip": "ms41939",
+    "bus": "ssi1",
+    "cs": 62,
+    "vd": 49,
+    "reset": 50,
+    "oscin": 27000000,
+    "pwm_mode": 20,
+    "pwm_resolution": 0,
+    "start_wait": 9,
+    "ircut": true,
+    "ircut_pulse_ms": 500,
+    "motors": [
+      {
+        "axis": 1,
+        "label": "pan",
+        "travel": 1500,
+        "peak_pulse_width": 144,
+        "start_excitation_wait": 1
+      }
+    ]
+  },
+  "motors": {
+    "driver": "ms419xx+gpio",
+    "homing": false,
+    "gpio_tilt": "51 54 52 53",
+    "gpio_invert": false,
+    "steps_tilt": 800,
+    "speed_pan": 150,
+    "speed_tilt": 300
+  }
+}

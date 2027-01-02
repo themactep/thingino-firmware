@@ -136,8 +136,7 @@ if [ "true" = "$send_photo" ]; then
 	set -- "$@" -F "snapshot=@$photo;type=image/jpeg;encoder=base64"
 fi
 
-if [ "true" = "$send_video" ]; then
-	video="$(copy_video)"
+if [ "true" = "$send_video" ] && video=$(copy_video) && [ -n "$video" ]; then
 	case "${video##*.}" in
 		mkv) mime="video/matroska" ;;
 		mov) mime="video/quicktime" ;;
@@ -145,6 +144,9 @@ if [ "true" = "$send_video" ]; then
 		*) mime="application/octet-stream" ;;
 	esac
 	set -- "$@" -F "video=@$video;type=$mime;encoder=base64"
+elif [ "true" = "$send_video" ]; then
+	# No clip; the rest of the message still goes out.
+	echo_error "Video not available; sending without it"
 fi
 
 set -- "$@" -F '=)'

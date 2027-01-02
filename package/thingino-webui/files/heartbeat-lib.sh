@@ -1,5 +1,5 @@
 #!/bin/sh
-# shellcheck disable=SC2018,SC2019
+# shellcheck disable=SC2018,SC2019,SC3043
 
 THINGINO_CONFIG="${THINGINO_CONFIG:-/etc/thingino.json}"
 THINGINO_NETWORK_RESTART_FLAG="${THINGINO_NETWORK_RESTART_FLAG:-/tmp/network-restart.txt}"
@@ -43,88 +43,14 @@ thingino_heartbeat_agent_backend_name() {
 		head -n 1
 }
 
-thingino_heartbeat_json_string_field() {
-	key=$1
-	json=$2
-	printf '%s\n' "$json" |
-		sed -n 's/.*"'"$key"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' |
-		head -n 1
-}
+# For agent_exposure_brightness.
+# shellcheck source=/dev/null  # installed by thingino-agent
+[ ! -r /usr/libexec/agent/lib.sh ] || . /usr/libexec/agent/lib.sh
 
-thingino_heartbeat_json_number_field() {
-	key=$1
-	json=$2
-	printf '%s\n' "$json" |
-		sed -n 's/.*"'"$key"'"[[:space:]]*:[[:space:]]*\(-\{0,1\}[0-9][0-9]*\(\.[0-9][0-9]*\)\{0,1\}\).*/\1/p' |
-		head -n 1
-}
-
-thingino_heartbeat_json_bool_field() {
-	key=$1
-	json=$2
-	value=$(printf '%s\n' "$json" |
-		sed -n 's/.*"'"$key"'"[[:space:]]*:[[:space:]]*\(true\|false\).*/\1/p' |
-		head -n 1)
-	case "$value" in
-		true | false)
-			printf '%s' "$value"
-			;;
-		*)
-			return 1
-			;;
-	esac
-}
-
-thingino_heartbeat_config_get() {
-	section=$1
-	key=$2
-	default_value=$3
-	if ! command -v raptorctl >/dev/null 2>&1; then
-		printf '%s' "$default_value"
-		return 0
-	fi
-	value=$(raptorctl config get "$section" "$key" 2>/dev/null | tr -d '\r\n"')
-	if [ -n "$value" ]; then
-		printf '%s' "$value"
-	else
-		printf '%s' "$default_value"
-	fi
-}
-
-thingino_heartbeat_bool_json() {
-	case "$(printf '%s' "$1" | tr 'A-Z' 'a-z')" in
-		1 | true | yes | on)
-			printf 'true'
-			;;
-		0 | false | no | off)
-			printf 'false'
-			;;
-		*)
-			printf '%s' "${2:-false}"
-			;;
-	esac
-}
-
-thingino_heartbeat_config_bool_json() {
-	printf '%s' "$(thingino_heartbeat_bool_json "$(thingino_heartbeat_config_get "$1" "$2" "$3")")"
-}
-
-thingino_heartbeat_command_bool() {
-	command_name=$1
-	default_value=$2
-	if ! command -v "$command_name" >/dev/null 2>&1; then
-		printf '%s' "$default_value"
-		return 0
-	fi
-	value=$("$command_name" status 2>/dev/null | tr -d '\r\n')
-	case "$value" in
-		true | false)
-			printf '%s' "$value"
-			;;
-		*)
-			printf '%s' "$default_value"
-			;;
-	esac
+# Set $hb_now: BusyBox ash has the time as a variable.
+thingino_heartbeat_now() {
+	# shellcheck disable=SC3028
+	hb_now=${EPOCHSECONDS:-$(date +%s)}
 }
 
 thingino_heartbeat_light_state() {
@@ -156,56 +82,6 @@ thingino_heartbeat_ircut_state() {
 			printf 'null'
 			;;
 	esac
-}
-
-thingino_heartbeat_daynight_mode() {
-	ric_status=$1
-	mode=$(thingino_heartbeat_json_string_field state "$ric_status")
-	case "$mode" in
-		day | night)
-			printf '%s' "$mode"
-			return 0
-			;;
-	esac
-
-	case "$(thingino_heartbeat_ircut_state)" in
-		0)
-			printf 'night'
-			;;
-		1)
-			printf 'day'
-			;;
-		*)
-			printf 'unknown'
-			;;
-	esac
-}
-
-thingino_heartbeat_daynight_auto_enabled() {
-	ric_status=$1
-	mode=$(thingino_heartbeat_json_string_field mode "$ric_status")
-	[ -n "$mode" ] || mode=$(thingino_heartbeat_config_get ircut mode auto)
-	printf '%s' "$(thingino_heartbeat_bool_json "$([ "$mode" = auto ] && printf true || printf false)")"
-}
-
-thingino_heartbeat_record_channel() {
-	value=$(thingino_heartbeat_config_get recording stream 0)
-	case "$value" in
-		'' | *[!0-9]*)
-			printf '0'
-			;;
-		*)
-			printf '%s' "$value"
-			;;
-	esac
-}
-
-thingino_heartbeat_wireguard_status() {
-	if ip link show wg0 2>/dev/null | grep -q 'state UP'; then
-		printf '1'
-	else
-		printf '0'
-	fi
 }
 
 thingino_heartbeat_raptor_available() {
@@ -242,172 +118,207 @@ thingino_heartbeat_streamer_restart_pending() {
 	return 1
 }
 
+# Set hb_<name> from the daemons' answers, empty where there is none. The awk
+# prints nine lines in a fixed order, "=" and the value. A value is part of
+# one input line, so it cannot add a line, and the shell only ever assigns it.
+# The lines that name the next answer start with a mark no answer can know.
+thingino_heartbeat_raptor_query() {
+	local mark IFS='
+'
+	read -r mark </proc/sys/kernel/random/uuid || mark=$$
+	set -f
+	# shellcheck disable=SC2046  # one word a line
+	set -- $({
+		echo "$mark ric"
+		raptorctl ric status
+		echo "$mark rmr"
+		raptorctl rmr status
+		echo "$mark exposure"
+		raptorctl rvd get-exposure
+		echo "$mark motion"
+		raptorctl config get motion enabled
+		echo "$mark mic"
+		raptorctl config get audio enabled
+		echo "$mark spk"
+		raptorctl config get audio ao_enabled
+		echo "$mark ircut_mode"
+		raptorctl config get ircut mode
+		echo "$mark rec_stream"
+		raptorctl config get recording stream
+	} 2>/dev/null | awk -v mark="$mark" '
+		# The last "key":value of that form on the line, without the key.
+		function field(key, form,  rest, v) {
+			rest = $0
+			form = "\"" key "\"[ \t]*:[ \t]*" form
+			while (match(rest, form)) {
+				v = substr(rest, RSTART, RLENGTH)
+				rest = substr(rest, RSTART + RLENGTH)
+			}
+			sub(/^[^:]*:[ \t]*/, "", v)
+			return v
+		}
+		function set(name, v) {
+			gsub(/["\r]/, "", v)
+			if (val[name] == "") val[name] = v
+		}
+		$1 == mark { from = $2; next }
+		from == "ric" { set("state", field("state", "\"[^\"]*\"")); next }
+		from == "rmr" { set("recording", field("recording", "(true|false)")); next }
+		from == "exposure" {
+			set("total_gain", field("total_gain", "-?[0-9]+(\\.[0-9]+)?"))
+			set("exposure_us", field("exposure_us", "-?[0-9]+(\\.[0-9]+)?"))
+			next
+		}
+		{ set(from, $0) }
+		END {
+			n = split("state recording total_gain exposure_us motion mic spk ircut_mode rec_stream", order, " ")
+			for (i = 1; i <= n; i++) print "=" val[order[i]]
+		}
+	')
+	set +f
+	[ $# -eq 9 ] || set -- = = = = = = = = =
+	hb_state=${1#=} hb_recording=${2#=} hb_total_gain=${3#=} hb_exposure_us=${4#=}
+	hb_motion=${5#=} hb_mic=${6#=} hb_spk=${7#=} hb_ircut_mode=${8#=} hb_rec_stream=${9#=}
+}
+
+# thingino_heartbeat_true <value> <value when empty>
+thingino_heartbeat_true() {
+	case "${1:-$2}" in
+		1 | [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn]) return 0 ;;
+	esac
+	return 1
+}
+
+thingino_heartbeat_first_line() {
+	hb_line=
+	[ ! -r "$1" ] || read -r hb_line <"$1"
+}
+
 # daynightd replaces ric as the day/night engine when selected (Kconfig
 # makes RIC and daynightd mutually exclusive), so the raptor payload
 # sources the daynight fields from daynightd the same way json-imp.cgi
-# and the agent adapters do (agent PR #1475).
-thingino_heartbeat_raptor_daynight_mode() {
-	ric_status=$1
-	if thingino_heartbeat_has_daynightd && [ -r /run/thingino/daynight_mode ]; then
-		value=$(sed -n '1p' /run/thingino/daynight_mode 2>/dev/null | tr -d '\r\n ')
-		case "$value" in
-			day | night)
-				printf '%s' "$value"
-				return 0
-				;;
-		esac
-	fi
-	thingino_heartbeat_daynight_mode "$ric_status"
-}
-
-# Raptor/RIC owns day/night via raptor.conf, so the Auto button state
-# (daynight_enabled) comes from the config, not from ric status (whose
-# mode field is the live state, e.g. "night" while still in auto). With
-# daynightd selected, /etc/thingino.json is the source instead.
-thingino_heartbeat_raptor_daynight_enabled() {
+# and the agent adapters do (agent PR #1475). Raptor/RIC keeps the mode in
+# raptor.conf, so the Auto button state (daynight_enabled) comes from the
+# config, not from ric status, whose mode field is the live state.
+thingino_heartbeat_raptor_daynight() {
+	thingino_heartbeat_first_line "$THINGINO_IRCUT_MODE_FILE"
+	case "$hb_line" in
+		0) hb_file_mode=night ircut_state=0 ;;
+		1) hb_file_mode=day ircut_state=1 ;;
+		*) hb_file_mode=unknown ircut_state=null ;;
+	esac
+	case "$hb_state" in
+		day | night) daynight_mode=$hb_state ;;
+		*) daynight_mode=$hb_file_mode ;;
+	esac
+	daynight_brightness=
+	daynight_enabled=false
 	if thingino_heartbeat_has_daynightd; then
-		value=$(jct "$THINGINO_CONFIG" get daynight.enabled 2>/dev/null | tr -d '\r\n"')
-		case "$value" in
-			true | 1) printf 'true' ;;
-			*) printf 'false' ;;
+		thingino_heartbeat_first_line /run/thingino/daynight_mode
+		case "$hb_line" in
+			day | night) daynight_mode=$hb_line ;;
 		esac
+		case "$(jct "$THINGINO_CONFIG" get daynight.enabled 2>/dev/null)" in
+			true | 1) daynight_enabled=true ;;
+		esac
+		# daynightd telemetry is the photosensing source of truth
+		thingino_heartbeat_first_line /run/thingino/daynight_brightness
+		daynight_brightness=$hb_line
 		return 0
 	fi
-	mode=$(thingino_heartbeat_config_get ircut mode auto | tr 'A-Z' 'a-z')
-	[ "$mode" = auto ] && printf 'true' || printf 'false'
-}
-
-# Raptor's ircut command reports ric's day/night state; the prudynt-era
-# /tmp/ircutmode.txt file is never written on pure raptor images, but is
-# the daynightd convention when daynightd is selected.
-thingino_heartbeat_raptor_ircut_state() {
-	if thingino_heartbeat_has_daynightd; then
-		thingino_heartbeat_ircut_state
-		return 0
-	fi
+	case "${hb_ircut_mode:-auto}" in
+		[Aa][Uu][Tt][Oo]) daynight_enabled=true ;;
+	esac
+	# ric owns the filter pins, and the filter follows its state.
+	ircut_state=null
 	if command -v ircut >/dev/null 2>&1; then
-		value=$(ircut read 2>/dev/null | tr -d '\r\n ')
-		case "$value" in
-			0 | 1)
-				printf '%s' "$value"
-				return 0
-				;;
+		case "$hb_state" in
+			night) ircut_state=0 ;;
+			day) ircut_state=1 ;;
 		esac
 	fi
-	printf 'null'
-}
-
-# Privacy toggles go through the agent, which keeps its own state file;
-# /run/prudynt/privacy.active (the native payload's source) never exists
-# on raptor.
-thingino_heartbeat_raptor_privacy_enabled() {
-	if [ -r "$THINGINO_RAPTOR_PRIVACY_STATE" ]; then
-		value=$(sed -n '1p' "$THINGINO_RAPTOR_PRIVACY_STATE" 2>/dev/null | tr -d '\r\n')
-		case "$value" in
-			true | false)
-				printf '%s' "$value"
-				return 0
-				;;
-		esac
+	if command -v agent_exposure_brightness >/dev/null 2>&1; then
+		agent_exposure_brightness "$hb_exposure_us" "$hb_total_gain"
+		daynight_brightness=$value
 	fi
-	printf 'false'
 }
 
 # The raptor color wrapper keeps /tmp/colormode.txt (1 = color, 0 = b&w,
 # opposite of the UI convention); before the first manual toggle the file
-# is absent, so fall back to the ric day/night state.
+# is absent, so fall back to the day/night state.
 thingino_heartbeat_raptor_color_mode() {
-	daynight_mode=$1
-	if command -v color >/dev/null 2>&1; then
-		value=$(color read 2>/dev/null | tr -d '\r\n ')
-		case "$value" in
-			1)
-				printf '0'
-				return 0
-				;;
-			0)
-				printf '1'
-				return 0
-				;;
-		esac
-	fi
 	case "$daynight_mode" in
-		day)
-			printf '0'
-			;;
-		night)
-			printf '1'
-			;;
-		*)
-			printf 'null'
-			;;
+		day) color_mode=0 ;;
+		night) color_mode=1 ;;
+		*) color_mode=null ;;
+	esac
+	command -v color >/dev/null 2>&1 || return 0
+	thingino_heartbeat_first_line /tmp/colormode.txt
+	case "$hb_line" in
+		1) color_mode=0 ;;
+		0) color_mode=1 ;;
 	esac
 }
 
+# raptor's light command reads all types in one start, others one by one.
+thingino_heartbeat_raptor_lights() {
+	hb_lights=$(light states ir850 ir940 white 2>/dev/null)
+	case "$hb_lights" in
+		*[!01nul\ ]*) hb_lights= ;;
+	esac
+	case "$hb_lights" in
+		[01n]*' '[01n]*' '[01n]*) ;;
+		*)
+			hb_lights="$(thingino_heartbeat_light_state ir850) $(thingino_heartbeat_light_state ir940) $(thingino_heartbeat_light_state white)"
+			;;
+	esac
+	ir850_state=${hb_lights%% *}
+	white_state=${hb_lights##* }
+	ir940_state=${hb_lights#* }
+	ir940_state=${ir940_state%% *}
+}
+
 thingino_heartbeat_raptor_payload() {
-	now=$(date +%s)
-	uptime=$(cut -d '.' -f 1 /proc/uptime 2>/dev/null || printf '0')
-	ric_status=$(raptorctl ric status 2>/dev/null || true)
-	rmr_status=$(raptorctl rmr status 2>/dev/null || true)
-
-	daynight_mode=$(thingino_heartbeat_raptor_daynight_mode "$ric_status")
-	daynight_enabled=$(thingino_heartbeat_raptor_daynight_enabled)
-	if thingino_heartbeat_has_daynightd; then
-		# daynightd telemetry is the photosensing source of truth
-		daynight_brightness="null"
-		if [ -r /run/thingino/daynight_brightness ]; then
-			_v=$(cat /run/thingino/daynight_brightness 2>/dev/null | tr -d '\n')
-			[ -n "$_v" ] && daynight_brightness=$_v
-		fi
-		total_gain=$(thingino_heartbeat_json_number_field total_gain "$(raptorctl rvd get-exposure 2>/dev/null || true)")
-	else
-		# Only the exposure figures are needed: the full heartbeat resource
-		# builds every field this payload already has (about 0.6 s on a T41).
-		_hb=$(agentctl runtime exposure 2>/dev/null || true)
-		daynight_brightness=$(thingino_heartbeat_json_number_field daynight_brightness "$_hb")
-		[ -n "$daynight_brightness" ] || daynight_brightness=null
-		total_gain=$(thingino_heartbeat_json_number_field total_gain "$_hb")
-	fi
-	[ -n "$total_gain" ] || total_gain=null
-
-	color_mode=$(thingino_heartbeat_raptor_color_mode "$daynight_mode")
+	thingino_heartbeat_raptor_query
+	thingino_heartbeat_raptor_daynight
+	thingino_heartbeat_raptor_color_mode
+	thingino_heartbeat_raptor_lights
 
 	rec_ch0=false
 	rec_ch1=false
-	recording=$(thingino_heartbeat_json_bool_field recording "$rmr_status" || printf 'false')
-	case "$(thingino_heartbeat_record_channel)" in
-		0)
-			rec_ch0=$recording
-			;;
-		1)
-			rec_ch1=$recording
-			;;
+	case "$hb_rec_stream" in
+		'' | *[!0-9]*) hb_rec_stream=0 ;;
+	esac
+	case "$hb_rec_stream" in
+		0) rec_ch0=${hb_recording:-false} ;;
+		1) rec_ch1=${hb_recording:-false} ;;
 	esac
 
+	motion_enabled=false
+	! thingino_heartbeat_true "$hb_motion" false || motion_enabled=true
+	mic_enabled=false
+	! thingino_heartbeat_true "$hb_mic" true || mic_enabled=true
+	spk_enabled=false
+	! thingino_heartbeat_true "$hb_spk" false || spk_enabled=true
+
+	# Privacy toggles go through the agent, which keeps its own state file.
+	thingino_heartbeat_first_line "$THINGINO_RAPTOR_PRIVACY_STATE"
+	[ "$hb_line" = true ] && privacy_enabled=true || privacy_enabled=false
+
+	thingino_heartbeat_first_line /sys/class/net/wg0/operstate
+	[ "$hb_line" = up ] && wg_status=1 || wg_status=0
+
+	[ -f "$THINGINO_NETWORK_RESTART_FLAG" ] && _hb_nrp=true || _hb_nrp=false
 	_hb_srp=false
 	thingino_heartbeat_streamer_restart_pending && _hb_srp=true
 
+	thingino_heartbeat_first_line /proc/uptime
+	thingino_heartbeat_now
 	printf '{"time_now":%s,"uptime":%s,"daynight_brightness":%s,"total_gain":%s,"daynight_mode":"%s","rec_ch0":%s,"rec_ch1":%s,"motion_enabled":%s,"privacy_enabled":%s,"color_mode":%s,"mic_enabled":%s,"spk_enabled":%s,"daynight_enabled":%s,"ircut_state":%s,"ir850_state":%s,"ir940_state":%s,"white_state":%s,"wg_status":%s,"network_restart_pending":%s,"streamer_restart_pending":%s}\n' \
-		"$now" \
-		"$uptime" \
-		"$daynight_brightness" \
-		"$total_gain" \
-		"$daynight_mode" \
-		"$rec_ch0" \
-		"$rec_ch1" \
-		"$(thingino_heartbeat_config_bool_json motion enabled false)" \
-		"$(thingino_heartbeat_raptor_privacy_enabled)" \
-		"$color_mode" \
-		"$(thingino_heartbeat_command_bool microphone "$(thingino_heartbeat_config_bool_json audio enabled true)")" \
-		"$(thingino_heartbeat_command_bool speaker "$(thingino_heartbeat_config_bool_json audio ao_enabled false)")" \
-		"$daynight_enabled" \
-		"$(thingino_heartbeat_raptor_ircut_state)" \
-		"$(thingino_heartbeat_light_state ir850)" \
-		"$(thingino_heartbeat_light_state ir940)" \
-		"$(thingino_heartbeat_light_state white)" \
-		"$(thingino_heartbeat_wireguard_status)" \
-		"$(thingino_heartbeat_network_restart_pending)" \
-		"$_hb_srp"
+		"$hb_now" "${hb_line%%.*}" "${daynight_brightness:-null}" "${hb_total_gain:-null}" "$daynight_mode" \
+		"$rec_ch0" "$rec_ch1" "$motion_enabled" "$privacy_enabled" "$color_mode" "$mic_enabled" "$spk_enabled" \
+		"$daynight_enabled" "$ircut_state" "$ir850_state" "$ir940_state" "$white_state" "$wg_status" \
+		"$_hb_nrp" "$_hb_srp"
 }
 
 thingino_heartbeat_native_payload() {
@@ -415,7 +326,6 @@ thingino_heartbeat_native_payload() {
 	# For full sensor data (total_gain, EV, etc), read /run/thingino/daynight_sensors.
 	# Also try prudyntctl for mic/spk/image data which only prudynt can provide.
 
-	now=$(date +%s)
 	uptime=$(cut -d '.' -f 1 /proc/uptime 2>/dev/null || printf '0')
 
 	# daynightd is the single source of truth for photosensing
@@ -513,8 +423,9 @@ thingino_heartbeat_native_payload() {
 		esac
 	fi
 
+	thingino_heartbeat_now
 	printf '{"time_now":%s,"uptime":%s,"daynight_brightness":%s,"total_gain":%s,"daynight_mode":"%s","rec_ch0":%s,"rec_ch1":%s,"motion_enabled":%s,"privacy_enabled":%s,"color_mode":%s,"mic_enabled":%s,"spk_enabled":%s,"daynight_enabled":%s,"ircut_state":%s,"ir850_state":%s,"ir940_state":%s,"white_state":%s,"wg_status":%s,"network_restart_pending":%s}\n' \
-		"$now" "$uptime" "$daynight_brightness" "$total_gain" "$daynight_mode" "$rec_ch0" "$rec_ch1" \
+		"$hb_now" "$uptime" "$daynight_brightness" "$total_gain" "$daynight_mode" "$rec_ch0" "$rec_ch1" \
 		"$motion_enabled" "$privacy_enabled" "$_color_mode" "$mic_enabled" "$spk_enabled" \
 		"$daynight_enabled" \
 		"$(thingino_heartbeat_ircut_state)" \
@@ -533,59 +444,70 @@ thingino_heartbeat_payload() {
 	fi
 }
 
-# Every open WebUI tab runs its own SSE heartbeat loop, and a payload costs
-# about 0.5 s of shell work on a loaded SoC. Share one payload for
+# Every open WebUI tab runs its own SSE heartbeat loop. Share one payload for
 # HEARTBEAT_SHARED_TTL seconds, so N tabs cost the same as one. agentctl
 # moves AGENT_CHANGE_STAMP on every settings write, which retires the copy.
 THINGINO_HEARTBEAT_SHARED="${THINGINO_HEARTBEAT_SHARED:-/tmp/heartbeat.json}"
 
-thingino_heartbeat_shared_valid() {
+# Set $heartbeat_data to the shared copy, whose first field is its time.
+thingino_heartbeat_shared_read() {
+	heartbeat_data=
 	[ -s "$_hbs_f" ] || return 1
 	_hbs_stamp=${AGENT_CHANGE_STAMP:-/run/agent/changed}
 	if [ -e "$_hbs_stamp" ] && ! [ "$_hbs_f" -nt "$_hbs_stamp" ]; then
 		return 1
 	fi
-	_hbs_age=$(($(date +%s) - $(stat -c %Y "$_hbs_f" 2>/dev/null || echo 0)))
+	read -r heartbeat_data <"$_hbs_f" || return 1
+	_hbs_time=${heartbeat_data#*:}
+	_hbs_time=${_hbs_time%%,*}
+	case "$_hbs_time" in
+		'' | *[!0-9]*) return 1 ;;
+	esac
+	thingino_heartbeat_now
+	_hbs_age=$((hb_now - _hbs_time))
 	[ "$_hbs_age" -ge 0 ] && [ "$_hbs_age" -lt "${HEARTBEAT_SHARED_TTL:-4}" ]
 }
 
-thingino_heartbeat_payload_shared() {
+# Create the lock file, or fail if there is one.
+thingino_heartbeat_lock() {
+	set -C
+	{ printf '' >"$_hbs_lock"; } 2>/dev/null
+	_hbs_rc=$?
+	set +C
+	return "$_hbs_rc"
+}
+
+# Set $heartbeat_data to a payload at most HEARTBEAT_SHARED_TTL seconds old.
+thingino_heartbeat_load() {
 	_hbs_f=$THINGINO_HEARTBEAT_SHARED
 	_hbs_lock="$_hbs_f.lock"
-	# cat fails if the file was replaced away after the check; build then.
-	if thingino_heartbeat_shared_valid && cat "$_hbs_f" 2>/dev/null; then
-		return 0
-	fi
-	if ! mkdir "$_hbs_lock" 2>/dev/null; then
+	thingino_heartbeat_shared_read && return 0
+	if ! thingino_heartbeat_lock; then
 		_hbs_lage=$(($(date +%s) - $(stat -c %Y "$_hbs_lock" 2>/dev/null || date +%s)))
 		if [ "$_hbs_lage" -le 30 ]; then
 			# Another request is building it: wait up to 3 s and share it.
 			_hbs_end=$(($(date +%s) + 3))
-			while [ -d "$_hbs_lock" ] && [ "$(date +%s)" -lt "$_hbs_end" ]; do
+			while [ -e "$_hbs_lock" ] && [ "$(date +%s)" -lt "$_hbs_end" ]; do
 				sleep 0.2
 			done
-			if thingino_heartbeat_shared_valid && cat "$_hbs_f" 2>/dev/null; then
-				return 0
-			fi
-			thingino_heartbeat_payload
+			thingino_heartbeat_shared_read && return 0
+			heartbeat_data=$(thingino_heartbeat_payload)
 			return 0
 		fi
 		# Left by a killed builder.
-		rmdir "$_hbs_lock" 2>/dev/null
-		mkdir "$_hbs_lock" 2>/dev/null || {
-			thingino_heartbeat_payload
+		rm -f "$_hbs_lock" 2>/dev/null
+		thingino_heartbeat_lock || {
+			heartbeat_data=$(thingino_heartbeat_payload)
 			return 0
 		}
 	fi
+	# A file of its own, so that a second builder after a stale lock cannot
+	# touch it. The subshell keeps the builders off this shell's variables.
 	_hbs_tmp="$_hbs_f.$$"
-	# A subshell keeps the builders off this function's variables.
 	(thingino_heartbeat_payload) >"$_hbs_tmp" 2>/dev/null
-	if [ -s "$_hbs_tmp" ]; then
-		cat "$_hbs_tmp"
-		mv -f "$_hbs_tmp" "$_hbs_f"
-	else
-		rm -f "$_hbs_tmp"
-	fi
-	rmdir "$_hbs_lock" 2>/dev/null
+	heartbeat_data=
+	read -r heartbeat_data <"$_hbs_tmp"
+	[ -z "$heartbeat_data" ] || mv -f "$_hbs_tmp" "$_hbs_f"
+	rm -f "$_hbs_tmp" "$_hbs_lock" 2>/dev/null
 	return 0
 }

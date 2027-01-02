@@ -31,10 +31,13 @@ letter_in_list() {
 
 register_sysfs_channel() {
 	local letter="$1" upper existed=1 sysfs_dir="$2"
-	[ -n "$letter" ] || return 1
+	case "$letter" in
+		[a-z0-9]) ;;
+		*) return 1 ;;
+	esac
 	[ -d "$sysfs_dir" ] || return 1
 	upper=$(printf '%s' "$letter" | tr '[:lower:]' '[:upper:]')
-	eval "LED_SYSFS_${upper}='$sysfs_dir'"
+	eval "LED_SYSFS_${upper}=\$sysfs_dir"
 	eval "LED_ON_${upper}=1"
 	eval "LED_OFF_${upper}=0"
 	if ! letter_in_list "$letter"; then
@@ -94,7 +97,8 @@ resolve_targets() {
 		off)
 			return 0
 			;;
-		'')
+		[a-z0-9]) ;;
+		*)
 			return 1
 			;;
 	esac

@@ -12,4 +12,4 @@ config BR2_PACKAGE_HOST_QEMU_INGENIC
 	  Pre-built qemu-system-mipsel with Ingenic T-series machine
 	  types (T10/T20/T21/T23/T30/T31/T32/T40/T41/A1).
 
-	  https://github.com/gtxaspec/qemu
+	  https://github.com/thingino/qemu

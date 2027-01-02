@@ -1,0 +1,26 @@
+{
+  "name": "thermal",
+  "label": "Temperature",
+  "apiVersion": 1,
+  "nav": [
+    {
+      "section": "ddInfo",
+      "position": "after:System usage",
+      "items": [
+        {
+          "label": "Temperature",
+          "href": "/info-temperature.html"
+        }
+      ]
+    }
+  ],
+  "cgi": [
+    "/x/json-temperature.cgi"
+  ],
+  "pages": [
+    "/info-temperature.html"
+  ],
+  "router": {
+    "pages": ["info-temperature"]
+  }
+}

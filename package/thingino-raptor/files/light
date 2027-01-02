@@ -14,6 +14,8 @@ show_help() {
 Where:
 	type	ir | ir850 | ir940 | white | flood
 	mode	on | off | toggle | read | gpio
+or:    $0 states <type>...
+	prints the level of each type: 0, 1, or null without a pin
 " >&2
 	exit 1
 }
@@ -104,6 +106,97 @@ ric_ir() {
 	raptorctl ric "$bank" "$want" >/dev/null 2>&1
 }
 
+# The level of $pin, as "gpio value" reads it, without starting a process.
+read_pin() {
+	level=
+	case "$pin" in
+		'' | *[!0-9]*)
+			level=$(gpio value $pin 2>/dev/null)
+			return
+			;;
+	esac
+	gpio_dir=/sys/class/gpio/gpio$pin
+	exported=
+	if [ ! -d "$gpio_dir" ]; then
+		echo "$pin" >/sys/class/gpio/export
+		exported=1
+	fi
+	[ -f "$gpio_dir/value" ] && read -r level <"$gpio_dir/value"
+	[ -z "$exported" ] || echo "$pin" >/sys/class/gpio/unexport
+} 2>/dev/null
+
+# pin_<type> and low_<type> from one read of the gpio object, one key a line.
+load_gpio_config() {
+	section=
+	depth=0
+	while read -r key value; do
+		key=${key#\"}
+		key=${key%\":}
+		value=${value%,}
+		opens=0
+		case "$key $value" in
+			'{ ' | *' {' | *' [') opens=1 ;;
+		esac
+		value=${value#\"}
+		value=${value%\"}
+		case "$key" in
+			\}* | \]*)
+				depth=$((depth - 1))
+				continue
+				;;
+		esac
+		if [ "$depth" -eq 1 ]; then
+			section=$key
+			var=pin_$key
+		else
+			case "$depth.$key" in
+				2.pin) var=pin_$section ;;
+				2.active_low) var=low_$section ;;
+				*) var= ;;
+			esac
+		fi
+		case "$var" in
+			pin_ir850 | pin_ir940 | pin_white | pin_flood | low_ir850 | low_ir940 | low_white | low_flood)
+				eval "$var=\$value"
+				;;
+		esac
+		depth=$((depth + opens))
+	done <<EOF
+$(jct /etc/thingino.json get gpio 2>/dev/null)
+EOF
+}
+
+print_states() {
+	load_gpio_config
+	sep=
+	for type in "$@"; do
+		case "$type" in
+			ir850 | ir940 | white | flood) ;;
+			*) show_help ;;
+		esac
+		eval "pin=\${pin_$type-} found=\${pin_$type+x} low=\${low_$type-}"
+		if [ -d /proc/device-tree/thingino_ir ]; then
+			[ -n "$found" ] || pin=$(get_dt_pin "$type")
+			[ -n "$low" ] || low=$(get_dt_active_low "$type")
+		fi
+		state=null
+		if [ -n "$pin" ]; then
+			pin_on=1
+			[ "$low" != true ] || pin_on=0
+			read_pin
+			[ "$level" = "$pin_on" ] && state=1 || state=0
+		fi
+		printf '%s%s' "$sep" "$state"
+		sep=' '
+	done
+}
+
+if [ "$1" = states ]; then
+	shift
+	print_states "$@"
+	exit 0
+fi
+
 case "$type" in
 	ir)
 		pin=$(get_config_pin ir850)
@@ -148,7 +241,8 @@ else
 fi
 
 read_level() {
-	if [ "$(gpio value $pin | tr -d '\n')" = "$pin_on" ]; then
+	read_pin
+	if [ "$level" = "$pin_on" ]; then
 		printf '1'
 	else
 		printf '0'

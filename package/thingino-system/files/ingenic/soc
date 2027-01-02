@@ -218,20 +218,64 @@ print_soc_architecture() {
 	echo "XBurst2"
 }
 
-print_serial_number() {
-	# Read all 4 serial number parts in one loop
-	serial=""
-	for addr in 0x13540200 0x13540204 0x13540208 0x1354023C; do
+print_id_word() {
+	printf '%02x%02x%02x%02x' $(($1 & 255)) $((($1 >> 8) & 255)) $((($1 >> 16) & 255)) $((($1 >> 24) & 255))
+}
+
+read_chip_id() {
+	for addr in 0x13540200 0x13540204 0x13540208; do
 		val=$(devmem $addr 2>/dev/null)
-		if [ -z "$val" ]; then
-			echo "Error: Unable to read serial number" >&2
-			return 1
-		fi
-		# Convert hex to decimal and concatenate
-		serial="${serial}$(printf "%u" $val)"
+		[ -n "$val" ] || return 1
+		print_id_word $val
+	done
+}
+
+# The T20's memory-mapped eFuse copy reads zero for the chip ID, so ask the eFuse
+# controller. Its control register can also burn fuses: never set bits 1 or 15.
+read_chip_id_controller() {
+	gate=$(devmem 0x100000B8 2>/dev/null)
+	timing=$(devmem 0x13540004 2>/dev/null)
+	[ -n "$gate" ] && [ -n "$timing" ] || return 1
+	devmem 0x100000B8 32 $(($gate & ~2))
+	devmem 0x13540004 32 0x00F00000
+
+	id=""
+	byte=0
+	while [ $byte -lt 12 ]; do
+		devmem 0x13540008 32 0
+		devmem 0x13540000 32 $((($byte << 21) | 1))
+		tries=0
+		while [ $(($(devmem 0x13540008) & 1)) -eq 0 ]; do
+			tries=$(($tries + 1))
+			[ $tries -lt 20 ] || break 2
+		done
+		id="$id$(printf '%02x' $(($(devmem 0x1354000C) & 255)))"
+		byte=$(($byte + 1))
 	done
 
-	echo "$serial"
+	devmem 0x13540008 32 0
+	devmem 0x13540004 32 $timing
+	devmem 0x100000B8 32 $gate
+	[ $byte -eq 12 ] && printf '%s' "$id"
+}
+
+print_serial_number() {
+	case "$(print_soc_family)" in
+		t10 | t20)
+			# Two reads at once would mix up each other's bytes.
+			chip_id=$({ flock 9 && read_chip_id_controller; } 9>/tmp/soc.lock)
+			;;
+		*) chip_id=$(read_chip_id) ;;
+	esac
+
+	case "$chip_id" in
+		"" | 000000000000000000000000)
+			echo "Error: No serial number" >&2
+			return 1
+			;;
+	esac
+
+	echo "$chip_id"
 }
 
 show_usage() {
@@ -262,7 +306,7 @@ case "$1" in
 		print_soc_architecture
 		;;
 	-s)
-		print_serial_number
+		print_serial_number || exit 1
 		;;
 	"")
 		print_soc_model

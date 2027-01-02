@@ -1,0 +1,8 @@
+# When an allocation takes pages from a block of another type, the kernel
+# raises its free memory reserve by 4 MB. A small camera has only a few
+# blocks, so this never stops and evicts the running programs' pages.
+vm.watermark_boost_factor = 0
+
+# By default each CPU keeps up to 1/16 of a 32 MB camera as free pages of its
+# own, usually several hundred kB, that nothing else can use.
+vm.percpu_pagelist_high_fraction = 200

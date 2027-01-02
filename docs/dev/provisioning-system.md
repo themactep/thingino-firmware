@@ -164,7 +164,7 @@ password_hash=a1b2c3d4e5f6789012345678901234567890abcdef1234567890abcdef123456
 ```
 
 #### Important Notes:
-- The hash is device-specific (uses SoC serial number as salt)
+- The hash is device-specific (uses SoC serial number as salt, or the MAC address on a chip without one)
 - You must run `genpw` on each device individually
 - Device MUST have `provisioning_password_hash` set or provisioning fails
 - Config file MUST have AUTH section with matching `password_hash` or provisioning fails

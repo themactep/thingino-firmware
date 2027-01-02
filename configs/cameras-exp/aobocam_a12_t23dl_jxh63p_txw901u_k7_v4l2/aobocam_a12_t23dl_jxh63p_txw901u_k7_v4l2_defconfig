@@ -1,5 +1,5 @@
 # NAME: Aobocam A12 (T23DL, JXH63P, no Wi-Fi fitted on the bench unit) with mainline Kernel 7.4, V4L2 sensor driver
-# FRAG: soc-xburst1 core
+# FRAG: soc-xburst1 core ram-32mb
 BR2_INGENIC_SOC_MODEL="t23dl"
 BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THINGINO_PATH)/configs/cameras-exp/aobocam_a12_t23dl_jxh63p_txw901u_k7_v4l2/kernel.fragment"
 BR2_ISP_CLKA_600MHZ=y
@@ -19,7 +19,7 @@ BR2_THINGINO_AUDIO=y
 BR2_THINGINO_BUTTON=y
 BR2_THINGINO_DEV_EXPERIMENTAL=y
 BR2_THINGINO_DEV_PACKAGES=y
-BR2_THINGINO_RMEM_MB=10
+BR2_THINGINO_RMEM_MB=7
 BR2_THINGINO_SDCARD=y
 # The 8 MB layout leaves the rootfs 5.3 MiB: leave out the codecs, IPv6, MQTT, mDNS and Wi-Fi tools
 # BR2_PACKAGE_FAAC is not set

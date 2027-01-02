@@ -232,12 +232,21 @@ ha_gain_db() {
 	printf '%d.%d' $((db / 10)) $((db % 10))
 }
 
+# Gain and brightness share one read of the agent's exposure figures.
+exposure_rt=""
+load_exposure() {
+	[ -n "$exposure_rt" ] || exposure_rt=$(ha_agent runtime exposure)
+}
+
 # Gain sensor
 if ha_entity_enabled gain; then
 	gain=""
 	[ -f /proc/jz/isp/isp-m0 ] &&
 		gain=$(awk '/total_gain/{print $NF; exit}' /proc/jz/isp/isp-m0 2>/dev/null)
-	[ -z "$gain" ] && gain=$(ha_json_get "$(ha_agent runtime heartbeat)" total_gain)
+	if [ -z "$gain" ]; then
+		load_exposure
+		gain=$(ha_json_get "$exposure_rt" total_gain)
+	fi
 	case "$gain" in
 		'' | *[!0-9]*) ;;
 		*)
@@ -249,7 +258,10 @@ fi
 
 if ha_entity_enabled brightness; then
 	brightness=$(cat /run/thingino/daynight_brightness 2>/dev/null)
-	[ -n "$brightness" ] || brightness=$(ha_json_get "$(ha_agent runtime heartbeat)" daynight_brightness)
+	if [ -z "$brightness" ]; then
+		load_exposure
+		brightness=$(ha_json_get "$exposure_rt" daynight_brightness)
+	fi
 	case "$brightness" in
 		'' | *[!0-9]*) ;;
 		*) ha_pub_state brightness "$brightness" "$FORCE" ;;
@@ -312,7 +324,6 @@ else
 fi
 
 if [ "$ota_due" = "1" ]; then
-	mpub=$(ha_mpub_cmd state)
 	installed=""
 	build_date=""
 	ota_check_interval=$(ha_cfg ota_check_interval)

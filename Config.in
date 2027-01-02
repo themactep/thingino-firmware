@@ -87,13 +87,14 @@ menuconfig BR2_THINGINO_SYSTEM_PACKAGES
 	# buildroot package configuration
 	select BR2_PACKAGE_DROPBEAR_SMALL if BR2_PACKAGE_DROPBEAR
 	select BR2_PACKAGE_DROPBEAR_DISABLE_REVERSEDNS if BR2_PACKAGE_DROPBEAR
-	select BR2_PACKAGE_WPA_SUPPLICANT_DEBUG_SYSLOG if BR2_PACKAGE_WPA_SUPPLICANT
+	select BR2_PACKAGE_WPA_SUPPLICANT_DEBUG_SYSLOG if BR2_PACKAGE_WPA_SUPPLICANT && !BR2_PACKAGE_THINGINO_WPA_SUPPLICANT_LIGHT
 	# abstractions
 	select BR2_PACKAGE_THINGINO_ETHERNET if BR2_ETHERNET
 	select BR2_PACKAGE_THINGINO_MOTORS if BR2_THINGINO_MOTORS
 	select BR2_PACKAGE_THINGINO_SOUNDS if BR2_THINGINO_AUDIO
 	select BR2_PACKAGE_EXFAT_NOFUSE if BR2_THINGINO_SDCARD && !KERNEL_VERSION_7
 	select BR2_PACKAGE_THINGINO_MMC if BR2_THINGINO_SDCARD && KERNEL_VERSION_7
+	select BR2_PACKAGE_EXFATPROGS if BR2_THINGINO_SDCARD && KERNEL_VERSION_7
 	# virtual packages
 	select BR2_PACKAGE_THINGINO_SSL
 	select BR2_PACKAGE_THINGINO_VPN
@@ -104,6 +105,13 @@ menuconfig BR2_THINGINO_SYSTEM_PACKAGES
 	  https://github.com/thingino/firmware
 
 if BR2_THINGINO_SYSTEM_PACKAGES
+
+config BR2_THINGINO_LOW_MEMORY
+	bool "Camera with 32 MB of RAM"
+	help
+	  Install the MQTT listener, crond and the ONVIF event service
+	  turned off (their init scripts are not executable), and leave
+	  out libimp's debug log on mainline kernels.
 
 config BR2_THINGINO_LIBSTDCPP
 	bool "Install libstdc++ on target"
@@ -139,6 +147,7 @@ source "$BR2_EXTERNAL_THINGINO_PATH/package/sigmastar-sensor-headers/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/sigmastar-uboot/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/spi-tmi8152/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/gc6153-motor/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/ms419xx-motor/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/subzeroclaw/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/telegrambot/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-bluetooth/Config.in"
@@ -238,6 +247,7 @@ source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-libwebsockets/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-mosquitto-20x/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-mosquitto-212/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-snmpd/Config.in"
+source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-starchy/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-vpn/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/thingino-wpa_supplicant/Config.in"
 source "$BR2_EXTERNAL_THINGINO_PATH/package/wyze-accessory/Config.in"

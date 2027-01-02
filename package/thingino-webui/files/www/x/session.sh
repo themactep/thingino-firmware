@@ -5,6 +5,8 @@
 # Provides session creation, validation, and cleanup
 
 SESSION_DIR="/tmp/sessions"
+SESSION_IDLE_MIN=1440
+SESSION_MAX=64
 COOKIE_NAME="thingino_session"
 
 # Ensure session directory exists
@@ -50,36 +52,78 @@ is_default_password=$is_default
 EOF
 
 	chmod 600 "$session_file"
+	cleanup_sessions "$session_file"
 	echo "$session_id"
+}
+
+# Read a session as data, never as shell code, from fd 3
+# Returns: 1 if it holds no valid login
+load_session() {
+	local name text
+
+	username='' created='' last_access='' is_default_password=''
+	while IFS='=' read -r name text || [ -n "$name" ]; do
+		case "$name" in
+			username) username=$text ;;
+			created) created=$text ;;
+			last_access) last_access=$text ;;
+			is_default_password) is_default_password=$text ;;
+		esac
+	done <&3
+	case "$username" in
+		'' | *[!A-Za-z0-9._-]*) return 1 ;;
+	esac
+	valid_time "$created" && valid_time "$last_access"
+}
+
+# Seconds, short enough for shell arithmetic; a leading zero means octal there
+valid_time() {
+	case "$1" in
+		'' | *[!0-9]* | 0?*) return 1 ;;
+	esac
+	[ ${#1} -le 12 ]
 }
 
 # Validate and update session
 # Usage: validate_session <session_id>
 # Returns: 0 if valid, 1 if invalid
-# Side effect: sources the session file into the current shell, so callers
-# can use $username, $created, $last_access, $is_default_password directly.
+# Side effect: sets $username, $created, $last_access, $is_default_password
+# for the caller.
 validate_session() {
 	local session_id="$1"
 	local session_file="$SESSION_DIR/$session_id"
-	local now
 
 	valid_session_id "$session_id" || return 1
 
 	# Check if session file exists
 	[ -f "$session_file" ] || return 1
 
-	# Read session data
-	. "$session_file"
+	# The refresh goes through the file opened here, not through its name:
+	# a logout in between must not bring the file back.
+	# shellcheck disable=SC2094
+	{
+		if ! load_session; then
+			rm -f "$session_file"
+			return 1
+		fi
+		refresh_session
+	} 3<"$session_file" || return 1
+}
 
-	# Refresh last_access at most once per minute. Rewriting the file with
-	# sed -i on every request forked an extra process per hit for a
-	# timestamp nobody reads with more precision than that.
-	now=$(date +%s)
-	if [ $((now - ${last_access:-0})) -ge 60 ]; then
-		printf 'username=%s\ncreated=%s\nlast_access=%s\nis_default_password=%s\n' \
-			"$username" "$created" "$now" "$is_default_password" >"$session_file"
-	fi
+# Refresh last_access at most once per minute. Rewriting the file with
+# sed -i on every request forked an extra process per hit for a
+# timestamp nobody reads with more precision than that.
+refresh_session() {
+	local now
 
+	# BusyBox ash has the time as a variable.
+	# shellcheck disable=SC3028
+	now=${EPOCHSECONDS:-$(date +%s)}
+	[ $((now - last_access)) -ge 60 ] || return 0
+	# Over the old text, not after emptying the file: a parallel request
+	# must never read it empty. Only the digits of last_access change.
+	printf 'username=%s\ncreated=%s\nlast_access=%s\nis_default_password=%s\n' \
+		"$username" "$created" "$now" "$is_default_password" 1<>/proc/self/fd/3
 	return 0
 }
 
@@ -94,8 +138,14 @@ get_session_data() {
 
 	[ -f "$session_file" ] || return 1
 
-	. "$session_file"
-	eval echo "\$$key"
+	load_session 3<"$session_file" || return 1
+	case "$key" in
+		username) echo "$username" ;;
+		created) echo "$created" ;;
+		last_access) echo "$last_access" ;;
+		is_default_password) echo "$is_default_password" ;;
+		*) echo ;;
+	esac
 }
 
 # Delete a session
@@ -108,10 +158,23 @@ delete_session() {
 	rm -f "$SESSION_DIR/$session_id"
 }
 
-# Clean up expired sessions
-# Usage: cleanup_sessions
+# Delete the sessions not used for SESSION_IDLE_MIN minutes, and the longest
+# unused ones beyond SESSION_MAX.
+# Usage: cleanup_sessions <file written just now>
+# validate_session rewrites a file in use, so its mtime is the last access.
+# BusyBox -mmin takes a time in the future (clock set back) for an old one.
 cleanup_sessions() {
-	ensure_session_dir
+	local count=0 name excess=
+
+	find "$SESSION_DIR" -type f -mmin "+$SESSION_IDLE_MIN" ! -newer "$1" -delete 2>/dev/null
+	# shellcheck disable=SC2045  # names of hex digits
+	for name in $(ls -t "$SESSION_DIR"); do
+		count=$((count + 1))
+		[ "$count" -le "$SESSION_MAX" ] || [ "$SESSION_DIR/$name" = "$1" ] ||
+			excess="$excess $SESSION_DIR/$name"
+	done
+	# shellcheck disable=SC2086  # a list
+	[ -z "$excess" ] || rm -f $excess
 }
 
 # Extract session ID from Cookie header

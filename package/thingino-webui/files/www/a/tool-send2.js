@@ -22,6 +22,7 @@
   const motionSensitivityValue = $("#motion_sensitivity_value");
   const motionCooldownInput = $("#motion_cooldown");
   const motionCooldownValue = $("#motion_cooldown_value");
+  const motionVideoChannelInput = $("#motion_video_channel");
   const saveAllButton = $("#save_all");
 
   // Speaker elements
@@ -119,6 +120,10 @@
           motionCooldownInput.value = data.motion.cooldown_time || 15;
           if (motionCooldownValue)
             motionCooldownValue.textContent = motionCooldownInput.value;
+        }
+        if (motionVideoChannelInput) {
+          const channel = Number(data.motion.video_channel);
+          motionVideoChannelInput.value = channel === 1 ? "1" : "0";
         }
 
         // Update motion service checkboxes
@@ -237,6 +242,9 @@
           cooldown_time: motionCooldownInput
             ? Number(motionCooldownInput.value)
             : 15,
+          video_channel: motionVideoChannelInput
+            ? Number(motionVideoChannelInput.value)
+            : 0,
         },
         speaker: {
           file: speakerFileInput ? speakerFileInput.value : "",

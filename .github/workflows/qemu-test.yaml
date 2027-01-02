@@ -222,7 +222,7 @@ jobs:
           VERSION=$(sed -n 's/^QEMU_INGENIC_VERSION = //p' package/qemu-ingenic/qemu-ingenic.mk)
           ASSET="qemu-system-mipsel-linux-x86_64.tar.gz"
           echo "qemu-ingenic $VERSION"
-          curl -fsSL -o "$ASSET" "https://github.com/gtxaspec/qemu/releases/download/$VERSION/$ASSET"
+          curl -fsSL -o "$ASSET" "https://github.com/thingino/qemu/releases/download/$VERSION/$ASSET"
           grep "$ASSET" package/qemu-ingenic/qemu-ingenic.hash | awk '{print $2"  "$3}' | sha256sum -c
           mkdir -p qemu-bin
           tar -xzf "$ASSET" -C qemu-bin

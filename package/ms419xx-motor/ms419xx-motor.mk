@@ -1,0 +1,15 @@
+MS419XX_MOTOR_SITE_METHOD = git
+MS419XX_MOTOR_SITE = https://github.com/gtxaspec/ms419xx-motor
+MS419XX_MOTOR_SITE_BRANCH = main
+MS419XX_MOTOR_VERSION = 237bb5d72064ac7ee0fa7d44cda108d0c5893c89
+MS419XX_MOTOR_LICENSE = GPL-2.0
+MS419XX_MOTOR_LICENSE_FILES = LICENSE
+
+# the GPIO SPI bus of the Z55D and the SSI1 controller of the EZVIZ
+define MS419XX_MOTOR_LINUX_CONFIG_FIXUPS
+	$(call KCONFIG_ENABLE_OPT,CONFIG_SPI_GPIO)
+	$(call KCONFIG_ENABLE_OPT,CONFIG_SPI_INGENIC)
+endef
+
+$(eval $(kernel-module))
+$(eval $(generic-package))
