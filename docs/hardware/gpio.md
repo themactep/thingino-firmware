@@ -121,6 +121,13 @@ Wi-Fi) to apply the new sequence. On MTD, editing `/etc/thingino.json` directly
 is not persistent: the image file in `/rom` is the base and
 `/etc/thingino.user.json` holds the differences.
 
+### Soldered eMMC instead of a card slot (7.x)
+
+A top-level `emmc` object (`"emmc": {}`) in the camera's `thingino.json` says
+that MSC0 carries a soldered eMMC. The 7.x device tree then marks the host
+non-removable and MMC only, without card detect; `gpio.mmc_cd` is ignored.
+The 3.10 and 4.4 builds do not read the key.
+
 ### Speaker amplifier enable
 
 Cameras with an external audio amplifier gate it with a GPIO. That pin is

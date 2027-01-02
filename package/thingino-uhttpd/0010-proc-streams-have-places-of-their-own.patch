@@ -1,0 +1,205 @@
+proc: streams have places of their own, apart from the script slots
+
+-n caps the scripts running at once and -W those of one client address. An
+event stream or an MJPEG picture runs for as long as its page is open, and
+counts all that time. On a small camera with -n 6, and so -W 3, the preview
+page's heartbeat, picture and motor position take every slot its browser can
+have, and no other request of that browser is answered until the page is left.
+
+Once the script's headers name text/event-stream or multipart/x-mixed-replace,
+move it to a place for streams and start the next request in the queue. There
+are twice as many of those places as script slots, and twice as many for one
+address. A stream that finds none keeps its slot until a place is free.
+
+diff --git a/client.c b/client.c
+index 47ca1dc..2105162 100644
+--- a/client.c
++++ b/client.c
+@@ -1108,15 +1108,16 @@ bool uh_accept_client(int fd, bool tls)
+  * Number of script slots currently held by clients sharing the given peer
+  * address. A single connection holds at most one slot (cl->script), so this
+  * caps how many concurrent script slots one source can take out of the global
+- * max_script_requests pool - see uh_invoke_handler().
++ * max_script_requests pool - see uh_invoke_handler(). With stream set it
++ * counts the places for streams instead.
+  */
+-int uh_source_script_count(const struct uh_addr *addr)
++int uh_source_script_count(const struct uh_addr *addr, bool stream)
+ {
+ 	struct client *cl;
+ 	int n = 0;
+ 
+ 	list_for_each_entry(cl, &clients, list) {
+-		if (!cl->script)
++		if (stream ? cl->script || !cl->stream : !cl->script)
+ 			continue;
+ 		if (cl->peer_addr.family != addr->family)
+ 			continue;
+@@ -1132,6 +1133,24 @@ int uh_source_script_count(const struct uh_addr *addr)
+ 	return n;
+ }
+ 
++/* A stream that holds a script slot, of a source with room for one more stream */
++struct client *uh_waiting_stream(void)
++{
++	struct client *cl;
++
++	list_for_each_entry(cl, &clients, list) {
++		if (!cl->script || !cl->stream)
++			continue;
++		if (conf.max_source_script_requests > 0 &&
++		    uh_source_script_count(&cl->peer_addr, true) >=
++		    2 * conf.max_source_script_requests)
++			continue;
++		return cl;
++	}
++
++	return NULL;
++}
++
+ void uh_close_fds(void)
+ {
+ 	struct client *cl;
+diff --git a/file.c b/file.c
+index f83e50d..f82b32f 100644
+--- a/file.c
++++ b/file.c
+@@ -43,6 +43,7 @@ static LIST_HEAD(index_files);
+ static LIST_HEAD(dispatch_handlers);
+ static LIST_HEAD(pending_requests);
+ static int n_requests;
++static int n_streams;
+ 
+ struct deferred_request {
+ 	struct list_head list;
+@@ -807,13 +808,16 @@ uh_invoke_script(struct client *cl, struct dispatch_handler *d, char *url, struc
+ 	d->handle_request(cl, url, pi);
+ }
+ 
+-static void uh_complete_request(struct client *cl)
++static void uh_run_pending_requests(void)
+ {
+ 	struct deferred_request *dr;
++	struct client *cl;
+ 
+-	/* release this client's slot before it is reused below */
+-	cl->script = false;
+-	n_requests--;
++	while (n_streams < 2 * conf.max_script_requests && (cl = uh_waiting_stream())) {
++		cl->script = false;
++		n_requests--;
++		n_streams++;
++	}
+ 
+ 	while (n_requests < conf.max_script_requests) {
+ 		struct deferred_request *cand;
+@@ -823,7 +827,7 @@ static void uh_complete_request(struct client *cl)
+ 		dr = NULL;
+ 		list_for_each_entry(cand, &pending_requests, list) {
+ 			if (conf.max_source_script_requests > 0 &&
+-			    uh_source_script_count(&cand->cl->peer_addr) >=
++			    uh_source_script_count(&cand->cl->peer_addr, false) >=
+ 			    conf.max_source_script_requests)
+ 				continue;
+ 
+@@ -845,6 +849,31 @@ static void uh_complete_request(struct client *cl)
+ 	}
+ }
+ 
++static void uh_complete_request(struct client *cl)
++{
++	/* release this client's slot before it is reused */
++	if (cl->script)
++		n_requests--;
++	else
++		n_streams--;
++	cl->script = false;
++	cl->stream = false;
++
++	uh_run_pending_requests();
++}
++
++/*
++ * A script that answers with a stream runs for as long as its page is open.
++ * It would hold its slot all that time, and a page with a few of them could
++ * run no other script. So streams have places of their own: twice as many as
++ * there are script slots, and twice as many for one source. A stream that
++ * finds none keeps its slot until one is free.
++ */
++void uh_script_is_stream(struct client *cl)
++{
++	cl->stream = true;
++	uh_run_pending_requests();
++}
+ 
+ static void
+ uh_free_pending_request(struct client *cl)
+@@ -931,7 +960,7 @@ uh_invoke_handler(struct client *cl, struct dispatch_handler *d, char *url, stru
+ 	 * are therefore not counted; only running slots (cl->script) are.
+ 	 */
+ 	if (conf.max_source_script_requests > 0 &&
+-	    uh_source_script_count(&cl->peer_addr) >= conf.max_source_script_requests)
++	    uh_source_script_count(&cl->peer_addr, false) >= conf.max_source_script_requests)
+ 		return uh_defer_script(cl, d, url, pi);
+ 
+ 	cl->dispatch.req_free = uh_complete_request;
+diff --git a/proc.c b/proc.c
+index 72f2f19..ce90cc1 100644
+--- a/proc.c
++++ b/proc.c
+@@ -244,17 +244,31 @@ static void proc_handle_header_end(struct relay *r)
+ {
+ 	struct client *cl = r->cl;
+ 	struct blob_attr *cur;
++	bool stream = false;
+ 	int rem;
+ 
+ 	uh_http_header(cl, cl->dispatch.proc.status_code, cl->dispatch.proc.status_msg);
+-	blob_for_each_attr(cur, cl->dispatch.proc.hdr.head, rem)
++	blob_for_each_attr(cur, cl->dispatch.proc.hdr.head, rem) {
++		const char *val = blobmsg_get_string(cur);
++		if (!val)
++			continue;
++
++		if (!strcasecmp(blobmsg_name(cur), "Content-Type") &&
++		    (!strncasecmp(val, "text/event-stream", 17) ||
++		     !strncasecmp(val, "multipart/x-mixed-replace", 25)))
++			stream = true;
++
+ 		ustream_printf(cl->us, "%s: %s\r\n", blobmsg_name(cur),
+ 			       blobmsg_get_string(cur));
++	}
+ 
+ 	ustream_printf(cl->us, "\r\n");
+ 
+ 	if (cl->request.method == UH_HTTP_MSG_HEAD)
+ 		r->skip_data = true;
++
++	if (stream && cl->request.method != UH_HTTP_MSG_HEAD)
++		uh_script_is_stream(cl);
+ }
+ 
+ static void proc_write_close(struct client *cl)
+diff --git a/uhttpd.h b/uhttpd.h
+index 5746771..3086ab5 100644
+--- a/uhttpd.h
++++ b/uhttpd.h
+@@ -305,6 +305,7 @@ struct client {
+ 	int refcount;
+ 	int id;
+ 	bool script;
++	bool stream;
+ 
+ 	struct ustream *us;
+ 	struct ustream_fd sfd;
+@@ -361,7 +362,9 @@ void uh_handle_request(struct client *cl);
+ void client_poll_post_data(struct client *cl);
+ void uh_client_read_cb(struct client *cl);
+ void uh_client_notify_state(struct client *cl);
+-int uh_source_script_count(const struct uh_addr *addr);
++int uh_source_script_count(const struct uh_addr *addr, bool stream);
++struct client *uh_waiting_stream(void);
++void uh_script_is_stream(struct client *cl);
+ 
+ void uh_auth_add(const char *path, const char *user, const char *pass);
+ bool uh_auth_check(struct client *cl, const char *path, const char *auth,

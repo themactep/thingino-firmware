@@ -103,18 +103,31 @@ if [ "true" = "$send_video" ] && [ "true" = "$send_photo" ]; then
 	[ -n "$message" ] && caption="$caption $message"
 	media="{\"type\":\"photo\",\"media\":\"attach://photo\",\"caption\":\"$(json_escape "$caption")\"},"
 
-	video=$(copy_video)
-	media="${media}{\"type\":\"video\",\"media\":\"attach://video\"}"
-
-	set -- "$@" -F "photo=@$photo" -F "video=@$video" -F "media=[$media]" "$url"
+	if video=$(copy_video) && [ -n "$video" ]; then
+		media="${media}{\"type\":\"video\",\"media\":\"attach://video\"}"
+		set -- "$@" -F "photo=@$photo" -F "video=@$video" -F "media=[$media]" "$url"
+	else
+		# a media group has at least two items
+		caption="$caption (no video)"
+		url="${url%sendMediaGroup}sendPhoto"
+		set -- "$@" -F "photo=@$photo" -F "caption=$caption" "$url"
+	fi
 
 elif [ "true" = "$send_video" ]; then
 	# https://core.telegram.org/bots/api#sendvideo
 	url="${url}sendVideo"
-	video=$(copy_video)
-	caption="$(parse_caption "$video")"
-	[ -n "$message" ] && caption="$caption $message"
-	set -- "$@" -F "video=@$video" -F "caption=$caption" "$url"
+	if video=$(copy_video) && [ -n "$video" ]; then
+		caption="$(parse_caption "$video")"
+		[ -n "$message" ] && caption="$caption $message"
+		set -- "$@" -F "video=@$video" -F "caption=$caption" "$url"
+	else
+		url="${url%sendVideo}sendPhoto"
+		photo=$(copy_photo)
+		caption="$(parse_caption "$photo")"
+		[ -n "$message" ] && caption="$caption $message"
+		caption="$caption (no video)"
+		set -- "$@" -F "photo=@$photo" -F "caption=$caption" "$url"
+	fi
 
 elif [ "true" = "$send_photo" ]; then
 	# https://core.telegram.org/bots/api#sendphoto
