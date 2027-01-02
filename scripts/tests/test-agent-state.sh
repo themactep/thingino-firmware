@@ -8,7 +8,8 @@ set -u
 WT=$(cd "$(dirname "$0")/../.." && pwd)
 SRC=$WT/package/thingino-agent/files
 CC=${CC:-cc}
-T=$(mktemp -d)
+# Short: the compiler checks the paths against the buffers they go into.
+T=$(mktemp -d /tmp/XXXXXX)
 KEEPER=
 DAEMONS=
 trap 'kill $KEEPER $DAEMONS 2>/dev/null; rm -rf "$T"' EXIT
